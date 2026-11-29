@@ -1,0 +1,23 @@
+# Audio formats TV OS will output.
+#
+# Passthrough: compressed bitstreams sent untouched to the AV receiver over
+# HDMI (IEC 61937). A format is passed through only if it is listed here AND
+# the sink's ELD advertises it. Everything else is decoded to PCM.
+passthrough = ["ac3", "eac3", "dts", "truehd", "dtshd-ma"]
+
+# PCM sample rates the HDMI output may run at. Content at another rate is
+# resampled to 48000. Output switches to the content's native rate otherwise.
+pcm_rates = [44100, 48000, 88200, 96000]
+
+# Upper bound on PCM channels, further limited by the sink's ELD.
+max_pcm_channels = 8
+
+# UI sounds are never mixed into a bitstream. While passthrough is active
+# they are dropped, not queued.
+ui_sounds_during_passthrough = "drop"
+
+# Analog outputs (headphone jack, laptop speakers, line out) start muted at
+# zero in the kernel. audiod unmutes them at this level, in percent of the
+# hardware range, when their card appears. There is no volume control for
+# them yet: this is the level.
+analog_volume_percent = 70
