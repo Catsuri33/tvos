@@ -1,0 +1,72 @@
+# 0004: Refresh-rate matching policy
+
+* Setting `match_frame_rate`: Always (default), Seamless only, Off. Every
+  content rate is matched when the TV offers it; there is no film-only mode
+  (removed: the box adapts to whatever plays). Old settings files that say
+  `film-only` read as Always.
+* Exact match first: 23.976 content gets 23.976 Hz, never 24.
+* Integer multiples are accepted if no exact match (50 Hz for 25 fps).
+* Resolution never changes for playback; only the refresh rate.
+* Playback starts paused; the shell switches mode and only then sends Play,
+  so audio is not cut while the TV resyncs.
+* After a video ends the shell stays in the playback mode for
+  `linger_secs` (8 s) so a queue of episodes blanks the TV once.
+
+Code: `src/lib/display/src/modes.rs` (tested), `Shell::choose_playback_mode`.
+
+## The UI's own resolution and refresh rate (added later)
+
+Settings > Display & sound > Resolution and Refresh rate set the mode the
+box and its menus run at. Choices are Auto (the `ui` list of
+display-modes.toml) and **every** mode the TV offers: all its resolutions
+(largest first, the EDID's preferred one marked native) and all its rates
+at the current resolution, above 60 Hz too. Nothing is listed that the TV
+doesn't offer, and the policy file doesn't filter the user's choice: it
+only decides Auto. Interlaced and double-scan modes are dropped (1080i would
+read as a second 60 Hz). Playback matching switches away from the rate and
+comes back to it.
+
+A new resolution gets new scanout buffers; the 1920x1080 UI is scaled to
+fit (2/3 at 720p, 2x at 2160p) and, on a screen that isn't 16:9, centred
+with black bars. A resolution change keeps the saved rate when the TV
+offers it there, else the rate returns to Auto (the rate closest to Auto's).
+
+A new mode is tried at once and must be confirmed ("Keep 50 Hz?", "Keep
+720p 60 Hz?"); without an answer within 15 s, or on Back, Home or Power,
+the previous mode returns. "Go back" has the initial focus, so pressing OK
+on a black screen recovers the picture. The settings (`ui_resolution`,
+`ui_refresh_hz`) are saved only on Keep, so a mode the TV can't show never
+survives a reboot. At boot, a saved mode the TV no longer offers (another
+TV) falls back to Auto.
+
+The QEMU board boots with a simulated TV's EDID (tools/make-edid.py: 1080p
+at 23.976 to 120 Hz, 720p, 640x480, HDR10 and HLG) instead of QEMU's 60 Hz
+monitor, so these paths run in the VM.
+
+## Seamless matching with variable refresh rate (added later)
+
+"Match content frame rate" has three values:
+
+- **Always**: mode switch to the content's rate (the TV blanks briefly).
+- **Seamless only**: never switch modes; use variable refresh rate. The
+  CRTC's `VRR_ENABLED` is set for the video and cleared when it stops, and
+  each frame is presented `k` times where `k` is the smallest multiple that
+  lands inside the TV's VRR range (24 fps on 48-120 Hz: 48 Hz, x2; 23.976:
+  71.93 Hz, x3, since 47.95 is below 48). If the content already divides the
+  current refresh evenly (30 fps at 60 Hz) nothing changes.
+- **Off**: video plays at the user's refresh rate.
+
+Seamless needs both a VRR range in the TV's EDID (HDMI 2.1 VRR in the HDMI
+Forum VSDB, or AMD FreeSync's VSDB; byte layouts checked against
+edid-decode) and the driver's `vrr_capable` on the connector. Without
+either, it is listed greyed out on the setting's screen with the reason
+("Your TV doesn't report VRR", "...the GPU driver can't drive it") and can't
+be chosen. A saved "Seamless only" (from another TV) shows and behaves as
+Off and stays saved for when VRR is back. Every multi-value setting works
+this way (its own screen, each option explained, unavailable ones greyed
+with why): HDR Auto on an SDR TV, Always on a TV with a single rate. `[refresh_matching] vrr` in display-modes.toml can forbid it.
+
+Not done: pacing video frames at the content cadence is the player's job
+once the decoder and video plane exist; today only the decision and the
+VRR switch are real. virtio-gpu has no VRR, so in QEMU the "GPU can't"
+path is what runs; amdgpu reports `vrr_capable` on VRR TVs.

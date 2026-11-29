@@ -1,0 +1,57 @@
+# Display modes TV OS will ever set.
+#
+# The EDID the TV sends may list dozens of modes. A mode is only used if it
+# appears here; everything else is ignored. Refresh rates are listed exactly
+# (23.976 is not 24).
+
+# At boot the shell keeps whatever mode the firmware left on the screen if it
+# is acceptable, so the TV does not blank. Only if it is not acceptable do we
+# pick the best mode from the list below.
+# Outputs the shell may use, in order of preference (kernel connector type
+# names). The first connected one that offers a mode from `ui` below wins;
+# one that doesn't (e.g. a 2560x1600 laptop panel) is skipped. An external
+# TV or monitor beats a laptop's own panel (eDP). Outputs not listed are
+# never used.
+outputs = ["HDMI-A", "DP", "DVI-D", "eDP"]
+
+keep_firmware_mode = true
+
+# Mode the UI runs in, in order of preference. The first one the TV supports
+# wins (refresh compared within 0.1 Hz). This is "Auto" in Settings. The
+# user may instead pick any resolution and refresh rate the TV offers
+# (Settings > Resolution / Refresh rate), above 60 Hz too: that choice is
+# theirs, not this file's. Interlaced modes are never offered. The UI is
+# drawn at 1920x1080 and scaled to fit (x2 for 2160p).
+ui = [
+  { width = 3840, height = 2160, refresh = 60.0 },
+  { width = 3840, height = 2160, refresh = 59.94 },
+  { width = 1920, height = 1080, refresh = 60.0 },
+  { width = 1920, height = 1080, refresh = 59.94 },
+  { width = 1280, height = 720,  refresh = 60.0 },
+]
+
+# Modes playback may switch to when "Match content frame rate" is on.
+[[playback]]
+width = 3840
+height = 2160
+refresh = [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0]
+
+[[playback]]
+width = 1920
+height = 1080
+refresh = [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0]
+
+[refresh_matching]
+# How far a mode's refresh may be from the content rate to count as a match,
+# in Hz. 0.01 separates 23.976 from 24.
+tolerance_hz = 0.01
+# Also accept integer multiples of the content rate (e.g. 50 Hz for 25 fps).
+allow_multiples = true
+# Seconds to stay in a playback mode after a video ends, so a queue of
+# episodes does not blank the TV twice between each one.
+linger_secs = 8
+# "Seamless only" in Settings: follow the content's frame rate with
+# variable refresh rate (no mode change, no blackout) when the TV declares
+# a VRR range (HDMI 2.1 or FreeSync) and the GPU driver reports
+# vrr_capable. Never used by the other matching settings.
+vrr = true
