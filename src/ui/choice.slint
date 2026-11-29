@@ -1,0 +1,89 @@
+// Choice: one setting's options, each with what it does. Opened from a
+// Settings row that has several values. Unavailable options stay listed,
+// greyed out, with the reason; the check marks the option in effect.
+
+import { Theme, Icons } from "theme.slint";
+import { ChoiceRow } from "types.slint";
+import { Icon, OptionRow } from "components.slint";
+
+export component ChoiceScreen {
+    in property <bool> active;
+    in property <string> parent-name; // the Settings category, for the way back
+    in property <string> title;
+    in property <string> intro;
+    in property <[ChoiceRow]> options;
+    in property <int> focus-index;
+    in property <length> scroll;
+    width: 1920px;
+    height: 1080px;
+
+    // What this setting is
+    VerticalLayout {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        width: 520px;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            padding-bottom: 4px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                data: Icons.chevron-left;
+                size: 22px;
+                color: Theme.text-2;
+            }
+            Text {
+                text: root.parent-name;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 22px;
+                font-weight: 500;
+            }
+        }
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 56px;
+            font-weight: 600;
+            letter-spacing: -0.5px;
+            wrap: word-wrap;
+        }
+        Rectangle { height: 16px; }
+        Text {
+            text: root.intro;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 24px;
+            wrap: word-wrap;
+        }
+    }
+
+    // Its options
+    Rectangle {
+        x: Theme.margin-x + 520px + 80px;
+        y: 184px - 16px;
+        width: root.width - self.x - Theme.margin-x;
+        height: root.height - self.y;
+        clip: true;
+        VerticalLayout {
+            y: 16px - root.scroll;
+            height: self.preferred-height;
+            alignment: start;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 48px;
+            spacing: 8px;
+            animate y { duration: Theme.row-scroll; easing: cubic-bezier(0.2, 0, 0, 1); }
+            for o[i] in root.options: OptionRow {
+                label: o.label;
+                description: o.description;
+                available: o.available;
+                selected: o.selected;
+                focused: root.active && root.focus-index == i;
+            }
+        }
+    }
+}
