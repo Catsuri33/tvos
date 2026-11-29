@@ -1,0 +1,40 @@
+# Storage TV OS mounts: USB drives, card readers, extra internal disks.
+#
+# Never mounted, whatever they contain:
+#   - every partition on a disk that holds a filesystem the system mounted at
+#     boot (the read-only root, /data, the EFI partition next to them);
+#   - any filesystem whose label is listed in system_labels below, so the
+#     settings partition stays hidden even if mounting it at boot failed;
+#   - virtual block devices (loop, ram, zram, device-mapper).
+#
+# Everything else that holds a filesystem listed here is mounted under
+# mount_root and shown in Files. Other formats are listed as unsupported.
+
+# On /run (tmpfs): the root filesystem is read-only.
+mount_root = "/run/media"
+
+# Read-only: nothing on the box writes to drives yet, and a drive pulled out
+# without ejecting can't be corrupted. nosuid, nodev and noexec are always
+# set, independent of this file.
+read_only = true
+
+system_labels = ["data"]
+
+[[filesystem]]
+type = "vfat"
+name = "FAT32"
+options = "utf8=1,shortname=mixed"
+
+[[filesystem]]
+type = "exfat"
+name = "exFAT"
+options = "iocharset=utf8"
+
+[[filesystem]]
+type = "ntfs3"
+name = "NTFS"
+options = "iocharset=utf8"
+
+[[filesystem]]
+type = "ext4"
+name = "ext4"

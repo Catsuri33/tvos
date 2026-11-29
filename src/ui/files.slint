@@ -1,0 +1,135 @@
+// Files: drives on the left, the open folder on the right. Same two-pane
+// layout and components as Settings. Rust passes only the rows near the
+// viewport (`first` is the index of rows[0]), so long folders stay cheap.
+
+import { Theme, Icons } from "theme.slint";
+import { NavEntry, SettingRow } from "types.slint";
+import { Icon, NavItem, ListRow } from "components.slint";
+
+export component FilesScreen {
+    in property <bool> active;
+    in property <[NavEntry]> drives;
+    in property <int> drive;
+    in property <bool> in-list;
+    in property <int> row-index;
+    in property <int> first;
+    in property <[SettingRow]> rows;
+    in property <length> scroll;
+    in property <string> title;
+    in property <string> info;
+    in property <string> path;
+    in property <string> empty-text;
+    width: 1920px;
+    height: 1080px;
+
+    // Drives
+    VerticalLayout {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        width: 520px;
+        height: root.height - Theme.margin-y;
+        padding-bottom: Theme.margin-y;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            padding-bottom: 4px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                data: Icons.chevron-left;
+                size: 22px;
+                color: Theme.text-2;
+            }
+            Text {
+                text: "Home";
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 22px;
+                font-weight: 500;
+            }
+        }
+        Text {
+            text: "Files";
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 56px;
+            font-weight: 600;
+            letter-spacing: -0.5px;
+        }
+        Rectangle { height: 16px; }
+        for d[i] in root.drives: NavItem {
+            label: d.label;
+            icon: d.icon;
+            current: root.drive == i;
+            focused: root.active && !root.in-list && root.drive == i;
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+
+    // Open folder
+    Rectangle {
+        x: Theme.margin-x + 520px + 80px;
+        y: Theme.margin-y + 34px;
+        width: root.width - self.x - Theme.margin-x;
+        height: root.height - self.y;
+        Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            text: root.title;
+            overflow: elide;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 40px;
+            font-weight: 600;
+        }
+        Text {
+            x: 0;
+            y: 60px;
+            text: root.info;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+            font-weight: 500;
+        }
+        Text {
+            x: 0;
+            y: 98px;
+            width: parent.width;
+            text: root.path;
+            overflow: elide;
+            color: Theme.text-3;
+            font-family: Theme.ui-font;
+            font-size: 20px;
+            font-weight: 500;
+        }
+        Rectangle {
+            y: 150px;
+            height: parent.height - 150px;
+            clip: true;
+            property <length> scroll-y: root.scroll;
+            animate scroll-y { duration: Theme.row-scroll; easing: cubic-bezier(0.2, 0, 0, 1); }
+            for r[i] in root.rows: ListRow {
+                x: 16px;
+                y: 16px + (root.first + i) * 96px - parent.scroll-y;
+                width: parent.width - 32px;
+                height: 88px;
+                label: r.label;
+                value: r.value;
+                icon: r.icon;
+                kind: r.kind;
+                focused: root.active && root.in-list && root.row-index == root.first + i;
+            }
+            if root.rows.length == 0: Text {
+                x: 16px;
+                y: 16px;
+                width: parent.width - 32px;
+                text: root.empty-text;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
