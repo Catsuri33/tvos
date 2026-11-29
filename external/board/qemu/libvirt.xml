@@ -1,0 +1,51 @@
+<!-- TV OS under libvirt / virt-manager. Same machine as run-qemu.sh.
+     Installed by tools/libvirt-install.sh, which fills in @IMAGES@.
+     What matters (the kernel has no drivers for anything else):
+       - video model virtio (not QXL/VGA/Bochs): the shell needs virtio-gpu KMS
+       - direct kernel boot: there is no bootloader in the QEMU image
+       - disks on the virtio bus, squashfs first (root=/dev/vda)
+       - network model virtio
+       - keyboard: PS/2 (always present on q35) or any USB keyboard -->
+<domain type="kvm">
+  <name>tvos</name>
+  <memory unit="MiB">1024</memory>
+  <vcpu>2</vcpu>
+  <os>
+    <type arch="x86_64" machine="q35">hvm</type>
+    <kernel>@IMAGES@/bzImage</kernel>
+    <cmdline>root=/dev/vda ro rootfstype=squashfs console=ttyS0 quiet loglevel=3 init=/sbin/init drm.edid_firmware=Virtual-1:edid/tvos-tv.bin</cmdline>
+  </os>
+  <features><acpi/></features>
+  <cpu mode="host-passthrough"/>
+  <on_poweroff>destroy</on_poweroff>
+  <on_reboot>restart</on_reboot>
+  <on_crash>destroy</on_crash>
+  <devices>
+    <disk type="file" device="disk">
+      <driver name="qemu" type="raw"/>
+      <source file="@IMAGES@/rootfs.squashfs"/>
+      <target dev="vda" bus="virtio"/>
+      <readonly/>
+    </disk>
+    <disk type="file" device="disk">
+      <driver name="qemu" type="raw"/>
+      <source file="@IMAGES@/data.ext4"/>
+      <target dev="vdb" bus="virtio"/>
+    </disk>
+    <interface type="network">
+      <source network="default"/>
+      <model type="virtio"/>
+    </interface>
+    <serial type="pty"><target port="0"/></serial>
+    <console type="pty"><target type="serial" port="0"/></console>
+    <input type="keyboard" bus="ps2"/>
+    <graphics type="spice" autoport="yes"><listen type="none"/><image compression="off"/></graphics>
+    <video>
+      <model type="virtio" heads="1" primary="yes">
+        <resolution x="1920" y="1080"/>
+      </model>
+    </video>
+    <controller type="usb" model="qemu-xhci"/>
+    <memballoon model="none"/>
+  </devices>
+</domain>
