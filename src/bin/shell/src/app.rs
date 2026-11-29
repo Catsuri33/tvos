@@ -763,7 +763,7 @@ impl Shell {
     }
 
     /// Refresh rate options: Auto, then every rate the TV offers at the
-    /// UI's resolution, slowest first.
+    /// UI's resolution, fastest first.
     fn refresh_options(&self) -> Vec<ChoiceOption> {
         let Some(d) = self.host.display() else { return vec![] };
         let size = d.ui_mode.size();
@@ -777,7 +777,7 @@ impl Shell {
                 value: ChoiceValue::UiMode { size: saved_size, hz: None, mode: auto },
             });
         }
-        for mode in tvos_display::modes::rates_at(&d.offered, size) {
+        for mode in tvos_display::modes::rates_at(&d.offered, size).into_iter().rev() {
             let description = if mode.refresh < 40.0 { "Menus animate less smoothly at this rate." } else { "" };
             v.push(ChoiceOption {
                 label: mode.rate_label(),
