@@ -1,0 +1,36 @@
+# i915 firmware built into the kernel (CONFIG_EXTRA_FIRMWARE). Names come
+# from the kernel (drivers/gpu/drm/i915/display/intel_dmc.c, gt/uc/intel_uc_fw.c).
+#
+# DMC: display power states (and PSR on laptop panels), every integrated GPU
+# from Skylake (2015) to Meteor Lake / Arrow Lake.
+i915/skl_dmc_ver1_27.bin
+i915/kbl_dmc_ver1_04.bin
+i915/glk_dmc_ver1_04.bin
+i915/icl_dmc_ver1_09.bin
+i915/tgl_dmc_ver2_12.bin
+i915/rkl_dmc_ver2_03.bin
+i915/adls_dmc_ver2_01.bin
+i915/adlp_dmc.bin
+i915/mtl_dmc.bin
+# GuC: command submission on Alder Lake and newer (without it the GPU's
+# render engines stay off; display still works).
+i915/tgl_guc_70.bin
+i915/adlp_guc_70.bin
+i915/mtl_guc_70.bin
+# Not included: HuC/GSC (media decode authentication; no decoder yet).
+# Lunar Lake and newer use the xe driver, not this board.
+
+# Wi-Fi (iwlwifi): the only firmware API version kernel 7.1 accepts for each
+# chip (IWL_*_UCODE_API_MIN = MAX), plus the PNVM files the 6E chips need.
+# AX200 (cc), AX201 on Tiger/Ice/Comet Lake (QuZ), AX210 (ty), AX211 on
+# Alder Lake and newer (so).
+iwlwifi-cc-a0-77.ucode
+iwlwifi-QuZ-a0-hr-b0-77.ucode
+iwlwifi-ty-a0-gf-a0-89.ucode
+iwlwifi-ty-a0-gf-a0.pnvm
+iwlwifi-so-a0-gf-a0-89.ucode
+iwlwifi-so-a0-gf-a0.pnvm
+# Regulatory database (wireless-regdb), so channels and power follow the
+# country the access point announces instead of the restrictive world rules.
+regulatory.db
+regulatory.db.p7s

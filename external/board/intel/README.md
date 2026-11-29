@@ -1,0 +1,83 @@
+# Intel board
+
+For PCs with Intel integrated graphics: mini PCs, desktops and laptops,
+Skylake (2015) through Meteor Lake / Arrow Lake. Booted straight from UEFI;
+no bootloader.
+
+```sh
+just image intel                 # output/intel/images/disk.img
+just efi-test intel              # boot it in QEMU under OVMF (no GPU there)
+just flash intel /dev/sdX        # write it to a USB stick (asks to confirm)
+```
+
+Development variant, for when something doesn't work:
+
+```sh
+just image intel-dev             # output/intel-dev/images/disk.img
+just flash intel-dev /dev/sdX
+```
+
+It shows the kernel and every service's log on screen from the first
+moment (the firmware's framebuffer until the Intel driver takes over), and
+keeps each boot's logs on the stick's data partition. To read them on
+another Linux machine, plug the stick in and look at its third partition
+(ext4, label `data`):
+
+```sh
+sudo mount -o ro /dev/disk/by-label/data /mnt
+ls /mnt/log/              # boot-1, boot-2, ... (last 5) and `latest`
+less /mnt/log/$(cat /mnt/log/latest)/kernel.log
+sudo umount /mnt
+```
+
+`kernel.log` is the whole kernel log from the first line, `init.log` and
+`<service>.log` the rest. A kernel panic stays on screen.
+
+Boot the PC from the USB stick (firmware boot menu, often F12, F10 or Esc).
+Secure Boot must be off: the kernel isn't signed. The stick holds an EFI
+system partition with the kernel, the read-only root and the settings
+partition. Nothing is written to the PC's internal disk.
+
+## Display
+
+The output is chosen by `outputs` in `policy/display-modes.toml`: HDMI,
+then DisplayPort, then DVI, then a laptop's own panel (eDP). The first
+connected one that offers a mode from the `ui` list (2160p, 1080p, 720p)
+wins; a panel without one of those (2560x1600, 1920x1200, ...) is skipped
+and logged. A 1080p monitor or TV runs the UI at 1080p.
+
+Variable refresh rate: i915 drives VRR on DisplayPort and on capable laptop
+panels, not on HDMI. On an HDMI TV, "Seamless only" is listed as
+unavailable with that reason.
+
+## Firmware
+
+Built into the kernel, listed in `firmware.list`: DMC (display power
+states) for every generation, GuC for Alder Lake and newer. HuC/GSC (media)
+are left out until there is a decoder. Lunar Lake and newer need the `xe`
+driver, which this board doesn't include.
+
+## Not covered
+
+- Wi-Fi cards other than Intel AX200, AX201, AX210 and AX211 (their firmware
+  is built in; see firmware.list). Enterprise (802.1X) networks.
+- Laptop lid, battery and screen brightness controls.
+- HDMI-CEC: Intel GPUs have none; use the Pulse-Eight USB adapter.
+- Bluetooth controllers and remotes (USB ones work: any keyboard, Xbox,
+  PlayStation, Switch Pro or generic USB pad).
+- Audio on recent laptops that need Intel's SOF DSP firmware: only the
+  classic HD-Audio path is built in (HDMI audio on most desktops and mini
+  PCs).
+
+## Tested
+
+`just efi-test intel` (and `intel-dev`) boots the image from an emulated
+USB stick under OVMF, on an emulated Intel chipset with an Intel e1000e
+NIC: firmware boot, root by PARTLABEL on the stick, data partition, DHCP,
+the system-disk rule; for -dev, the logs on screen and on the data
+partition. The i915 display path has not been run on real hardware by
+this build's tests.
+
+The first image didn't boot from USB: the kernel tried to mount root
+before the stick had shown up and panicked, with nothing on screen.
+`rootwait` fixes it; the USB boot test reproduces the failure without it.
