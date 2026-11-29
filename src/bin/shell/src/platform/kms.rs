@@ -1,0 +1,279 @@
+//! Device backend: the shell owns the display through KMS and reads input
+//! straight from evdev. Slint is used only as a renderer: it draws into our
+//! scanout buffers and we decide when to flip them.
+
+use crate::app::{DisplayState, Host};
+use crate::platform::Xrgb;
+use crate::{services, with_shell, AppWindow};
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{EventLoopProxy, Platform, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, PhysicalSize};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+use tvos_display::kms::KmsDisplay;
+use tvos_display::Mode;
+use tvos_input::{EvdevReader, InputEvent};
+use tvos_policy::{DisplayPolicy, Keymap};
+
+enum Event {
+    Input(InputEvent),
+    Invoke(Box<dyn FnOnce() + Send>),
+    Quit,
+}
+
+struct Proxy(Sender<Event>);
+
+impl EventLoopProxy for Proxy {
+    fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
+        self.0.send(Event::Quit).map_err(|_| slint::EventLoopError::EventLoopTerminated)
+    }
+    fn invoke_from_event_loop(&self, f: Box<dyn FnOnce() + Send>) -> Result<(), slint::EventLoopError> {
+        self.0.send(Event::Invoke(f)).map_err(|_| slint::EventLoopError::EventLoopTerminated)
+    }
+}
+
+struct Kms {
+    window: Rc<MinimalSoftwareWindow>,
+    display: Rc<RefCell<KmsDisplay>>,
+    /// The frame, in ordinary (cached) memory: Slint renders here, then the
+    /// changed rectangles are copied to the scanout buffer. See
+    /// `KmsDisplay::present_shadow` for why.
+    shadow: RefCell<Vec<Xrgb>>,
+    /// Size of `shadow` (the display's, until a resolution change).
+    size: Cell<(u32, u32)>,
+    blanked: Rc<RefCell<bool>>,
+    start: Instant,
+    tx: Sender<Event>,
+    rx: RefCell<Option<Receiver<Event>>>,
+}
+
+impl Platform for Kms {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        Ok(self.window.clone())
+    }
+
+    fn duration_since_start(&self) -> Duration {
+        self.start.elapsed()
+    }
+
+    fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {
+        Some(Box::new(Proxy(self.tx.clone())))
+    }
+
+    fn run_event_loop(&self) -> Result<(), slint::PlatformError> {
+        let rx = self.rx.borrow_mut().take().ok_or("event loop already ran")?;
+        let mut first_frame = true;
+        let (mut frames, mut render_total, mut present_total, mut worst) = (0u32, Duration::ZERO, Duration::ZERO, Duration::ZERO);
+        loop {
+            slint::platform::update_timers_and_animations();
+
+            // A new resolution (Settings > Resolution): new frame size and scale.
+            let size = self.display.borrow().size();
+            let resized = size != self.size.get();
+            if resized {
+                self.size.set(size);
+                *self.shadow.borrow_mut() = vec![Xrgb(0); (size.0 * size.1) as usize];
+                fit_window(&self.window, size);
+            }
+
+            if !*self.blanked.borrow() {
+                let width = self.size.get().0 as usize;
+                let mut disp = self.display.borrow_mut();
+                let drawn = self.window.draw_if_needed(|renderer| {
+                    if resized {
+                        // Nothing of the old frame is reusable: draw it all.
+                        renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+                        renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+                    }
+                    let t = Instant::now();
+                    let mut shadow = self.shadow.borrow_mut();
+                    let region = renderer.render(&mut shadow, width);
+                    let rendered = t.elapsed();
+                    let damage: Vec<(i32, i32, u32, u32)> =
+                        region.iter().map(|(p, s)| (p.x, p.y, s.width, s.height)).collect();
+                    let px: &[u32] = unsafe { std::slice::from_raw_parts(shadow.as_ptr() as *const u32, shadow.len()) };
+                    if let Err(e) = disp.present_shadow(px, width, &damage) {
+                        log::error!("present failed: {e}");
+                    }
+                    if t.elapsed() > Duration::from_millis(17) {
+                        let area: u64 = damage.iter().map(|d| d.2 as u64 * d.3 as u64).sum();
+                        log::debug!(
+                            "slow frame: render {rendered:?}, present {:?}, {} rects, {} kpx",
+                            t.elapsed() - rendered,
+                            damage.len(),
+                            area / 1000
+                        );
+                    }
+                    // Frame-time stats, every 120 frames.
+                    frames += 1;
+                    render_total += rendered;
+                    present_total += t.elapsed() - rendered;
+                    worst = worst.max(t.elapsed());
+                    if frames == 120 {
+                        log::info!(
+                            "frames: render avg {:?}, present avg {:?}, worst {:?}",
+                            render_total / frames,
+                            present_total / frames,
+                            worst
+                        );
+                        (frames, render_total, present_total, worst) = (0, Duration::ZERO, Duration::ZERO, Duration::ZERO);
+                    }
+                    if first_frame {
+                        log::info!("first frame on screen after {:?} (rendered in {:?})", self.start.elapsed(), t.elapsed());
+                        first_frame = false;
+                    }
+                });
+                // Without a draw, nothing paces the loop; with one, present() waited for vblank.
+                let _ = drawn;
+            }
+
+            let timeout = if self.window.has_active_animations() && !*self.blanked.borrow() {
+                Duration::ZERO
+            } else {
+                slint::platform::duration_until_next_timer_update()
+                    .unwrap_or(Duration::from_secs(1))
+                    .min(Duration::from_secs(1))
+            };
+            let first = match rx.recv_timeout(timeout) {
+                Ok(ev) => Some(ev),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            };
+            for ev in first.into_iter().chain(rx.try_iter()) {
+                match ev {
+                    Event::Input(i) => {
+                        with_shell(|s| s.input(i));
+                    }
+                    Event::Invoke(f) => f(),
+                    Event::Quit => return Ok(()),
+                }
+            }
+        }
+    }
+}
+
+struct KmsHost {
+    display: Rc<RefCell<KmsDisplay>>,
+    blanked: Rc<RefCell<bool>>,
+    window: Rc<MinimalSoftwareWindow>,
+}
+
+impl Host for KmsHost {
+    fn display(&self) -> Option<DisplayState> {
+        let d = self.display.borrow();
+        let edid = d.info.edid.as_ref();
+        Some(DisplayState {
+            connector: d.info.connector.clone(),
+            tv_name: edid.and_then(|e| e.name.clone()),
+            mode: d.info.mode,
+            ui_mode: d.ui_mode,
+            auto_mode: d.auto_mode,
+            offered: d.info.offered.clone(),
+            native: d.info.native,
+            hdr_pq: edid.is_some_and(|e| e.hdr.pq),
+            hdr_hlg: edid.is_some_and(|e| e.hdr.hlg),
+            // HDMI VRRmax 0 means "up to the mode's refresh".
+            tv_vrr: edid.and_then(|e| e.vrr).map(|v| (v.min_hz, v.max_hz.unwrap_or(d.ui_mode.refresh))),
+            vrr_capable: d.info.vrr_capable,
+        })
+    }
+
+    fn set_blank(&self, blank: bool) {
+        let mut d = self.display.borrow_mut();
+        let r = if blank { d.blank() } else { d.unblank() };
+        if let Err(e) = r {
+            log::warn!("display: blank={blank} failed: {e}");
+        }
+        *self.blanked.borrow_mut() = blank;
+        if !blank {
+            self.window.request_redraw();
+        }
+    }
+
+    fn switch_mode(&self, mode: Option<Mode>) -> Result<(), String> {
+        let mut d = self.display.borrow_mut();
+        let target = mode.unwrap_or(d.ui_mode);
+        if target == d.info.mode {
+            return Ok(());
+        }
+        d.set_mode(target).map_err(|e| e.to_string())
+    }
+
+    fn set_vrr(&self, on: bool) -> Result<(), String> {
+        self.display.borrow_mut().set_vrr(on).map_err(|e| e.to_string())
+    }
+
+    fn set_ui_mode(&self, mode: Mode) -> Result<(), String> {
+        let r = self.display.borrow_mut().set_ui_mode(mode).map_err(|e| e.to_string());
+        self.window.request_redraw();
+        r
+    }
+}
+
+/// The UI is designed for 1920x1080: other sizes draw the same layout
+/// scaled to fit (2160p at 2x, 720p at 2/3). On a screen that isn't 16:9
+/// it sits centred, with black bars (see app.slint).
+fn fit_window(window: &MinimalSoftwareWindow, (w, h): (u32, u32)) {
+    let scale = (w as f32 / 1920.0).min(h as f32 / 1080.0);
+    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+    window.set_size(PhysicalSize::new(w, h));
+    window.request_redraw();
+}
+
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = DisplayPolicy::load()?;
+    let card = tvos_display::kms::find_card(&policy)
+        .ok_or("no DRM device with a connected output that display-modes.toml allows")?;
+    // The user's resolution and refresh rate, saved only once they confirmed
+    // the TV shows them.
+    let settings = tvos_settings::Store::open().get().clone();
+    let display = KmsDisplay::open(&card, &policy, settings.ui_resolution, settings.ui_refresh_hz)?;
+    let (w, h) = display.size();
+    let display = Rc::new(RefCell::new(display));
+
+    // Slint always draws into the same RAM frame (the shadow), which keeps
+    // last frame's pixels: only what changed is redrawn.
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+    let (tx, rx) = mpsc::channel();
+    let blanked = Rc::new(RefCell::new(false));
+    slint::platform::set_platform(Box::new(Kms {
+        window: window.clone(),
+        display: display.clone(),
+        shadow: RefCell::new(vec![Xrgb(0); (w * h) as usize]),
+        size: Cell::new((w, h)),
+        blanked: blanked.clone(),
+        start: Instant::now(),
+        tx: tx.clone(),
+        rx: RefCell::new(Some(rx)),
+    }))
+    .map_err(|e| format!("{e:?}"))?;
+
+    fit_window(&window, (w, h));
+
+    // Input thread: evdev -> actions.
+    let keymap = Keymap::load("evdev")?;
+    let input_tx = tx.clone();
+    std::thread::Builder::new().name("input".into()).spawn(move || {
+        let mut reader = EvdevReader::new("/dev/input", keymap);
+        match tvos_policy::TextMap::load() {
+            Ok(t) => reader = reader.with_text(t),
+            Err(e) => log::warn!("{e}; keyboards won't type into text fields"),
+        }
+        loop {
+            for ev in reader.next_events() {
+                if input_tx.send(Event::Input(ev)).is_err() {
+                    return;
+                }
+            }
+        }
+    })?;
+
+    let ui = AppWindow::new()?;
+    ui.show()?;
+    let host = Rc::new(KmsHost { display, blanked, window: window.clone() });
+    crate::start(&ui, services::Services::start(crate::service_sink()), host, Some(Duration::from_millis(1200)));
+    ui.run()?;
+    Ok(())
+}

@@ -1,0 +1,373 @@
+// The shell's single window. Rust owns all state (see src/bin/shell/src/nav.rs);
+// this file only renders it.
+
+import { Theme, Icons } from "theme.slint";
+import { AppEntry, ContinueItem, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
+import { Icon, Toast, DialogButton } from "components.slint";
+import { HomeScreen } from "home.slint";
+import { AllAppsScreen } from "allapps.slint";
+import { QuickSettingsPanel } from "quick.slint";
+import { SettingsScreen } from "settings.slint";
+import { PlayerScreen } from "player.slint";
+import { FilesScreen } from "files.slint";
+import { ChoiceScreen } from "choice.slint";
+import { KeyboardScreen } from "keyboard.slint";
+
+export { AppEntry, ContinueItem, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Theme, Icons }
+
+// A screen layer: fades and slides 24px when it becomes current.
+component Layer {
+    in property <bool> shown;
+    opacity: self.shown ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: Theme.screen-change; easing: cubic-bezier(0.2, 0, 0, 1); }
+    property <length> shift: self.shown ? 0px : Theme.screen-shift;
+    animate shift { duration: Theme.screen-change; easing: cubic-bezier(0.2, 0, 0, 1); }
+    Rectangle {
+        y: root.shift;
+        @children
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "TV OS";
+    // The UI is a 1920x1080 stage. The platform scales it to fit the
+    // screen (2x at 2160p, 2/3 at 720p); a screen that isn't 16:9 shows it
+    // centred, with black bars like a letterboxed film.
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: black;
+    default-font-family: Theme.ui-font;
+
+    // Remote input from the desktop backend (winit keyboard). Device
+    // backends feed actions directly from evdev and never go through here.
+    callback key(string, bool) -> bool;
+
+    in property <int> screen; // 0 splash, 1 home, 2 all apps, 3 settings, 4 player, 5 files, 6 choice, 7 keyboard
+    in property <bool> quick-open;
+    in property <bool> dialog-open;
+    in property <int> dialog-focus;
+    in property <string> dialog-title;
+    in property <string> dialog-body;
+    in property <[DialogOption]> dialog-options;
+    in property <bool> reduce-motion;
+
+    in property <string> clock;
+    in property <string> date;
+    in property <string> network-icon: Icons.wifi;
+
+    in property <int> home-zone: 2;
+    in property <int> home-top;
+    in property <int> home-hero;
+    in property <int> home-app;
+    in property <int> home-continue;
+    in property <[AppEntry]> home-apps;
+    in property <[ContinueItem]> continue-items;
+    in property <string> hero-source;
+    in property <string> hero-title;
+    in property <string> hero-subtitle;
+    in property <float> hero-progress;
+
+    in property <[AppEntry]> all-apps;
+    in property <int> all-apps-focus;
+    in property <int> all-apps-header;
+
+    in property <int> quick-focus;
+    in property <[QuickTileData]> quick-tiles;
+
+    in property <[NavEntry]> categories;
+    in property <int> settings-category: 1;
+    in property <bool> settings-in-detail;
+    in property <int> settings-row;
+    in property <string> detail-title;
+    in property <[SettingRow]> detail-rows;
+    in property <string> detail-empty;
+    in property <length> detail-scroll;
+    in property <string> version;
+
+    in property <string> player-title;
+    in property <string> player-subtitle;
+    in property <string> player-elapsed;
+    in property <string> player-remaining;
+    in property <float> player-progress;
+    in property <bool> player-playing;
+    in property <bool> player-controls: true;
+    in property <string> player-note;
+    in property <int> player-art;
+    in property <color> player-base: #16263A;
+    in property <color> player-accent: #2A5072;
+
+    in property <[NavEntry]> files-drives;
+    in property <int> files-drive;
+    in property <bool> files-in-list;
+    in property <int> files-row;
+    in property <int> files-first;
+    in property <[SettingRow]> files-rows;
+    in property <length> files-scroll;
+    in property <string> files-title;
+    in property <string> files-info;
+    in property <string> files-path;
+    in property <string> files-empty;
+
+    in property <string> choice-parent;
+    in property <string> choice-title;
+    in property <string> choice-intro;
+    in property <[ChoiceRow]> choice-options;
+    in property <int> choice-focus;
+    in property <length> choice-scroll;
+
+    in property <string> kb-title;
+    in property <string> kb-subtitle;
+    in property <string> kb-text;
+    in property <string> kb-hint;
+    in property <bool> kb-hint-warn;
+    in property <[KeyCap]> kb-keys;
+    in property <int> kb-focus;
+
+    in property <bool> toast-visible;
+    in property <string> toast-text;
+    in property <int> toast-tone; // 0 success, 1 info, 2 warning
+
+    property <bool> overlay: root.quick-open || root.dialog-open;
+
+    // Keep Theme's motion settings in sync with the user's choice.
+    init => {
+        Theme.reduce-motion = root.reduce-motion;
+        fs.focus();
+    }
+    changed reduce-motion => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+
+    fs := FocusScope {
+        x: (root.width - 1920px) / 2;
+        y: (root.height - 1080px) / 2;
+        width: 1920px;
+        height: 1080px;
+        key-pressed(event) => {
+            if (root.key(event.text, event.repeat)) {
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle { background: Theme.ground; }
+
+        Layer {
+            shown: root.screen == 1;
+            HomeScreen {
+                active: root.screen == 1 && !root.overlay;
+                zone: root.home-zone;
+                top-focus: root.home-top;
+                hero-focus: root.home-hero;
+                app-focus: root.home-app;
+                continue-focus: root.home-continue;
+                apps: root.home-apps;
+                continue-items: root.continue-items;
+                clock: root.clock;
+                network-icon: root.network-icon;
+                profile-initial: "D";
+                hero-source: root.hero-source;
+                hero-title: root.hero-title;
+                hero-subtitle: root.hero-subtitle;
+                hero-progress: root.hero-progress;
+                hero-art: root.continue-items.length > 0 ? root.continue-items[0].art-kind : 0;
+                hero-base: root.continue-items.length > 0 ? root.continue-items[0].color : #16263A;
+                hero-accent: root.continue-items.length > 0 ? root.continue-items[0].art : #2A5072;
+            }
+        }
+        Layer {
+            shown: root.screen == 2;
+            AllAppsScreen {
+                active: root.screen == 2 && !root.overlay;
+                apps: root.all-apps;
+                focus-index: root.all-apps-focus;
+                header-focus: root.all-apps-header;
+            }
+        }
+        Layer {
+            shown: root.screen == 3;
+            SettingsScreen {
+                active: root.screen == 3 && !root.overlay;
+                categories: root.categories;
+                category: root.settings-category;
+                in-detail: root.settings-in-detail;
+                row-index: root.settings-row;
+                detail-title: root.detail-title;
+                rows: root.detail-rows;
+                empty-text: root.detail-empty;
+                version: root.version;
+                detail-scroll: root.detail-scroll;
+            }
+        }
+        Layer {
+            shown: root.screen == 4;
+            PlayerScreen {
+                title: root.player-title;
+                subtitle: root.player-subtitle;
+                elapsed: root.player-elapsed;
+                remaining: root.player-remaining;
+                progress: root.player-progress;
+                playing: root.player-playing;
+                controls: root.player-controls;
+                note: root.player-note;
+                art: root.player-art;
+                base: root.player-base;
+                accent: root.player-accent;
+            }
+        }
+
+        Layer {
+            shown: root.screen == 5;
+            FilesScreen {
+                active: root.screen == 5 && !root.overlay;
+                drives: root.files-drives;
+                drive: root.files-drive;
+                in-list: root.files-in-list;
+                row-index: root.files-row;
+                first: root.files-first;
+                rows: root.files-rows;
+                scroll: root.files-scroll;
+                title: root.files-title;
+                info: root.files-info;
+                path: root.files-path;
+                empty-text: root.files-empty;
+            }
+        }
+
+        Layer {
+            shown: root.screen == 6;
+            ChoiceScreen {
+                active: root.screen == 6 && !root.overlay;
+                parent-name: root.choice-parent;
+                title: root.choice-title;
+                intro: root.choice-intro;
+                options: root.choice-options;
+                focus-index: root.choice-focus;
+                scroll: root.choice-scroll;
+            }
+        }
+
+        Layer {
+            shown: root.screen == 7;
+            KeyboardScreen {
+                active: root.screen == 7 && !root.overlay;
+                title: root.kb-title;
+                subtitle: root.kb-subtitle;
+                text: root.kb-text;
+                hint: root.kb-hint;
+                hint-warn: root.kb-hint-warn;
+                keys: root.kb-keys;
+                focus-index: root.kb-focus;
+            }
+        }
+
+        QuickSettingsPanel {
+            open: root.quick-open;
+            focus-index: root.quick-focus;
+            tiles: root.quick-tiles;
+            clock: root.clock;
+            date: root.date;
+        }
+
+        // Dialog (power, refresh rate picker, keep-refresh-rate confirm)
+        Rectangle {
+            visible: root.dialog-open;
+            background: #0B0D10B8;
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 560px;
+                height: dl.preferred-height;
+                border-radius: 28px;
+                background: Theme.surface-2;
+                drop-shadow-offset-y: 24px;
+                drop-shadow-blur: 64px;
+                drop-shadow-color: #00000099;
+                dl := VerticalLayout {
+                    padding: 40px;
+                    spacing: 16px;
+                    Text {
+                        text: root.dialog-title;
+                        color: Theme.text;
+                        font-family: Theme.display-font;
+                        font-size: 36px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: root.dialog-body;
+                        color: Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 24px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { height: 16px; }
+                    VerticalLayout {
+                        spacing: 12px;
+                        for o[i] in root.dialog-options: DialogButton {
+                            text: o.label;
+                            danger: o.danger;
+                            selected: o.selected;
+                            focused: root.dialog-focus == i;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Toast: top-right, never focusable.
+        Rectangle {
+            property <length> w: toast.preferred-width;
+            x: parent.width - Theme.margin-x - self.w;
+            y: root.toast-visible ? 48px : 24px;
+            width: self.w;
+            height: toast.preferred-height;
+            opacity: root.toast-visible ? 1 : 0;
+            animate opacity, y { duration: 240ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+            border-radius: Theme.radius-tile;
+            background: Theme.surface-3;
+            drop-shadow-offset-y: 16px;
+            drop-shadow-blur: 40px;
+            drop-shadow-color: #00000080;
+            toast := Toast {
+                text: root.toast-text;
+                icon: root.toast-tone == 0 ? Icons.check-circle : root.toast-tone == 2 ? Icons.alert : Icons.info;
+                icon-color: root.toast-tone == 0 ? Theme.success : root.toast-tone == 2 ? Theme.warning : Theme.accent;
+            }
+        }
+
+        // Boot splash: the first frame the UI ever draws.
+        Rectangle {
+            background: Theme.ground;
+            opacity: root.screen == 0 ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: Theme.screen-change; easing: cubic-bezier(0.2, 0, 0, 1); }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: "tvos";
+                        color: Theme.text;
+                        font-family: Theme.display-font;
+                        font-size: 120px;
+                        font-weight: 600;
+                        letter-spacing: -3px;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    padding-top: 52px;
+                    Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: Theme.accent;
+                    }
+                }
+            }
+        }
+    }
+
+}
