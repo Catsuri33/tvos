@@ -1,0 +1,145 @@
+// Text entry with the on-screen keyboard (the Wi-Fi password). Rust owns
+// the text, the layout and the focus (src/bin/shell/src/keyboard.rs); keys
+// are laid out on a 10-unit grid per row. A keyboard plugged into the box
+// types straight into the field.
+
+import { Theme, Icons } from "theme.slint";
+import { KeyCap } from "types.slint";
+import { Icon } from "components.slint";
+
+component KeyButton {
+    in property <KeyCap> cap;
+    in property <bool> focused;
+    property <bool> primary: root.cap.kind == 2;
+    property <color> fg: !root.cap.enabled ? Theme.disabled
+        : root.focused ? Theme.ground
+        : root.primary ? Theme.ground
+        : root.cap.active ? Theme.accent
+        : Theme.text;
+    property <length> grow: root.focused ? 4px : 0px;
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: Theme.radius-chip;
+        background: root.focused ? Theme.focus
+            : root.primary && root.cap.enabled ? Theme.accent
+            : root.cap.kind == 0 ? Theme.surface-2 : Theme.surface-3;
+        border-width: root.cap.active && !root.focused ? 2px : 0px;
+        border-color: Theme.accent;
+        drop-shadow-offset-y: root.focused ? 8px : 0px;
+        drop-shadow-blur: root.focused ? 24px : 0px;
+        drop-shadow-color: root.focused ? #00000080 : transparent;
+        animate x, y, width, height, background { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+    }
+    if root.cap.kind != 3: Text {
+        text: root.cap.label;
+        color: root.fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-family: Theme.ui-font;
+        font-size: root.cap.kind == 0 ? 32px : 24px;
+        font-weight: root.cap.kind == 0 ? 500 : 600;
+    }
+    if root.cap.kind == 3: Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        data: Icons.backspace;
+        size: 32px;
+        color: root.fg;
+    }
+}
+
+export component KeyboardScreen {
+    in property <bool> active;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> hint-warn;
+    in property <[KeyCap]> keys;
+    in property <int> focus-index;
+    width: 1920px;
+    height: 1080px;
+
+    property <length> unit: 124px;
+    property <length> gap: 12px;
+    property <length> key-height: 88px;
+    property <length> grid-width: 10 * root.unit;
+    property <length> left: (root.width - root.grid-width) / 2;
+
+    // Title
+    Text {
+        x: root.left;
+        y: Theme.margin-y + 24px;
+        text: root.title;
+        color: Theme.text;
+        font-family: Theme.display-font;
+        font-size: 56px;
+        font-weight: 600;
+        letter-spacing: -0.5px;
+    }
+    Text {
+        x: root.left;
+        y: Theme.margin-y + 104px;
+        text: root.subtitle;
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 26px;
+        font-weight: 500;
+    }
+
+    // The field
+    Rectangle {
+        x: root.left;
+        y: 250px;
+        width: root.grid-width - root.gap;
+        height: 104px;
+        border-radius: Theme.radius-tile;
+        background: Theme.surface-1;
+        border-width: 2px;
+        border-color: root.hint-warn ? Theme.warning : Theme.line;
+        HorizontalLayout {
+            padding-left: 32px;
+            padding-right: 32px;
+            spacing: 4px;
+            alignment: start;
+            Text {
+                text: root.text;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 36px;
+                font-weight: 500;
+                letter-spacing: 1px;
+            }
+            // Caret
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 3px;
+                height: 44px;
+                background: Theme.accent;
+            }
+        }
+    }
+    Text {
+        x: root.left + 8px;
+        y: 370px;
+        text: root.hint;
+        color: root.hint-warn ? Theme.warning : Theme.text-3;
+        font-family: Theme.ui-font;
+        font-size: 22px;
+        font-weight: 500;
+    }
+
+    // Keys
+    for k[i] in root.keys: KeyButton {
+        x: root.left + k.x * root.unit;
+        y: 440px + k.row * (root.key-height + root.gap);
+        width: k.w * root.unit - root.gap;
+        height: root.key-height;
+        cap: k;
+        focused: root.active && root.focus-index == i;
+    }
+}

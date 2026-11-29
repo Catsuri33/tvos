@@ -1,0 +1,13 @@
+[package]
+name = "tvos-netd"
+description = "Network links and a DHCPv4 client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+log.workspace = true
+tvos-ipc.workspace = true
+# iwd is only reachable over D-Bus.
+zbus = "5"
