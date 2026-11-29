@@ -1,0 +1,356 @@
+//! Persistent user settings.
+//!
+//! Stored as TOML on the writable data partition (`/data/settings.toml`, or
+//! `$TVOS_DATA_DIR/settings.toml`). Every field has an explicit default in
+//! `Default for Settings` below: that function is the single place where the
+//! out-of-the-box behaviour of the device is decided.
+//!
+//! Writes are atomic (write to a temp file, fsync, rename) so a power cut
+//! never leaves a half-written file.
+
+use serde::{Deserialize, Serialize};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FrameRateMatching {
+    /// Switch to the content's frame rate for every video, whatever its
+    /// rate, if the TV offers it. ("film-only" was a former value: files
+    /// that still have it read as this one.)
+    #[serde(alias = "film-only")]
+    Always,
+    /// Only with variable refresh rate: the TV follows the video's frame
+    /// rate without a mode change (no blackout). Without VRR, like Off.
+    SeamlessOnly,
+    /// Never: video plays at the user's refresh rate (`ui_refresh_hz`).
+    Off,
+}
+
+impl FrameRateMatching {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Always => "Always",
+            Self::SeamlessOnly => "Seamless only",
+            Self::Off => "Off",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Always => Self::SeamlessOnly,
+            Self::SeamlessOnly => Self::Off,
+            Self::Off => Self::Always,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HdrMode {
+    /// HDR only while HDR content plays; the UI stays SDR.
+    Auto,
+    /// Never switch the TV into HDR; HDR content is tone-mapped.
+    Off,
+}
+
+impl HdrMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Off => "Off",
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Off,
+            Self::Off => Self::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SurroundMode {
+    /// Pass through the compressed formats the device decodes (and that
+    /// are on for it), decode the rest to multichannel PCM.
+    Auto,
+    /// Decode everything to multichannel PCM, never send a bitstream.
+    Pcm,
+    /// Always decode to stereo PCM.
+    Stereo,
+}
+
+impl SurroundMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Pcm => "Decode to PCM",
+            Self::Stereo => "Stereo",
+        }
+    }
+}
+
+/// Settings of one audio output device (a TV, an AV receiver, a USB
+/// headset), remembered across unplugging: switching between devices
+/// switches settings. Keyed in [`Settings::audio_devices`] by the device's
+/// identity as audiod reports it (`AudioOutput::id`), not by the port it is
+/// plugged into.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AudioDevice {
+    /// Name it last reported, to list it while unplugged.
+    pub name: String,
+    pub surround: SurroundMode,
+    /// Compressed formats the user turned off for passthrough on this
+    /// device (policy names: ac3, eac3, dts, truehd, dtshd-ma). Everything
+    /// the device and audio-formats.toml allow is on otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub passthrough_off: Vec<String>,
+    /// Audio delay (lip sync) in milliseconds; positive plays sound later.
+    pub delay_ms: i32,
+}
+
+impl Default for AudioDevice {
+    fn default() -> Self {
+        Self { name: String::new(), surround: SurroundMode::Auto, passthrough_off: Vec::new(), delay_ms: 0 }
+    }
+}
+
+/// Audio delay steps offered in Settings, in milliseconds.
+pub const AUDIO_DELAY_MIN_MS: i32 = -100;
+pub const AUDIO_DELAY_MAX_MS: i32 = 300;
+pub const AUDIO_DELAY_STEP_MS: i32 = 10;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub match_frame_rate: FrameRateMatching,
+    pub hdr: HdrMode,
+    /// Minutes of inactivity before the screen saver; 0 = never.
+    pub screen_saver_minutes: u32,
+    /// Audio settings per output device, see [`AudioDevice`].
+    pub audio_devices: std::collections::BTreeMap<String, AudioDevice>,
+    /// The output to use when it's connected (an `audio_devices` key).
+    /// `None` = Auto: the device plugged in last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_output: Option<String>,
+    /// Former global audio settings, read from old files and never written:
+    /// the surround mode becomes the default for devices seen from now on.
+    #[serde(rename = "surround", skip_serializing)]
+    pub legacy_surround: Option<SurroundMode>,
+    #[serde(rename = "audio_delay_ms", skip_serializing)]
+    pub legacy_audio_delay_ms: std::collections::BTreeMap<String, i32>,
+    pub reduce_motion: bool,
+    /// Refresh rate the box and its menus run at, in Hz (exact: 59.94 is
+    /// not 60). `None` = Auto, decided by display-modes.toml. Only saved
+    /// after the user confirmed the TV shows it. Video may still switch to
+    /// its own rate (`match_frame_rate`) and comes back to this one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui_refresh_hz: Option<f64>,
+    /// Resolution the box and its menus run at, (width, height), any the
+    /// TV offers. `None` = Auto, decided by display-modes.toml. Saved only
+    /// after the user confirmed the TV shows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui_resolution: Option<(u32, u32)>,
+    /// Whether waking the box also switches the TV to our HDMI input (CEC
+    /// "Active Source"). Off by default: never pull the TV away from what
+    /// someone else is watching unless asked.
+    pub cec_take_over_input: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            match_frame_rate: FrameRateMatching::Always,
+            hdr: HdrMode::Auto,
+            screen_saver_minutes: 10,
+            audio_devices: Default::default(),
+            audio_output: None,
+            legacy_surround: None,
+            legacy_audio_delay_ms: Default::default(),
+            reduce_motion: false,
+            ui_refresh_hz: None,
+            ui_resolution: None,
+            cec_take_over_input: false,
+        }
+    }
+}
+
+impl Settings {
+    /// A device's settings: what is saved for it, else the defaults for a
+    /// device never seen before.
+    pub fn audio_device(&self, id: &str) -> AudioDevice {
+        self.audio_devices.get(id).cloned().unwrap_or_else(|| self.new_audio_device(""))
+    }
+
+    /// Defaults for a newly seen device named `name`.
+    pub fn new_audio_device(&self, name: &str) -> AudioDevice {
+        AudioDevice { name: name.into(), surround: self.legacy_surround.unwrap_or(SurroundMode::Auto), ..Default::default() }
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("TVOS_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/data"))
+}
+
+/// A settings file plus its in-memory copy.
+pub struct Store {
+    path: PathBuf,
+    settings: Settings,
+}
+
+impl Store {
+    /// Open the default settings file. A missing file means defaults; a
+    /// corrupt file is kept aside as `settings.toml.bad` and defaults are used,
+    /// so a bad write can never brick the UI.
+    pub fn open() -> Self {
+        Self::open_at(data_dir().join("settings.toml"))
+    }
+
+    pub fn open_at(path: PathBuf) -> Self {
+        let settings = match std::fs::read_to_string(&path) {
+            Ok(text) => match toml::from_str(&text) {
+                Ok(s) => s,
+                Err(e) => {
+                    log::error!("{}: {e}; using defaults", path.display());
+                    let _ = std::fs::rename(&path, path.with_extension("toml.bad"));
+                    Settings::default()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
+            Err(e) => {
+                log::error!("{}: {e}; using defaults", path.display());
+                Settings::default()
+            }
+        };
+        Self { path, settings }
+    }
+
+    pub fn get(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Change settings and persist them.
+    pub fn update(&mut self, f: impl FnOnce(&mut Settings)) -> std::io::Result<()> {
+        let mut next = self.settings.clone();
+        f(&mut next);
+        if next == self.settings {
+            return Ok(());
+        }
+        write_atomic(&self.path, toml::to_string_pretty(&next).map_err(std::io::Error::other)?.as_bytes())?;
+        self.settings = next;
+        Ok(())
+    }
+}
+
+fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    if let Some(dir) = path.parent() {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tvos-settings-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d.join("settings.toml")
+    }
+
+    #[test]
+    fn defaults_when_missing_then_persist() {
+        let path = tmp("persist");
+        let mut s = Store::open_at(path.clone());
+        assert_eq!(s.get(), &Settings::default());
+        s.update(|s| s.reduce_motion = true).unwrap();
+        let s2 = Store::open_at(path);
+        assert!(s2.get().reduce_motion);
+    }
+
+    #[test]
+    fn corrupt_file_falls_back_to_defaults() {
+        let path = tmp("corrupt");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "match_frame_rate = 42").unwrap();
+        let s = Store::open_at(path.clone());
+        assert_eq!(s.get(), &Settings::default());
+        assert!(path.with_extension("toml.bad").exists());
+    }
+
+    #[test]
+    fn refresh_rate_round_trips_and_auto_is_omitted() {
+        let path = tmp("refresh");
+        let mut s = Store::open_at(path.clone());
+        s.update(|s| s.reduce_motion = true).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("ui_refresh_hz"));
+        s.update(|s| s.ui_refresh_hz = Some(50.0)).unwrap();
+        assert_eq!(Store::open_at(path.clone()).get().ui_refresh_hz, Some(50.0));
+        s.update(|s| s.ui_resolution = Some((1920, 1080))).unwrap();
+        assert_eq!(Store::open_at(path).get().ui_resolution, Some((1920, 1080)));
+    }
+
+    #[test]
+    fn audio_settings_are_per_device_and_old_global_ones_still_load() {
+        let path = tmp("audio");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // A file from before per-device audio settings.
+        std::fs::write(&path, "surround = \"stereo\"\n[audio_delay_ms]\n\"hdmi:0:0\" = 40\n").unwrap();
+        let mut s = Store::open_at(path.clone());
+        assert_eq!(s.get().audio_device("usb:1234:abcd:Headset").surround, SurroundMode::Stereo);
+        s.update(|s| {
+            let mut tv = s.new_audio_device("Living room TV");
+            tv.surround = SurroundMode::Auto;
+            tv.passthrough_off = vec!["dts".into()];
+            s.audio_devices.insert("hdmi:4c2d0f71:Living room TV".into(), tv);
+            let mut hp = s.new_audio_device("Headset");
+            hp.delay_ms = 60;
+            s.audio_devices.insert("usb:1234:abcd:Headset".into(), hp);
+        })
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("audio_delay_ms") && !text.starts_with("surround"), "{text}");
+        let s = Store::open_at(path).get().clone();
+        assert_eq!(s.audio_device("hdmi:4c2d0f71:Living room TV").passthrough_off, vec!["dts".to_string()]);
+        assert_eq!(s.audio_device("usb:1234:abcd:Headset").delay_ms, 60);
+        assert_eq!(s.audio_device("usb:1234:abcd:Headset").surround, SurroundMode::Stereo);
+    }
+
+    #[test]
+    fn former_film_only_value_reads_as_always_and_keeps_other_settings() {
+        let path = tmp("film-only");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "match_frame_rate = \"film-only\"\nreduce_motion = true\n").unwrap();
+        let s = Store::open_at(path.clone());
+        assert_eq!(s.get().match_frame_rate, FrameRateMatching::Always);
+        assert!(s.get().reduce_motion, "the rest of the file is not reset");
+        assert!(!path.with_extension("toml.bad").exists());
+    }
+
+    #[test]
+    fn partial_file_keeps_other_defaults() {
+        let path = tmp("partial");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "hdr = \"off\"\n").unwrap();
+        let s = Store::open_at(path);
+        assert_eq!(s.get().hdr, HdrMode::Off);
+        assert_eq!(s.get().match_frame_rate, FrameRateMatching::Always);
+    }
+}
