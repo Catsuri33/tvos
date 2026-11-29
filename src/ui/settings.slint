@@ -1,0 +1,141 @@
+import { Theme, Icons } from "theme.slint";
+import { NavEntry, SettingRow } from "types.slint";
+import { Icon, NavItem, ListRow, SectionHeader } from "components.slint";
+
+export component SettingsScreen {
+    in property <[NavEntry]> categories;
+    in property <int> category;
+    in property <bool> in-detail;
+    in property <int> row-index;
+    in property <bool> active;
+    in property <string> detail-title;
+    in property <[SettingRow]> rows;
+    in property <string> empty-text;
+    in property <string> version;
+    in property <length> detail-scroll;
+    width: 1920px;
+    height: 1080px;
+
+    // Category navigation
+    VerticalLayout {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        width: 520px;
+        height: root.height - Theme.margin-y;
+        padding-bottom: Theme.margin-y;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            padding-bottom: 4px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                data: Icons.chevron-left;
+                size: 22px;
+                color: Theme.text-2;
+            }
+            Text {
+                text: "Home";
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 22px;
+                font-weight: 500;
+            }
+        }
+        Text {
+            text: "Settings";
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 56px;
+            font-weight: 600;
+            letter-spacing: -0.5px;
+        }
+        Rectangle { height: 16px; }
+        for c[i] in root.categories: NavItem {
+            label: c.label;
+            icon: c.icon;
+            current: root.category == i;
+            focused: root.active && !root.in-detail && root.category == i;
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            padding-left: 24px;
+            spacing: 12px;
+            alignment: start;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: Theme.text-3;
+            }
+            Text {
+                text: root.version;
+                color: Theme.text-3;
+                font-family: Theme.ui-font;
+                font-size: 20px;
+                font-weight: 500;
+            }
+        }
+    }
+
+    // Detail pane
+    Rectangle {
+        x: Theme.margin-x + 520px + 80px;
+        y: Theme.margin-y + 34px;
+        width: root.width - self.x - Theme.margin-x;
+        height: root.height - self.y;
+        Text {
+            x: 0;
+            y: 0;
+            text: root.detail-title;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 40px;
+            font-weight: 600;
+        }
+        Rectangle {
+            y: 80px;
+            height: parent.height - 80px;
+            clip: true;
+            VerticalLayout {
+                y: 16px - root.detail-scroll;
+                height: self.preferred-height;
+                alignment: start;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-bottom: 64px;
+                spacing: 8px;
+                animate y { duration: Theme.row-scroll; easing: cubic-bezier(0.2, 0, 0, 1); }
+                for r[i] in root.rows: VerticalLayout {
+                    spacing: 8px;
+                    if r.header != "": HorizontalLayout {
+                        padding-left: 28px;
+                        SectionHeader {
+                            height: 52px;
+                            vertical-alignment: bottom;
+                            text: r.header;
+                        }
+                    }
+                    ListRow {
+                        label: r.label;
+                        value: r.value;
+                        description: r.description;
+                        icon: r.icon;
+                        kind: r.kind;
+                        on: r.on;
+                        tone: r.tone;
+                        focused: root.active && root.in-detail && root.row-index == i;
+                    }
+                }
+                if root.rows.length == 0: Text {
+                    text: root.empty-text;
+                    color: Theme.text-2;
+                    font-family: Theme.ui-font;
+                    font-size: 26px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

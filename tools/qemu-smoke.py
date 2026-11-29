@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Boot the QEMU image headless and drive it like a remote.
+
+Checks, in order:
+  1. tvos-init starts and the shell puts its first frame on screen,
+  2. netd gets an address over DHCP (QEMU user networking: 10.0.2.15),
+  3. remote keys move through Home, All apps, Settings and the player,
+  4. any USB keyboard and mouse hot-plugged over QMP is accepted (no
+     allowlist): the keyboard drives the shell, the mouse is ignored,
+  5. a USB stick hot-plugged over QMP has its partitions mounted read-only
+     and Files lists them, while the system disks (root, data) are never
+     offered; unplugging unmounts it,
+  6. Settings > Resolution and Refresh rate switches the output (50 Hz, kept), a change
+     left unanswered goes back by itself, and the next boot starts at 50 Hz,
+  7. the power dialog's "Power off" shuts the box down cleanly.
+Screenshots of each step go to the output directory.
+
+usage: tools/qemu-smoke.py <images-dir> <out-dir>
+"""
+
+import json
+import re
+import os
+import socket
+import subprocess
+import sys
+import time
+
+IMAGES, OUT = sys.argv[1], sys.argv[2]
+os.makedirs(OUT, exist_ok=True)
+QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "tvos-qmp.sock")
+SERIAL = os.path.join(OUT, "serial.log")
+failures = []
+
+
+def check(cond, what):
+    print(("PASS " if cond else "FAIL ") + what, flush=True)
+    if not cond:
+        failures.append(what)
+
+
+class Qmp:
+    def __init__(self, path):
+        for _ in range(100):
+            try:
+                self.s = socket.socket(socket.AF_UNIX)
+                self.s.connect(path)
+                break
+            except OSError:
+                time.sleep(0.1)
+        self.f = self.s.makefile("rw")
+        json.loads(self.f.readline())  # greeting
+        self.cmd("qmp_capabilities")
+
+    def cmd(self, name, **args):
+        self.f.write(json.dumps({"execute": name, "arguments": args}) + "\n")
+        self.f.flush()
+        while True:
+            msg = json.loads(self.f.readline())
+            if "return" in msg or "error" in msg:
+                return msg
+
+    def key(self, *names):
+        for n in names:
+            self.cmd("send-key", keys=[{"type": "qcode", "data": n}], **{"hold-time": 60})
+            time.sleep(0.45)
+
+    def shot(self, name):
+        ppm = os.path.join(OUT, name + ".ppm")
+        self.cmd("screendump", filename=ppm)
+        time.sleep(0.3)
+        png = os.path.join(OUT, name + ".png")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", ppm, png], check=False)
+        os.remove(ppm)
+        return png
+
+
+def serial_text():
+    with open(SERIAL, errors="replace") as f:
+        return f.read()
+
+
+def wait_for(text, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        if text in serial_text():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+HOST = os.path.join(IMAGES, "..", "host", "sbin")
+DATA = os.path.join(IMAGES, "data.ext4")
+# Start from factory settings every run.
+subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", DATA], check=True)
+
+if os.path.exists(QMP):
+    os.remove(QMP)
+env = dict(os.environ, QMP_SOCKET=QMP)
+start = time.time()
+qemu = subprocess.Popen(
+    [os.path.join(IMAGES, "run-qemu.sh"), "headless"],
+    stdout=open(SERIAL, "w"),
+    stderr=subprocess.STDOUT,
+    env=env,
+)
+try:
+    q = Qmp(QMP)
+    check(wait_for("first frame on screen", 30), "shell drew its first frame")
+    boot = time.time() - start
+    print(f"     boot to first frame: {boot:.1f} s (wall clock, includes QEMU start)")
+    q.shot("01-splash")
+    time.sleep(1.5)
+    check(wait_for("eth0: 10.0.2.15", 20), "netd configured eth0 over DHCP")
+    time.sleep(1)
+    q.shot("02-home")
+
+    q.key("right", "right")
+    q.shot("03-home-apps-focus")
+    q.key("down")
+    q.shot("04-continue-watching")
+    q.key("up", "up", "up", "right", "right", "ret")
+    time.sleep(0.6)
+    q.shot("05-settings-display")
+    # Resolution, on its own screen: every resolution the simulated TV
+    # offers (1080p, 720p, 640x480). Try 720p: new scanout buffers, the
+    # menus scaled to 2/3; then "Go back". Then 640x480 (4:3): the menus
+    # centred with bars.
+    q.key("ret")
+    time.sleep(0.4)
+    q.shot("05r-choice-resolution")
+    q.key("down", "down", "ret")  # Auto, 1080p, [720p]
+    check(wait_for("display: trying 720p 60 Hz", 5) and wait_for("display: now 720p 60 Hz", 3),
+          "output switched to 720p")
+    time.sleep(1)
+    q.shot("05s-keep-720p")
+    q.key("ret")  # "Go back" has the focus
+    check(wait_for("display: back to 1080p 60 Hz (not kept)", 5), "720p not kept: back to 1080p")
+    time.sleep(0.5)
+    q.key("ret", "down", "down", "down", "ret")  # Auto, 1080p, 720p, [640 x 480]
+    check(wait_for("display: now 640 × 480 60 Hz", 5), "output switched to 640x480")
+    time.sleep(1)
+    q.shot("05t-keep-640x480")
+    q.key("ret")
+    check(wait_for("display: back to 1080p 60 Hz (not kept)", 5), "640x480 not kept: back to 1080p")
+    time.sleep(0.5)
+    # Change a setting on its own screen: Match content frame rate -> Off.
+    # virtio-gpu has no VRR, so "Seamless only" is listed greyed out with
+    # the reason, and Down skips it.
+    q.key("down", "down", "down", "ret")
+    time.sleep(0.4)
+    q.shot("05a-choice-frame-rate")
+    q.key("down", "ret")
+    q.shot("05b-setting-changed")
+    # Refresh rate, on its own screen: the simulated TV offers 1080p at
+    # 23.976 ... 120 Hz.
+    q.key("up", "up", "ret")
+    time.sleep(0.4)
+    q.shot("05c-choice-refresh-rate")
+    q.key(*["down"] * 6, "ret")  # fastest first: Auto, 120, 119.88, 100, 60, 59.94, [50]
+    check(wait_for("display: trying 1080p 50 Hz", 5) and wait_for("display: now 1080p 50 Hz", 3),
+          "output switched to 50 Hz")
+    time.sleep(0.5)
+    q.shot("05d-keep-50hz")
+    q.key("up", "ret")  # Keep
+    time.sleep(0.5)
+    q.shot("05e-refresh-kept")
+    # Try 24 Hz and leave the question unanswered: it must come back alone.
+    q.key("ret")
+    q.key("down", "down", "down", "down", "ret")  # from 50 Hz down to 24 Hz
+    check(wait_for("display: trying 1080p 24 Hz", 5), "output switched to 24 Hz")
+    check(wait_for("display: back to 1080p 50 Hz (no answer)", 20), "unanswered change went back to 50 Hz")
+    q.key("left", "up", "ret")
+    time.sleep(0.5)
+    q.shot("06-settings-network")
+
+    # Wi-Fi: join the test access point (QEMU's second simulated radio)
+    # through the UI, typing the password on the (emulated) keyboard.
+    check(wait_for("wifi: in range: TVOS-Test", 30), "Wi-Fi scan found the test access point")
+    q.key(*["down"] * 14)          # to the bottom: "Search for networks"
+    q.key("up", "ret")             # the network above it: TVOS-Test
+    time.sleep(0.5)
+    q.shot("06b-wifi-password")
+    q.key(*list("tvostest1234"))   # typed like a real keyboard (evdev text keys)
+    q.shot("06c-wifi-typed")
+    q.key("ret")                   # Enter submits
+    check(wait_for("wifi: connected to TVOS-Test", 20), "iwd joined TVOS-Test (WPA2) with the typed password")
+    check(wait_for("wlan0: 192.168.77.10", 20), "netd got an address on wlan0 over DHCP")
+    time.sleep(1.5)
+    q.shot("06d-wifi-connected")
+    check("tvostest1234" not in serial_text(), "the password never appears in any log")
+    q.key("left")
+    for _ in range(6):
+        q.key("down")
+    q.key("ret")
+    time.sleep(0.5)
+    q.shot("07-settings-system")
+    q.key("esc", "esc")
+    q.key("home")
+    q.key("up", "ret")
+    time.sleep(2.0)
+    q.shot("08-player")
+    q.key("right")
+    q.key("esc")
+    q.key("compose")
+    q.shot("09-quick-settings")
+
+    # Any USB keyboard or mouse: accepted without a list. The keyboard
+    # becomes an input device of the shell; the mouse is connected but the
+    # shell has no use for it.
+    q.key("esc")
+    r = q.cmd("device_add", driver="usb-kbd", id="kbd0")
+    check("error" not in r, "USB keyboard attached")
+    r = q.cmd("device_add", driver="usb-mouse", id="mouse0")
+    check(wait_for("connected 0627:0001 (QEMU USB Keyboard", 10), "devd accepted the USB keyboard")
+    check(wait_for("USB Keyboard, Keys)", 10), "the shell reads the USB keyboard")
+    check(wait_for("connected 0627:0001 (QEMU USB Mouse", 10), "devd accepted the USB mouse")
+    time.sleep(0.5)
+    q.shot("09b-toast-keyboard-connected")
+    q.cmd("device_del", id="kbd0")
+    q.cmd("device_del", id="mouse0")
+
+    # Analog output: QEMU's HD-Audio codec (no jack sensing) is found and
+    # unmuted at boot.
+    check(wait_for("analog playback at 70%", 5) and wait_for("output analog:", 5),
+          "audiod found and unmuted the analog output")
+    # Sound: a USB audio device (QEMU's usb-audio) gets its own settings.
+    # Settings > Sound > the device > Surround sound > Stereo.
+    r = q.cmd("device_add", driver="usb-audio", id="audio0", audiodev="snd0")
+    check("error" not in r, "USB audio device attached")
+    check(wait_for("audiod info: output usb:", 15), "audiod found the USB audio device")
+    check(wait_for("QEMU USB Audio) [active]", 5), "the USB audio device is in use (plugged in last)")
+    time.sleep(2.5)  # the shell's next audiod poll
+    q.key("compose", "down", "right", "ret")  # Quick settings > Sound tile
+    time.sleep(0.6)
+    q.shot("09c-settings-sound")
+    q.key("down", "ret")  # the device's page (in use: first in the list)
+    time.sleep(0.4)
+    q.shot("09d-sound-device")
+    q.key("down", "ret", "down", "down", "ret")  # Surround sound: Auto, PCM, [Stereo]
+    time.sleep(0.4)
+    q.shot("09e-sound-device-stereo")
+    q.cmd("device_del", id="audio0")
+    n = serial_text().count("(Analog, Line out) [active]")
+    end = time.time() + 10
+    while time.time() < end and serial_text().count("(Analog, Line out) [active]") == n:
+        time.sleep(0.2)
+    check(serial_text().count("(Analog, Line out) [active]") > n, "USB audio unplugged: sound back on the analog output")
+    q.key("home")
+
+    # Files: hot-plug a USB stick (FAT32 "MOVIES" + exFAT "TRIP").
+    stick = os.path.join(OUT, "stick.img")
+    subprocess.run([os.path.join(os.path.dirname(__file__), "make-test-drive.sh"), stick], check=True)
+    q.cmd("blockdev-add", **{"driver": "raw", "node-name": "stick",
+                             "file": {"driver": "file", "filename": stick, "read-only": True}, "read-only": True})
+    r = q.cmd("device_add", driver="usb-storage", id="stick0", drive="stick", removable=True)
+    check("error" not in r, "USB stick attached")
+    check(wait_for("storage: sda1: FAT32", 15) and wait_for("storage: sda2: exFAT", 5),
+          "both partitions of the stick were found")
+    log = serial_text()
+    check("Mounted" in log, "stick mounted")
+    check('system disks ["vda", "vdb"]' in log, "root and data disks are excluded")
+    check('Some("TRIP")' in log, "exFAT label read")
+    time.sleep(1)
+    q.shot("11-toast-drive-connected")
+    q.key("home")
+    q.key(*["right"] * 7, "ret")
+    time.sleep(0.5)
+    q.key("down", "right", "ret")
+    time.sleep(0.8)
+    q.shot("12-files-drives")
+    q.key("right", "down", "down", "ret")  # TV Shows (folders: Movies, Photos, TV Shows)
+    time.sleep(0.8)
+    q.shot("13-files-folder")
+    q.key("ret", "ret")  # Night Shift, Season 2
+    time.sleep(0.8)
+    q.shot("14-files-season")
+    q.key("left", "down")
+    time.sleep(0.8)
+    q.shot("15-files-empty-exfat")
+    q.cmd("device_del", id="stick0")
+    check(wait_for("storage: sda1 removed", 10), "unplugged stick was unmounted")
+    time.sleep(1)
+    q.shot("16-files-removed")
+    q.key("home")
+
+    log = serial_text()
+    check("opened the long field" in log, "player opened the title")
+    # The simulated TV declares HDMI VRR, but virtio-gpu can't drive it, so
+    # "Seamless only" was unavailable and Off keeps video at the user's 50 Hz.
+    check("staying at 1080p 50 Hz for 23.976 fps content (setting: Off)" in log,
+          "Seamless only unavailable without GPU VRR; Off keeps the chosen refresh rate")
+    check("panicked" not in log and "exited with status" not in log, "no service crashed")
+
+    # Power off through Quick settings -> Power -> "Power off".
+    q.key("compose")
+    q.key("down", "down", "down", "down", "ret")
+    q.shot("10-power-dialog")
+    q.key("down", "down", "ret")
+    try:
+        qemu.wait(timeout=15)
+        check(True, "box powered off cleanly")
+    except subprocess.TimeoutExpired:
+        check(False, "box powered off cleanly")
+finally:
+    if qemu.poll() is None:
+        qemu.kill()
+
+# The setting must be on the data partition after a clean power off.
+r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "cat /settings.toml", DATA],
+                   capture_output=True, text=True)
+check('match_frame_rate = "off"' in r.stdout, "setting persisted on the data partition")
+check("ui_refresh_hz = 50.0" in r.stdout, "kept refresh rate persisted, the unanswered one not")
+check(re.search(r'\[audio_devices\."usb:[0-9a-f]{4}:[0-9a-f]{4}:[^"]*"\]\nname = "[^"]*"\nsurround = "stereo"', r.stdout) is not None,
+      "the USB audio device's own setting persisted (Stereo)")
+r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "ls -l /iwd", DATA], capture_output=True, text=True)
+check("TVOS-Test.psk" in r.stdout, "iwd saved the network on the data partition")
+
+# Second boot: the box must start at the kept refresh rate. The first
+# boot's log is kept as serial-boot1.log.
+os.replace(SERIAL, os.path.join(OUT, "serial-boot1.log"))
+qemu = subprocess.Popen([os.path.join(IMAGES, "run-qemu.sh"), "headless"],
+                        stdout=open(SERIAL, "a"), stderr=subprocess.STDOUT, env=env)
+try:
+    check(wait_for("display: Virtual-1 1080p 50 Hz", 30), "next boot starts at 50 Hz")
+    check(wait_for("wlan0: 192.168.77.10", 40), "next boot rejoins the saved Wi-Fi network by itself")
+finally:
+    qemu.kill()
+    qemu.wait()
+
+print(f"\n{len(failures)} failure(s); screenshots and serial log in {OUT}")
+sys.exit(1 if failures else 0)

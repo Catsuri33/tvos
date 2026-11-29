@@ -1,0 +1,65 @@
+//! Renders screens through the real binary (headless backend) and checks
+//! pixels that the design system pins down: ground colour, focus ring,
+//! focused-row fill, panel surface.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const GROUND: [u8; 3] = [0x0B, 0x0D, 0x10];
+const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
+const SURFACE_1: [u8; 3] = [0x15, 0x18, 0x1D];
+
+fn render(name: &str, script: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render");
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join(format!("{name}.png"));
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let status = Command::new(env!("CARGO_BIN_EXE_tvos-shell"))
+        .args(["--backend", "headless", "--script", &format!("{script} shot:{}", out.display())])
+        .env("TVOS_POLICY_DIR", repo.join("policy"))
+        .env("TVOS_DATA_DIR", dir.join(format!("data-{name}")))
+        .env("TVOS_RUN_DIR", dir.join("run"))
+        .status()
+        .expect("run tvos-shell");
+    assert!(status.success());
+    out
+}
+
+fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
+    let decoder = png::Decoder::new(std::fs::File::open(png_path).unwrap());
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!((info.width, info.height), (1920, 1080));
+    let i = ((y * info.width + x) * 3) as usize;
+    [buf[i], buf[i + 1], buf[i + 2]]
+}
+
+#[test]
+fn home_has_ground_and_focus_ring_on_first_app() {
+    let p = render("home", "boot");
+    assert_eq!(pixel(&p, 10, 10), GROUND);
+    // Focused tile: 208x117 at (96, 728) grown 10%, ring 4px at 4px outside.
+    assert_eq!(pixel(&p, 81, 786), FOCUS, "focus ring left edge");
+    // Second tile is idle: no ring around it (the gap only holds the
+    // focused tile's shadow).
+    assert_ne!(pixel(&p, 330, 786), FOCUS);
+    assert_eq!(pixel(&p, 440, 760), [0xC2, 0x41, 0x0C], "Live TV tile colour");
+}
+
+#[test]
+fn settings_focused_row_is_white() {
+    let p = render("settings", "boot up up up right right ok down down");
+    // "Match content frame rate" row, focused: white fill.
+    assert_eq!(pixel(&p, 1200, 440), FOCUS);
+    // Idle rows keep surface-2.
+    assert_eq!(pixel(&p, 1200, 288), [0x1E, 0x22, 0x28]);
+}
+
+#[test]
+fn quick_settings_panel_slides_in() {
+    let p = render("quick", "boot menu wait:400");
+    assert_eq!(pixel(&p, 1900, 700), SURFACE_1, "panel surface at the right edge");
+    // First tile focused (white).
+    assert_eq!(pixel(&p, 1450, 300), FOCUS);
+}

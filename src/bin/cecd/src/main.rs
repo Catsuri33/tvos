@@ -1,0 +1,312 @@
+//! tvos-cecd: HDMI-CEC through the kernel's /dev/cec* interface.
+//!
+//! We claim one Playback logical address and run in follower mode. The kernel
+//! answers the core housekeeping messages (physical address, CEC version,
+//! vendor ID, OSD name). Everything else that we react to is listed in
+//! `handle_message`; any other message is ignored. We never switch the TV's
+//! input or power on our own: only when the shell asks (One Touch Play,
+//! Standby, volume keys).
+
+mod msg;
+
+use msg::*;
+use std::fs::{File, OpenOptions};
+use std::os::fd::AsRawFd;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tvos_ipc::*;
+use tvos_policy::Keymap;
+
+const CEC_ADAP_G_CAPS: libc::c_ulong = 0xc04c6100;
+const CEC_ADAP_G_PHYS_ADDR: libc::c_ulong = 0x80026101;
+const CEC_ADAP_G_LOG_ADDRS: libc::c_ulong = 0x805c6103;
+const CEC_ADAP_S_LOG_ADDRS: libc::c_ulong = 0xc05c6104;
+const CEC_TRANSMIT: libc::c_ulong = 0xc0386105;
+const CEC_RECEIVE: libc::c_ulong = 0xc0386106;
+const CEC_S_MODE: libc::c_ulong = 0x40046109;
+const CEC_MODE_INITIATOR: u32 = 1;
+const CEC_MODE_FOLLOWER: u32 = 0x10;
+
+#[repr(C)]
+struct CecCaps {
+    driver: [u8; 32],
+    name: [u8; 32],
+    available_log_addrs: u32,
+    capabilities: u32,
+    version: u32,
+}
+
+#[repr(C)]
+struct CecLogAddrs {
+    log_addr: [u8; 4],
+    log_addr_mask: u16,
+    cec_version: u8,
+    num_log_addrs: u8,
+    vendor_id: u32,
+    flags: u32,
+    osd_name: [u8; 15],
+    primary_device_type: [u8; 4],
+    log_addr_type: [u8; 4],
+    all_device_types: [u8; 4],
+    features: [[u8; 12]; 4],
+    _pad: u8,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct CecMsg {
+    tx_ts: u64,
+    rx_ts: u64,
+    len: u32,
+    timeout: u32,
+    sequence: u32,
+    flags: u32,
+    msg: [u8; 16],
+    reply: u8,
+    rx_status: u8,
+    tx_status: u8,
+    tx_arb_lost_cnt: u8,
+    tx_nack_cnt: u8,
+    tx_low_drive_cnt: u8,
+    tx_error_cnt: u8,
+    _pad: u8,
+}
+
+const _: () = assert!(std::mem::size_of::<CecCaps>() == 76);
+const _: () = assert!(std::mem::size_of::<CecLogAddrs>() == 92);
+const _: () = assert!(std::mem::size_of::<CecMsg>() == 56);
+
+struct Adapter {
+    file: File,
+    name: String,
+    logical: Option<u8>,
+}
+
+impl Adapter {
+    fn ioctl<T>(&self, req: libc::c_ulong, arg: &mut T) -> std::io::Result<()> {
+        if unsafe { libc::ioctl(self.file.as_raw_fd(), req as _, arg as *mut T) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn open(path: &str) -> std::io::Result<Self> {
+        let file = OpenOptions::new().read(true).write(true).open(path)?;
+        let mut a = Self { file, name: String::new(), logical: None };
+        let mut caps: CecCaps = unsafe { std::mem::zeroed() };
+        a.ioctl(CEC_ADAP_G_CAPS, &mut caps)?;
+        let cstr = |b: &[u8]| String::from_utf8_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]).into_owned();
+        a.name = format!("{} ({})", cstr(&caps.name), cstr(&caps.driver));
+        let mut mode = CEC_MODE_INITIATOR | CEC_MODE_FOLLOWER;
+        a.ioctl(CEC_S_MODE, &mut mode)?;
+        Ok(a)
+    }
+
+    fn claim_playback(&mut self) -> std::io::Result<()> {
+        let mut la: CecLogAddrs = unsafe { std::mem::zeroed() };
+        la.cec_version = 6; // CEC 2.0
+        la.num_log_addrs = 1;
+        la.vendor_id = 0xffffff; // none
+        la.osd_name[..5].copy_from_slice(b"TV OS");
+        la.primary_device_type[0] = 4; // playback
+        la.log_addr_type[0] = 3; // playback
+        la.all_device_types[0] = 0x10; // playback
+        self.ioctl(CEC_ADAP_S_LOG_ADDRS, &mut la)?;
+        let mut got: CecLogAddrs = unsafe { std::mem::zeroed() };
+        self.ioctl(CEC_ADAP_G_LOG_ADDRS, &mut got)?;
+        self.logical = (got.num_log_addrs > 0 && got.log_addr[0] != 0xff).then_some(got.log_addr[0]);
+        Ok(())
+    }
+
+    fn physical_address(&self) -> Option<u16> {
+        let mut pa: u16 = 0xffff;
+        self.ioctl(CEC_ADAP_G_PHYS_ADDR, &mut pa).ok()?;
+        (pa != 0xffff).then_some(pa)
+    }
+
+    fn transmit(&self, bytes: &[u8]) -> std::io::Result<()> {
+        let mut m = CecMsg { len: bytes.len() as u32, timeout: 1000, ..Default::default() };
+        m.msg[..bytes.len()].copy_from_slice(bytes);
+        self.ioctl(CEC_TRANSMIT, &mut m)?;
+        // tx_status bit 0 = OK
+        if m.tx_status & 1 == 0 {
+            return Err(std::io::Error::other(format!("transmit failed (status {:#x})", m.tx_status)));
+        }
+        Ok(())
+    }
+
+    fn receive(&self) -> std::io::Result<Vec<u8>> {
+        let mut m = CecMsg { timeout: 1000, ..Default::default() };
+        self.ioctl(CEC_RECEIVE, &mut m)?;
+        Ok(m.msg[..(m.len as usize).min(16)].to_vec())
+    }
+}
+
+fn find_adapter() -> Option<String> {
+    let mut v: Vec<String> = std::fs::read_dir("/dev")
+        .ok()?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("cec"))
+        .map(|n| format!("/dev/{n}"))
+        .collect();
+    v.sort();
+    v.into_iter().next()
+}
+
+struct Shared {
+    adapter: Option<Adapter>,
+    tv_power_on: Option<bool>,
+}
+
+fn status(s: &Shared) -> CecStatus {
+    let a = s.adapter.as_ref();
+    CecStatus {
+        adapter: a.map(|a| a.name.clone()),
+        physical_address: a.and_then(|a| a.physical_address()).map(format_pa),
+        logical_address: a.and_then(|a| a.logical),
+        tv_power_on: s.tv_power_on,
+    }
+}
+
+fn to_shell(action: Action) {
+    match Connection::connect("shell") {
+        Ok(mut c) => {
+            let _ = c.send(&ShellMessage::Action { action });
+        }
+        Err(e) => log::warn!("cannot reach shell: {e}"),
+    }
+}
+
+/// React to one received message. Returns replies to transmit.
+fn handle_message(m: &[u8], me: u8, pa: Option<u16>, keymap: &Keymap, shared: &mut Shared) -> Vec<Vec<u8>> {
+    let Some(parsed) = parse(m) else { return vec![] };
+    match parsed {
+        Message::UserControlPressed { operand, .. } => {
+            match keymap.lookup(&format!("{operand:02x}")) {
+                Some(action) => to_shell(action),
+                None => log::debug!("ignored remote key {operand:#04x}"),
+            }
+            vec![]
+        }
+        Message::GiveDevicePowerStatus { from } => vec![report_power_status(me, from, true)],
+        Message::MenuRequest { from, .. } => vec![menu_status(me, from, true)],
+        Message::ReportPowerStatus { from: 0, on } => {
+            shared.tv_power_on = Some(on);
+            vec![]
+        }
+        Message::RequestActiveSource => vec![], // we never claim active source unasked
+        Message::Other { opcode, from } => {
+            log::debug!("ignored opcode {opcode:#04x} from {from}");
+            let _ = pa;
+            vec![]
+        }
+        _ => vec![],
+    }
+}
+
+fn main() {
+    tvos_ipc::logger::init("cecd");
+    let keymap = match Keymap::load("cec") {
+        Ok(k) => k,
+        Err(e) => {
+            log::error!("{e}");
+            std::process::exit(1);
+        }
+    };
+    let shared = Arc::new(Mutex::new(Shared { adapter: None, tv_power_on: None }));
+
+    // Adapter thread: open, claim an address, read messages.
+    {
+        let shared = shared.clone();
+        std::thread::spawn(move || loop {
+            let Some(path) = find_adapter() else {
+                std::thread::sleep(Duration::from_secs(5));
+                continue;
+            };
+            let mut a = match Adapter::open(&path) {
+                Ok(a) => a,
+                Err(e) => {
+                    log::warn!("{path}: {e}");
+                    std::thread::sleep(Duration::from_secs(5));
+                    continue;
+                }
+            };
+            if let Err(e) = a.claim_playback() {
+                log::warn!("{path}: cannot claim a logical address: {e}");
+            }
+            log::info!("{path}: {} logical address {:?}", a.name, a.logical);
+            let rx = match a.file.try_clone() {
+                Ok(f) => Adapter { file: f, name: a.name.clone(), logical: a.logical },
+                Err(_) => continue,
+            };
+            shared.lock().unwrap().adapter = Some(a);
+            loop {
+                match rx.receive() {
+                    Ok(m) => {
+                        let me = rx.logical.unwrap_or(4);
+                        let mut s = shared.lock().unwrap();
+                        let pa = s.adapter.as_ref().and_then(|a| a.physical_address());
+                        for reply in handle_message(&m, me, pa, &keymap, &mut s) {
+                            if let Some(a) = &s.adapter {
+                                let _ = a.transmit(&reply);
+                            }
+                        }
+                    }
+                    Err(e) if e.raw_os_error() == Some(libc::ETIMEDOUT) => {}
+                    Err(e) => {
+                        log::warn!("receive: {e}");
+                        shared.lock().unwrap().adapter = None;
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    let server = match Server::bind("cecd") {
+        Ok(s) => s,
+        Err(e) => {
+            log::error!("cannot bind socket: {e}");
+            std::process::exit(1);
+        }
+    };
+    server.serve(move |mut c| {
+        while let Ok(Some(req)) = c.recv::<CecRequest>() {
+            let s = shared.lock().unwrap();
+            let resp = match (&req, &s.adapter) {
+                (CecRequest::Status, _) => CecResponse::Status(status(&s)),
+                (_, None) => CecResponse::Error { message: "No HDMI-CEC adapter".into() },
+                (_, Some(a)) => {
+                    let me = a.logical.unwrap_or(4);
+                    let frames = match req {
+                        CecRequest::ActiveSource => match a.physical_address() {
+                            Some(pa) => vec![image_view_on(me), active_source(me, pa)],
+                            None => vec![],
+                        },
+                        CecRequest::Standby => vec![standby(me, 0)],
+                        // Volume goes to the audio system if there is one, else the TV.
+                        CecRequest::Volume { up } => {
+                            let key = if up { 0x41 } else { 0x42 };
+                            vec![user_control_pressed(me, 5, key), user_control_released(me, 5)]
+                        }
+                        CecRequest::Mute => vec![user_control_pressed(me, 5, 0x43), user_control_released(me, 5)],
+                        CecRequest::Status => unreachable!(),
+                    };
+                    if frames.is_empty() {
+                        CecResponse::Error { message: "No physical address (is the TV connected?)".into() }
+                    } else {
+                        match frames.iter().try_for_each(|f| a.transmit(f)) {
+                            Ok(()) => CecResponse::Ok,
+                            Err(e) => CecResponse::Error { message: format!("CEC: {e}") },
+                        }
+                    }
+                }
+            };
+            drop(s);
+            if c.send(&resp).is_err() {
+                return;
+            }
+        }
+    });
+}

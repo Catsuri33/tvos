@@ -1,0 +1,66 @@
+# TV OS
+
+A Linux TV operating system where every behaviour of the box is a decision
+written down in this repository: the kernel config, the policy files, the
+init, and a small set of services in Rust. Nothing is configured by
+defaults we did not choose; plugging in something we did not decide to
+support does nothing (and says so).
+
+The UI follows the **TV OS design system** (dark, one accent, white focus,
+built for a D-pad at three metres) and is drawn with Slint as a renderer
+only: the shell owns the display through KMS and reads input from evdev.
+
+## Layout
+
+```
+buildroot/   Buildroot, pinned (2026.08.2), never edited
+external/    BR2_EXTERNAL: defconfigs, boards (kernel configs, images), tvos package
+src/         Rust workspace
+  bin/       init, shell, player, netd, devd, audiod, cecd   (btd: not started)
+  lib/       display, media, alsa, input, ipc, policy, settings
+  ui/        .slint files: theme tokens, components, screens
+policy/      what the box supports, as data
+assets/      fonts (Inter, Space Grotesk; OFL)
+docs/        architecture.md, decisions/
+tools/       kernel-config.sh, qemu-smoke.py, flash.sh, dev configs
+tests/       media.toml (clip expectations), hardware/ test plans
+justfile     build, test, run, image, smoke
+```
+
+## Use it
+
+```sh
+just test            # unit tests (Rust workspace)
+just run-desktop     # all services on this PC; shell in a window, daemons observe-only
+just screenshots     # headless UI renders into shots/
+just image           # Buildroot image for QEMU (output/qemu/images)
+just run-qemu        # boot it in a window (arrows, Enter, Esc, Home, Menu)
+just libvirt         # same image as a 'tvos' VM in virt-manager (qemu:///system)
+just smoke           # boot headless, drive it with keys, check it
+just image amd       # disk image for an AMD Ryzen mini PC
+just image intel     # disk image for Intel iGPU PCs/laptops (external/board/intel/README.md)
+just efi-test intel  # boot it under UEFI in QEMU (no GPU there)
+just flash intel /dev/sdX   # write it to a USB stick
+```
+
+Desktop keys: arrows, Enter = OK, Esc/Backspace = Back, H = Home,
+M = Menu (quick settings), Space = play/pause, P = power.
+
+## State
+
+Working: boot straight into the UI with nothing else drawn, Home / All apps
+/ Quick settings / Settings / player screens from the design system, D-pad
+navigation, settings persisted on the data partition, DHCP networking, any USB
+keyboard or game controller (no allowlist), audio outputs (HDMI by ELD, USB
+headsets/DACs) with settings per device (docs/decisions/0010-audio-per-device.md), CEC remote keys and
+One Touch Play, refresh-rate decision for content, supervised services,
+clean power off and reboot. Files app (All apps → Files): browses USB drives
+(FAT32, exFAT, NTFS, ext4), mounted read-only by devd; the system's own
+partitions are never shown (see docs/decisions/0008-user-drives.md). Wi-Fi
+(WPA2/WPA3 Personal) through iwd: Settings > Network, with an on-screen
+keyboard for the password (docs/decisions/0009-wifi.md).
+
+Not yet: video decoding (the player runs a simulated stream with the real
+clock and IPC), opening files from Files (needs the decoder / a photo viewer), Enterprise Wi-Fi, Bluetooth, UI sounds, updates, Raspberry Pi 5.
+See [docs/architecture.md](docs/architecture.md) and
+[docs/decisions/](docs/decisions/).

@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = [
+    "lib/ipc",
+    "lib/policy",
+    "lib/settings",
+    "lib/input",
+    "lib/display",
+    "lib/media",
+    "lib/alsa",
+    "bin/init",
+    "bin/shell",
+    "bin/player",
+    "bin/audiod",
+    "bin/cecd",
+    "bin/devd",
+    "bin/netd",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+tvos-ipc = { path = "lib/ipc" }
+tvos-policy = { path = "lib/policy" }
+tvos-settings = { path = "lib/settings" }
+tvos-input = { path = "lib/input" }
+tvos-display = { path = "lib/display" }
+tvos-media = { path = "lib/media" }
+tvos-alsa = { path = "lib/alsa" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+libc = "0.2"
+log = "0.4"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "abort"
+strip = "symbols"

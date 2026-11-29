@@ -1,0 +1,563 @@
+// Components from the design system. Every component has idle, focused and
+// disabled states. Focus is always white: tiles get a 4px ring with a 4px
+// gap and grow ~10%; buttons, rows and chips invert to a white fill.
+
+import { Theme, Icons } from "theme.slint";
+
+export component Icon {
+    in property <string> data;
+    in property <color> color: Theme.text;
+    in property <bool> filled: false;
+    in property <length> size: 28px;
+    width: root.size;
+    height: root.size;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.data;
+        stroke: root.filled ? transparent : root.color;
+        stroke-width: root.size / 12;
+        fill: root.filled ? root.color : transparent;
+        stroke-line-cap: round;
+    }
+}
+
+// Pill button: primary (accent), secondary (raised), tertiary (text only).
+export component PillButton {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> icon-filled: true;
+    in property <bool> focused;
+    in property <bool> disabled;
+    in property <int> kind: 1; // 0 primary, 1 secondary, 2 tertiary
+    in property <length> pill-height: 64px;
+    in property <length> font-size: 24px;
+    property <length> grow: root.focused ? root.width * 0.03 : 0px;
+    property <color> fg: root.disabled ? Theme.disabled : root.focused ? Theme.ground : root.kind == 0 ? Theme.ground : root.kind == 1 ? Theme.text : Theme.text-2;
+    height: root.pill-height;
+
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: self.height / 2;
+        background: root.disabled ? (root.kind == 2 ? transparent : Theme.surface-2) : root.focused ? Theme.focus : root.kind == 0 ? Theme.accent : root.kind == 1 ? Theme.surface-3 : transparent;
+        drop-shadow-offset-y: root.focused ? 12px : 0px;
+        drop-shadow-blur: root.focused ? 32px : 0px;
+        drop-shadow-color: root.focused ? #00000080 : transparent;
+        animate x, y, width, height, background { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+    }
+
+    HorizontalLayout {
+        padding-left: root.icon != "" && root.text != "" ? 28px : root.text == "" ? 0px : 36px;
+        padding-right: root.text == "" ? 0px : 36px;
+        spacing: 12px;
+        alignment: center;
+        if root.icon != "": Icon {
+            y: (parent.height - self.height) / 2;
+            data: root.icon;
+            filled: root.icon-filled;
+            size: 24px;
+            color: root.fg;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.fg;
+            font-family: Theme.ui-font;
+            font-size: root.font-size;
+            font-weight: root.kind == 2 && !root.focused ? 500 : 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Round icon-only button (64x64).
+export component IconButton {
+    in property <string> icon;
+    in property <bool> focused;
+    in property <color> background: Theme.surface-2;
+    in property <color> color: Theme.text;
+    in property <length> size: 64px;
+    property <length> grow: root.focused ? root.size * 0.05 : 0px;
+    width: root.size;
+    height: root.size;
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.focused ? Theme.focus : root.background;
+        drop-shadow-offset-y: root.focused ? 12px : 0px;
+        drop-shadow-blur: root.focused ? 32px : 0px;
+        drop-shadow-color: root.focused ? #00000080 : transparent;
+        animate x, y, width, background { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+    }
+    Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        data: root.icon;
+        color: root.focused ? Theme.ground : root.color;
+    }
+}
+
+// Focus ring drawn around a tile: 4px white, 4px gap.
+export component FocusRing {
+    in property <bool> focused;
+    in property <length> radius: Theme.radius-tile;
+    Rectangle {
+        x: root.focused ? -8px : 0px;
+        y: root.focused ? -8px : 0px;
+        width: root.width + (root.focused ? 16px : 0px);
+        height: root.height + (root.focused ? 16px : 0px);
+        border-radius: root.radius + 8px;
+        border-width: 4px;
+        border-color: root.focused ? Theme.focus : transparent;
+        animate x, y, width, height, border-color { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+    }
+}
+
+// 16:9 app tile with an icon or a monogram. Grows 10% when focused.
+export component AppTile {
+    in property <string> label;
+    in property <color> color;
+    in property <string> icon;
+    in property <bool> icon-filled;
+    in property <string> mono;
+    in property <bool> focused;
+    in property <float> grow-factor: 1.1;
+    in property <bool> outline: false; // "All apps" style tile
+    property <float> s: root.focused ? root.grow-factor : 1.0;
+    animate s { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+
+    tile := Rectangle {
+        width: root.width * root.s;
+        height: root.height * root.s;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius-tile;
+        background: root.outline ? transparent : root.color;
+        border-width: root.outline ? 2px : 0px;
+        border-color: Theme.line;
+        drop-shadow-offset-y: root.focused ? 16px : 0px;
+        drop-shadow-blur: root.focused ? 40px : 0px;
+        drop-shadow-color: root.focused ? #00000099 : transparent;
+
+        if root.icon != "" && !root.outline: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            data: root.icon;
+            filled: root.icon-filled;
+            size: 44px;
+            color: #FFFFFF;
+        }
+        if root.icon == "" && !root.outline: Text {
+            text: root.mono;
+            color: #FFFFFF;
+            font-family: Theme.display-font;
+            font-size: 30px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.outline: VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                data: root.icon;
+                size: 32px;
+                color: Theme.text-2;
+            }
+            Text {
+                text: root.label;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 22px;
+                font-weight: 500;
+                horizontal-alignment: center;
+            }
+        }
+    }
+    FocusRing {
+        x: tile.x;
+        y: tile.y;
+        width: tile.width;
+        height: tile.height;
+        focused: root.focused;
+    }
+}
+
+export component Switch {
+    in property <bool> on;
+    in property <bool> on-white: false; // drawn on a focused (white) row
+    width: 64px;
+    height: 36px;
+    Rectangle {
+        border-radius: 18px;
+        background: root.on-white ? (root.on ? Theme.ground : Theme.switch-off) : (root.on ? Theme.accent : Theme.switch-off);
+        animate background { duration: Theme.focus-move; }
+        Rectangle {
+            x: root.on ? parent.width - self.width - 4px : 4px;
+            y: 4px;
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: root.on-white ? (root.on ? Theme.accent : Theme.text-2) : (root.on ? Theme.ground : Theme.text-2);
+            animate x { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+        }
+    }
+}
+
+export component SectionHeader inherits Text {
+    color: Theme.text-3;
+    font-family: Theme.ui-font;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: 1px;
+}
+
+// Settings list row. kind: 0 value + chevron, 1 switch, 2 plain value,
+// 3 action (chevron, danger tint optional), 4 status card.
+export component ListRow {
+    in property <string> label;
+    in property <string> value;
+    in property <string> description;
+    in property <string> icon;
+    in property <int> kind;
+    in property <bool> on;
+    in property <int> tone; // 0 normal, 1 success, 2 warning, 3 danger
+    in property <bool> focused;
+    property <bool> card: root.kind == 4;
+    property <color> tone-color: root.tone == 1 ? Theme.success : root.tone == 2 ? Theme.warning : root.tone == 3 ? Theme.danger : Theme.text-2;
+    property <length> grow: root.focused ? root.width * 0.0075 : 0px;
+    min-height: root.card ? 104px : (root.focused && root.description != "") ? 112px : 88px;
+    max-height: self.min-height;
+    animate min-height { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: Theme.radius-tile;
+        background: root.focused ? Theme.focus : root.card ? Theme.surface-1 : Theme.surface-2;
+        border-width: root.card && !root.focused ? 2px : 0px;
+        border-color: Theme.line;
+        drop-shadow-offset-y: root.focused ? 12px : 0px;
+        drop-shadow-blur: root.focused ? 32px : 0px;
+        drop-shadow-color: root.focused ? #00000080 : transparent;
+        animate x, y, width, height, background { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+    }
+
+    HorizontalLayout {
+        padding-left: 28px;
+        padding-right: 28px;
+        spacing: 24px;
+        if root.icon != "" && root.card: Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 56px;
+            height: 56px;
+            border-radius: 28px;
+            background: root.focused ? #E6E9EE : Theme.surface-2;
+            Icon {
+                x: 14px;
+                y: 14px;
+                data: root.icon;
+                color: root.tone-color;
+            }
+        }
+        if root.icon != "" && !root.card: Icon {
+            y: (parent.height - self.height) / 2;
+            data: root.icon;
+            color: root.focused ? Theme.ground : root.tone == 3 ? Theme.danger : Theme.text-2;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.label;
+                overflow: elide;
+                color: root.focused ? Theme.ground : root.tone == 3 && root.kind != 4 ? Theme.danger : Theme.text;
+                font-family: Theme.ui-font;
+                font-size: root.card ? 26px : 24px;
+                font-weight: root.focused || root.card ? 600 : 500;
+            }
+            if root.card || (root.focused && root.description != ""): Text {
+                text: root.card ? root.value : root.description;
+                color: root.focused ? Theme.on-focus-2 : root.tone-color;
+                font-family: Theme.ui-font;
+                font-size: 20px;
+                font-weight: root.card ? 500 : 400;
+                wrap: word-wrap;
+            }
+        }
+        if root.kind != 1 && root.kind != 4 && root.value != "": Text {
+            text: root.value;
+            color: root.focused ? Theme.on-focus-2 : root.tone-color;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        if root.kind == 1: Switch {
+            y: (parent.height - self.height) / 2;
+            on: root.on;
+            on-white: root.focused;
+        }
+        if root.kind == 0 || root.kind == 3 || root.kind == 4: Icon {
+            y: (parent.height - self.height) / 2;
+            data: Icons.chevron-right;
+            size: 24px;
+            color: root.focused ? Theme.ground : Theme.text-3;
+        }
+    }
+}
+
+// One option on a Choice screen: label, what it does (or why it can't be
+// chosen here), a check on the option in effect. Unavailable options are
+// greyed out and outlined instead of filled; focus never lands on them.
+export component OptionRow {
+    in property <string> label;
+    in property <string> description;
+    in property <bool> available: true;
+    in property <bool> selected;
+    in property <bool> focused;
+    height: root.description != "" ? 96px : 72px;
+    Rectangle {
+        border-radius: Theme.radius-tile;
+        background: root.focused ? Theme.focus : root.available ? Theme.surface-2 : transparent;
+        border-width: root.available ? 0px : 2px;
+        border-color: Theme.line;
+        animate background { duration: Theme.focus-move; }
+    }
+    HorizontalLayout {
+        padding-left: 28px;
+        padding-right: 28px;
+        spacing: 24px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.label;
+                overflow: elide;
+                color: root.focused ? Theme.ground : root.available ? Theme.text : Theme.disabled;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+                font-weight: root.focused || root.selected ? 600 : 500;
+            }
+            if root.description != "": HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                if !root.available: Icon {
+                    y: (parent.height - self.height) / 2;
+                    data: Icons.info;
+                    size: 18px;
+                    color: Theme.text-3;
+                }
+                Text {
+                    text: root.description;
+                    overflow: elide;
+                    color: root.focused ? Theme.on-focus-2 : root.available ? Theme.text-2 : Theme.text-3;
+                    font-family: Theme.ui-font;
+                    font-size: 20px;
+                }
+            }
+        }
+        if root.selected: Icon {
+            y: (parent.height - self.height) / 2;
+            data: Icons.check;
+            size: 28px;
+            color: root.focused ? Theme.ground : Theme.accent;
+        }
+    }
+}
+
+// Settings category in the left navigation.
+export component NavItem {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> current;
+    in property <bool> focused;
+    height: 72px;
+    Rectangle {
+        border-radius: Theme.radius-tile;
+        background: root.focused ? Theme.focus : root.current ? Theme.surface-2 : transparent;
+        animate background { duration: Theme.focus-move; }
+    }
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 20px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            data: root.icon;
+            color: root.focused ? Theme.ground : root.current ? Theme.text : Theme.text-2;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            overflow: elide;
+            vertical-alignment: center;
+            color: root.focused ? Theme.ground : root.current ? Theme.text : Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 24px;
+            font-weight: root.focused || root.current ? 600 : 500;
+        }
+    }
+}
+
+// Quick settings tile (128px tall).
+export component QuickTile {
+    in property <string> label;
+    in property <string> value;
+    in property <string> icon;
+    in property <bool> active;
+    in property <bool> focused;
+    property <length> grow: root.focused ? root.width * 0.02 : 0px;
+    height: 128px;
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: root.width + 2 * root.grow;
+        height: root.height + 2 * root.grow;
+        border-radius: Theme.radius-tile;
+        background: root.focused ? Theme.focus : Theme.surface-2;
+        drop-shadow-offset-y: root.focused ? 12px : 0px;
+        drop-shadow-blur: root.focused ? 32px : 0px;
+        drop-shadow-color: root.focused ? #00000080 : transparent;
+        animate x, y, width, height, background { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+    }
+    VerticalLayout {
+        padding: 20px;
+        padding-left: 24px;
+        padding-right: 24px;
+        Icon {
+            data: root.icon;
+            size: 32px;
+            color: root.focused ? Theme.ground : root.active ? Theme.accent : Theme.text;
+        }
+        Rectangle { vertical-stretch: 1; }
+        Text {
+            text: root.label;
+            color: root.focused ? Theme.ground : Theme.text;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+            font-weight: 600;
+        }
+        Text {
+            text: root.value;
+            color: root.focused ? Theme.on-focus-2 : Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 20px;
+            font-weight: 500;
+        }
+    }
+}
+
+// Remote hint chip + label.
+export component Hint {
+    in property <string> key;
+    in property <string> icon;
+    in property <string> label;
+    HorizontalLayout {
+        spacing: 12px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 36px;
+            min-width: 44px;
+            border-radius: 18px;
+            background: Theme.surface-3;
+            HorizontalLayout {
+                padding-left: root.key != "" ? 14px : 12px;
+                padding-right: root.key != "" ? 14px : 12px;
+                alignment: center;
+                if root.key != "": Text {
+                    text: root.key;
+                    color: Theme.text;
+                    font-family: Theme.ui-font;
+                    font-size: 18px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if root.icon != "": Icon {
+                    y: (parent.height - self.height) / 2;
+                    data: root.icon;
+                    size: 20px;
+                }
+            }
+        }
+        Text {
+            text: root.label;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Toast: top-right, 4 s, never takes focus.
+export component Toast {
+    in property <string> text;
+    in property <string> icon: Icons.check-circle;
+    in property <color> icon-color: Theme.success;
+    HorizontalLayout {
+        padding-left: 28px;
+        padding-right: 28px;
+        padding-top: 20px;
+        padding-bottom: 20px;
+        spacing: 20px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            data: root.icon;
+            color: root.icon-color;
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-family: Theme.ui-font;
+            font-size: 24px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Stacked dialog button (full width).
+export component DialogButton {
+    in property <string> text;
+    in property <bool> focused;
+    in property <bool> danger;
+    in property <bool> selected;
+    height: 64px;
+    Rectangle {
+        border-radius: 32px;
+        background: root.focused ? Theme.focus : Theme.surface-3;
+        animate background { duration: Theme.focus-move; }
+    }
+    if root.selected: Icon {
+        x: parent.width - self.width - 28px;
+        y: (parent.height - self.height) / 2;
+        data: Icons.check;
+        size: 24px;
+        color: root.focused ? Theme.ground : Theme.accent;
+    }
+    Text {
+        text: root.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: root.focused ? (root.danger ? #B42318 : Theme.ground) : (root.danger ? Theme.danger : Theme.text);
+        font-family: Theme.ui-font;
+        font-size: 24px;
+        font-weight: 600;
+    }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "tvos-input"
+description = "Reads remote and keyboard input straight from evdev and maps it to actions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+log.workspace = true
+tvos-ipc.workspace = true
+tvos-policy.workspace = true

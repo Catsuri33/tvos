@@ -1,0 +1,87 @@
+// TV OS design system 0.1, as tokens.
+// Source: "TV OS — Launcher & Design System" canvas (Foundations, Components).
+// Everything is specified at 1920x1080; the window scale factor handles 4K.
+
+import "../../assets/fonts/Inter-Variable.ttf";
+import "../../assets/fonts/SpaceGrotesk-Variable.ttf";
+
+export global Theme {
+    // Color
+    out property <color> ground: #0B0D10;
+    out property <color> surface-1: #15181D;
+    out property <color> surface-2: #1E2228;
+    out property <color> surface-3: #2A2F37;
+    out property <color> line: #2E333B;
+    out property <color> text: #F3F5F8;
+    out property <color> text-2: #A9B1BD;
+    out property <color> text-3: #8A929E;
+    out property <color> on-focus-2: #3A414B; // secondary text on a white (focused) fill
+    out property <color> disabled: #5A616C;
+    out property <color> switch-off: #3A404A;
+    out property <color> accent: #7AB8FF;
+    out property <color> focus: #FFFFFF;
+    out property <color> success: #5FD39A;
+    out property <color> warning: #F2B65A;
+    out property <color> danger: #FF7A7A;
+
+    // Type
+    out property <string> display-font: "Space Grotesk";
+    out property <string> ui-font: "Inter";
+
+    // Shape
+    out property <length> radius-chip: 12px;
+    out property <length> radius-tile: 20px;
+    out property <length> radius-panel: 32px;
+
+    // Layout
+    out property <length> margin-x: 96px;
+    out property <length> margin-y: 54px;
+
+    // Motion (cubic-bezier(0.2, 0, 0, 1) everywhere)
+    in property <bool> reduce-motion: false;
+    out property <duration> focus-move: reduce-motion ? 0ms : 160ms;
+    out property <duration> row-scroll: reduce-motion ? 0ms : 220ms;
+    out property <duration> panel-in: reduce-motion ? 120ms : 240ms;
+    out property <duration> screen-change: 280ms;
+    out property <length> screen-shift: reduce-motion ? 0px : 24px;
+}
+
+// Icon outlines on a 24x24 grid (stroke icons unless noted).
+export global Icons {
+    out property <string> search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0 -14 0M20 20l-3.5 -3.5";
+    out property <string> wifi: "M5 12.55a11 11 0 0 1 14 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M11.5 20a0.5 0.5 0 1 0 1 0a0.5 0.5 0 1 0 -1 0";
+    out property <string> gear: "M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z";
+    out property <string> play: "M7 4v16l13-8z"; // filled
+    out property <string> pause: "M6 4h4v16H6zM14 4h4v16h-4z"; // filled
+    out property <string> tv: "M4 7h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2zM17 2l-5 5-5-5";
+    out property <string> music: "M9 18V5l12-2v13M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0";
+    out property <string> photos: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM7 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M21 15l-5-5L5 21";
+    out property <string> globe: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M2 12h20M12 2a15 15 0 0 1 0 20a15 15 0 0 1 0-20z";
+    out property <string> film: "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2zM7 4v16M17 4v16M2 9h5M2 15h5M17 9h5M17 15h5";
+    out property <string> bag: "M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4zM3 6h18M16 10a4 4 0 0 1-8 0";
+    out property <string> grid: "M4.5 3h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5zM15.5 3h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5zM4.5 14h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5zM15.5 14h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5z";
+    out property <string> chevron-left: "M15 6l-6 6 6 6";
+    out property <string> chevron-right: "M9 6l6 6-6 6";
+    out property <string> bluetooth: "M7 7l10 10-5 5V2l5 5L7 17";
+    out property <string> monitor: "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2zM8 21h8M12 17v4";
+    out property <string> volume: "M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14";
+    out property <string> input: "M3 8h18v5l-3 3H6l-3-3zM8 11h8";
+    out property <string> moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z";
+    out property <string> power: "M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0";
+    out property <string> lock: "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2zM8 11V7a4 4 0 0 1 8 0v4";
+    out property <string> plus: "M12 5v14M5 12h14";
+    out property <string> ethernet: "M4 4h16a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1v-10a1 1 0 0 1 1 -1zM8 16v4h8v-4M7 8v3M10 8v3M14 8v3M17 8v3";
+    out property <string> check-circle: "M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4L12 14.01l-3-3";
+    out property <string> info: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 16v-4M12 8h.01";
+    out property <string> remote: "M9 2h6a2 2 0 0 1 2 2v16a2 2 0 0 1 -2 2h-6a2 2 0 0 1 -2 -2v-16a2 2 0 0 1 2 -2zM12 6h.01M12 10h.01";
+    out property <string> user: "M8 8a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1";
+    out property <string> shield: "M12 22c0 0 8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z";
+    out property <string> accessibility: "M10.5 4a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0M5 8l7 1 7-1M12 9v5M9 21l3-7 3 7";
+    out property <string> menu: "M4 6h16M4 12h16M4 18h16";
+    out property <string> backspace: "M21 5H9l-7 7 7 7h12a1 1 0 0 0 1 -1V6a1 1 0 0 0 -1 -1zM18 9l-6 6M12 9l6 6";
+    out property <string> check: "M5 12.5l4.5 4.5L19 7.5";
+    out property <string> folder: "M3 7a2 2 0 0 1 2 -2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z";
+    out property <string> file: "M14 3H7a2 2 0 0 0 -2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2V8zM14 3v5h5";
+    out property <string> drive: "M8 9h8a1 1 0 0 1 1 1v9a3 3 0 0 1 -3 3h-4a3 3 0 0 1 -3 -3v-9a1 1 0 0 1 1 -1zM9 9V3h6v6M11 5.5h.01M13 5.5h.01";
+    out property <string> alert: "M12 2L1 21h22zM12 9v5M12 17.5h.01";
+}

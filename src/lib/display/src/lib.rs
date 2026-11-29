@@ -1,0 +1,7 @@
+//! Display: KMS output, EDID, and the mode policy.
+
+pub mod edid;
+pub mod kms;
+pub mod modes;
+
+pub use modes::Mode;

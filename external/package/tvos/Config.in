@@ -1,0 +1,12 @@
+config BR2_PACKAGE_TVOS
+	bool "tvos"
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	depends on BR2_TOOLCHAIN_USES_GLIBC
+	select BR2_PACKAGE_HOST_RUSTC
+	help
+	  The TV OS userspace: init (PID 1), shell (UI), player, netd,
+	  devd, audiod, cecd, plus the policy files that define what the
+	  box supports.
+
+comment "tvos needs a glibc toolchain and a Rust-capable architecture"
+	depends on !BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS || !BR2_TOOLCHAIN_USES_GLIBC

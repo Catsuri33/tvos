@@ -1,0 +1,61 @@
+# Everything TV OS runs, in start order. Nothing else is started.
+# init restarts a service that exits, with backoff (100 ms doubling to 10 s).
+
+hostname = "tvos"
+
+# The data partition holds settings. If it can't be mounted the box still
+# boots, on a tmpfs, and settings are not kept.
+[[mount]]
+source = "LABEL=data"
+target = "/data"
+fstype = "ext4"
+options = "noexec"
+fallback_tmpfs = true
+
+# Runtime directory for the D-Bus system bus (iwd's only interface), and
+# iwd's saved networks on the data partition, private to root.
+[[dir]]
+path = "/run/dbus"
+
+[[dir]]
+path = "/data/iwd"
+mode = "0700"
+
+# The shell goes first so the splash is on screen within the first second.
+[[service]]
+name = "shell"
+exec = ["/usr/bin/tvos-shell", "--backend", "kms"]
+ready_socket = "shell"
+
+# D-Bus only because iwd speaks nothing else; netd is its one client.
+[[service]]
+name = "dbus"
+exec = ["/usr/bin/dbus-daemon", "--system", "--nofork", "--nopidfile", "--nosyslog"]
+ready_path = "/run/dbus/system_bus_socket"
+
+# Wi-Fi association (WPA2/WPA3), see /etc/iwd/main.conf. Saved networks
+# live in /data/iwd.
+[[service]]
+name = "iwd"
+exec = ["/usr/libexec/iwd"]
+env = { STATE_DIRECTORY = "/data/iwd" }
+
+[[service]]
+name = "netd"
+exec = ["/usr/bin/tvos-netd", "--manage"]
+
+[[service]]
+name = "devd"
+exec = ["/usr/bin/tvos-devd", "--manage"]
+
+[[service]]
+name = "player"
+exec = ["/usr/bin/tvos-player"]
+
+[[service]]
+name = "audiod"
+exec = ["/usr/bin/tvos-audiod"]
+
+[[service]]
+name = "cecd"
+exec = ["/usr/bin/tvos-cecd"]

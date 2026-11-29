@@ -1,0 +1,11 @@
+[package]
+name = "tvos-media"
+description = "Playback clock, frame pacing and media probing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+log.workspace = true
+tvos-ipc.workspace = true

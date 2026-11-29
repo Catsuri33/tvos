@@ -1,0 +1,115 @@
+import { Theme, Icons } from "theme.slint";
+import { QuickTileData } from "types.slint";
+import { Icon, QuickTile } from "components.slint";
+
+// Side panel over the current screen. Opens with Menu or from Home's top bar.
+export component QuickSettingsPanel {
+    in property <bool> open;
+    in property <int> focus-index;
+    in property <[QuickTileData]> tiles;
+    in property <string> clock;
+    in property <string> date;
+    width: 1920px;
+    height: 1080px;
+
+    // Dim the screen underneath.
+    Rectangle {
+        background: root.open ? #0B0D10B8 : #0B0D1000;
+        animate background { duration: root.open ? Theme.panel-in : 180ms; }
+    }
+
+    Rectangle {
+        x: root.open ? root.width - 640px : root.width + 40px;
+        animate x { duration: root.open ? Theme.panel-in : 180ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+        width: 640px;
+        background: Theme.surface-1;
+        border-top-left-radius: Theme.radius-panel;
+        border-bottom-left-radius: Theme.radius-panel;
+        drop-shadow-blur: 64px;
+        drop-shadow-color: #00000099;
+
+        VerticalLayout {
+            padding-left: 56px;
+            padding-right: 56px;
+            padding-top: Theme.margin-y;
+            padding-bottom: Theme.margin-y;
+            spacing: 32px;
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: root.clock;
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-size: 64px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.date;
+                    color: Theme.text-2;
+                    font-family: Theme.ui-font;
+                    font-size: 24px;
+                }
+            }
+            GridLayout {
+                spacing: 16px;
+                for t[i] in root.tiles: QuickTile {
+                    row: floor(i / 2);
+                    col: mod(i, 2);
+                    horizontal-stretch: 1;
+                    min-width: 256px;
+                    label: t.label;
+                    value: t.value;
+                    icon: t.icon;
+                    active: t.active;
+                    focused: root.open && root.focus-index == i;
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+            for row[j] in [
+                { label: "All settings", icon: Icons.gear, value: "" },
+                { label: "Power", icon: Icons.power, value: "Sleep · Restart · Off" },
+            ]: Rectangle {
+                property <bool> f: root.open && root.focus-index == 6 + j;
+                height: 80px;
+                Rectangle {
+                    border-radius: Theme.radius-tile;
+                    background: parent.f ? Theme.focus : Theme.surface-2;
+                    animate background { duration: Theme.focus-move; }
+                }
+                HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    spacing: 20px;
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        data: row.icon;
+                        color: f ? Theme.ground : Theme.text;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: row.label;
+                        vertical-alignment: center;
+                        color: f ? Theme.ground : Theme.text;
+                        font-family: Theme.ui-font;
+                        font-size: 24px;
+                        font-weight: 500;
+                    }
+                    if row.value != "": Text {
+                        text: row.value;
+                        vertical-alignment: center;
+                        color: f ? Theme.on-focus-2 : Theme.text-3;
+                        font-family: Theme.ui-font;
+                        font-size: 20px;
+                        font-weight: 500;
+                    }
+                    if row.value == "": Icon {
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.chevron-right;
+                        size: 24px;
+                        color: f ? Theme.ground : Theme.text-3;
+                    }
+                }
+            }
+        }
+    }
+}

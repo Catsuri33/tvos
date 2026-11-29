@@ -1,0 +1,11 @@
+[package]
+name = "tvos-settings"
+description = "Persistent user settings, with every default written down"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+log.workspace = true

@@ -1,0 +1,18 @@
+# Test clips for the player (the clips themselves are not in git).
+# Each entry states what playback must do with it.
+
+[[clip]]
+file = "film-2160p-23.976-hevc10-hdr10.mkv"
+expect = { mode = "2160p 23.976 Hz", hdr = "hdr10", audio = "passthrough truehd" }
+
+[[clip]]
+file = "pal-1080p-25-h264-ac3.mkv"
+expect = { mode = "1080p 25 Hz", hdr = "sdr", audio = "passthrough ac3" }
+
+[[clip]]
+file = "sport-1080p-59.94-h264-aac.mp4"
+expect = { mode = "1080p 59.94 Hz", hdr = "sdr", audio = "pcm 2ch" }
+
+[[clip]]
+file = "youtube-2160p-60-av1-hlg.webm"
+expect = { mode = "2160p 60 Hz", hdr = "hlg", audio = "pcm 2ch" }

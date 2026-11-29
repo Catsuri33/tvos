@@ -1,0 +1,11 @@
+[package]
+name = "tvos-player"
+description = "Playback process: owns the media clock and reports position to the shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+log.workspace = true
+tvos-ipc.workspace = true
+tvos-media.workspace = true

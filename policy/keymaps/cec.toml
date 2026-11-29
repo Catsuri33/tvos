@@ -1,0 +1,21 @@
+# CEC "User Control Pressed" operands (HDMI-CEC 1.4 table 27) -> actions.
+# Operands are hexadecimal. Anything not listed is ignored.
+
+[keys]
+"00" = "ok"          # Select
+"01" = "up"
+"02" = "down"
+"03" = "left"
+"04" = "right"
+"09" = "home"        # Root Menu
+"0a" = "menu"        # Setup Menu
+"0d" = "back"        # Exit
+"41" = "volume-up"
+"42" = "volume-down"
+"43" = "mute"
+"44" = "play"
+"45" = "stop"
+"46" = "pause"
+"48" = "rewind"
+"49" = "fast-forward"
+"61" = "play-pause"  # Pause-Play Function

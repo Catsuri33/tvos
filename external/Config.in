@@ -1,0 +1,1 @@
+source "$BR2_EXTERNAL_TVOS_PATH/package/tvos/Config.in"

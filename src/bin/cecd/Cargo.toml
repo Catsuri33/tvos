@@ -1,0 +1,12 @@
+[package]
+name = "tvos-cecd"
+description = "HDMI-CEC through the kernel /dev/cec* interface; every message we answer is listed here"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+log.workspace = true
+tvos-ipc.workspace = true
+tvos-policy.workspace = true

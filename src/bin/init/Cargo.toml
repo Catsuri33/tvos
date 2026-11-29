@@ -1,0 +1,13 @@
+[package]
+name = "tvos-init"
+description = "PID 1: mounts, starts exactly the listed services in order, supervises them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+log.workspace = true
+serde.workspace = true
+toml.workspace = true
+tvos-ipc.workspace = true

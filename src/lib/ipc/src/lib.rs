@@ -1,0 +1,16 @@
+//! Inter-process messages for TV OS.
+//!
+//! Every process exposes one Unix stream socket under the run directory
+//! (`/run/tvos/<service>.sock` on the box, `$TVOS_RUN_DIR` in desktop mode).
+//! The wire format is one JSON document per line. It is deliberately boring:
+//! easy to inspect with `socat`, easy to log, and versioned by the enums below.
+//!
+//! The message types are the contract between processes. Nothing outside this
+//! crate is allowed to invent ad-hoc messages.
+
+pub mod logger;
+pub mod proto;
+mod transport;
+
+pub use proto::*;
+pub use transport::{run_dir, socket_path, Connection, Server};

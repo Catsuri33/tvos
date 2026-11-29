@@ -1,0 +1,498 @@
+//! The message types every TV OS process agrees on.
+
+use serde::{Deserialize, Serialize};
+
+// ---------------------------------------------------------------- input ----
+
+/// A logical remote action. Physical keys (evdev codes, CEC user-control
+/// codes, IR scancodes) are mapped to these by keymaps in `policy/keymaps/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Action {
+    Up,
+    Down,
+    Left,
+    Right,
+    Ok,
+    Back,
+    Home,
+    Menu,
+    PlayPause,
+    Play,
+    Pause,
+    Stop,
+    FastForward,
+    Rewind,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    Power,
+}
+
+impl Action {
+    pub const ALL: [Action; 18] = [
+        Action::Up,
+        Action::Down,
+        Action::Left,
+        Action::Right,
+        Action::Ok,
+        Action::Back,
+        Action::Home,
+        Action::Menu,
+        Action::PlayPause,
+        Action::Play,
+        Action::Pause,
+        Action::Stop,
+        Action::FastForward,
+        Action::Rewind,
+        Action::VolumeUp,
+        Action::VolumeDown,
+        Action::Mute,
+        Action::Power,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::Up => "up",
+            Action::Down => "down",
+            Action::Left => "left",
+            Action::Right => "right",
+            Action::Ok => "ok",
+            Action::Back => "back",
+            Action::Home => "home",
+            Action::Menu => "menu",
+            Action::PlayPause => "play-pause",
+            Action::Play => "play",
+            Action::Pause => "pause",
+            Action::Stop => "stop",
+            Action::FastForward => "fast-forward",
+            Action::Rewind => "rewind",
+            Action::VolumeUp => "volume-up",
+            Action::VolumeDown => "volume-down",
+            Action::Mute => "mute",
+            Action::Power => "power",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Action> {
+        Action::ALL.into_iter().find(|a| a.name() == s)
+    }
+
+    /// Directional actions repeat while held; everything else fires once.
+    pub fn repeats(self) -> bool {
+        matches!(
+            self,
+            Action::Up
+                | Action::Down
+                | Action::Left
+                | Action::Right
+                | Action::VolumeUp
+                | Action::VolumeDown
+                | Action::FastForward
+                | Action::Rewind
+        )
+    }
+}
+
+/// Messages other processes send to the shell (`shell.sock`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum ShellMessage {
+    /// A remote action from a source the shell does not read itself (CEC).
+    Action { action: Action },
+    /// Show a toast. Toasts never take focus.
+    Toast { text: String },
+}
+
+// --------------------------------------------------------------- player ----
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum PlayerCommand {
+    /// Open media and stay paused on the first frame. Playback starts on
+    /// `Play`, so the shell can switch display modes in between.
+    Open { uri: String },
+    Play,
+    Pause,
+    Seek { position_ms: u64 },
+    Stop,
+    SelectAudio { index: usize },
+    SelectSubtitle { index: Option<usize> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlaybackState {
+    Idle,
+    Opening,
+    Paused,
+    Playing,
+    Ended,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DynamicRange {
+    Sdr,
+    Hdr10,
+    Hlg,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub index: usize,
+    pub codec: String,
+    pub language: Option<String>,
+    pub channels: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MediaInfo {
+    pub uri: String,
+    pub title: String,
+    pub duration_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Exact frame rate as a rational, e.g. 24000/1001.
+    pub frame_rate_num: u32,
+    pub frame_rate_den: u32,
+    pub dynamic_range: DynamicRange,
+    pub audio_tracks: Vec<Track>,
+    pub subtitle_tracks: Vec<Track>,
+}
+
+impl MediaInfo {
+    pub fn frame_rate(&self) -> f64 {
+        self.frame_rate_num as f64 / self.frame_rate_den.max(1) as f64
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum PlayerEvent {
+    Opened { info: MediaInfo },
+    State { state: PlaybackState },
+    Position { position_ms: u64 },
+    Error { message: String },
+}
+
+// ------------------------------------------------------------------ net ----
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum NetRequest {
+    Status,
+    /// Keep the connection open and receive a `Status` after every change.
+    Subscribe,
+    /// Look for Wi-Fi networks now (iwd also scans by itself while
+    /// disconnected).
+    WifiScan,
+    /// Join a network. `passphrase` for a protected network netd hasn't
+    /// joined before; `None` for open or saved networks. The answer only
+    /// says the attempt started; the outcome arrives in `WifiStatus`.
+    WifiConnect { ssid: String, passphrase: Option<String> },
+    WifiDisconnect,
+    /// Delete a saved network (its password) and leave it if connected.
+    WifiForget { ssid: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum NetResponse {
+    Status(NetStatus),
+    Ok,
+    Error { message: String },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NetStatus {
+    pub interfaces: Vec<Interface>,
+    /// `None` without a Wi-Fi adapter (or before iwd is up).
+    #[serde(default)]
+    pub wifi: Option<WifiStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WifiStatus {
+    /// Kernel interface name, e.g. "wlan0".
+    pub device: String,
+    pub state: WifiState,
+    pub scanning: bool,
+    /// Networks in range, strongest first.
+    pub networks: Vec<WifiNetwork>,
+    /// The last connection attempt that failed. `seq` grows with each
+    /// failure so a client can tell a new one from one it has shown.
+    pub last_error: Option<WifiError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum WifiState {
+    Disconnected,
+    Connecting { ssid: String },
+    Connected { ssid: String },
+    Disconnecting,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WifiSecurity {
+    Open,
+    /// WPA2/WPA3 Personal (password).
+    Psk,
+    /// WPA2/WPA3 Enterprise (802.1X): not supported by the UI yet.
+    Enterprise,
+    Wep,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WifiNetwork {
+    pub ssid: String,
+    pub security: WifiSecurity,
+    /// Signal strength in dBm (e.g. -45 strong, -80 weak).
+    pub signal_dbm: i16,
+    /// Saved: iwd has its password and joins it by itself.
+    pub known: bool,
+    pub connected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WifiError {
+    pub ssid: String,
+    pub message: String,
+    pub seq: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkKind {
+    Ethernet,
+    Wifi,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkState {
+    /// Interface exists but our policy keeps it down.
+    Disabled,
+    /// No cable / not associated.
+    NoCarrier,
+    /// Carrier present, DHCP in progress.
+    Configuring,
+    Connected,
+    /// DHCP gave up; netd retries on its own schedule.
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ipv4Config {
+    pub address: String,
+    pub prefix_len: u8,
+    pub gateway: Option<String>,
+    pub dns: Vec<String>,
+    pub lease_secs: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Interface {
+    pub name: String,
+    pub kind: LinkKind,
+    pub mac: String,
+    pub state: LinkState,
+    pub ipv4: Option<Ipv4Config>,
+}
+
+// ----------------------------------------------------------------- init ----
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum InitRequest {
+    Status,
+    Restart { service: String },
+    Poweroff,
+    Reboot,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ServiceStatus {
+    pub name: String,
+    pub pid: Option<u32>,
+    pub restarts: u32,
+    pub running: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum InitResponse {
+    Services { services: Vec<ServiceStatus> },
+    Ok,
+    Error { message: String },
+}
+
+// ---------------------------------------------------------------- audio ----
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum AudioRequest {
+    Status,
+    /// Play a named UI sound. Ignored (by design) while a bitstream plays.
+    PlaySound { name: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutputKind {
+    Hdmi,
+    Usb,
+    /// The headphone jack, built-in speakers, a line out.
+    Analog,
+    Bluetooth,
+}
+
+/// How volume keys are handled for the active output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VolumeMethod {
+    /// Send CEC volume commands to the TV / AV receiver.
+    Cec,
+    /// Scale samples in software (headphones, USB DACs).
+    Software,
+    /// No volume control available.
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AudioOutput {
+    /// Who the device is, stable across ports and reboots ("hdmi:<EDID
+    /// maker+product>:<name>", "usb:<vid:pid>:<name>"): the key of its
+    /// settings (`tvos_settings::Settings::audio_devices`).
+    pub id: String,
+    pub name: String,
+    pub kind: OutputKind,
+    pub connected: bool,
+    /// Bitstream formats the device advertises AND our policy accepts.
+    pub supported_passthrough: Vec<String>,
+    /// Of those, the ones passed through with the device's settings
+    /// (Surround sound Auto, format not turned off).
+    pub passthrough: Vec<String>,
+    /// PCM channels the device gets with its settings (2 for Stereo).
+    pub max_pcm_channels: u32,
+    /// What the device itself takes.
+    pub device_max_channels: u32,
+    /// Lip-sync delay from the device's settings, in milliseconds.
+    pub delay_ms: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AudioStatus {
+    pub outputs: Vec<AudioOutput>,
+    /// The output sound goes to: the one chosen in Settings if connected,
+    /// else the one plugged in last.
+    pub active: Option<String>,
+    pub volume_method: Option<VolumeMethod>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum AudioResponse {
+    Status(AudioStatus),
+    Ok,
+    Error { message: String },
+}
+
+// ----------------------------------------------------------------- devd ----
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum DevRequest {
+    Subscribe,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum DevEvent {
+    /// A USB device was plugged in (`name`: what it calls itself).
+    Connected { id: String, name: String },
+    Removed { id: String },
+    /// Every storage volume devd knows about. Sent on subscribe and after
+    /// any change.
+    Volumes { volumes: Vec<Volume> },
+}
+
+/// A filesystem on a drive that is not part of the system.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Volume {
+    /// Kernel block device name, e.g. "sda1". Stable while plugged in.
+    pub id: String,
+    /// Filesystem label, if it has one.
+    pub label: Option<String>,
+    /// Kernel filesystem name (vfat, exfat, ...) or what was detected.
+    pub fstype: String,
+    /// Display name of the format, e.g. "FAT32".
+    pub format: String,
+    pub size_bytes: u64,
+    pub state: VolumeState,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum VolumeState {
+    Mounted { path: String, read_only: bool, free_bytes: u64 },
+    /// A format storage.toml doesn't list.
+    Unsupported,
+    /// devd runs without --manage and doesn't mount anything.
+    NotMounted,
+    Failed { message: String },
+}
+
+
+// ------------------------------------------------------------------ cec ----
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum CecRequest {
+    Status,
+    /// Wake the TV and switch it to our input ("One Touch Play").
+    ActiveSource,
+    /// Put the TV into standby.
+    Standby,
+    /// Volume step on the audio system (or TV) via User Control Pressed.
+    Volume { up: bool },
+    Mute,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CecStatus {
+    pub adapter: Option<String>,
+    pub physical_address: Option<String>,
+    pub logical_address: Option<u8>,
+    pub tv_power_on: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum CecResponse {
+    Status(CecStatus),
+    Ok,
+    Error { message: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_names_round_trip() {
+        for a in Action::ALL {
+            assert_eq!(Action::from_name(a.name()), Some(a));
+            let json = serde_json::to_string(&a).unwrap();
+            assert_eq!(json, format!("\"{}\"", a.name()));
+        }
+    }
+
+    #[test]
+    fn wire_format_is_tagged() {
+        let json = serde_json::to_string(&PlayerCommand::Seek { position_ms: 5 }).unwrap();
+        assert_eq!(json, r#"{"type":"seek","position_ms":5}"#);
+    }
+}

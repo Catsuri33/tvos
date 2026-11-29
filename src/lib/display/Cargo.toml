@@ -1,0 +1,12 @@
+[package]
+name = "tvos-display"
+description = "Owns the display: KMS modes and buffers, EDID parsing, mode policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+drm = "0.15"
+log.workspace = true
+tvos-policy.workspace = true
+tvos-settings.workspace = true

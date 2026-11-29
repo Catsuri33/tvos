@@ -1,0 +1,35 @@
+[package]
+name = "tvos-shell"
+description = "The UI process: owns the display, reads input, draws the 10-foot UI with Slint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["desktop"]
+# A normal window on a development PC (winit). Not built into device images.
+desktop = ["slint/backend-winit"]
+
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-path"] }
+png = "0.17"
+serde.workspace = true
+# Not used directly: turns on runtime loading of fontconfig in Slint's font
+# stack. The box ships no fontconfig (fonts are compiled into the shell), so
+# it must not be a link-time dependency; when absent, fontique falls back.
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
+libc.workspace = true
+log.workspace = true
+tvos-ipc.workspace = true
+tvos-policy.workspace = true
+tvos-settings.workspace = true
+tvos-input.workspace = true
+tvos-display.workspace = true
+# Only for the headless `bench:` step (dumb buffers without display control).
+drm = "0.15"
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[dev-dependencies]
+png = "0.17"

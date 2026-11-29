@@ -1,0 +1,141 @@
+import { Theme, Icons } from "theme.slint";
+import { AppEntry } from "types.slint";
+import { Icon, PillButton, AppTile, Hint } from "components.slint";
+
+export component AllAppsScreen {
+    in property <[AppEntry]> apps;
+    in property <int> focus-index; // -1: header buttons
+    in property <int> header-focus;
+    in property <bool> active;
+    property <length> tile-w: (1920px - 2 * Theme.margin-x - 5 * 32px) / 6;
+    property <length> tile-h: self.tile-w * 9 / 16;
+    property <length> row-h: self.tile-h + 16px + 32px + 40px;
+    // Scroll so the focused row stays on screen.
+    property <length> grid-y: max(0px, (floor(max(0, root.focus-index) / 6) - 2) * root.row-h);
+    animate grid-y { duration: Theme.row-scroll; easing: cubic-bezier(0.2, 0, 0, 1); }
+    width: 1920px;
+    height: 1080px;
+
+    // Header
+    Rectangle {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        width: root.width - 2 * Theme.margin-x;
+        height: 120px;
+        VerticalLayout {
+            alignment: end;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    data: Icons.chevron-left;
+                    size: 22px;
+                    color: Theme.text-2;
+                }
+                Text {
+                    text: "Home";
+                    color: Theme.text-2;
+                    font-family: Theme.ui-font;
+                    font-size: 22px;
+                    font-weight: 500;
+                }
+            }
+            HorizontalLayout {
+                spacing: 16px;
+                alignment: start;
+                Text {
+                    text: "Apps";
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-size: 56px;
+                    font-weight: 600;
+                    letter-spacing: -0.5px;
+                }
+                Text {
+                    vertical-alignment: bottom;
+                    text: root.apps.length + " installed";
+                    color: Theme.text-3;
+                    font-family: Theme.ui-font;
+                    font-size: 28px;
+                    font-weight: 500;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 16px;
+            padding-top: 64px;
+            PillButton {
+                text: "Sort: Recently used";
+                pill-height: 56px;
+                font-size: 22px;
+                focused: root.active && root.focus-index == -1 && root.header-focus == 0;
+            }
+            PillButton {
+                text: "Get more apps";
+                pill-height: 56px;
+                font-size: 22px;
+                focused: root.active && root.focus-index == -1 && root.header-focus == 1;
+            }
+        }
+    }
+
+    // Grid
+    Rectangle {
+        x: Theme.margin-x;
+        y: Theme.margin-y + 120px + 56px;
+        width: root.width - 2 * Theme.margin-x;
+        height: root.height - self.y - 120px;
+        clip: true;
+        for app[i] in root.apps: Rectangle {
+            property <bool> f: root.active && root.focus-index == i;
+            x: mod(i, 6) * (root.tile-w + 32px);
+            y: floor(i / 6) * root.row-h - root.grid-y + 16px;
+            width: root.tile-w;
+            height: root.row-h;
+            AppTile {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: root.tile-h;
+                label: app.name;
+                color: app.color;
+                mono: app.mono;
+                focused: parent.f;
+                grow-factor: 1.08;
+            }
+            Text {
+                y: root.tile-h + (parent.f ? 24px : 16px);
+                height: 32px;
+                text: app.name;
+                color: parent.f ? Theme.text : Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+                font-weight: parent.f ? 600 : 500;
+            }
+        }
+    }
+
+    // Remote hints
+    HorizontalLayout {
+        x: Theme.margin-x;
+        y: root.height - 48px - 36px;
+        height: 36px;
+        spacing: 40px;
+        alignment: start;
+        Hint {
+            key: "OK";
+            label: "Open";
+        }
+        Hint {
+            key: "Hold OK";
+            label: "Move or pin to Home";
+        }
+        Hint {
+            icon: Icons.chevron-left;
+            label: "Back";
+        }
+    }
+}

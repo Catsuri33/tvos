@@ -1,0 +1,336 @@
+//! Headless backend: render frames to PNG from a scripted key sequence.
+//! Time is simulated, so animations settle deterministically.
+
+use crate::platform::Xrgb;
+use crate::{app, services, with_shell, AppWindow};
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{Platform, WindowAdapter};
+use slint::{ComponentHandle, PhysicalSize};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+static NOW_MS: AtomicU64 = AtomicU64::new(0);
+type Job = Box<dyn FnOnce() + Send>;
+static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
+
+struct Proxy;
+impl slint::platform::EventLoopProxy for Proxy {
+    fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
+        Ok(())
+    }
+    fn invoke_from_event_loop(&self, f: Job) -> Result<(), slint::EventLoopError> {
+        QUEUE.lock().unwrap().push(f);
+        Ok(())
+    }
+}
+
+struct Headless {
+    window: Rc<MinimalSoftwareWindow>,
+}
+
+impl Platform for Headless {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        Ok(self.window.clone())
+    }
+    fn duration_since_start(&self) -> Duration {
+        Duration::from_millis(NOW_MS.load(Ordering::Relaxed))
+    }
+    fn new_event_loop_proxy(&self) -> Option<Box<dyn slint::platform::EventLoopProxy>> {
+        Some(Box::new(Proxy))
+    }
+}
+
+const W: u32 = 1920;
+const H: u32 = 1080;
+
+fn advance(ms: u64) {
+    // Step in frames so timers and animations see intermediate times.
+    let mut left = ms;
+    while left > 0 {
+        let step = left.min(16);
+        NOW_MS.fetch_add(step, Ordering::Relaxed);
+        let jobs: Vec<Job> = std::mem::take(&mut *QUEUE.lock().unwrap());
+        for job in jobs {
+            job();
+        }
+        slint::platform::update_timers_and_animations();
+        left -= step;
+        if live() {
+            // Real services answer in real time.
+            std::thread::sleep(Duration::from_millis(step));
+        }
+    }
+}
+
+fn shoot(window: &MinimalSoftwareWindow, buf: &mut [Xrgb], path: &str) {
+    window.request_redraw();
+    window.draw_if_needed(|r| {
+        r.render(buf, W as usize);
+    });
+    let file = std::fs::File::create(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), W, H);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header().expect("png header");
+    let mut rgb = Vec::with_capacity((W * H * 3) as usize);
+    for p in buf.iter() {
+        rgb.extend_from_slice(&[(p.0 >> 16) as u8, (p.0 >> 8) as u8, p.0 as u8]);
+    }
+    w.write_image_data(&rgb).expect("png data");
+    log::info!("wrote {path}");
+}
+
+/// A simulated TV running the UI at 1080p, for rendering display settings
+/// without a GPU.
+struct FakeTv {
+    mode: std::cell::Cell<tvos_display::Mode>,
+    ui_mode: std::cell::Cell<tvos_display::Mode>,
+    /// The simulated GPU can drive the TV's VRR range.
+    gpu_vrr: bool,
+    tv_vrr: Option<(f64, f64)>,
+    hdr: bool,
+    offered: Vec<tvos_display::Mode>,
+}
+
+impl FakeTv {
+    /// `tv`: 4K HDR TV, VRR 48-120 Hz, every broadcast and film rate up to
+    /// 120 Hz at 1080p and 60 at 2160p, a few PC resolutions, GPU with VRR.
+    /// `tv-novrr`: the same TV, GPU without VRR.
+    /// `tv-basic`: 1080p SDR, 50 and 60 Hz only, no VRR.
+    fn new(kind: &str) -> Self {
+        use tvos_display::Mode;
+        let m = Mode::new(1920, 1080, 60.0);
+        let film = [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0];
+        let mut tv: Vec<Mode> = film.iter().map(|&r| Mode::new(3840, 2160, r)).collect();
+        tv.extend(film.iter().chain(&[100.0, 119.88, 120.0]).map(|&r| Mode::new(1920, 1080, r)));
+        tv.extend([Mode::new(2560, 1440, 60.0), Mode::new(2560, 1440, 120.0), Mode::new(1280, 720, 60.0)]);
+        tv.extend([Mode::new(1280, 720, 50.0), Mode::new(1024, 768, 60.0), Mode::new(640, 480, 60.0)]);
+        let (gpu_vrr, tv_vrr, hdr, offered) = match kind {
+            "tv" => (true, Some((48.0, 120.0)), true, tv),
+            "tv-novrr" => (false, Some((48.0, 120.0)), true, tv),
+            _ => (false, None, false, vec![Mode::new(1920, 1080, 50.0), m]),
+        };
+        Self { mode: m.into(), ui_mode: m.into(), gpu_vrr, tv_vrr, hdr, offered }
+    }
+}
+
+impl app::Host for FakeTv {
+    fn display(&self) -> Option<app::DisplayState> {
+        Some(app::DisplayState {
+            connector: "HDMI-A-1".into(),
+            tv_name: Some("Simulated TV".into()),
+            mode: self.mode.get(),
+            ui_mode: self.ui_mode.get(),
+            auto_mode: tvos_display::Mode::new(1920, 1080, 60.0),
+            offered: self.offered.clone(),
+            native: Some(self.offered[0].size()),
+            hdr_pq: self.hdr,
+            hdr_hlg: self.hdr,
+            tv_vrr: self.tv_vrr,
+            vrr_capable: self.gpu_vrr,
+        })
+    }
+    fn set_blank(&self, _: bool) {}
+    fn switch_mode(&self, mode: Option<tvos_display::Mode>) -> Result<(), String> {
+        self.mode.set(mode.unwrap_or(self.ui_mode.get()));
+        Ok(())
+    }
+    fn set_vrr(&self, on: bool) -> Result<(), String> {
+        log::info!("display: (simulated) VRR {}", if on { "on" } else { "off" });
+        Ok(())
+    }
+    fn set_ui_mode(&self, mode: tvos_display::Mode) -> Result<(), String> {
+        self.mode.set(mode);
+        self.ui_mode.set(mode);
+        log::info!("display: (simulated) now {}", mode.label());
+        Ok(())
+    }
+}
+
+/// `bench:/dev/dri/cardN`: time full 1080p frames rendered into ordinary
+/// memory, straight into a GPU dumb buffer (write-combined on i915/amdgpu),
+/// and into memory then copied to the dumb buffer (what the KMS backend
+/// does). Creating and mapping a dumb buffer needs no display control.
+fn bench(window: &MinimalSoftwareWindow, heap: &mut [Xrgb], card: &str) {
+    use drm::control::Device as _;
+    struct Card(std::fs::File);
+    impl std::os::fd::AsFd for Card {
+        fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+            self.0.as_fd()
+        }
+    }
+    impl drm::Device for Card {}
+    impl drm::control::Device for Card {}
+    const N: u32 = 10;
+    let time = |f: &mut dyn FnMut()| {
+        let t = std::time::Instant::now();
+        for _ in 0..N {
+            window.request_redraw();
+            f();
+        }
+        t.elapsed() / N
+    };
+    let ram = time(&mut || {
+        window.draw_if_needed(|r| {
+            r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            r.render(heap, W as usize);
+        });
+    });
+    let card = match std::fs::OpenOptions::new().read(true).write(true).open(card) {
+        Ok(f) => Card(f),
+        Err(e) => return log::error!("bench: {card}: {e}"),
+    };
+    let mut db = card.create_dumb_buffer((W, H), drm::buffer::DrmFourcc::Xrgb8888, 32).expect("dumb buffer");
+    let pitch = {
+        use drm::buffer::Buffer;
+        db.pitch() as usize / 4
+    };
+    let mut map = card.map_dumb_buffer(&mut db).expect("map");
+    let px: &mut [Xrgb] = unsafe { std::slice::from_raw_parts_mut(map.as_mut().as_mut_ptr() as *mut Xrgb, map.as_mut().len() / 4) };
+    let direct = time(&mut || {
+        window.draw_if_needed(|r| {
+            r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            r.render(px, pitch);
+        });
+    });
+    let copied = time(&mut || {
+        window.draw_if_needed(|r| {
+            r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            r.render(heap, W as usize);
+        });
+        for row in 0..H as usize {
+            px[row * pitch..row * pitch + W as usize].copy_from_slice(&heap[row * W as usize..(row + 1) * W as usize]);
+        }
+    });
+    log::info!("bench (full 1080p frame, avg of {N}): RAM {ram:?} | straight into the dumb buffer {direct:?} | RAM + copy {copied:?}");
+    window.draw_if_needed(|r| r.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer));
+}
+
+static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn live() -> bool {
+    LIVE.load(Ordering::Relaxed)
+}
+
+/// `connect`: talk to the real services (integration tests) instead of none.
+pub fn run(script: &str, connect: bool) {
+    LIVE.store(connect, Ordering::Relaxed);
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+    slint::platform::set_platform(Box::new(Headless { window: window.clone() })).expect("platform");
+    window.set_size(PhysicalSize::new(W, H));
+
+    let ui = AppWindow::new().expect("create window");
+    ui.show().expect("show");
+    let svc = if connect { services::Services::start(crate::service_sink()) } else { services::Services::disconnected() };
+    crate::start(&ui, svc, Rc::new(app::NoHost), None);
+    with_shell(|s| s.files_sync = true);
+    let mut volumes: Vec<tvos_ipc::Volume> = Vec::new();
+    let mut buf = vec![Xrgb(0); (W * H) as usize];
+    advance(50);
+
+    for step in script.split_whitespace() {
+        if let Some(text) = step.strip_prefix("type:") {
+            // Underscores stand for spaces (steps are split on whitespace).
+            with_shell(|s| s.type_text(&text.replace('_', " ")));
+            advance(300);
+        } else if step == "audio-demo" {
+            // An AV receiver on HDMI and a USB headset, the headset in use.
+            use tvos_ipc::*;
+            let fmts = |v: &[&str]| v.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+            let out = |id: &str, name: &str, kind, pass: &[&str], ch| AudioOutput {
+                id: id.into(),
+                name: name.into(),
+                kind,
+                connected: true,
+                supported_passthrough: fmts(pass),
+                passthrough: fmts(pass),
+                max_pcm_channels: ch,
+                device_max_channels: ch,
+                delay_ms: 0,
+            };
+            let status = AudioStatus {
+                outputs: vec![
+                    out("hdmi:110c2f00:AVR-X2800H", "AVR-X2800H", OutputKind::Hdmi, &["ac3", "eac3", "truehd", "dtshd-ma"], 8),
+                    out("usb:046d:0a44:Logitech USB Headset", "Logitech USB Headset", OutputKind::Usb, &[], 2),
+                ],
+                active: Some("usb:046d:0a44:Logitech USB Headset".into()),
+                volume_method: Some(VolumeMethod::Software),
+            };
+            with_shell(|s| s.update(services::Update::Audio(Some(status))));
+        } else if step == "wifi-demo" {
+            use tvos_ipc::*;
+            let net = |ssid: &str, security, signal_dbm, known, connected| WifiNetwork {
+                ssid: ssid.into(),
+                security,
+                signal_dbm,
+                known,
+                connected,
+            };
+            let status = NetStatus {
+                interfaces: vec![],
+                wifi: Some(WifiStatus {
+                    device: "wlan0".into(),
+                    state: WifiState::Disconnected,
+                    scanning: false,
+                    networks: vec![
+                        net("Living Room", WifiSecurity::Psk, -48, true, false),
+                        net("TVOS-Test", WifiSecurity::Psk, -60, false, false),
+                        net("Cafe Guest", WifiSecurity::Open, -70, false, false),
+                        net("Office", WifiSecurity::Enterprise, -74, false, false),
+                        net("Neighbour 5G", WifiSecurity::Psk, -83, false, false),
+                    ],
+                    last_error: None,
+                }),
+            };
+            with_shell(|s| s.update(services::Update::Net(Some(status))));
+            advance(300);
+        } else if let Some(card) = step.strip_prefix("bench:") {
+            bench(&window, &mut buf, card);
+        } else if matches!(step, "tv" | "tv-novrr" | "tv-basic") {
+            with_shell(|s| {
+                s.set_host(Rc::new(FakeTv::new(step)));
+                s.sync();
+            });
+        } else if step == "boot" {
+            with_shell(|s| s.splash_done());
+            advance(600);
+        } else if let Some(ms) = step.strip_prefix("wait:") {
+            advance(ms.parse().unwrap_or(500));
+        } else if let Some(path) = step.strip_prefix("shot:") {
+            shoot(&window, &mut buf, path);
+        } else if let Some(text) = step.strip_prefix("toast:") {
+            with_shell(|s| {
+                s.toast(text.replace('_', " "), 1);
+                s.sync();
+            });
+            advance(400);
+        } else if let Some(spec) = step.strip_prefix("volume:") {
+            // volume:LABEL=/dir (a mounted FAT32 drive) or volume:LABEL=!fstype
+            // (an unsupported format). Underscores in LABEL become spaces.
+            let (label, src) = spec.split_once('=').unwrap_or((spec, ""));
+            let state = match src.strip_prefix('!') {
+                Some(_) => tvos_ipc::VolumeState::Unsupported,
+                None => tvos_ipc::VolumeState::Mounted { path: src.into(), read_only: true, free_bytes: 9_300_000_000 },
+            };
+            volumes.push(tvos_ipc::Volume {
+                id: format!("sd{}1", (b'a' + volumes.len() as u8) as char),
+                label: Some(label.replace('_', " ")),
+                fstype: src.strip_prefix('!').unwrap_or("vfat").into(),
+                format: src.strip_prefix('!').unwrap_or("FAT32").into(),
+                size_bytes: 16_000_000_000,
+                state,
+            });
+            let v = volumes.clone();
+            with_shell(|s| s.update(services::Update::Dev(tvos_ipc::DevEvent::Volumes { volumes: v })));
+            advance(400);
+        } else if let Some(action) = crate::keys::script_action(step) {
+            with_shell(|s| s.action(action));
+            advance(400);
+        } else {
+            log::error!("unknown script step `{step}`");
+            std::process::exit(2);
+        }
+    }
+    drop(ui);
+}
