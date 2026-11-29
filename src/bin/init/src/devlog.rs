@@ -1,0 +1,154 @@
+//! Development builds (`tvos.dev` on the kernel command line): every boot's
+//! logs are kept on the data partition, so a box that fails without a
+//! screen or serial port can be diagnosed afterwards by reading the stick
+//! on another computer.
+//!
+//!   /data/log/boot-<n>/kernel.log   the kernel log (/dev/kmsg, from boot)
+//!   /data/log/boot-<n>/init.log     init's own messages
+//!   /data/log/boot-<n>/<service>.log
+//!
+//! The last `KEEP` boots are kept. The data filesystem is synced every
+//! second, so pulling the power loses at most about a second of log.
+
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const KEEP: usize = 5;
+
+pub fn enabled() -> bool {
+    std::fs::read_to_string("/proc/cmdline").is_ok_and(|c| is_dev_cmdline(&c))
+}
+
+pub fn is_dev_cmdline(cmdline: &str) -> bool {
+    cmdline.split_whitespace().any(|w| w == "tvos.dev")
+}
+
+/// A log file written line by line (made durable by the syncer thread that
+/// `start` runs on development builds).
+pub struct SyncedFile {
+    file: File,
+}
+
+impl SyncedFile {
+    pub fn create(path: &Path) -> Option<Self> {
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
+        Some(Self { file })
+    }
+
+    pub fn line(&mut self, line: &str) {
+        let _ = writeln!(self.file, "{line}");
+    }
+}
+
+/// Boot directory numbers already under `root`.
+fn boots(root: &Path) -> Vec<u32> {
+    let mut v: Vec<u32> = std::fs::read_dir(root)
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| e.file_name().to_str()?.strip_prefix("boot-")?.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// Create this boot's directory under `root` (e.g. /data/log), drop the
+/// oldest ones beyond `KEEP`, start saving the kernel log and init's own
+/// output. Returns the directory for the services' logs.
+pub fn start(root: &Path) -> Option<PathBuf> {
+    std::fs::create_dir_all(root).ok()?;
+    let existing = boots(root);
+    let n = existing.last().map_or(1, |l| l + 1);
+    for old in existing.iter().take((existing.len() + 1).saturating_sub(KEEP)) {
+        let _ = std::fs::remove_dir_all(root.join(format!("boot-{old}")));
+    }
+    let dir = root.join(format!("boot-{n}"));
+    std::fs::create_dir_all(&dir).ok()?;
+    let _ = std::fs::write(root.join("latest"), format!("boot-{n}\n"));
+
+    // Every second, write everything to the disk: a quiet log must reach
+    // it too, not only one that keeps getting new lines.
+    if let Ok(d) = File::open(&dir) {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            unsafe { libc::syncfs(d.as_raw_fd()) };
+        });
+    }
+
+    // Kernel log: /dev/kmsg replays the whole buffer from boot, then follows.
+    if let (Ok(kmsg), Some(mut out)) = (File::open("/dev/kmsg"), SyncedFile::create(&dir.join("kernel.log"))) {
+        std::thread::spawn(move || {
+            for rec in BufReader::new(kmsg).lines() {
+                match rec {
+                    Ok(r) => out.line(&format_kmsg(&r)),
+                    // EPIPE: records were overwritten before we read them.
+                    Err(e) if e.raw_os_error() == Some(libc::EPIPE) => out.line("[ ... some kernel messages were lost ... ]"),
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
+    // init's own messages: send our stderr through a pipe that copies to
+    // the console and to init.log.
+    if let Some(mut out) = SyncedFile::create(&dir.join("init.log")) {
+        let mut fds = [0; 2];
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == 0 {
+            let console = unsafe { libc::dup(2) };
+            unsafe { libc::dup2(fds[1], 2) };
+            unsafe { libc::close(fds[1]) };
+            let reader = unsafe { File::from_raw_fd(fds[0]) };
+            let mut console = unsafe { File::from_raw_fd(console) };
+            std::thread::spawn(move || {
+                for line in BufReader::new(reader).lines().map_while(Result::ok) {
+                    let _ = writeln!(console, "{line}");
+                    out.line(&line);
+                }
+            });
+        }
+    }
+    Some(dir)
+}
+
+/// "6,339,5140900,-;message" -> "[    5.140900] message"
+pub fn format_kmsg(rec: &str) -> String {
+    let Some((head, msg)) = rec.split_once(';') else { return rec.to_string() };
+    let usec: u64 = head.split(',').nth(2).and_then(|t| t.parse().ok()).unwrap_or(0);
+    format!("[{:5}.{:06}] {msg}", usec / 1_000_000, usec % 1_000_000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dev_flag_is_a_whole_word() {
+        assert!(is_dev_cmdline("root=PARTLABEL=rootfs ro tvos.dev quiet"));
+        assert!(!is_dev_cmdline("root=PARTLABEL=rootfs ro tvos.devices=1"));
+    }
+
+    #[test]
+    fn formats_kernel_records() {
+        assert_eq!(format_kmsg("6,339,5140900,-;usb 1-1: new device"), "[    5.140900] usb 1-1: new device");
+    }
+
+    #[test]
+    fn keeps_the_last_boots() {
+        let root = std::env::temp_dir().join(format!("tvos-devlog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for i in 1..=7 {
+            std::fs::create_dir_all(root.join(format!("boot-{i}"))).unwrap();
+        }
+        // start() would also redirect stderr; test the numbering and pruning only.
+        let existing = boots(&root);
+        let n = existing.last().map_or(1, |l| l + 1);
+        let drop: Vec<u32> = existing.iter().take((existing.len() + 1).saturating_sub(KEEP)).copied().collect();
+        assert_eq!(n, 8);
+        assert_eq!(drop, vec![1, 2, 3], "7 old + 1 new, keep 5");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

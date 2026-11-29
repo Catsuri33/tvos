@@ -1,0 +1,28 @@
+# Development variant of the UEFI boards (amd-dev, intel-dev), applied on
+# top of the board's linux.config. Everything the release image hides:
+#
+#  - kernel messages on screen from the first moment, on the firmware's
+#    framebuffer (simpledrm) until the GPU driver takes over, then on the
+#    GPU driver's console. The shell replaces it once it draws; if the
+#    shell can't start, the console (with every service's log) stays;
+#  - full kernel log level, no `quiet`;
+#  - `tvos.dev`: tvos-init keeps every boot's logs on the data partition
+#    (/data/log/boot-<n>/), readable later on another computer;
+#  - a kernel panic stays on screen instead of rebooting.
+
+CONFIG_VT=y
+CONFIG_VT_CONSOLE=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+# (Deferred console takeover stays off: it needs CONFIG_FB, which is not set.)
+CONFIG_DRM_FBDEV_EMULATION=y
+CONFIG_DRM_SIMPLEDRM=y
+CONFIG_SYSFB_SIMPLEFB=y
+CONFIG_FONTS=y
+CONFIG_FONT_8x16=y
+# Readable on 4K screens.
+CONFIG_FONT_TER16x32=y
+CONFIG_PANIC_TIMEOUT=0
+
+# console=tty0 last: /dev/console (where init and every service log) is the
+# screen. The serial port gets the kernel log too.
+CONFIG_CMDLINE="root=PARTLABEL=rootfs ro rootwait rootfstype=squashfs console=ttyS0,115200 console=tty0 loglevel=7 init=/sbin/init tvos.dev"
