@@ -1,0 +1,585 @@
+//! Display ownership through KMS.
+//!
+//! The shell opens the DRM device, picks the connected connector, decides the
+//! mode with [`crate::modes::choose_ui_mode`] and presents frames in one of
+//! two ways, see [`Present`]. Video planes and HDR metadata (HDR_OUTPUT_METADATA,
+//! Colorspace, max bpc) are set through the same device when the player
+//! lands on its own plane; the UI path only needs the primary plane.
+
+use crate::edid::{self, Edid};
+use crate::modes::{self, Mode};
+use drm::control::{
+    connector, crtc, dumbbuffer::DumbBuffer, framebuffer, ClipRect, Device as ControlDevice, PageFlipFlags,
+};
+use drm::Device;
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
+use std::path::Path;
+use tvos_policy::DisplayPolicy;
+
+struct Card(File);
+
+impl AsFd for Card {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+impl Device for Card {}
+impl ControlDevice for Card {}
+
+fn exact_refresh(m: &drm::control::Mode) -> f64 {
+    let (_, _, htotal) = m.hsync();
+    let (_, _, vtotal) = m.vsync();
+    if htotal == 0 || vtotal == 0 {
+        return m.vrefresh() as f64;
+    }
+    let hz = m.clock() as f64 * 1000.0 / (htotal as f64 * vtotal as f64);
+    (hz * 1000.0).round() / 1000.0
+}
+
+/// Modes the box can use: progressive only. Interlaced and double-scan
+/// modes (1080i) would show up as duplicates of progressive rates.
+fn usable(m: &drm::control::Mode) -> bool {
+    use drm::control::ModeFlags;
+    !m.flags().intersects(ModeFlags::INTERLACE | ModeFlags::DBLSCAN)
+}
+
+fn to_mode(m: &drm::control::Mode) -> Mode {
+    let (w, h) = m.size();
+    Mode::new(w as u32, h as u32, exact_refresh(m))
+}
+
+/// How finished frames reach the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Present {
+    /// Two buffers, page flip on vblank. Real scanout hardware: a flip only
+    /// swaps a pointer, never tears, and costs nothing.
+    Flip,
+    /// One buffer, then DIRTYFB with the changed rectangles. For virtual GPUs,
+    /// where "scanout" is a copy to the host: virtio-gpu drops damage
+    /// information whenever the framebuffer changes, so flipping would upload
+    /// the whole frame (33 MB at 4K) every time. The copy happens inside the
+    /// commit, so the host never sees a half-drawn frame.
+    Damage,
+}
+
+/// Drivers whose scanout is a copy (see [`Present::Damage`]). Everything
+/// else flips.
+const COPYING_DRIVERS: &[&str] = &["virtio_gpu"];
+
+/// What the shell shows in Settings about the display.
+#[derive(Debug, Clone)]
+pub struct DisplayInfo {
+    pub connector: String,
+    pub mode: Mode,
+    pub edid: Option<Edid>,
+    pub offered: Vec<Mode>,
+    /// The TV's native resolution (the mode its EDID marks preferred).
+    pub native: Option<(u32, u32)>,
+    /// The driver can drive this output with variable refresh rate
+    /// (connector property `vrr_capable`). virtio-gpu never can.
+    pub vrr_capable: bool,
+}
+
+pub struct KmsDisplay {
+    card: Card,
+    crtc: crtc::Handle,
+    connector: connector::Handle,
+    buffers: [DumbBuffer; 2],
+    fbs: [framebuffer::Handle; 2],
+    back: usize,
+    present: Present,
+    /// Rectangles copied into the scanout buffers last frame: with two
+    /// flipped buffers, the back buffer is two frames old and needs them too.
+    prev_damage: Vec<(i32, i32, u32, u32)>,
+    drm_modes: Vec<drm::control::Mode>,
+    current: drm::control::Mode,
+    /// Mode the UI returns to after playback (the user's refresh rate, or Auto).
+    pub ui_mode: Mode,
+    /// What the policy chose on its own at boot ("Auto").
+    pub auto_mode: Mode,
+    pub info: DisplayInfo,
+    vrr_on: bool,
+}
+
+impl KmsDisplay {
+    /// Open `/dev/dri/cardN` and take over its first connected output, at
+    /// the user's preferred refresh rate if the TV offers it.
+    pub fn open(
+        path: &Path,
+        policy: &DisplayPolicy,
+        preferred_size: Option<(u32, u32)>,
+        preferred_hz: Option<f64>,
+    ) -> io::Result<Self> {
+        let card = Card(OpenOptions::new().read(true).write(true).open(path)?);
+        let driver = card.get_driver().map(|d| d.name().to_string_lossy().into_owned()).unwrap_or_default();
+        let present = if COPYING_DRIVERS.contains(&driver.as_str()) { Present::Damage } else { Present::Flip };
+        let res = card.resource_handles()?;
+
+        // Connected outputs the policy allows, most preferred first; the
+        // first one offering a UI mode the policy accepts wins.
+        let mut candidates: Vec<(usize, connector::Info)> = res
+            .connectors()
+            .iter()
+            .filter_map(|&h| card.get_connector(h, true).ok())
+            .filter(|c| c.state() == connector::State::Connected)
+            .filter_map(|c| policy.output_rank(c.interface().as_str()).map(|r| (r, c)))
+            .collect();
+        candidates.sort_by_key(|(rank, c)| (*rank, c.interface_id()));
+        let conn = candidates
+            .into_iter()
+            .map(|(_, c)| c)
+            .find(|c| {
+                let offered: Vec<Mode> = c.modes().iter().filter(|m| usable(m)).map(to_mode).collect();
+                let ok = modes::choose_auto_ui_mode(policy, &offered, None).is_some();
+                if !ok {
+                    log::warn!(
+                        "display: {}-{} skipped: none of its {} modes is in display-modes.toml `ui`",
+                        c.interface().as_str(),
+                        c.interface_id(),
+                        offered.len()
+                    );
+                }
+                ok
+            })
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "no connected output that display-modes.toml allows")
+            })?;
+        let conn_name = format!("{}-{}", conn.interface().as_str(), conn.interface_id());
+
+        let edid = read_edid(&card, conn.handle());
+        let vrr_capable = prop_value(&card, conn.handle(), "vrr_capable").is_some_and(|v| v != 0);
+        let usable_modes: Vec<drm::control::Mode> = conn.modes().iter().filter(|m| usable(m)).copied().collect();
+        let offered: Vec<Mode> = usable_modes.iter().map(to_mode).collect();
+        let native = usable_modes
+            .iter()
+            .find(|m| m.mode_type().contains(drm::control::ModeTypeFlags::PREFERRED))
+            .map(|m| to_mode(m).size());
+
+        // The CRTC currently driving this connector (firmware/boot state).
+        let current_crtc = conn
+            .current_encoder()
+            .and_then(|e| card.get_encoder(e).ok())
+            .and_then(|e| e.crtc());
+        let current_mode = current_crtc.and_then(|c| card.get_crtc(c).ok()).and_then(|c| c.mode());
+
+        let firmware = current_mode.as_ref().map(to_mode);
+        let auto = modes::choose_auto_ui_mode(policy, &offered, firmware)
+            .ok_or_else(|| io::Error::other("display offers no mode the policy accepts"))?;
+        let wanted = modes::choose_ui_mode(policy, &offered, firmware, preferred_size, preferred_hz).unwrap_or(auto);
+        if let Some((w, h)) = preferred_size.filter(|&s| s != wanted.size()) {
+            log::warn!("display: preferred {w}x{h} isn't offered; using {}", wanted.size_label());
+        }
+        if let Some(hz) = preferred_hz.filter(|&hz| (wanted.refresh - hz).abs() >= tvos_policy::UI_REFRESH_TOLERANCE_HZ) {
+            log::warn!("display: preferred {hz} Hz isn't offered at {}; using {}", wanted.size_label(), wanted.rate_label());
+        }
+        let drm_mode = current_mode
+            .filter(|m| to_mode(m) == wanted)
+            .or_else(|| usable_modes.iter().find(|m| to_mode(m) == wanted).copied())
+            .expect("chosen mode comes from the offered list");
+
+        let crtc = match current_crtc {
+            Some(c) => c,
+            None => {
+                // Pick a CRTC one of the connector's encoders can drive.
+                let enc = conn
+                    .encoders()
+                    .iter()
+                    .filter_map(|&e| card.get_encoder(e).ok())
+                    .next()
+                    .ok_or_else(|| io::Error::other("connector has no encoder"))?;
+                *res.filter_crtcs(enc.possible_crtcs())
+                    .first()
+                    .ok_or_else(|| io::Error::other("no usable CRTC"))?
+            }
+        };
+
+        let (w, h) = drm_mode.size();
+        let (b0, f0) = scanout_buffer(&card, (w as u32, h as u32))?;
+        let (b1, f1) = scanout_buffer(&card, (w as u32, h as u32))?;
+        card.set_crtc(crtc, Some(f0), (0, 0), &[conn.handle()], Some(drm_mode))?;
+
+        let mode = to_mode(&drm_mode);
+        log::info!(
+            "display: {conn_name} {} ({}), {} modes offered{}, driver {driver}, present {present:?}",
+            mode.label(),
+            if current_mode.map(|m| to_mode(&m)) == Some(mode) { "kept firmware mode" } else { "mode set" },
+            offered.len(),
+            edid.as_ref().and_then(|e| e.name.as_ref()).map(|n| format!(", TV: {n}")).unwrap_or_default()
+        );
+
+        Ok(Self {
+            card,
+            crtc,
+            connector: conn.handle(),
+            buffers: [b0, b1],
+            fbs: [f0, f1],
+            // Damage mode draws into the buffer on screen.
+            back: if present == Present::Flip { 1 } else { 0 },
+            present,
+            prev_damage: Vec::new(),
+            drm_modes: usable_modes,
+            current: drm_mode,
+            ui_mode: mode,
+            auto_mode: auto,
+            info: DisplayInfo { connector: conn_name, mode, edid, offered, native, vrr_capable },
+            vrr_on: false,
+        })
+    }
+
+    pub fn present_mode(&self) -> Present {
+        self.present
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.info.mode.width, self.info.mode.height)
+    }
+
+    /// Pixels per row of the back buffer (pitch / 4).
+    pub fn stride(&self) -> usize {
+        use drm::buffer::Buffer;
+        self.buffers[self.back].pitch() as usize / 4
+    }
+
+    /// Draw into the back buffer (XRGB8888, little endian).
+    pub fn draw<R>(&mut self, f: impl FnOnce(&mut [u32], usize) -> R) -> io::Result<R> {
+        let stride = self.stride();
+        let mut map = self.card.map_dumb_buffer(&mut self.buffers[self.back])?;
+        let bytes: &mut [u8] = map.as_mut();
+        let (_, px, _) = unsafe { bytes.align_to_mut::<u32>() };
+        Ok(f(px, stride))
+    }
+
+    /// Present a frame rendered in ordinary memory (`shadow`, `stride`
+    /// pixels per row): copy the rectangles that changed into the scanout
+    /// buffer, then show it.
+    ///
+    /// Why not render straight into the scanout buffer: GPU drivers map
+    /// dumb buffers write-combined (i915, amdgpu), so writes are fast but
+    /// every read goes uncached to memory, and a software renderer reads
+    /// constantly (blending text, shadows, fades). Measured on an i7-11850H
+    /// with i915: 66-150 ms per 1080p frame rendering in place. Copying the
+    /// damaged rows out of cached memory is a sequential write, which
+    /// write-combining is made for.
+    pub fn present_shadow(&mut self, shadow: &[u32], stride: usize, damage: &[(i32, i32, u32, u32)]) -> io::Result<()> {
+        let (w, h) = self.size();
+        let older = if self.present == Present::Flip { self.prev_damage.as_slice() } else { &[] };
+        let rects = copy_rects(damage, older, w, h);
+        self.draw(|px, dst_stride| copy_into(px, dst_stride, shadow, stride, &rects))?;
+        self.prev_damage = damage.to_vec();
+        self.present(damage)
+    }
+
+    /// Show what was drawn and wait until it is on screen. `damage` lists
+    /// the rectangles that changed (x, y, w, h); only [`Present::Damage`]
+    /// uses it.
+    pub fn present(&mut self, damage: &[(i32, i32, u32, u32)]) -> io::Result<()> {
+        if self.present == Present::Damage {
+            let (w, h) = self.size();
+            let clips: Vec<ClipRect> = damage
+                .iter()
+                .filter_map(|&(x, y, dw, dh)| {
+                    let x1 = x.clamp(0, w as i32) as u16;
+                    let y1 = y.clamp(0, h as i32) as u16;
+                    let x2 = (x + dw as i32).clamp(0, w as i32) as u16;
+                    let y2 = (y + dh as i32).clamp(0, h as i32) as u16;
+                    (x2 > x1 && y2 > y1).then(|| ClipRect::new(x1, y1, x2, y2))
+                })
+                .collect();
+            if clips.is_empty() {
+                return Ok(());
+            }
+            // A blocking commit: returns once the frame is on screen.
+            return self.card.dirty_framebuffer(self.fbs[self.back], &clips);
+        }
+        let fb = self.fbs[self.back];
+        match self.card.page_flip(self.crtc, fb, PageFlipFlags::EVENT, None) {
+            Ok(()) => {
+                // Block until the flip event arrives (vblank-paced).
+                'wait: loop {
+                    for ev in self.card.receive_events()? {
+                        if let drm::control::Event::PageFlip(_) = ev {
+                            break 'wait;
+                        }
+                    }
+                }
+            }
+            // Drivers without page flip support: fall back to a mode set.
+            Err(_) => {
+                let mode = self.card.get_crtc(self.crtc)?.mode();
+                self.card.set_crtc(self.crtc, Some(fb), (0, 0), &[self.connector], mode)?;
+            }
+        }
+        self.back ^= 1;
+        Ok(())
+    }
+
+    fn front(&self) -> usize {
+        match self.present {
+            Present::Flip => self.back ^ 1,
+            Present::Damage => self.back,
+        }
+    }
+
+    /// Blank the screen (standby). The TV sees "no signal".
+    pub fn blank(&mut self) -> io::Result<()> {
+        self.card.set_crtc(self.crtc, None, (0, 0), &[], None)
+    }
+
+    /// Light the screen again with the last presented frame.
+    pub fn unblank(&mut self) -> io::Result<()> {
+        let front = self.fbs[self.front()];
+        self.card.set_crtc(self.crtc, Some(front), (0, 0), &[self.connector], Some(self.current))
+    }
+
+    /// Turn variable refresh rate on or off (CRTC property `VRR_ENABLED`).
+    /// While on, the TV refreshes when a frame is flipped, within its VRR
+    /// range, so presenting at the content's cadence sets the refresh rate.
+    pub fn set_vrr(&mut self, on: bool) -> io::Result<()> {
+        if on == self.vrr_on {
+            return Ok(());
+        }
+        if on && !self.info.vrr_capable {
+            return Err(io::Error::other("this output can't do variable refresh rate"));
+        }
+        let prop = find_prop(&self.card, self.crtc, "VRR_ENABLED")
+            .ok_or_else(|| io::Error::other("the driver has no VRR_ENABLED property"))?;
+        self.card.set_property(self.crtc, prop, on as u64)?;
+        self.vrr_on = on;
+        log::info!("display: variable refresh rate {}", if on { "on" } else { "off" });
+        Ok(())
+    }
+
+    /// Make `mode` the UI mode (the user picked a resolution or refresh
+    /// rate) and switch to it now.
+    pub fn set_ui_mode(&mut self, mode: Mode) -> io::Result<()> {
+        if mode != self.info.mode {
+            self.set_mode(mode)?;
+        }
+        self.ui_mode = mode;
+        Ok(())
+    }
+
+    /// Switch mode. At the same resolution only the timing changes (playback
+    /// mode matching); a new resolution gets new scanout buffers, starting
+    /// black, and [`Self::size`] changes: the caller redraws everything.
+    pub fn set_mode(&mut self, mode: Mode) -> io::Result<()> {
+        let m = *self
+            .drm_modes
+            .iter()
+            .find(|m| to_mode(m) == mode)
+            .ok_or_else(|| io::Error::other("mode not offered by the display"))?;
+        if mode.size() != self.info.mode.size() {
+            let (b0, f0) = scanout_buffer(&self.card, mode.size())?;
+            let (b1, f1) = match scanout_buffer(&self.card, mode.size()) {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = self.card.destroy_framebuffer(f0);
+                    let _ = self.card.destroy_dumb_buffer(b0);
+                    return Err(e);
+                }
+            };
+            if let Err(e) = self.card.set_crtc(self.crtc, Some(f0), (0, 0), &[self.connector], Some(m)) {
+                for (fb, db) in [(f0, b0), (f1, b1)] {
+                    let _ = self.card.destroy_framebuffer(fb);
+                    let _ = self.card.destroy_dumb_buffer(db);
+                }
+                return Err(e);
+            }
+            let old_fbs = std::mem::replace(&mut self.fbs, [f0, f1]);
+            let old_buffers = std::mem::replace(&mut self.buffers, [b0, b1]);
+            for (fb, db) in old_fbs.into_iter().zip(old_buffers) {
+                let _ = self.card.destroy_framebuffer(fb);
+                let _ = self.card.destroy_dumb_buffer(db);
+            }
+            self.back = if self.present == Present::Flip { 1 } else { 0 };
+            self.prev_damage.clear();
+            self.current = m;
+            self.info.mode = mode;
+            log::info!("display: now {}", mode.label());
+            return Ok(());
+        }
+        let front = self.fbs[self.front()];
+        self.card.set_crtc(self.crtc, Some(front), (0, 0), &[self.connector], Some(m))?;
+        self.current = m;
+        self.info.mode = mode;
+        log::info!("display: now {}", mode.label());
+        Ok(())
+    }
+}
+
+impl Drop for KmsDisplay {
+    fn drop(&mut self) {
+        for (fb, db) in self.fbs.iter().zip(self.buffers.iter()) {
+            let _ = self.card.destroy_framebuffer(*fb);
+            let _ = self.card.destroy_dumb_buffer(*db);
+        }
+    }
+}
+
+/// A black XRGB8888 scanout buffer and its framebuffer.
+fn scanout_buffer(card: &Card, (w, h): (u32, u32)) -> io::Result<(DumbBuffer, framebuffer::Handle)> {
+    let mut db = card.create_dumb_buffer((w, h), drm::buffer::DrmFourcc::Xrgb8888, 32)?;
+    {
+        // Start black: same as what the TV shows while it syncs.
+        let mut map = card.map_dumb_buffer(&mut db)?;
+        map.as_mut().fill(0);
+    }
+    let fb = card.add_framebuffer(&db, 24, 32)?;
+    Ok((db, fb))
+}
+
+/// Rectangles (x1, y1, x2, y2) to copy into the buffer about to be shown:
+/// this frame's damage, plus, with two flipped buffers, last frame's
+/// (that buffer is two frames old). Clamped to the screen.
+pub fn copy_rects(
+    damage: &[(i32, i32, u32, u32)],
+    older: &[(i32, i32, u32, u32)],
+    w: u32,
+    h: u32,
+) -> Vec<(usize, usize, usize, usize)> {
+    damage
+        .iter()
+        .chain(older)
+        .filter_map(|&(x, y, dw, dh)| {
+            let x1 = x.clamp(0, w as i32) as usize;
+            let y1 = y.clamp(0, h as i32) as usize;
+            let x2 = (x + dw as i32).clamp(0, w as i32) as usize;
+            let y2 = (y + dh as i32).clamp(0, h as i32) as usize;
+            (x2 > x1 && y2 > y1).then_some((x1, y1, x2, y2))
+        })
+        .collect()
+}
+
+fn copy_into(dst: &mut [u32], dst_stride: usize, src: &[u32], src_stride: usize, rects: &[(usize, usize, usize, usize)]) {
+    for &(x1, y1, x2, y2) in rects {
+        for row in y1..y2 {
+            dst[row * dst_stride + x1..row * dst_stride + x2].copy_from_slice(&src[row * src_stride + x1..row * src_stride + x2]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two scanout buffers flipped every frame, a shadow frame changed in
+    /// random rectangles: after every flip, the buffer on screen must equal
+    /// the shadow exactly.
+    #[test]
+    fn flipped_buffers_always_show_the_whole_frame() {
+        let (w, h, pitch) = (64u32, 48u32, 70usize); // pitch > width, like real buffers
+        let mut shadow = vec![0u32; (w * h) as usize];
+        let mut bufs = [vec![0u32; pitch * h as usize], vec![0u32; pitch * h as usize]];
+        let mut back = 1;
+        let mut prev: Vec<(i32, i32, u32, u32)> = Vec::new();
+        let mut seed = 0x2545F491u32;
+        let mut rnd = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % n
+        };
+        for frame in 1..=500u32 {
+            // Change one to three rectangles (some off the edge).
+            let mut damage = Vec::new();
+            for _ in 0..1 + rnd(3) {
+                let (x, y) = (rnd(w + 8) as i32 - 4, rnd(h + 8) as i32 - 4);
+                let (dw, dh) = (1 + rnd(20), 1 + rnd(20));
+                for yy in y.max(0)..(y + dh as i32).min(h as i32) {
+                    for xx in x.max(0)..(x + dw as i32).min(w as i32) {
+                        shadow[(yy as u32 * w + xx as u32) as usize] = frame * 7919 + xx as u32;
+                    }
+                }
+                damage.push((x, y, dw, dh));
+            }
+            let rects = copy_rects(&damage, &prev, w, h);
+            copy_into(&mut bufs[back], pitch, &shadow, w as usize, &rects);
+            prev = damage;
+            // Flip: the back buffer is now on screen.
+            let front = back;
+            back ^= 1;
+            for y in 0..h as usize {
+                assert_eq!(
+                    &bufs[front][y * pitch..y * pitch + w as usize],
+                    &shadow[y * w as usize..(y + 1) * w as usize],
+                    "frame {frame}, row {y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn without_last_frame_the_back_buffer_would_be_stale() {
+        // The same scenario, forgetting last frame's damage, must fail:
+        // proves the test above can catch the mistake.
+        let (w, h) = (8u32, 1u32);
+        let mut shadow = vec![0u32; 8];
+        let mut bufs = [vec![0u32; 8], vec![0u32; 8]];
+        shadow[0] = 1; // frame 1 changes pixel 0, drawn into buffer 1
+        copy_into(&mut bufs[1], 8, &shadow, 8, &copy_rects(&[(0, 0, 1, 1)], &[], w, h));
+        shadow[7] = 2; // frame 2 changes pixel 7, drawn into buffer 0
+        copy_into(&mut bufs[0], 8, &shadow, 8, &copy_rects(&[(7, 0, 1, 1)], &[], w, h));
+        assert_ne!(bufs[0], shadow, "buffer 0 misses frame 1's change");
+    }
+}
+
+fn find_prop<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str) -> Option<drm::control::property::Handle> {
+    let props = card.get_properties(obj).ok()?;
+    let (handles, _) = props.as_props_and_values();
+    handles.iter().copied().find(|h| card.get_property(*h).is_ok_and(|i| i.name().to_bytes() == name.as_bytes()))
+}
+
+fn prop_value<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str) -> Option<u64> {
+    let props = card.get_properties(obj).ok()?;
+    let (handles, values) = props.as_props_and_values();
+    handles
+        .iter()
+        .zip(values)
+        .find(|(h, _)| card.get_property(**h).is_ok_and(|i| i.name().to_bytes() == name.as_bytes()))
+        .map(|(_, v)| *v)
+}
+
+fn read_edid(card: &Card, conn: connector::Handle) -> Option<Edid> {
+    let props = card.get_properties(conn).ok()?;
+    let (handles, values) = props.as_props_and_values();
+    for (h, v) in handles.iter().zip(values) {
+        let info = card.get_property(*h).ok()?;
+        if info.name().to_bytes() == b"EDID" && *v != 0 {
+            let blob = card.get_property_blob(*v).ok()?;
+            return match edid::parse(&blob) {
+                Ok(e) => Some(e),
+                Err(err) => {
+                    log::warn!("display: unreadable EDID ({err:?})");
+                    None
+                }
+            };
+        }
+    }
+    None
+}
+
+/// The `/dev/dri/card*` whose connected outputs rank best in the policy's
+/// `outputs` (laptops with two GPUs: the one the TV is plugged into).
+pub fn find_card(policy: &DisplayPolicy) -> Option<std::path::PathBuf> {
+    let mut cards: Vec<_> = std::fs::read_dir("/dev/dri")
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("card")))
+        .collect();
+    cards.sort();
+    let best_rank = |p: &std::path::PathBuf| -> Option<usize> {
+        let f = OpenOptions::new().read(true).write(true).open(p).ok()?;
+        let card = Card(f);
+        let res = card.resource_handles().ok()?;
+        res.connectors()
+            .iter()
+            .filter_map(|&c| card.get_connector(c, false).ok())
+            .filter(|i| i.state() == connector::State::Connected)
+            .filter_map(|i| policy.output_rank(i.interface().as_str()))
+            .min()
+    };
+    cards.into_iter().filter_map(|p| best_rank(&p).map(|r| (r, p))).min_by_key(|(r, _)| *r).map(|(_, p)| p)
+}
