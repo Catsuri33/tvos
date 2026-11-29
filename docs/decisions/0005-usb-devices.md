@@ -1,0 +1,27 @@
+# 0005: Every USB device is accepted
+
+**Decision.** There is no USB allowlist. Any keyboard, remote, game
+controller, drive, network adapter or CEC adapter works when plugged in:
+the kernel binds whichever built-in driver fits, as on a desktop. devd logs
+each device and tells the shell, which shows "<name> connected" (drives are
+announced by their volumes instead, hubs not at all).
+
+What is decided is which drivers exist: the kernel is built without
+modules, so a device works only if its driver is in the board's
+`linux.fragment`. Besides generic HID, that is xpad (Xbox and XInput
+pads), sony / playstation (PS3, PS4, PS5), nintendo (Switch Pro), and the
+Apple, Logitech and Microsoft HID drivers for keyboards with quirks. What
+the buttons do is `policy/keymaps/evdev.toml`; the shell reads any input
+device that has arrows and Enter (remotes, keyboards) or game controller
+buttons. A controller's D-pad, hat and left stick all move the focus.
+
+**Why.** The user wants to plug in any keyboard or controller. An allowlist
+(the first version of this decision: `authorized_default=0` on every root
+hub, then `authorized=1` only for devices in `policy/usb-devices.toml`)
+meant every new accessory needed an entry first.
+
+**Consequences.** A USB device posing as a keyboard (BadUSB) is accepted
+like any keyboard; the box has no secrets behind its UI and no shell to
+type into, so this is accepted. Storage still follows
+`policy/storage.toml` (read-only mounts, system disks never offered).
+Bluetooth controllers need btd, which isn't built.

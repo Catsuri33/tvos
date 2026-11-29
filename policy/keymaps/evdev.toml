@@ -1,0 +1,55 @@
+# Linux input event codes -> remote actions.
+# Codes are the KEY_* names from linux/input-event-codes.h.
+# A key that is not listed does nothing.
+
+[keys]
+KEY_UP = "up"
+KEY_DOWN = "down"
+KEY_LEFT = "left"
+KEY_RIGHT = "right"
+KEY_ENTER = "ok"
+KEY_KPENTER = "ok"
+KEY_SELECT = "ok"
+KEY_OK = "ok"
+KEY_ESC = "back"
+KEY_BACKSPACE = "back"
+KEY_BACK = "back"
+KEY_HOME = "home"
+KEY_HOMEPAGE = "home"
+KEY_MENU = "menu"
+KEY_COMPOSE = "menu"
+KEY_PLAYPAUSE = "play-pause"
+KEY_SPACE = "play-pause"
+KEY_PLAY = "play"
+KEY_PAUSE = "pause"
+KEY_STOP = "stop"
+KEY_FASTFORWARD = "fast-forward"
+KEY_REWIND = "rewind"
+KEY_VOLUMEUP = "volume-up"
+KEY_VOLUMEDOWN = "volume-down"
+KEY_MUTE = "mute"
+KEY_POWER = "power"
+
+# Game controllers (Xbox, PlayStation, Switch Pro, generic USB pads). The
+# D-pad, the hat and the left stick all arrive as BTN_DPAD_*. Names are
+# positional: SOUTH is the bottom face button (A / Cross).
+BTN_DPAD_UP = "up"
+BTN_DPAD_DOWN = "down"
+BTN_DPAD_LEFT = "left"
+BTN_DPAD_RIGHT = "right"
+BTN_SOUTH = "ok"
+BTN_EAST = "back"
+BTN_WEST = "play-pause"
+BTN_TL = "rewind"
+BTN_TR = "fast-forward"
+BTN_SELECT = "back"
+BTN_START = "menu"
+BTN_MODE = "home"
+# Generic HID joysticks number their buttons instead: 1 and 2.
+BTN_TRIGGER = "ok"
+BTN_THUMB = "back"
+
+[repeat]
+# Held keys repeat at 8 steps per second after this delay.
+delay_ms = 400
+rate_hz = 8
