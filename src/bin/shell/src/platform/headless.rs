@@ -275,6 +275,7 @@ pub fn run(script: &str, connect: bool) {
                 pcm_channels: vec![2],
                 pcm_rate: None,
                 pcm_sample_bits: None,
+                volume_percent: pass.is_empty().then_some(50),
                 details: AudioDetails::default(),
             };
             let f = |name: &str, channels, rates: &[u32], bits: &[u32], max_kbps| AudioFormatCaps {

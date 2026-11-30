@@ -3,7 +3,8 @@
 //! Finds HDMI sinks through their ELD, USB audio devices (headsets, DACs)
 //! and analog outputs (the headphone jack, built-in speakers, line out:
 //! unmuted when their card appears, see `analog_volume_percent`), applies each device's own settings (`audio_devices` in the
-//! settings file: surround mode, formats passed through, lip-sync delay),
+//! settings file: surround mode, formats passed through, lip-sync delay,
+//! volume for outputs that get PCM only),
 //! and picks the output sound goes to: the one chosen in Settings if it's
 //! connected, else the one plugged in last. The player asks audiod for
 //! this before choosing between passthrough and PCM.
@@ -62,9 +63,12 @@ fn output(
     pcm: Option<String>,
 ) -> AudioOutput {
     let dev = settings.audio_device(&id);
+    let passthrough = enabled_passthrough(policy, caps, &dev);
     AudioOutput {
         supported_passthrough: passthrough_formats(policy, caps),
-        passthrough: enabled_passthrough(policy, caps, &dev),
+        // PCM only: the volume is ours (decision 0015).
+        volume_percent: passthrough.is_empty().then(|| policy.volume.percent(dev.volume_percent, kind)),
+        passthrough,
         max_pcm_channels: max_channels(policy, caps, &dev),
         device_max_channels: caps.pcm_max_channels.max(2),
         delay_ms: dev.delay_ms,
@@ -170,9 +174,12 @@ fn scan(
         .filter(|p| ids.contains(p))
         .or_else(|| arrivals.latest())
         .cloned();
-    let volume_method = active.as_ref().and_then(|a| outputs.iter().find(|o| &o.id == a)).map(|o| match o.kind {
-        OutputKind::Hdmi => VolumeMethod::Cec,
-        _ => VolumeMethod::Software,
+    // Sound decoded here is scaled here; bitstreams leave the volume to
+    // the receiver or TV, over HDMI-CEC.
+    let volume_method = active.as_ref().and_then(|a| outputs.iter().find(|o| &o.id == a)).map(|o| match (o.volume_percent, o.kind) {
+        (Some(_), _) => VolumeMethod::Software,
+        (None, OutputKind::Hdmi) => VolumeMethod::Cec,
+        (None, _) => VolumeMethod::None,
     });
     AudioStatus { outputs, active, volume_method }
 }

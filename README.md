@@ -72,7 +72,9 @@ Working:
   (docs/decisions/0003-player.md);
 - audio outputs: HDMI (by ELD), analog, USB headsets and DACs, Bluetooth
   headphones and speakers, each with its own settings
-  (docs/decisions/0010-audio-per-device.md);
+  (docs/decisions/0010-audio-per-device.md); the volume of outputs that
+  get PCM only, from the volume keys
+  (docs/decisions/0015-volume.md);
 - network: Ethernet (DHCP) and Wi-Fi (WPA2/WPA3 Personal through iwd, with
   an on-screen keyboard for the password; docs/decisions/0009-wifi.md);
 - Files: USB drives (FAT32, exFAT, NTFS, ext4) mounted read-only by devd;

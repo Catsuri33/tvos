@@ -9,6 +9,7 @@ headset, DAC or speaker. Each device keeps its own
 - **passthrough formats**: each format the device advertises (and
   `policy/audio-formats.toml` allows) can be turned off for that device;
 - **audio delay** (lip sync), -100 to +300 ms;
+- **volume**, while it gets PCM only (decision 0015);
 - **PCM** (shown while no format passes through to it: Surround sound is
   Decode to PCM or Stereo, every format is off, or it decodes none):
   - *Sample rate*: Auto (the content's rate where the device takes it and

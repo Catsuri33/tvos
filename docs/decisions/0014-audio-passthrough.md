@@ -32,6 +32,7 @@ Surround sound changed, PCM settings) make the player choose passthrough
 or PCM again and pick up from where it is, as an audio track change does.
 
 **Not done.** UI sounds are never mixed into a bitstream (there are none
-yet; `ui_sounds_during_passthrough` in audio-formats.toml). Volume stays
-with the receiver while passing through. MPEG-H, AAC and DTS:X Pro
-passthrough aren't offered.
+yet; `ui_sounds_during_passthrough` in audio-formats.toml). MPEG-H, AAC
+and DTS:X Pro passthrough aren't offered. An output that takes bitstreams
+keeps its volume on the receiver; one that gets PCM only has ours
+(decision 0015).

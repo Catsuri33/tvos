@@ -149,6 +149,10 @@ pub struct AudioDevice {
     pub pcm_bits: u32,
     #[serde(skip_serializing_if = "is_zero")]
     pub pcm_channels: u32,
+    /// Volume in percent while it gets PCM only (decision 0015). `None`:
+    /// not set yet, the level audio-formats.toml starts its kind at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume_percent: Option<u32>,
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -165,6 +169,7 @@ impl Default for AudioDevice {
             pcm_rate: 0,
             pcm_bits: 0,
             pcm_channels: 0,
+            volume_percent: None,
         }
     }
 }

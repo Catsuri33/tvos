@@ -18,6 +18,22 @@ ui_sounds_during_passthrough = "drop"
 
 # Analog outputs (headphone jack, laptop speakers, line out) start muted at
 # zero in the kernel. audiod unmutes them at this level, in percent of the
-# hardware range, when their card appears. There is no volume control for
-# them yet: this is the level.
+# hardware range, when their card appears. It stays there: the volume the
+# user sets is applied in software on top of it (see [volume]).
 analog_volume_percent = 70
+
+# Volume of an output that gets PCM only (no format passes through to it:
+# Surround sound is Decode to PCM or Stereo, every format is off, or it
+# decodes none). Sound is scaled before it reaches the device, and the
+# volume keys change it. An output that takes
+# bitstreams keeps its volume on the receiver or TV (HDMI-CEC), so that
+# PCM and passthrough play at the same level.
+[volume]
+# One press of a volume key.
+step_percent = 5
+# 1 % is this far below full level; the scale is even in dB up to 0 dB at
+# 100 %, so every step sounds alike. 0 % is silence.
+range_db = 40
+# Where a device starts until the user moves it. A TV on HDMI has its own
+# volume, so it starts at full level; the rest start in the middle.
+initial_percent = { hdmi = 100, analog = 50, usb = 50, bluetooth = 50 }

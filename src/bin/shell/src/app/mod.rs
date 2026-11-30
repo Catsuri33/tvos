@@ -4,7 +4,7 @@
 //! Split by area: `choice` (the Choice screen and display modes), `rows`
 //! (Settings rows), `net` (Wi-Fi and Bluetooth), `player` (playback and its
 //! information panel), `files_view` (Files), `keyboard_view` (the on-screen
-//! keyboard).
+//! keyboard), `volume` (the volume of outputs that get PCM only).
 
 use crate::data::{self, Builtin};
 use crate::files;
@@ -28,6 +28,7 @@ mod net;
 mod player;
 mod rows;
 mod tracks;
+mod volume;
 
 use choice::*;
 use files_view::*;
@@ -35,6 +36,7 @@ use keyboard_view::*;
 use net::*;
 use player::*;
 use rows::*;
+use volume::*;
 
 /// What the platform backend lets the shell do with the display.
 pub trait Host {
@@ -171,6 +173,7 @@ pub struct Shell {
     audio: Option<AudioStatus>,
     /// Audio device whose settings page is open (Settings > Sound > device).
     audio_page: Option<String>,
+    volume: VolumeView,
     init_services: Option<Vec<ServiceStatus>>,
     cec: Option<CecStatus>,
 
@@ -315,6 +318,16 @@ impl Shell {
             net: None,
             audio: None,
             audio_page: None,
+            volume: VolumeView {
+                policy: match tvos_policy::AudioPolicy::load() {
+                    Ok(p) => Some(p.volume),
+                    Err(e) => {
+                        log::error!("{e}");
+                        None
+                    }
+                },
+                ..Default::default()
+            },
             init_services: None,
             cec: None,
             player: PlayerView::default(),
@@ -545,8 +558,8 @@ impl Shell {
             Effect::Sleep => self.sleep(true),
             Effect::Restart => self.init_request(InitRequest::Reboot),
             Effect::Poweroff => self.init_request(InitRequest::Poweroff),
-            Effect::Volume(d) => self.cec(CecRequest::Volume { up: d > 0 }, ""),
-            Effect::Mute => self.cec(CecRequest::Mute, ""),
+            Effect::Volume(d) => self.volume_key(d),
+            Effect::Mute => self.mute_key(),
             Effect::FilesOpen(i) => self.files_open(i),
             Effect::Choose(i) => self.choose(i),
             Effect::CloseSubPage => self.audio_page = None,
@@ -753,6 +766,10 @@ impl Shell {
             self.toast = None;
             changed = true;
         }
+        if self.volume.osd_until.is_some_and(|t| now >= t) {
+            self.volume.osd_until = None;
+            changed = true;
+        }
         if self.mode_confirm.as_ref().is_some_and(|c| now >= c.deadline) {
             self.mode_revert("no answer");
             changed = true;
@@ -896,7 +913,8 @@ impl Shell {
         ui.set_all_apps_focus(n.all_apps as i32);
 
         // Quick settings
-        ui.set_quick_focus(n.quick as i32);
+        // Focus in the notifications: no tile or button has it.
+        ui.set_quick_focus(if n.quick_notif.is_some() { -1 } else { n.quick as i32 });
         ui.set_quick_audio_open(n.quick_audio.is_some());
         ui.set_quick_audio_focus(n.quick_audio.map(|i| i as i32).unwrap_or(-1));
         ui.set_quick_notif_focus(n.quick_notif.map(|i| i as i32).unwrap_or(-1));
@@ -905,6 +923,7 @@ impl Shell {
             update_model(&self.m_quick, self.quick_tiles(&ui, &page));
             update_model(&self.m_quick_audio, choice_rows(&page, false));
         }
+        self.sync_volume(&ui);
 
         // Settings
         let screen = n.screen;

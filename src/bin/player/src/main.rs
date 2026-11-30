@@ -15,13 +15,16 @@
 //!   the device still holds, shifted by the device's lip-sync delay;
 //! - the shell shows, at each refresh, the frame due by that clock.
 //!
+//! Decoded sound (not a passthrough bitstream) is scaled to the output's
+//! volume as it is written, when the output gets PCM only (decision 0015).
+//!
 //! Without sound (no audio stream, no output) the clock is the system's.
 //! Pause and resume go through a seek to the exact position, so audio and
 //! video restart together.
 
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -115,6 +118,11 @@ struct Shared {
     audio_format: Mutex<AudioFormat>,
     /// audio-formats.toml's PCM rates.
     pcm_rates: Option<Vec<u32>>,
+    /// audio-formats.toml's volume scale.
+    volume_policy: Option<tvos_policy::VolumePolicy>,
+    /// The factor PCM samples are scaled by (an f32's bits): the output's
+    /// volume, 1.0 when the receiver or TV has the volume.
+    gain: AtomicU32,
     has_video: bool,
     /// The decoder's latest description (refreshed as it decodes: GPU or
     /// not is only known once frames come out).
@@ -142,6 +150,21 @@ enum TrackReq {
 }
 
 impl Shared {
+    fn gain(&self) -> f32 {
+        f32::from_bits(self.gain.load(Ordering::Relaxed))
+    }
+
+    /// Follow the output's volume: `percent` (None: full level).
+    fn set_volume(&self, percent: Option<u32>) {
+        let g = match (percent, &self.volume_policy) {
+            (Some(p), Some(v)) => v.gain(p),
+            _ => 1.0,
+        };
+        if self.gain.swap(g.to_bits(), Ordering::Relaxed) != g.to_bits() {
+            log::info!("sound: volume {}", percent.map(|p| format!("{p}%")).unwrap_or_else(|| "full (not ours)".into()));
+        }
+    }
+
     fn fmt(&self) -> AudioFormat {
         *self.audio_format.lock().unwrap()
     }
@@ -400,6 +423,8 @@ fn audio_loop(sh: Arc<Shared>) {
     let mut failed: Option<(Sink, AudioFormat)> = None;
     let mut gen = sh.generation.load(Ordering::Relaxed);
     let mut was_playing = false;
+    // The gain the last chunk ended at: a change ramps over the next one.
+    let mut gain = sh.gain();
     loop {
         sh.pcm_open.store(pcm.is_some(), Ordering::Relaxed);
         if sh.stop.load(Ordering::Relaxed) {
@@ -480,13 +505,18 @@ fn audio_loop(sh: Arc<Shared>) {
                 }
             }
         };
-        let Some((cgen, pts, samples)) = chunk else { continue };
+        let Some((cgen, pts, mut samples)) = chunk else { continue };
         if cgen != gen {
             continue;
         }
         let Some((sink, _, p)) = &mut pcm else {
             continue; // no device: the system clock runs, samples are dropped
         };
+        if f.passthrough.is_none() {
+            let to = sh.gain();
+            scale(&mut samples, f.bits, f.channels as usize, gain, to);
+            gain = to;
+        }
         if let Err(e) = p.write(&samples) {
             log::warn!("sound: {e}");
             pcm = None;
@@ -708,6 +738,43 @@ struct ActiveOutput {
     fixed_bits: Option<u32>,
     /// Formats passed through to it, with its settings.
     passthrough: Vec<String>,
+    /// Who it is (its settings' key) and what kind, for its volume.
+    id: String,
+    kind: OutputKind,
+    /// The volume is ours: it gets PCM only.
+    software_volume: bool,
+}
+
+impl ActiveOutput {
+    /// Its volume now, from the settings file (fresher than audiod's
+    /// report); None: full level.
+    fn volume(&self, settings: &tvos_settings::Settings, policy: Option<&tvos_policy::VolumePolicy>) -> Option<u32> {
+        let v = policy?;
+        self.software_volume.then(|| v.percent(settings.audio_devices.get(&self.id).and_then(|d| d.volume_percent), self.kind))
+    }
+}
+
+/// Scale interleaved S16 or S32 samples by a gain going from `from` to
+/// `to` across them (no step, so no click), rounding to nearest.
+pub fn scale(samples: &mut [u8], bits: u32, channels: usize, from: f32, to: f32) {
+    if from == 1.0 && to == 1.0 {
+        return;
+    }
+    let width = tvos_av::sample_bytes(bits);
+    let frame = channels.max(1) * width;
+    let frames = samples.len() / frame;
+    for (i, fr) in samples.chunks_exact_mut(frame).enumerate() {
+        let g = (from + (to - from) * (i + 1) as f32 / frames as f32) as f64;
+        for x in fr.chunks_exact_mut(width) {
+            if width == 2 {
+                let v = i16::from_le_bytes([x[0], x[1]]) as f64 * g;
+                x.copy_from_slice(&(v.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16).to_le_bytes());
+            } else {
+                let v = i32::from_le_bytes([x[0], x[1], x[2], x[3]]) as f64 * g;
+                x.copy_from_slice(&(v.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32).to_le_bytes());
+            }
+        }
+    }
 }
 
 fn active_sink() -> Result<Option<ActiveOutput>, String> {
@@ -725,6 +792,9 @@ fn active_sink() -> Result<Option<ActiveOutput>, String> {
                 fixed_rate: o.pcm_rate,
                 fixed_bits: o.pcm_sample_bits,
                 passthrough: o.passthrough,
+                software_volume: o.volume_percent.is_some(),
+                id: o.id,
+                kind: o.kind,
             })
         })),
         _ => Ok(None),
@@ -784,6 +854,7 @@ impl Session {
             selected.1
         );
         let policy = tvos_policy::AudioPolicy::load().ok();
+        let volume_policy = policy.as_ref().map(|p| p.volume.clone());
         let pcm_rates = policy.map(|p| p.pcm_rates);
         let sink = match active_sink() {
             Ok(s) => s,
@@ -834,6 +905,13 @@ impl Session {
             subtitle_tracks: tracks.iter().filter(|t| !t.audio).map(to_track).collect(),
             decoder,
         };
+        let settings = tvos_settings::Reader::new().get().clone();
+        let volume = sink.as_ref().and_then(|o| o.volume(&settings, volume_policy.as_ref()));
+        let gain = match (volume, &volume_policy) {
+            (Some(p), Some(v)) => v.gain(p),
+            _ => 1.0,
+        };
+        log::info!("sound: volume {}", volume.map(|p| format!("{p}%")).unwrap_or_else(|| "full (not ours)".into()));
         let sh = Arc::new(Shared {
             send,
             ring: Mutex::new(None),
@@ -852,13 +930,15 @@ impl Session {
             sink: Mutex::new(sink.as_ref().map(|s| s.sink.clone())),
             audio_format: Mutex::new(audio_format),
             pcm_rates,
+            volume_policy,
+            gain: AtomicU32::new(gain.to_bits()),
             output: Mutex::new(sink.clone()),
             has_video: i.video.is_some(),
             details: Mutex::new(None),
             pcm_delay_us: AtomicI64::new(0),
             pcm_open: AtomicBool::new(false),
             frames_skipped: AtomicU64::new(0),
-            tone_mapping: AtomicU8::new(tone_mapping(tvos_settings::Reader::new().get().tone_mapping) as u8),
+            tone_mapping: AtomicU8::new(tone_mapping(settings.tone_mapping) as u8),
             track_req: Mutex::new(Vec::new()),
         });
         let mut threads = Vec::new();
@@ -1070,6 +1150,10 @@ fn handle(conn: Connection) {
                         s.select(TrackReq::Output);
                     }
                 }
+                // The volume, as the shell saved it (it also sends it at
+                // once, `PlayerCommand::Volume`).
+                let volume = s.sh.output.lock().unwrap().as_ref().and_then(|o| o.volume(settings.get(), s.sh.volume_policy.as_ref()));
+                s.sh.set_volume(volume);
                 if tick.is_multiple_of(4) {
                     let t = tone_mapping(settings.get().tone_mapping) as u8;
                     if s.sh.tone_mapping.swap(t, Ordering::Relaxed) != t {
@@ -1175,6 +1259,14 @@ fn handle(conn: Connection) {
                     s.select(TrackReq::Subtitle(index));
                 }
             }
+            PlayerCommand::Volume { output, percent } => {
+                if let Some(s) = session.lock().unwrap().as_ref() {
+                    let ours = s.sh.output.lock().unwrap().as_ref().is_some_and(|o| o.id == output && o.software_volume);
+                    if ours {
+                        s.sh.set_volume(Some(percent));
+                    }
+                }
+            }
         }
     }
     alive.store(false, Ordering::Relaxed);
@@ -1197,7 +1289,24 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{hw_device, output_bits, output_rate, passthrough_mode};
+    use super::{hw_device, output_bits, output_rate, passthrough_mode, scale};
+
+    #[test]
+    fn volume_ramps_across_a_chunk() {
+        // Stereo S16 at full scale, from 1.0 down to 0.5 over 4 frames.
+        let mut s: Vec<u8> = [16000i16; 8].iter().flat_map(|v| v.to_le_bytes()).collect();
+        scale(&mut s, 16, 2, 1.0, 0.5);
+        let v: Vec<i16> = s.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        assert_eq!(v, [14000, 14000, 12000, 12000, 10000, 10000, 8000, 8000]);
+        // S32, steady gain; full level leaves samples untouched.
+        let mut s: Vec<u8> = [-1_000_000i32, 1_000_000].iter().flat_map(|v| v.to_le_bytes()).collect();
+        scale(&mut s, 24, 1, 0.25, 0.25);
+        let v: Vec<i32> = s.chunks(4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        assert_eq!(v, [-250_000, 250_000]);
+        let mut s = vec![1u8, 2, 3, 4];
+        scale(&mut s, 16, 2, 1.0, 1.0);
+        assert_eq!(s, [1, 2, 3, 4]);
+    }
 
     #[test]
     fn finds_subtitle_files_next_to_the_video() {

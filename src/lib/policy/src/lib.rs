@@ -169,6 +169,62 @@ pub struct AudioPolicy {
     /// Volume analog outputs (headphone jack, speakers, line out) are set
     /// to when their card appears, in percent of the hardware range.
     pub analog_volume_percent: u32,
+    pub volume: VolumePolicy,
+}
+
+/// The volume of outputs that get PCM only: sound is scaled in software
+/// before it reaches the device (decision 0015).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VolumePolicy {
+    /// One press of a volume key, in percent.
+    pub step_percent: u32,
+    /// Attenuation at 1 %: the scale is even in decibels from there to
+    /// 0 dB at 100 %. 0 % is silence.
+    pub range_db: f32,
+    /// Where a device starts, in percent, before the user sets it.
+    pub initial_percent: InitialVolume,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InitialVolume {
+    pub hdmi: u32,
+    pub analog: u32,
+    pub usb: u32,
+    pub bluetooth: u32,
+}
+
+impl VolumePolicy {
+    /// A device's volume before the user sets one.
+    pub fn initial(&self, kind: tvos_ipc::OutputKind) -> u32 {
+        use tvos_ipc::OutputKind::*;
+        let i = &self.initial_percent;
+        match kind {
+            Hdmi => i.hdmi,
+            Analog => i.analog,
+            Usb => i.usb,
+            Bluetooth => i.bluetooth,
+        }
+    }
+
+    /// A device's volume: the one saved for it, else where its kind starts.
+    pub fn percent(&self, saved: Option<u32>, kind: tvos_ipc::OutputKind) -> u32 {
+        saved.unwrap_or_else(|| self.initial(kind)).min(100)
+    }
+
+    /// The factor samples are multiplied by at `percent`.
+    pub fn gain(&self, percent: u32) -> f32 {
+        match percent.min(100) {
+            0 => 0.0,
+            p => 10f32.powf(-self.range_db * (100 - p) as f32 / 99.0 / 20.0),
+        }
+    }
+
+    /// `percent` moved `steps` steps, kept within 0..=100.
+    pub fn step(&self, percent: u32, steps: i32) -> u32 {
+        (percent as i64 + steps as i64 * self.step_percent as i64).clamp(0, 100) as u32
+    }
 }
 
 /// Bitstream formats we know how to pass through.
@@ -199,6 +255,17 @@ impl AudioPolicy {
         }
         if self.analog_volume_percent > 100 {
             return Err(invalid(path, "analog_volume_percent must be 0..=100"));
+        }
+        let v = &self.volume;
+        if !(1..=50).contains(&v.step_percent) {
+            return Err(invalid(path, "volume.step_percent must be 1..=50"));
+        }
+        if !(10.0..=96.0).contains(&v.range_db) {
+            return Err(invalid(path, "volume.range_db must be 10..=96"));
+        }
+        let i = v.initial_percent;
+        if [i.hdmi, i.analog, i.usb, i.bluetooth].iter().any(|&p| p > 100) {
+            return Err(invalid(path, "volume.initial_percent values must be 0..=100"));
         }
         Ok(())
     }
@@ -365,6 +432,21 @@ mod tests {
 
     fn repo_policy() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy")
+    }
+
+    #[test]
+    fn volume_is_even_in_decibels() {
+        let v = AudioPolicy::load_from(&repo_policy().join("audio-formats.toml")).unwrap().volume;
+        let db = |p| 20.0 * v.gain(p).log10();
+        assert_eq!(v.gain(100), 1.0);
+        assert_eq!(v.gain(0), 0.0);
+        assert!((db(1) + v.range_db).abs() < 0.01);
+        // Every step is the same number of dB.
+        let step = db(55) - db(50);
+        assert!((db(95) - db(90) - step).abs() < 0.01 && (db(10) - db(5) - step).abs() < 0.01);
+        assert_eq!(v.step(98, 1), 100);
+        assert_eq!(v.step(3, -1), 0);
+        assert_eq!(v.initial(tvos_ipc::OutputKind::Hdmi), 100);
     }
 
     #[test]

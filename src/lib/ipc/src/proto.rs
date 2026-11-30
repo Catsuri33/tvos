@@ -138,6 +138,10 @@ pub enum PlayerCommand {
     Stop,
     SelectAudio { index: usize },
     SelectSubtitle { index: Option<usize> },
+    /// The volume of output `output` (an `AudioOutput::id`) is now
+    /// `percent`: sent as the user moves it, ahead of the settings file
+    /// that the player also follows.
+    Volume { output: String, percent: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -621,7 +625,8 @@ pub enum OutputKind {
 pub enum VolumeMethod {
     /// Send CEC volume commands to the TV / AV receiver.
     Cec,
-    /// Scale samples in software (headphones, USB DACs).
+    /// Scale samples in software: the output gets PCM only (no format
+    /// passes through to it), whatever kind it is.
     Software,
     /// No volume control available.
     None,
@@ -664,6 +669,10 @@ pub struct AudioOutput {
     pub pcm_rate: Option<u32>,
     #[serde(default)]
     pub pcm_sample_bits: Option<u32>,
+    /// Its volume in percent when sound is scaled here (it gets PCM only);
+    /// None: full level, the receiver or TV has the volume.
+    #[serde(default)]
+    pub volume_percent: Option<u32>,
     /// What the device reports about itself, for Settings > Diagnostics.
     #[serde(default)]
     pub details: AudioDetails,

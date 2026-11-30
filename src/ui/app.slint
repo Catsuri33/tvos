@@ -3,7 +3,7 @@
 
 import { Theme, Icons } from "theme.slint";
 import { AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
-import { Icon, Toast, DialogButton } from "components.slint";
+import { Icon, Toast, DialogButton, VolumeBar } from "components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
 import { QuickSettingsPanel } from "quick.slint";
@@ -127,6 +127,10 @@ export component AppWindow inherits Window {
     in property <[KeyCap]> kb-keys;
     in property <int> kb-focus;
 
+    // The volume of an output that gets PCM only: the indicator a volume
+    // key shows.
+    in property <int> volume-percent;
+    in property <bool> volume-osd;
     in property <bool> toast-visible;
     in property <string> toast-text;
     in property <int> toast-tone; // 0 success, 1 info, 2 warning
@@ -335,6 +339,51 @@ export component AppWindow inherits Window {
                 text: root.toast-text;
                 icon: root.toast-tone == 0 ? Icons.check-circle : root.toast-tone == 2 ? Icons.alert : Icons.info;
                 icon-color: root.toast-tone == 0 ? Theme.success : root.toast-tone == 2 ? Theme.warning : Theme.accent;
+            }
+        }
+
+        // Volume indicator, top centre, after a volume key (the toasts are
+        // on the right). Never focusable.
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: root.volume-osd ? 48px : 24px;
+            width: 480px;
+            height: 80px;
+            opacity: root.volume-osd ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity, y { duration: Theme.toast; easing: Theme.ease; }
+            border-radius: Theme.radius-tile;
+            background: Theme.surface-3;
+            drop-shadow-offset-y: 16px;
+            drop-shadow-blur: 40px;
+            drop-shadow-color: #00000080;
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 20px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    data: root.volume-percent == 0 ? Icons.volume-off : Icons.volume;
+                    size: 28px;
+                    color: Theme.text;
+                }
+                VolumeBar {
+                    y: (parent.height - self.height) / 2;
+                    horizontal-stretch: 1;
+                    percent: root.volume-percent;
+                    track: Theme.line;
+                    fill: Theme.accent;
+                }
+                Text {
+                    min-width: 72px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    text: root.volume-percent == 0 ? "Muted" : root.volume-percent;
+                    color: Theme.text;
+                    font-family: Theme.ui-font;
+                    font-size: 22px;
+                    font-weight: 600;
+                }
             }
         }
 

@@ -428,6 +428,25 @@ export component QuickTile {
     }
 }
 
+// A volume level as a bar: `fill` on `track`, 0 to 100.
+export component VolumeBar {
+    in property <int> percent;
+    in property <color> track;
+    in property <color> fill;
+    height: 8px;
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.track;
+    }
+    Rectangle {
+        x: 0;
+        width: root.width * clamp(root.percent, 0, 100) / 100;
+        border-radius: self.height / 2;
+        background: root.fill;
+        animate width { duration: Theme.focus-move; easing: Theme.ease; }
+    }
+}
+
 // Remote hint chip + label.
 export component Hint {
     in property <string> key;
