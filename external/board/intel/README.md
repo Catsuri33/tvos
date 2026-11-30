@@ -17,8 +17,9 @@ just image intel-dev             # output/intel-dev/images/disk.img
 just flash intel-dev /dev/sdX
 ```
 
-It shows the kernel and every service's log on screen from the first
-moment (the firmware's framebuffer until the Intel driver takes over), and
+It has a root shell on the first serial port (`ttyS0`, 115200 8N1, no
+password; the kernel log goes there too), and shows the kernel and every
+service's log on screen from the first moment (the firmware's framebuffer until the Intel driver takes over), and
 keeps each boot's logs on the stick's data partition. To read them on
 another Linux machine, plug the stick in and look at its third partition
 (ext4, label `data`):

@@ -43,6 +43,10 @@ just efi-test intel  # boot it under UEFI in QEMU (no GPU there)
 just flash intel /dev/sdX   # write it to a USB stick
 ```
 
+The QEMU image and the development builds (`just image intel-dev`,
+`amd-dev`) have a root shell on the serial port: the terminal `just run-qemu`
+runs in, or `ttyS0` at 115200 on a PC. Release images have no shell at all.
+
 Desktop keys: arrows, Enter = OK, Esc/Backspace = Back, H = Home,
 M = Menu (quick settings), Space = play/pause, P = power.
 

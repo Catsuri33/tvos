@@ -9,6 +9,9 @@
 #  - `tvos.dev`: tvos-init keeps every boot's logs on the data partition
 #    (/data/log/boot-<n>/), readable later on another computer;
 #  - a kernel panic stays on screen instead of rebooting.
+#
+# Also in development builds (external/configs/dev.fragment): a root shell on
+# the serial port.
 
 CONFIG_VT=y
 CONFIG_VT_CONSOLE=y

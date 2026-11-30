@@ -1,0 +1,4 @@
+#!/bin/sh
+# Development builds: getty runs this on the serial port instead of asking
+# for a login name. A root shell, no password.
+exec /bin/login -f root
