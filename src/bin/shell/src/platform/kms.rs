@@ -3,7 +3,7 @@
 //! scanout buffers and we decide when to flip them.
 
 use crate::app::{DisplayState, Host};
-use crate::platform::video::VideoLayer;
+use crate::platform::video::{PlaneOutcome, VideoLayer};
 use crate::platform::Xrgb;
 use crate::{services, with_shell, AppWindow};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -49,6 +49,8 @@ struct Kms {
     video: Rc<RefCell<Option<VideoLayer>>>,
     /// The UI must be drawn whole into the shadow (video just stopped).
     redraw_all: Rc<Cell<bool>>,
+    /// The display refused the video plane for this title.
+    planes_refused: Rc<Cell<bool>>,
     start: Instant,
     tx: Sender<Event>,
     rx: RefCell<Option<Receiver<Event>>>,
@@ -106,7 +108,22 @@ impl Platform for Kms {
                         .map(|t| t.saturating_duration_since(Instant::now()))
                         .unwrap_or_else(|| Duration::from_secs_f64(0.5 / d.info.mode.refresh.max(1.0)))
                 };
-                if v.tick(lead) || ui {
+                let new = v.tick(lead);
+                if v.planes() && (new || (ui && v.on_plane())) {
+                    // The frame on the video plane as it is, the UI above.
+                    let mut disp = self.display.borrow_mut();
+                    if let PlaneOutcome::Refused(why) = v.present_planes(&mut disp, ui) {
+                        self.planes_refused.set(true);
+                        v.close(&mut disp);
+                        // Black and the UI until the player sends pixels.
+                        if let Err(e) = disp.present_frame(|px, stride| v.compose(px, stride)) {
+                            log::error!("present failed: {e}");
+                        }
+                        let _ = slint::invoke_from_event_loop(move || {
+                            with_shell(|s| s.video_planes_refused(why));
+                        });
+                    }
+                } else if new || ui {
                     // Straight into the scanout buffer, one pass.
                     if let Err(e) = self.display.borrow_mut().present_frame(|px, stride| v.compose(px, stride)) {
                         log::error!("present failed: {e}");
@@ -195,6 +212,7 @@ struct KmsHost {
     display: Rc<RefCell<KmsDisplay>>,
     video: Rc<RefCell<Option<VideoLayer>>>,
     redraw_all: Rc<Cell<bool>>,
+    planes_refused: Rc<Cell<bool>>,
     blanked: Rc<Cell<bool>>,
     window: Rc<MinimalSoftwareWindow>,
 }
@@ -220,6 +238,7 @@ impl Host for KmsHost {
             driver: d.info.driver.clone(),
             max_bpc: d.info.max_bpc,
             hdr_metadata: d.info.hdr_metadata,
+            video_planes: d.info.video_planes && !self.planes_refused.get(),
         })
     }
 
@@ -228,6 +247,9 @@ impl Host for KmsHost {
         let r = if blank { d.blank() } else { d.unblank() };
         if let Err(e) = r {
             log::warn!("display: blank={blank} failed: {e}");
+        }
+        if let Some(v) = self.video.borrow_mut().as_mut() {
+            v.display_reset();
         }
         self.blanked.set(blank);
         if !blank {
@@ -241,7 +263,11 @@ impl Host for KmsHost {
         if target == d.info.mode {
             return Ok(());
         }
-        d.set_mode(target).map_err(|e| e.to_string())
+        let r = d.set_mode(target).map_err(|e| e.to_string());
+        if let Some(v) = self.video.borrow_mut().as_mut() {
+            v.display_reset();
+        }
+        r
     }
 
     fn set_vrr(&self, on: bool) -> Result<(), String> {
@@ -253,7 +279,7 @@ impl Host for KmsHost {
         // New buffers, black: everything is drawn again.
         self.redraw_all.set(true);
         if let Some(v) = self.video.borrow_mut().as_mut() {
-            v.fresh = true;
+            v.display_reset();
         }
         self.window.request_redraw();
         r
@@ -276,9 +302,17 @@ impl Host for KmsHost {
             }
         });
         let stopped = layer.is_none() && self.video.borrow().is_some();
+        // The old frames' plane and framebuffers go first.
+        if let Some(mut old) = self.video.borrow_mut().take() {
+            old.close(&mut self.display.borrow_mut());
+        }
         *self.video.borrow_mut() = layer;
         if stopped {
             self.redraw_all.set(true);
+        }
+        if path.is_none() {
+            // The next title may well take the plane.
+            self.planes_refused.set(false);
         }
         self.window.request_redraw();
     }
@@ -318,6 +352,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let blanked = Rc::new(Cell::new(false));
     let video: Rc<RefCell<Option<VideoLayer>>> = Rc::new(RefCell::new(None));
     let redraw_all = Rc::new(Cell::new(false));
+    let planes_refused = Rc::new(Cell::new(false));
     slint::platform::set_platform(Box::new(Kms {
         window: window.clone(),
         display: display.clone(),
@@ -326,6 +361,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         blanked: blanked.clone(),
         video: video.clone(),
         redraw_all: redraw_all.clone(),
+        planes_refused: planes_refused.clone(),
         start: Instant::now(),
         tx: tx.clone(),
         rx: RefCell::new(Some(rx)),
@@ -354,7 +390,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let ui = AppWindow::new()?;
     ui.show()?;
-    let host = Rc::new(KmsHost { display, video, redraw_all, blanked, window: window.clone() });
+    let host = Rc::new(KmsHost { display, video, redraw_all, planes_refused, blanked, window: window.clone() });
     crate::start(&ui, services::Services::start(crate::service_sink()), host, Some(Duration::from_millis(1200)));
     ui.run()?;
     Ok(())

@@ -443,6 +443,7 @@ mod tests {
             hdr_hlg: true,
             tv_vrr: Some((48.0, 60.0)),
             vrr_capable: false,
+            video_planes: false,
             edid: Some(e),
             driver: "virtio_gpu".into(),
             max_bpc: None,

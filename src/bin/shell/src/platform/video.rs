@@ -13,12 +13,22 @@
 //! While the TV is in HDR the frames are 10-bit (XRGB2101010) in its
 //! signal, and the UI, which is SDR, is converted into it as it is
 //! blended (`tvos_display::hdr::SdrInHdr`).
+//!
+//! A ring of plane frames (decision 0017) holds no pixels: each frame is a
+//! decoder surface of the player, a DMA-BUF taken from it with
+//! `pidfd_getfd` and made a framebuffer once, put on the video plane as it
+//! is. The UI goes on the plane above, converted into that plane's buffer
+//! only on the rows that changed. If the display refuses a frame there,
+//! the layer says so ([`PlaneOutcome::Refused`]) and composes black and the
+//! UI until the player sends pixels again.
 
 use slint::platform::software_renderer::PremultipliedRgbaColor;
+use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tvos_display::hdr::{Eotf, SdrInHdr};
-use tvos_media::video::{mono_ns, Pick, Ring};
+use tvos_display::kms::{Dmabuf, KmsDisplay, Placement, UiPlane, VideoFb};
+use tvos_media::video::{mono_ns, Encoding, Kind, Pick, Ring};
 
 const CLEAR: PremultipliedRgbaColor = PremultipliedRgbaColor { red: 0, green: 0, blue: 0, alpha: 0 };
 
@@ -41,6 +51,32 @@ pub struct VideoLayer {
     pub totals: FrameTotals,
     /// The TV's HDR signal: frames are 10-bit in it, the UI is converted.
     hdr: Option<SdrInHdr>,
+    /// Plane rings: the player's process, the surfaces made framebuffers
+    /// (for table generation `table_gen`), the placements the display took.
+    pidfd: Option<OwnedFd>,
+    table_gen: u64,
+    imported: Vec<Option<VideoFb>>,
+    accepted: Vec<Accepted>,
+    /// Rows of the UI plane's two buffers still to be written (bit 0 and 1:
+    /// the buffer drawn into on even and odd UI presents).
+    ui_dirty: Vec<u8>,
+    ui_parity: usize,
+    /// The video plane is in use (frames went up that way).
+    on_plane: bool,
+    /// The display refused this ring's frames: compose without them.
+    refused: bool,
+}
+
+/// A kind of picture the display took on its video plane: format, table
+/// generation, source and screen rectangles.
+type Accepted = (u32, u64, [u32; 4], (i32, i32, u32, u32));
+
+/// What showing a plane frame came to.
+pub enum PlaneOutcome {
+    /// Up on the plane (or nothing new to show).
+    Shown,
+    /// The display won't take these frames on its plane, for this reason.
+    Refused(String),
 }
 
 /// How frames reached the screen, for the information panel.
@@ -54,8 +90,21 @@ pub struct FrameTotals {
 impl VideoLayer {
     pub fn open(path: &Path, (w, h): (u32, u32), hdr: Option<Eotf>) -> std::io::Result<Self> {
         let ring = Ring::open(path)?;
+        // The player's DMA-BUFs are taken from its process.
+        let pidfd = match ring.kind() {
+            Kind::Planes => {
+                let pid = ring.owner_pid().ok_or_else(|| std::io::Error::other("no player process in the ring's path"))?;
+                let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+                if fd < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Some(unsafe { OwnedFd::from_raw_fd(fd as i32) })
+            }
+            Kind::Pixels => None,
+        };
         log::info!(
-            "video: showing frames from {} ({:?}, screen {w}x{h}{})",
+            "video: showing {} from {} ({:?}, screen {w}x{h}{})",
+            if pidfd.is_some() { "GPU frames on a display plane" } else { "frames" },
             path.display(),
             ring.size(),
             hdr.map(|e| format!(", {e:?} signal")).unwrap_or_default()
@@ -72,7 +121,177 @@ impl VideoLayer {
             stats: (0, 0, Instant::now()),
             totals: FrameTotals::default(),
             hdr: hdr.map(SdrInHdr::new),
+            pidfd,
+            table_gen: u64::MAX,
+            imported: Vec::new(),
+            accepted: Vec::new(),
+            ui_dirty: vec![0b11; h as usize],
+            ui_parity: 0,
+            on_plane: false,
+            refused: false,
         })
+    }
+
+    /// The display was reset (mode, signal, blanking): the video plane went
+    /// back to the UI, and the UI plane's buffers are new.
+    pub fn display_reset(&mut self) {
+        self.fresh = true;
+        self.on_plane = false;
+    }
+
+    /// Frames go on the video plane (a plane ring the display hasn't refused).
+    pub fn planes(&self) -> bool {
+        self.pidfd.is_some() && !self.refused
+    }
+
+    /// The plane shows frames now: the UI goes over them on its own plane.
+    pub fn on_plane(&self) -> bool {
+        self.on_plane
+    }
+
+    /// The framebuffer of surface `i` of the player's table, made the first
+    /// time it is shown. A new table (the player's decoder started again)
+    /// lets go of the older ones.
+    fn video_fb(&mut self, disp: &mut KmsDisplay, i: usize) -> Result<tvos_display::kms::Placement, String> {
+        let (gen, table) = self.ring.surfaces();
+        if gen != self.table_gen {
+            for f in self.imported.drain(..).flatten() {
+                disp.release_video(f);
+            }
+            self.table_gen = gen;
+        }
+        let s = *table.get(i).ok_or_else(|| format!("surface {i} isn't in the player's table"))?;
+        if self.imported.len() < table.len() {
+            self.imported.resize_with(table.len(), || None);
+        }
+        if self.imported[i].is_none() {
+            let pidfd = self.pidfd.as_ref().ok_or("not a plane ring")?;
+            let fd = unsafe { libc::syscall(libc::SYS_pidfd_getfd, pidfd.as_fd(), s.fd, 0) };
+            if fd < 0 {
+                return Err(format!("can't take the player's surface: {}", std::io::Error::last_os_error()));
+            }
+            let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+            let d = Dmabuf {
+                width: s.width,
+                height: s.height,
+                fourcc: s.fourcc,
+                modifier: s.modifier,
+                planes: s.planes,
+                offsets: s.offsets,
+                pitches: s.pitches,
+            };
+            let fb = disp.import_video(fd.as_fd(), &d).map_err(|e| format!("{}: {e}", fourcc_name(s.fourcc)))?;
+            self.imported[i] = Some(fb);
+        }
+        let f = self.ring.plane_frame(self.shown.ok_or("no frame")?);
+        Ok(Placement {
+            fb: self.imported[i].as_ref().unwrap().handle(),
+            src: f.src,
+            dst: f.dst,
+            encoding: match f.encoding {
+                Encoding::Bt601 => 0,
+                Encoding::Bt709 => 1,
+                Encoding::Bt2020 => 2,
+            },
+            full_range: f.full_range,
+        })
+    }
+
+    /// Put the current frame on the video plane and the UI over it (`ui`:
+    /// the UI was drawn again since the last time), and wait for the
+    /// screen. The frames shown before it are free for the player then.
+    pub fn present_planes(&mut self, disp: &mut KmsDisplay, ui: bool) -> PlaneOutcome {
+        let Some(slot) = self.shown else { return PlaneOutcome::Shown };
+        let surface = self.ring.plane_frame(slot).surface as usize;
+        let placement = match self.video_fb(disp, surface) {
+            Ok(p) => p,
+            Err(e) => return self.refuse(e),
+        };
+        // Each new kind of picture (format, size, place) is tried first.
+        let fourcc = self.ring.surfaces().1.get(surface).map(|s| s.fourcc).unwrap_or(0);
+        let key = (fourcc, self.table_gen, placement.src, placement.dst);
+        if !self.accepted.contains(&key) {
+            if let Err(e) = disp.test_planes(&placement) {
+                return self.refuse(format!("{} {}x{} to {}x{}: {e}", fourcc_name(fourcc), placement.src[2], placement.src[3], placement.dst.2, placement.dst.3));
+            }
+            log::info!(
+                "video: {} {}x{} on the video plane at {}x{}+{}+{}",
+                fourcc_name(fourcc),
+                placement.src[2],
+                placement.src[3],
+                placement.dst.2,
+                placement.dst.3,
+                placement.dst.0,
+                placement.dst.1
+            );
+            self.accepted.push(key);
+        }
+        if !self.on_plane {
+            // The UI plane's buffers start clear: all of the UI goes in.
+            self.ui_dirty.fill(0b11);
+            self.ui_parity = 0;
+        }
+        let visible = self.rows.iter().any(|&r| r);
+        let ui_plane = if !visible {
+            UiPlane::Off
+        } else if ui || !self.on_plane || self.ui_dirty.iter().any(|d| d & (1 << self.ui_parity) != 0) {
+            match self.draw_ui_plane(disp) {
+                Ok(()) => UiPlane::New,
+                Err(e) => return self.refuse(format!("no UI plane buffer: {e}")),
+            }
+        } else {
+            UiPlane::Same
+        };
+        if let Err(e) = disp.present_planes(&placement, ui_plane) {
+            return self.refuse(format!("commit: {e}"));
+        }
+        if ui_plane == UiPlane::New {
+            self.ui_parity ^= 1;
+        }
+        self.on_plane = true;
+        self.ring.release_shown_except(slot);
+        PlaneOutcome::Shown
+    }
+
+    /// The rows of the UI that changed since this buffer was last drawn,
+    /// into the UI plane's back buffer (ARGB8888, premultiplied).
+    fn draw_ui_plane(&mut self, disp: &mut KmsDisplay) -> std::io::Result<()> {
+        let bit = 1u8 << self.ui_parity;
+        let (px, stride) = disp.ui_plane_buffer()?;
+        let w = self.width.min(stride);
+        for y in 0..self.height.min(px.len() / stride.max(1)) {
+            if self.ui_dirty[y] & bit == 0 {
+                continue;
+            }
+            self.ui_dirty[y] &= !bit;
+            let out = &mut px[y * stride..y * stride + w];
+            if !self.rows[y] {
+                out.fill(0);
+                continue;
+            }
+            let ov = &self.overlay[y * self.width..y * self.width + w];
+            for (o, p) in out.iter_mut().zip(ov) {
+                *o = argb(p, self.hdr.as_ref());
+            }
+        }
+        Ok(())
+    }
+
+    fn refuse(&mut self, why: String) -> PlaneOutcome {
+        self.refused = true;
+        PlaneOutcome::Refused(why)
+    }
+
+    /// Before the layer goes: the video plane gives way to the UI (black
+    /// until it is drawn again), and every framebuffer is let go of.
+    pub fn close(&mut self, disp: &mut KmsDisplay) {
+        for f in self.imported.drain(..).flatten() {
+            disp.release_video(f);
+        }
+        if let Err(e) = disp.leave_planes() {
+            log::warn!("display: can't leave the video plane: {e}");
+        }
+        self.on_plane = false;
     }
 
     /// Slint redrew these rectangles (x, y, w, h) of the overlay.
@@ -83,6 +302,7 @@ impl VideoLayer {
             for row in y0..y1 {
                 let px = &self.overlay[row * self.width..(row + 1) * self.width];
                 self.rows[row] = px.iter().any(|p| p.alpha != 0);
+                self.ui_dirty[row] = 0b11;
             }
         }
     }
@@ -95,6 +315,11 @@ impl VideoLayer {
         let new = match self.ring.pick(now, clock.rate == 0) {
             Pick::Show { slot, dropped } => {
                 self.shown = Some(slot);
+                // Plane frames the display refused never go up: the older
+                // ones are free at once, or the player would run out.
+                if self.pidfd.is_some() && self.refused {
+                    self.ring.release_shown_except(slot);
+                }
                 self.stats.0 += 1;
                 self.stats.1 += dropped as u64;
                 self.totals.shown += 1;
@@ -122,7 +347,8 @@ impl VideoLayer {
         let (vw, vh) = self.ring.size();
         let (vw, vh) = (vw as usize, vh as usize);
         let src_stride = self.ring.stride();
-        let frame = self.shown.map(|i| self.ring.frame(i));
+        // A plane ring has no pixels: black under the UI.
+        let frame = self.shown.filter(|_| self.ring.kind() == Kind::Pixels).map(|i| self.ring.frame(i));
         let w = self.width.min(stride);
         let rows = self.height.min(dst.len() / stride.max(1));
         let n = vw.min(w);
@@ -177,6 +403,28 @@ impl VideoLayer {
     }
 }
 
+/// A premultiplied UI pixel for the UI plane: ARGB8888, colours converted
+/// into the HDR signal when the TV is in one (8 bits of it: the UI is SDR
+/// content, banding-free at that depth).
+fn argb(p: &PremultipliedRgbaColor, hdr: Option<&SdrInHdr>) -> u32 {
+    let a = p.alpha as u32;
+    match (a, hdr) {
+        (0, _) => 0,
+        (_, None) => a << 24 | (p.red as u32) << 16 | (p.green as u32) << 8 | p.blue as u32,
+        (_, Some(conv)) => {
+            let un = |c: u8| ((c as u32 * 255 + a / 2) / a).min(255) as u8;
+            let [r, g, b] = conv.components(un(p.red), un(p.green), un(p.blue));
+            let pre = |c: u16| ((c as u32 >> 2) * a + 127) / 255;
+            a << 24 | pre(r) << 16 | pre(g) << 8 | pre(b)
+        }
+    }
+}
+
+/// "P010", "NV12": a DRM format's name.
+fn fourcc_name(f: u32) -> String {
+    f.to_le_bytes().iter().map(|&b| if b.is_ascii_graphic() { b as char } else { '?' }).collect()
+}
+
 impl Drop for VideoLayer {
     fn drop(&mut self) {
         log::info!("video: {} frames shown, {} dropped (late) since the last report; stopped", self.stats.0, self.stats.1);
@@ -207,5 +455,39 @@ mod tests {
         assert_eq!(dst[6], (128 + (0xC0 * 127 + 127) / 255) << 16 | (128 + (0x80 * 127 + 127) / 255) << 8 | (128 + (0x40 * 127 + 127) / 255));
         assert_eq!(dst[7], 0xC08040);
         assert_eq!(dst[4], 0xDEAD_BEEF, "padding past the width is left alone");
+    }
+
+    #[test]
+    fn ui_plane_pixels_are_premultiplied_argb() {
+        let half_white = PremultipliedRgbaColor { red: 128, green: 128, blue: 128, alpha: 128 };
+        assert_eq!(argb(&half_white, None), 0x8080_8080);
+        assert_eq!(argb(&CLEAR, None), 0);
+        // In PQ, SDR white is 203 nits: about 58% of the signal, premultiplied.
+        let conv = SdrInHdr::new(Eotf::Pq);
+        let white = argb(&PremultipliedRgbaColor { red: 255, green: 255, blue: 255, alpha: 255 }, Some(&conv));
+        assert_eq!(white >> 24, 255);
+        let r = (white >> 16) & 0xff;
+        assert!((145..=150).contains(&r), "{r}");
+        let half = argb(&half_white, Some(&conv));
+        assert_eq!(half >> 24, 128);
+    }
+
+    #[test]
+    fn a_plane_ring_composes_black_under_the_ui() {
+        let ring = Ring::create_planes(4, 2, 2).unwrap();
+        let path = ring.path().to_path_buf();
+        let i = ring.acquire().unwrap();
+        ring.publish_plane(
+            i,
+            &tvos_media::video::PlaneFrame { surface: 0, src: [0, 0, 4, 2], dst: (0, 0, 4, 2), encoding: Encoding::Bt709, full_range: false },
+            0,
+            0,
+        );
+        let mut v = VideoLayer::open(&path, (4, 2), None).unwrap();
+        assert!(v.planes() && !v.on_plane());
+        assert!(v.tick(Duration::ZERO));
+        let mut dst = vec![0xDEAD_BEEFu32; 4 * 2];
+        v.compose(&mut dst, 4);
+        assert!(dst.iter().all(|&p| p == 0));
     }
 }

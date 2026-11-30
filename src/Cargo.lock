@@ -4385,6 +4385,7 @@ dependencies = [
 name = "tvos-ipc"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "log",
  "serde",
  "serde_json",
@@ -4415,6 +4416,7 @@ dependencies = [
 name = "tvos-player"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "log",
  "tvos-av",
  "tvos-ipc",

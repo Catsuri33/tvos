@@ -19,6 +19,14 @@
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/hwcontext.h>
+#include <unistd.h>
+#ifdef TAV_VAAPI
+#include <libavutil/hwcontext_vaapi.h>
+#include <va/va.h>
+#include <va/va_drmcommon.h>
+#else
+typedef unsigned int VASurfaceID;
+#endif
 #include <libavutil/imgutils.h>
 #include <libavutil/mastering_display_metadata.h>
 #include <libavutil/opt.h>
@@ -89,6 +97,15 @@ struct tav {
      * A GPU frame is copied out only when it is shown (tav_video), into
      * `sw`, whose buffers are kept from frame to frame. */
     AVFrame *vlast;
+    /* Frames on a display plane (tav_video_plane): the decoder's surfaces
+     * as DMA-BUFs (exported once each, for the pool `gpool`), and the
+     * frames kept alive while the screen may show them. */
+    VASurfaceID gid[TAV_MAX_SURFACES];
+    tav_surface gsurf[TAV_MAX_SURFACES];
+    int ngsurf;
+    const void *gpool;
+    uint64_t ggen;
+    AVFrame *held[TAV_MAX_HELD];
     /* Output buffers whose black bars are already drawn for the current
      * picture geometry (the bars never change while it stays the same). */
     uint8_t *barred[16];
@@ -164,9 +181,10 @@ static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwacce
         if (hwaccel && av_hwdevice_ctx_create(&t->hw, AV_HWDEVICE_TYPE_VAAPI, NULL, NULL, 0) == 0) {
             c->hw_device_ctx = av_buffer_ref(t->hw);
             c->get_format = get_hw_format;
-            /* The last frame stays referenced (vlast) while the next ones
-             * decode: room for it in the surface pool. */
-            c->extra_hw_frames = 2;
+            /* Room in the surface pool for the last frame (vlast) and for
+             * the frames a display plane holds (TAV_MAX_HELD at most, the
+             * player's ring uses fewer) while the next ones decode. */
+            c->extra_hw_frames = 2 + 8;
             t->hw_active = 1;
         }
     }
@@ -436,9 +454,24 @@ static void pt_write(tav *t, AVPacket *pkt) {
     av_packet_free(&p);
 }
 
+static void gsurf_clear(tav *t) {
+    for (int i = 0; i < t->ngsurf; i++)
+        close(t->gsurf[i].fd);
+    t->ngsurf = 0;
+    t->gpool = NULL;
+    t->ggen++;
+}
+
+void tav_plane_release(tav *t) {
+    for (int i = 0; i < TAV_MAX_HELD; i++)
+        av_frame_free(&t->held[i]);
+}
+
 void tav_close(tav *t) {
     if (!t)
         return;
+    tav_plane_release(t);
+    gsurf_clear(t);
     if (t->fmt)
         sub_off(t);
     if (t->assr)
@@ -1013,24 +1046,169 @@ static void no_free(void *opaque, uint8_t *data) {
     (void)data;
 }
 
+/* Where the picture goes in the output: as large as fits, keeping its
+ * shape (sample aspect included), centred; black bars fill the rest. */
+static void fit_picture(const tav *t, const AVFrame *f, int *x0, int *y0, int *w, int *h) {
+    AVRational sar = f->sample_aspect_ratio.num ? f->sample_aspect_ratio : (AVRational){1, 1};
+    double aspect = (double)f->width * sar.num / ((double)f->height * sar.den);
+    *w = t->out_w;
+    *h = (int)(t->out_w / aspect + 0.5);
+    if (*h > t->out_h) {
+        *h = t->out_h;
+        *w = (int)(t->out_h * aspect + 0.5);
+    }
+    *w &= ~1;
+    *h &= ~1;
+    *x0 = (t->out_w - *w) / 2;
+    *y0 = (t->out_h - *h) / 2;
+}
+
+/* ------------------------------------------------- display planes ---- */
+
+#ifdef TAV_VAAPI
+/* The table index of the surface behind a VAAPI frame, exporting it as a
+ * DMA-BUF the first time it is seen; <0 if it can't be. A new surface pool
+ * (the decoder started again: new size, new stream) empties the table. */
+static int plane_surface(tav *t, const AVFrame *f, char *why, int whylen) {
+    AVHWFramesContext *fc = (AVHWFramesContext *)f->hw_frames_ctx->data;
+    if (t->gpool != fc) {
+        gsurf_clear(t);
+        t->gpool = fc;
+    }
+    VASurfaceID id = (VASurfaceID)(uintptr_t)f->data[3];
+    for (int i = 0; i < t->ngsurf; i++)
+        if (t->gid[i] == id)
+            return i;
+    if (t->ngsurf == TAV_MAX_SURFACES) {
+        snprintf(why, whylen, "more than %d decoder surfaces", TAV_MAX_SURFACES);
+        return -1;
+    }
+    VADisplay dpy = ((AVVAAPIDeviceContext *)fc->device_ctx->hwctx)->display;
+    VADRMPRIMESurfaceDescriptor d;
+    VAStatus st = vaExportSurfaceHandle(dpy, id, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
+                                        VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_COMPOSED_LAYERS, &d);
+    if (st != VA_STATUS_SUCCESS) {
+        snprintf(why, whylen, "the driver can't export its surfaces (%s)", vaErrorStr(st));
+        return -1;
+    }
+    if (d.num_objects != 1 || d.num_layers != 1 || d.layers[0].num_planes > 4) {
+        for (uint32_t i = 0; i < d.num_objects; i++)
+            close(d.objects[i].fd);
+        snprintf(why, whylen, "surfaces in %u buffers, %u layers", d.num_objects, d.num_layers);
+        return -1;
+    }
+    tav_surface *s = &t->gsurf[t->ngsurf];
+    memset(s, 0, sizeof *s);
+    s->fd = d.objects[0].fd;
+    s->width = d.width;
+    s->height = d.height;
+    s->fourcc = d.layers[0].drm_format;
+    s->modifier = d.objects[0].drm_format_modifier;
+    s->planes = d.layers[0].num_planes;
+    for (uint32_t p = 0; p < s->planes; p++) {
+        s->offset[p] = d.layers[0].offset[p];
+        s->pitch[p] = d.layers[0].pitch[p];
+    }
+    t->gid[t->ngsurf] = id;
+    return t->ngsurf++;
+}
+#endif
+
+int tav_plane_blocker(tav *t, char *why, int whylen) {
+    const AVFrame *f = t->vlast;
+#ifndef TAV_VAAPI
+    (void)f;
+    snprintf(why, whylen, "built without VA-API");
+    return 1;
+#endif
+    if (f->format != AV_PIX_FMT_VAAPI || !f->hw_frames_ctx) {
+        snprintf(why, whylen, "decoded in software");
+        return 1;
+    }
+    if (t->si >= 0) {
+        snprintf(why, whylen, "subtitles are drawn into the picture");
+        return 1;
+    }
+    int transfer = frame_transfer(t, f);
+    if (transfer && transfer != t->out_transfer) {
+        snprintf(why, whylen, "HDR tone-mapped for an SDR screen");
+        return 1;
+    }
+    return 0;
+}
+
+void tav_plane_release_one(tav *t, int hold) {
+    if (hold >= 0 && hold < TAV_MAX_HELD)
+        av_frame_free(&t->held[hold]);
+}
+
+int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen) {
+    AVFrame *f = t->vlast;
+    if (!f->width || !t->out_w)
+        return AVERROR(EINVAL);
+    if (hold < 0 || hold >= TAV_MAX_HELD)
+        return AVERROR(EINVAL);
+    if (tav_plane_blocker(t, why, whylen))
+        return 0;
+#ifndef TAV_VAAPI
+    (void)pf;
+    return 0;
+#else
+    int transfer = frame_transfer(t, f);
+    int i = plane_surface(t, f, why, whylen);
+    if (i < 0)
+        return 0;
+    /* Decoding is done before the screen reads it. */
+    VADisplay dpy = ((AVVAAPIDeviceContext *)((AVHWFramesContext *)f->hw_frames_ctx->data)->device_ctx->hwctx)->display;
+    vaSyncSurface(dpy, t->gid[i]);
+    if (!t->held[hold] && !(t->held[hold] = av_frame_alloc()))
+        return AVERROR(ENOMEM);
+    av_frame_unref(t->held[hold]);
+    int r = av_frame_ref(t->held[hold], f);
+    if (r < 0)
+        return r;
+    memset(pf, 0, sizeof *pf);
+    pf->surface = i;
+    pf->src_x = (int)f->crop_left;
+    pf->src_y = (int)f->crop_top;
+    pf->src_w = f->width;
+    pf->src_h = f->height;
+    fit_picture(t, f, &pf->dst_x, &pf->dst_y, &pf->dst_w, &pf->dst_h);
+    switch (f->colorspace) {
+    case AVCOL_SPC_BT2020_NCL:
+    case AVCOL_SPC_BT2020_CL:
+        pf->encoding = 2;
+        break;
+    case AVCOL_SPC_BT709:
+        pf->encoding = 1;
+        break;
+    case AVCOL_SPC_SMPTE170M:
+    case AVCOL_SPC_BT470BG:
+        pf->encoding = 0;
+        break;
+    default:
+        pf->encoding = transfer ? 2 : f->height >= 720 ? 1 : 0;
+    }
+    pf->full_range = f->color_range == AVCOL_RANGE_JPEG;
+    t->last_sw_format = ((AVHWFramesContext *)f->hw_frames_ctx->data)->sw_format;
+    return 1;
+#endif
+}
+
+int tav_plane_surfaces(tav *t, const tav_surface **list, uint64_t *generation) {
+    *list = t->gsurf;
+    *generation = t->ggen;
+    return t->ngsurf;
+}
+
 int tav_video(tav *t, uint8_t *dst, int stride) {
     if (!t->vlast->width || !t->out_w)
         return -1;
     AVFrame *f = shown_frame(t);
     if (!f)
         return -1;
-    /* Fit the picture in the output, keeping its shape (sample aspect
-     * included); black bars fill the rest. */
-    AVRational sar = f->sample_aspect_ratio.num ? f->sample_aspect_ratio : (AVRational){1, 1};
-    double aspect = (double)f->width * sar.num / ((double)f->height * sar.den);
-    int w = t->out_w, h = (int)(t->out_w / aspect + 0.5);
-    if (h > t->out_h) {
-        h = t->out_h;
-        w = (int)(t->out_h * aspect + 0.5);
-    }
-    w &= ~1;
-    h &= ~1;
-    int x0 = (t->out_w - w) / 2, y0 = (t->out_h - h) / 2;
+    int x0, y0, w, h;
+    fit_picture(t, f, &x0, &y0, &w, &h);
     int transfer = frame_transfer(t, f);
     /* In the TV's own HDR signal: as it is, 10-bit, straight from swscale.
      * Other HDR: RGB48 for the tone mapper. SDR: BGRX. */

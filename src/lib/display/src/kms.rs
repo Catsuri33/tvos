@@ -2,9 +2,10 @@
 //!
 //! The shell opens the DRM device, picks the connected connector, decides the
 //! mode with [`crate::modes::choose_ui_mode`] and presents frames in one of
-//! two ways, see [`Present`]. Video planes and HDR metadata (HDR_OUTPUT_METADATA,
-//! Colorspace, max bpc) are set through the same device when the player
-//! lands on its own plane; the UI path only needs the primary plane.
+//! two ways, see [`Present`]. HDR metadata (HDR_OUTPUT_METADATA, Colorspace,
+//! max bpc) is set through the same device. Video decoded on the GPU can go
+//! on its own plane, the UI on one above it (`planes`, decision 0017);
+//! otherwise the UI path only needs the primary plane.
 
 use crate::edid::{self, Edid};
 use crate::hdr::{self, Eotf, Mastering, SdrInHdr};
@@ -18,6 +19,9 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
 use tvos_policy::DisplayPolicy;
+
+mod planes;
+pub use planes::{Dmabuf, Placement, VideoFb};
 
 struct Card(File);
 
@@ -88,7 +92,24 @@ pub struct DisplayInfo {
     pub max_bpc: Option<(u64, u64)>,
     /// The driver can send HDR metadata to the TV (`HDR_OUTPUT_METADATA`).
     pub hdr_metadata: bool,
+    /// Video can go on a display plane under a UI plane (atomic API, a
+    /// primary plane that takes YCbCr, an overlay above it).
+    pub video_planes: bool,
 }
+
+/// How the UI plane is set in a plane commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiPlane {
+    /// Nothing of the UI shows: the plane is off.
+    Off,
+    /// As last time.
+    Same,
+    /// What was just drawn into [`KmsDisplay::ui_plane_buffer`].
+    New,
+}
+
+/// The UI plane's two ARGB8888 buffers while video is on a plane.
+type UiBuffers = ([DumbBuffer; 2], [framebuffer::Handle; 2], [Mapping; 2]);
 
 /// A scanout buffer mapped into our memory for as long as it exists:
 /// mapping it for every frame would fault every page in again.
@@ -137,6 +158,18 @@ pub struct KmsDisplay {
     /// `max bpc` and the `HDR_OUTPUT_METADATA` blob while in HDR.
     sdr_bpc: Option<u64>,
     hdr_blob: Option<u64>,
+    /// Video and UI planes, if the driver has them (see `planes`).
+    planes: Option<planes::Planes>,
+    /// The video plane shows video now (not the UI buffers).
+    in_planes: bool,
+    ui_bufs: Option<UiBuffers>,
+    /// The UI buffer on screen; the other is drawn into.
+    ui_front: usize,
+    /// UI shown in the last plane commit.
+    ui_on: bool,
+    /// Video framebuffers let go of: destroyed after the next flip (taking
+    /// one away while the screen shows it would turn its plane off).
+    retired: Vec<VideoFb>,
 }
 
 /// Scanout buffers, their framebuffers and their mappings.
@@ -241,6 +274,8 @@ impl KmsDisplay {
         let (b0, f0, m0) = scanout_buffer(&card, (w as u32, h as u32), false)?;
         let (b1, f1, m1) = scanout_buffer(&card, (w as u32, h as u32), false)?;
         card.set_crtc(crtc, Some(f0), (0, 0), &[conn.handle()], Some(drm_mode))?;
+        // Video planes only where scanout is real (not a copy to a host).
+        let planes = if present == Present::Flip { planes::find(&card, crtc) } else { None };
 
         let mode = to_mode(&drm_mode);
         log::info!(
@@ -267,11 +302,28 @@ impl KmsDisplay {
             current: drm_mode,
             ui_mode: mode,
             auto_mode: auto,
-            info: DisplayInfo { connector: conn_name, mode, edid, offered, native, vrr_capable, driver, max_bpc, hdr_metadata },
+            info: DisplayInfo {
+                connector: conn_name,
+                mode,
+                edid,
+                offered,
+                native,
+                vrr_capable,
+                driver,
+                max_bpc,
+                hdr_metadata,
+                video_planes: planes.is_some(),
+            },
             vrr_on: false,
             hdr: None,
             sdr_bpc: None,
             hdr_blob: None,
+            planes,
+            in_planes: false,
+            ui_bufs: None,
+            ui_front: 0,
+            ui_on: false,
+            retired: Vec::new(),
         })
     }
 
@@ -393,17 +445,7 @@ impl KmsDisplay {
         }
         let fb = self.fbs[self.back];
         match self.card.page_flip(self.crtc, fb, PageFlipFlags::EVENT, None) {
-            Ok(()) => {
-                // Block until the flip event arrives (vblank-paced).
-                'wait: loop {
-                    for ev in self.card.receive_events()? {
-                        if let drm::control::Event::PageFlip(_) = ev {
-                            self.last_flip = Some(std::time::Instant::now());
-                            break 'wait;
-                        }
-                    }
-                }
-            }
+            Ok(()) => self.wait_flip()?,
             // Drivers without page flip support: fall back to a mode set.
             Err(_) => {
                 let mode = self.card.get_crtc(self.crtc)?.mode();
@@ -412,6 +454,18 @@ impl KmsDisplay {
         }
         self.back ^= 1;
         Ok(())
+    }
+
+    /// Block until the flip event arrives (vblank-paced).
+    fn wait_flip(&mut self) -> io::Result<()> {
+        loop {
+            for ev in self.card.receive_events()? {
+                if let drm::control::Event::PageFlip(_) = ev {
+                    self.last_flip = Some(std::time::Instant::now());
+                    return Ok(());
+                }
+            }
+        }
     }
 
     fn front(&self) -> usize {
@@ -423,6 +477,7 @@ impl KmsDisplay {
 
     /// Blank the screen (standby). The TV sees "no signal".
     pub fn blank(&mut self) -> io::Result<()> {
+        self.leave_planes()?;
         self.card.set_crtc(self.crtc, None, (0, 0), &[], None)
     }
 
@@ -464,6 +519,7 @@ impl KmsDisplay {
     /// mode matching); a new resolution gets new scanout buffers, starting
     /// black, and [`Self::size`] changes: the caller redraws everything.
     pub fn set_mode(&mut self, mode: Mode) -> io::Result<()> {
+        self.leave_planes()?;
         let m = *self
             .drm_modes
             .iter()
@@ -541,6 +597,7 @@ impl KmsDisplay {
     /// infoframe (`HDR_OUTPUT_METADATA`), with new 10-bit buffers (black,
     /// like a mode change: redraw everything). The TV resyncs.
     pub fn set_hdr(&mut self, signal: Option<(Eotf, Mastering)>) -> io::Result<()> {
+        self.leave_planes()?;
         let Some((eotf, mastering)) = signal else {
             if self.hdr.is_none() {
                 return Ok(());
@@ -612,8 +669,126 @@ impl KmsDisplay {
     }
 }
 
+impl KmsDisplay {
+    /// Make a decoder surface (the player's DMA-BUF, `fd` dup'ed into this
+    /// process) a framebuffer for the video plane.
+    pub fn import_video(&self, fd: std::os::fd::BorrowedFd<'_>, d: &Dmabuf) -> io::Result<VideoFb> {
+        planes::import(&self.card, fd, d)
+    }
+
+    /// Let go of a video framebuffer once the screen no longer shows it.
+    pub fn release_video(&mut self, f: VideoFb) {
+        self.retired.push(f);
+    }
+
+    /// The UI plane's back buffer (ARGB8888, premultiplied; colours in the
+    /// HDR signal while in HDR) and its stride in pixels: draw the UI here,
+    /// then present with [`UiPlane::New`].
+    pub fn ui_plane_buffer(&mut self) -> io::Result<(&mut [u32], usize)> {
+        if self.ui_bufs.is_none() {
+            let size = self.size();
+            let (b0, f0, m0) = argb_buffer(&self.card, size)?;
+            let (b1, f1, m1) = match argb_buffer(&self.card, size) {
+                Ok(b) => b,
+                Err(e) => {
+                    drop(m0);
+                    let _ = self.card.destroy_framebuffer(f0);
+                    let _ = self.card.destroy_dumb_buffer(b0);
+                    return Err(e);
+                }
+            };
+            self.ui_bufs = Some(([b0, b1], [f0, f1], [m0, m1]));
+            self.ui_front = 0;
+        }
+        let back = self.ui_front ^ 1;
+        let bufs = self.ui_bufs.as_mut().unwrap();
+        use drm::buffer::Buffer;
+        let stride = bufs.0[back].pitch() as usize / 4;
+        Ok((bufs.2[back].pixels(), stride))
+    }
+
+    fn plane_request(&self, video: &Placement, ui: UiPlane) -> Option<drm::control::atomic::AtomicModeReq> {
+        let planes = self.planes.as_ref()?;
+        let ui_fb = match (ui, &self.ui_bufs) {
+            (UiPlane::Off, _) | (_, None) => None,
+            (UiPlane::Same, Some(b)) => self.ui_on.then_some(b.1[self.ui_front]),
+            (UiPlane::New, Some(b)) => Some(b.1[self.ui_front ^ 1]),
+        };
+        Some(planes.request(self.crtc, self.size(), video, ui_fb))
+    }
+
+    /// Whether the display takes this frame on the video plane (the format,
+    /// the scaling), with the UI plane on: nothing is shown.
+    pub fn test_planes(&self, video: &Placement) -> io::Result<()> {
+        use drm::control::AtomicCommitFlags;
+        let req = self.plane_request(video, UiPlane::Off).ok_or_else(|| io::Error::other("no video planes"))?;
+        self.card.atomic_commit(AtomicCommitFlags::TEST_ONLY, req)
+    }
+
+    /// Show `video` on the video plane and the UI over it, and wait until
+    /// it is on screen. Video framebuffers let go of are destroyed then.
+    pub fn present_planes(&mut self, video: &Placement, ui: UiPlane) -> io::Result<()> {
+        use drm::control::AtomicCommitFlags;
+        let req = self.plane_request(video, ui).ok_or_else(|| io::Error::other("no video planes"))?;
+        self.card.atomic_commit(AtomicCommitFlags::PAGE_FLIP_EVENT | AtomicCommitFlags::NONBLOCK, req)?;
+        self.wait_flip()?;
+        self.in_planes = true;
+        match ui {
+            UiPlane::Off => self.ui_on = false,
+            UiPlane::New if self.ui_bufs.is_some() => {
+                self.ui_front ^= 1;
+                self.ui_on = true;
+            }
+            _ => {}
+        }
+        for f in self.retired.drain(..) {
+            planes::release(&self.card, f);
+        }
+        Ok(())
+    }
+
+    /// Back to the UI alone on the primary plane (black until the UI is
+    /// drawn again: the caller redraws everything), the UI plane off, its
+    /// buffers and every video framebuffer let go of.
+    pub fn leave_planes(&mut self) -> io::Result<()> {
+        if !self.in_planes {
+            self.drop_plane_buffers();
+            return Ok(());
+        }
+        let Some(planes) = self.planes.as_ref() else { return Ok(()) };
+        let back = self.back;
+        self.maps[back].pixels().fill(0);
+        let req = planes.request_ui_only(self.crtc, self.size(), self.fbs[back]);
+        // A blocking commit: done once the screen shows it.
+        self.card.atomic_commit(drm::control::AtomicCommitFlags::empty(), req)?;
+        self.in_planes = false;
+        self.ui_on = false;
+        if self.present == Present::Flip {
+            self.back ^= 1;
+        }
+        self.prev_damage.clear();
+        self.drop_plane_buffers();
+        log::info!("display: video plane off");
+        Ok(())
+    }
+
+    fn drop_plane_buffers(&mut self) {
+        for f in self.retired.drain(..) {
+            planes::release(&self.card, f);
+        }
+        if let Some((buffers, fbs, maps)) = self.ui_bufs.take() {
+            drop(maps);
+            for (fb, db) in fbs.into_iter().zip(buffers) {
+                let _ = self.card.destroy_framebuffer(fb);
+                let _ = self.card.destroy_dumb_buffer(db);
+            }
+        }
+    }
+}
+
 impl Drop for KmsDisplay {
     fn drop(&mut self) {
+        let _ = self.leave_planes();
         for (fb, db) in self.fbs.iter().zip(self.buffers.iter()) {
             let _ = self.card.destroy_framebuffer(*fb);
             let _ = self.card.destroy_dumb_buffer(*db);
@@ -647,6 +822,29 @@ fn scanout_buffer(card: &Card, (w, h): (u32, u32), deep: bool) -> io::Result<(Du
         }
     };
     Ok((db, fb, mapping))
+}
+
+/// A clear ARGB8888 buffer for the UI plane, its framebuffer, its mapping.
+fn argb_buffer(card: &Card, (w, h): (u32, u32)) -> io::Result<(DumbBuffer, framebuffer::Handle, Mapping)> {
+    use drm::buffer::DrmFourcc;
+    let mut db = card.create_dumb_buffer((w, h), DrmFourcc::Argb8888, 32)?;
+    let mapping = {
+        let mut map = card.map_dumb_buffer(&mut db)?;
+        let bytes: &mut [u8] = map.as_mut();
+        bytes.fill(0);
+        let m = Mapping { ptr: bytes.as_mut_ptr(), len: bytes.len() };
+        std::mem::forget(map);
+        m
+    };
+    // Depth 32 with 32 bpp is ARGB8888 for the legacy call.
+    match card.add_framebuffer(&db, 32, 32) {
+        Ok(fb) => Ok((db, fb, mapping)),
+        Err(e) => {
+            drop(mapping);
+            let _ = card.destroy_dumb_buffer(db);
+            Err(e)
+        }
+    }
 }
 
 /// Rectangles (x1, y1, x2, y2) to copy into the buffer about to be shown:

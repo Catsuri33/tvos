@@ -13,6 +13,14 @@
 //! WRITING (the player is), READY (waiting for its time) or SHOWN (on
 //! screen; the shell frees it when the next one replaces it). A seek bumps
 //! the generation: frames of an older one are never shown.
+//!
+//! A ring holds one of two kinds of frames ([`Kind`]): pixels at the
+//! screen's size, or, for a display plane, references to the decoder's
+//! own GPU surfaces (DMA-BUFs listed in the ring's surface table, opened by
+//! the shell with `pidfd_getfd`) and where each picture goes on the screen.
+//! Nothing is copied then; a plane frame stays SHOWN until the screen has
+//! flipped past it ([`Ring::release_shown_except`]), as the GPU reads it
+//! until then.
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -20,8 +28,53 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 
-const MAGIC: u32 = 0x7476_6631; // "tvf1"
+const MAGIC: u32 = 0x7476_6632; // "tvf2"
 pub const MAX_SLOTS: usize = 16;
+/// Surfaces a plane ring can list (the decoder's pool).
+pub const MAX_SURFACES: usize = 64;
+
+/// What a ring's slots hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The picture at the screen's size, BGRX (XRGB2101010 in HDR).
+    Pixels,
+    /// A GPU surface for a display plane, and where it goes.
+    Planes,
+}
+
+/// A decoder surface shared as a DMA-BUF: its fd in the player, size, DRM
+/// format and modifier, and its planes' offsets and pitches.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Surface {
+    pub fd: i32,
+    pub width: u32,
+    pub height: u32,
+    pub fourcc: u32,
+    pub modifier: u64,
+    pub planes: u32,
+    pub offsets: [u32; 4],
+    pub pitches: [u32; 4],
+}
+
+/// The YCbCr matrix of a plane frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encoding {
+    Bt601,
+    Bt709,
+    Bt2020,
+}
+
+/// A frame on a display plane: the picture (x, y, w, h) in surface
+/// `surface` of the table, onto `dst` (x, y, w, h) of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaneFrame {
+    pub surface: u32,
+    pub src: [u32; 4],
+    pub dst: (i32, i32, u32, u32),
+    pub encoding: Encoding,
+    pub full_range: bool,
+}
 
 const FREE: u32 = 0;
 const WRITING: u32 = 1;
@@ -35,12 +88,20 @@ struct Slot {
     pts_ns: AtomicI64,
     generation: AtomicU64,
     _pad2: u64,
+    // Plane rings: the frame (written while WRITING, read once READY).
+    surface: u32,
+    src: [u32; 4],
+    dst: [i32; 4],
+    encoding: u32,
+    full_range: u32,
+    _pad3: u32,
 }
 
 #[repr(C)]
 struct Header {
     magic: u32,
-    _pad: u32,
+    /// 0 pixels, 1 planes.
+    kind: u32,
     width: u32,
     height: u32,
     stride: u32,
@@ -55,6 +116,12 @@ struct Header {
     rate: AtomicI64,
     generation: AtomicU64,
     slot: [Slot; MAX_SLOTS],
+    /// Plane rings: the surface table. `table_gen` changes when the
+    /// decoder's surfaces do; entries below `table_len` are valid.
+    table_gen: AtomicU64,
+    table_len: AtomicU32,
+    _pad3: u32,
+    table: [Surface; MAX_SURFACES],
 }
 
 /// CLOCK_MONOTONIC in nanoseconds: the time base both processes share.
@@ -118,9 +185,19 @@ impl Ring {
     /// The player: a new ring of `slots` frames of width x height (BGRX).
     /// Others open it at [`Ring::path`].
     pub fn create(width: u32, height: u32, slots: usize) -> io::Result<Self> {
+        Self::create_kind(Kind::Pixels, width, height, slots)
+    }
+
+    /// The player: a new ring of `slots` plane frames for a width x height
+    /// screen (no pixels in it).
+    pub fn create_planes(width: u32, height: u32, slots: usize) -> io::Result<Self> {
+        Self::create_kind(Kind::Planes, width, height, slots)
+    }
+
+    fn create_kind(kind: Kind, width: u32, height: u32, slots: usize) -> io::Result<Self> {
         let slots = slots.clamp(2, MAX_SLOTS);
         let stride = width as usize * 4;
-        let frame_size = stride * height as usize;
+        let frame_size = if kind == Kind::Pixels { stride * height as usize } else { 0 };
         let data_offset = std::mem::size_of::<Header>().next_multiple_of(4096);
         let len = data_offset + frame_size * slots;
         let fd = unsafe { libc::memfd_create(c"tvos-video".as_ptr(), libc::MFD_CLOEXEC) };
@@ -138,6 +215,7 @@ impl Ring {
             h.slots = slots as u32;
             h.data_offset = data_offset as u64;
             h.frame_size = frame_size as u64;
+            h.kind = (kind == Kind::Planes) as u32;
             std::sync::atomic::fence(Ordering::Release);
             h.magic = MAGIC;
         }
@@ -178,6 +256,45 @@ impl Ring {
         self.header().slots as usize
     }
 
+    pub fn kind(&self) -> Kind {
+        if self.header().kind == 1 { Kind::Planes } else { Kind::Pixels }
+    }
+
+    /// The player's process (it owns the surfaces' fds), from the path.
+    pub fn owner_pid(&self) -> Option<i32> {
+        self.path.to_str()?.strip_prefix("/proc/")?.split('/').next()?.parse().ok()
+    }
+
+    /// Slot `i`'s plane frame (plane rings, while the slot is the shell's).
+    pub fn plane_frame(&self, i: usize) -> PlaneFrame {
+        let s = self.slot(i);
+        PlaneFrame {
+            surface: s.surface,
+            src: s.src,
+            dst: (s.dst[0], s.dst[1], s.dst[2].max(0) as u32, s.dst[3].max(0) as u32),
+            encoding: match s.encoding {
+                2 => Encoding::Bt2020,
+                1 => Encoding::Bt709,
+                _ => Encoding::Bt601,
+            },
+            full_range: s.full_range != 0,
+        }
+    }
+
+    /// The surface table: its generation and entries.
+    pub fn surfaces(&self) -> (u64, Vec<Surface>) {
+        let h = self.header();
+        loop {
+            let g1 = h.table_gen.load(Ordering::Acquire);
+            let n = (h.table_len.load(Ordering::Acquire) as usize).min(MAX_SURFACES);
+            let list = h.table[..n].to_vec();
+            std::sync::atomic::fence(Ordering::Acquire);
+            if h.table_gen.load(Ordering::Relaxed) == g1 {
+                return (g1, list);
+            }
+        }
+    }
+
     fn slot(&self, i: usize) -> &Slot {
         &self.header().slot[i]
     }
@@ -213,6 +330,44 @@ impl Ring {
         (0..self.slots()).find(|&i| {
             self.slot(i).state.compare_exchange(FREE, WRITING, Ordering::AcqRel, Ordering::Relaxed).is_ok()
         })
+    }
+
+    /// The decoder's surfaces as they are now (`generation`: the player's
+    /// count, a new one when the surfaces are new). Entries are only ever
+    /// added within a generation.
+    pub fn set_surfaces(&self, generation: u64, list: &[Surface]) {
+        let h = self.header() as *const Header as *mut Header;
+        let n = list.len().min(MAX_SURFACES);
+        unsafe {
+            if (*h).table_gen.load(Ordering::Relaxed) != generation {
+                (*h).table_len.store(0, Ordering::Release);
+                (*h).table_gen.store(generation, Ordering::Release);
+            } else if (*h).table_len.load(Ordering::Relaxed) as usize >= n {
+                return;
+            }
+            let old = (*h).table_len.load(Ordering::Relaxed) as usize;
+            for (i, s) in list.iter().enumerate().take(n).skip(old) {
+                std::ptr::write_volatile(std::ptr::addr_of_mut!((*h).table[i]), *s);
+            }
+            (*h).table_len.store(n as u32, Ordering::Release);
+        }
+    }
+
+    /// Hand a filled plane slot to the shell, due at `pts_ns`.
+    pub fn publish_plane(&self, i: usize, f: &PlaneFrame, pts_ns: i64, generation: u64) {
+        let s = self.slot(i) as *const Slot as *mut Slot;
+        unsafe {
+            (*s).surface = f.surface;
+            (*s).src = f.src;
+            (*s).dst = [f.dst.0, f.dst.1, f.dst.2 as i32, f.dst.3 as i32];
+            (*s).encoding = match f.encoding {
+                Encoding::Bt601 => 0,
+                Encoding::Bt709 => 1,
+                Encoding::Bt2020 => 2,
+            };
+            (*s).full_range = f.full_range as u32;
+        }
+        self.publish(i, pts_ns, generation);
     }
 
     /// Hand a filled slot to the shell, due at `pts_ns`.
@@ -324,14 +479,17 @@ impl Ring {
             return Pick::Keep;
         }
         let mut dropped = 0;
+        let planes = self.kind() == Kind::Planes;
         for i in 0..self.slots() {
             if i == chosen.0 {
                 continue;
             }
             let s = self.slot(i);
             match s.state.load(Ordering::Acquire) {
-                // What was on screen until now.
-                SHOWN => {
+                // What was on screen until now. A plane frame is read by the
+                // screen until the flip: freed then, see
+                // `release_shown_except`.
+                SHOWN if !planes => {
                     let _ = s.state.compare_exchange(SHOWN, FREE, Ordering::AcqRel, Ordering::Relaxed);
                 }
                 READY if s.pts_ns.load(Ordering::Relaxed) < chosen.1
@@ -343,6 +501,14 @@ impl Ring {
             }
         }
         Pick::Show { slot: chosen.0, dropped }
+    }
+
+    /// The screen now shows slot `keep` (the flip happened): every other
+    /// shown frame is free again.
+    pub fn release_shown_except(&self, keep: usize) {
+        for i in (0..self.slots()).filter(|&i| i != keep) {
+            let _ = self.slot(i).state.compare_exchange(SHOWN, FREE, Ordering::AcqRel, Ordering::Relaxed);
+        }
     }
 
     /// The shell lets go of what it shows (playback ended).
@@ -408,6 +574,33 @@ mod tests {
         let Pick::Show { slot, .. } = r.pick(5_000_000_000, true) else { panic!() };
         assert_eq!(r.frame(slot)[0], (5020 % 256) as u8);
         assert_eq!(r.pick(5_000_000_000, true), Pick::Keep);
+    }
+
+    #[test]
+    fn plane_frames_stay_shown_until_the_flip_past_them() {
+        let w = Ring::create_planes(1920, 1080, 4).unwrap();
+        let r = Ring::open(w.path()).unwrap();
+        assert_eq!((r.kind(), r.owner_pid()), (Kind::Planes, Some(std::process::id() as i32)));
+        let s = Surface { fd: 7, width: 3840, height: 2176, fourcc: 1, modifier: 9, planes: 2, offsets: [0, 9, 0, 0], pitches: [7680; 4] };
+        w.set_surfaces(1, &[s]);
+        w.set_surfaces(1, &[s, Surface { fd: 8, ..s }]);
+        assert_eq!(r.surfaces(), (1, vec![s, Surface { fd: 8, ..s }]));
+        let f = PlaneFrame { surface: 1, src: [0, 0, 3840, 2160], dst: (0, 0, 1920, 1080), encoding: Encoding::Bt2020, full_range: false };
+        for ms in [0, 40] {
+            let i = w.acquire().unwrap();
+            w.publish_plane(i, &PlaneFrame { surface: ms as u32 / 40, ..f }, ms * 1_000_000, 0);
+        }
+        let Pick::Show { slot: a, .. } = r.pick(0, false) else { panic!() };
+        assert_eq!(r.plane_frame(a), PlaneFrame { surface: 0, ..f });
+        let Pick::Show { slot: b, .. } = r.pick(40_000_000, false) else { panic!() };
+        assert_eq!(r.plane_frame(b).surface, 1);
+        // Both are still the screen's until it has flipped to the new one.
+        assert!(w.acquire().is_some() && w.acquire().is_some() && w.acquire().is_none());
+        r.release_shown_except(b);
+        assert!(w.acquire().is_some(), "the old one is free after the flip");
+        // A new decoder: a new table.
+        w.set_surfaces(2, &[Surface { fd: 9, ..s }]);
+        assert_eq!(r.surfaces(), (2, vec![Surface { fd: 9, ..s }]));
     }
 
     #[test]

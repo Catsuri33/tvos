@@ -25,6 +25,10 @@ pub(super) struct PlayerView {
     pub(super) connected: bool,
     /// Tracks in use (`Track::index`): audio, subtitles.
     pub(super) tracks: (Option<usize>, Option<usize>),
+    /// The signal frames are made for (sent to the player with the size).
+    pub(super) signal: DynamicRange,
+    /// The display refused this title's frames on a plane: why.
+    pub(super) plane_refused: String,
 }
 
 /// One line of the player's information panel.
@@ -105,14 +109,35 @@ impl Shell {
         self.player.tracks = (None, None);
         self.player.state = Some(PlaybackState::Opening);
         self.player.position_ms = 0;
+        self.player.signal = DynamicRange::Sdr;
+        self.player.plane_refused = String::new();
         // Frames are made at the screen's size, SDR until an HDR video opens.
-        if let Some(d) = self.display() {
-            self.services.player(PlayerCommand::Output { width: d.mode.width, height: d.mode.height, signal: DynamicRange::Sdr });
-        }
+        self.send_output();
         self.services.player(PlayerCommand::Open { uri });
         self.revert_mode_at = None;
         self.nav.open_player();
         self.show_controls();
+    }
+
+    /// Tell the player the screen its frames are for: size, signal, and
+    /// whether GPU frames can go on a display plane as they are.
+    fn send_output(&self) {
+        if let Some(d) = self.display() {
+            self.services.player(PlayerCommand::Output {
+                width: d.mode.width,
+                height: d.mode.height,
+                signal: self.player.signal,
+                planes: d.video_planes,
+            });
+        }
+    }
+
+    /// The display refused a frame on its video plane (the host stopped
+    /// offering planes for this title): the player converts frames again.
+    pub fn video_planes_refused(&mut self, why: String) {
+        log::warn!("video: the display refused the video plane: {why}; frames converted by the CPU");
+        self.player.plane_refused = why;
+        self.send_output();
     }
 
     /// The player connection is lazy; treat "never tried" as available.
@@ -163,10 +188,8 @@ impl Shell {
                     self.choose_playback_mode(&info);
                     // HDR video: the TV switched to HDR if it can; frames are
                     // made for the signal it gets.
-                    let signal = self.choose_signal(&info);
-                    if let Some(d) = self.display() {
-                        self.services.player(PlayerCommand::Output { width: d.mode.width, height: d.mode.height, signal });
-                    }
+                    self.player.signal = self.choose_signal(&info);
+                    self.send_output();
                 }
                 self.player.info = Some(info);
                 // Start only after the mode switch: TVs blank while they resync.
@@ -365,8 +388,24 @@ impl Shell {
                     }
                 };
                 line("VIDEO", "Decoder", decoder, false);
-                let to = if self.hdr_on { "XRGB2101010" } else { "BGRX" };
-                line("VIDEO", "Conversion", format!("{} → {to} {} × {} (CPU)", v.frame_format, v.output_width, v.output_height), false);
+                if v.plane {
+                    line(
+                        "VIDEO",
+                        "Conversion",
+                        format!("{} on a display plane, to {} × {} by the display (no copy)", v.frame_format, v.output_width, v.output_height),
+                        false,
+                    );
+                } else {
+                    let to = if self.hdr_on { "XRGB2101010" } else { "BGRX" };
+                    let why = if !self.player.plane_refused.is_empty() {
+                        format!(" · the display refused its plane: {}", self.player.plane_refused)
+                    } else if !v.plane_note.is_empty() {
+                        format!(" · {}", v.plane_note)
+                    } else {
+                        String::new()
+                    };
+                    line("VIDEO", "Conversion", format!("{} → {to} {} × {} (CPU{why})", v.frame_format, v.output_width, v.output_height), false);
+                }
                 if !v.tone_mapping.is_empty() {
                     line("VIDEO", "HDR", format!("Tone-mapped to SDR · {}", v.tone_mapping), false);
                 }

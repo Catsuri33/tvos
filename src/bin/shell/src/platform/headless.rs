@@ -130,6 +130,7 @@ impl app::Host for FakeTv {
             hdr_hlg: self.hdr,
             tv_vrr: self.tv_vrr,
             vrr_capable: self.gpu_vrr,
+            video_planes: false,
             // The QEMU board's simulated TV, for the full TVs.
             edid: self.hdr.then(|| {
                 let bin = include_bytes!("../../../../../external/board/qemu/firmware/edid/tvos-tv.bin");
@@ -545,6 +546,8 @@ fn demo_player_info() {
             frames_queued: 9,
             frames_skipped: 0,
             tone_mapping: "Natural · PQ peak 1000 nits".into(),
+            plane: false,
+            plane_note: String::new(),
         }),
         audio: Some(AudioStats {
             codec: "dts".into(),

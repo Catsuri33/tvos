@@ -93,6 +93,9 @@ pub struct DisplayState {
     pub max_bpc: Option<(u64, u64)>,
     /// The driver can send HDR metadata to the TV.
     pub hdr_metadata: bool,
+    /// Video decoded on the GPU can go on a display plane as it is
+    /// (decision 0017), and hasn't been refused for this title.
+    pub video_planes: bool,
 }
 
 impl DisplayState {

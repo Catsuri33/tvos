@@ -29,6 +29,23 @@ impl Connection {
         Ok(Self { reader: BufReader::new(stream), writer, line: String::new() })
     }
 
+    /// The process at the other end (SO_PEERCRED).
+    pub fn peer_pid(&self) -> Option<i32> {
+        use std::os::fd::AsRawFd;
+        let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let r = unsafe {
+            libc::getsockopt(
+                self.writer.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                &mut cred as *mut _ as *mut libc::c_void,
+                &mut len,
+            )
+        };
+        (r == 0 && cred.pid > 0).then_some(cred.pid)
+    }
+
     /// Connect to a service socket.
     pub fn connect(service: &str) -> io::Result<Self> {
         Self::new(UnixStream::connect(socket_path(service))?)

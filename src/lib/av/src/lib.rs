@@ -66,7 +66,37 @@ struct RawTrack {
 #[allow(non_camel_case_types)]
 type tav = std::ffi::c_void;
 
+/// `tav_surface` (tav.h).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawSurface {
+    fd: c_int,
+    width: u32,
+    height: u32,
+    fourcc: u32,
+    modifier: u64,
+    planes: u32,
+    offset: [u32; 4],
+    pitch: [u32; 4],
+}
+
+/// `tav_plane_frame` (tav.h).
+#[repr(C)]
+#[derive(Default)]
+struct RawPlaneFrame {
+    surface: c_int,
+    src: [c_int; 4],
+    dst: [c_int; 4],
+    encoding: c_int,
+    full_range: c_int,
+}
+
 extern "C" {
+    fn tav_video_plane(t: *mut tav, hold: c_int, pf: *mut RawPlaneFrame, why: *mut c_char, len: c_int) -> c_int;
+    fn tav_plane_surfaces(t: *mut tav, list: *mut *const RawSurface, generation: *mut u64) -> c_int;
+    fn tav_plane_release(t: *mut tav);
+    fn tav_plane_release_one(t: *mut tav, hold: c_int);
+    fn tav_plane_blocker(t: *mut tav, why: *mut c_char, len: c_int) -> c_int;
     fn tav_open(url: *const c_char, hwaccel: c_int, err: *mut c_char, len: c_int) -> *mut tav;
     fn tav_close(t: *mut tav);
     fn tav_info(t: *mut tav, i: *mut RawInfo);
@@ -137,6 +167,39 @@ pub struct Info {
     /// HDR mastering metadata, if the container has some.
     pub mastering: Option<Mastering>,
     pub details: Details,
+}
+
+/// A decoder surface as a DMA-BUF (see [`Media::plane_surfaces`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Surface {
+    /// In this process.
+    pub fd: i32,
+    pub size: (u32, u32),
+    /// DRM format (fourcc) and modifier.
+    pub fourcc: u32,
+    pub modifier: u64,
+    pub planes: u32,
+    pub offsets: [u32; 4],
+    pub pitches: [u32; 4],
+}
+
+/// The YCbCr matrix of a picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum YcbcrEncoding {
+    Bt601,
+    Bt709,
+    Bt2020,
+}
+
+/// Where a frame on a display plane goes: the picture (x, y, w, h) in
+/// surface `surface`, onto (x, y, w, h) of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaneFrame {
+    pub surface: usize,
+    pub src: [u32; 4],
+    pub dst: (i32, i32, u32, u32),
+    pub encoding: YcbcrEncoding,
+    pub full_range: bool,
 }
 
 /// What the player's information panel shows about the media and the
@@ -379,6 +442,70 @@ impl Media {
         if r < 0 { Err("can't convert the video frame".into()) } else { Ok(()) }
     }
 
+    /// The last video frame for a display plane, kept alive in `hold`
+    /// (letting go of the one held there before): `Ok(Err(why))` if it
+    /// can't go on one (then [`Media::video`] converts it).
+    pub fn video_plane(&mut self, hold: usize) -> Result<Result<PlaneFrame, String>, String> {
+        let mut pf = RawPlaneFrame::default();
+        let mut why = [0 as c_char; 128];
+        let r = unsafe { tav_video_plane(self.t, hold as c_int, &mut pf, why.as_mut_ptr(), why.len() as c_int) };
+        match r {
+            1 => Ok(Ok(PlaneFrame {
+                surface: pf.surface as usize,
+                src: pf.src.map(|v| v.max(0) as u32),
+                dst: (pf.dst[0], pf.dst[1], pf.dst[2].max(0) as u32, pf.dst[3].max(0) as u32),
+                encoding: match pf.encoding {
+                    2 => YcbcrEncoding::Bt2020,
+                    1 => YcbcrEncoding::Bt709,
+                    _ => YcbcrEncoding::Bt601,
+                },
+                full_range: pf.full_range != 0,
+            })),
+            0 => Ok(Err(unsafe { CStr::from_ptr(why.as_ptr()) }.to_string_lossy().into_owned())),
+            e => Err(av_error(e)),
+        }
+    }
+
+    /// The decoder's surfaces exported so far (their fds are this
+    /// process's) and the table's generation: a new one means new surfaces.
+    pub fn plane_surfaces(&mut self) -> (Vec<Surface>, u64) {
+        let mut p: *const RawSurface = std::ptr::null();
+        let mut gen = 0u64;
+        let n = unsafe { tav_plane_surfaces(self.t, &mut p, &mut gen) };
+        let raw = if n > 0 && !p.is_null() { unsafe { std::slice::from_raw_parts(p, n as usize) } } else { &[] };
+        let list = raw
+            .iter()
+            .map(|s| Surface {
+                fd: s.fd,
+                size: (s.width, s.height),
+                fourcc: s.fourcc,
+                modifier: s.modifier,
+                planes: s.planes.min(4),
+                offsets: s.offset,
+                pitches: s.pitch,
+            })
+            .collect();
+        (list, gen)
+    }
+
+    /// Let go of every frame held for a plane.
+    pub fn plane_release(&mut self) {
+        unsafe { tav_plane_release(self.t) }
+    }
+
+    /// Let go of the frame held in `hold`.
+    pub fn plane_release_one(&mut self, hold: usize) {
+        unsafe { tav_plane_release_one(self.t, hold as c_int) }
+    }
+
+    /// Why the last video frame can't go on a display plane (software
+    /// decoding, subtitles drawn into it, HDR to tone-map), or None.
+    pub fn plane_blocker(&mut self) -> Option<String> {
+        let mut why = [0 as c_char; 128];
+        let r = unsafe { tav_plane_blocker(self.t, why.as_mut_ptr(), why.len() as c_int) };
+        (r != 0).then(|| unsafe { CStr::from_ptr(why.as_ptr()) }.to_string_lossy().into_owned())
+    }
+
     /// The last audio frame, interleaved, in the format set_audio_output
     /// chose (as bytes).
     pub fn audio(&mut self) -> Result<&[u8], String> {
@@ -562,7 +689,7 @@ mod tests {
 
     /// A clip made by the ffmpeg CLI from FFmpeg's test sources (`inputs`
     /// are lavfi graphs), or None without the CLI.
-    fn clip(name: &str, inputs: &[&str], codecs: &[&str]) -> Option<std::path::PathBuf> {
+    pub(super) fn clip(name: &str, inputs: &[&str], codecs: &[&str]) -> Option<std::path::PathBuf> {
         let dir = std::env::temp_dir().join(format!("tvos-av-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
@@ -942,6 +1069,8 @@ mod tests {
 
 #[cfg(test)]
 mod gpu {
+    use super::tests::clip;
+    use super::*;
     /// A frame of a real file with a subtitle track, as an image to look at:
     /// `TAV_CLIP=file TAV_SUB=<track id> TAV_AT=<seconds> TAV_OUT=x.ppm
     /// cargo test -p tvos-av -- --ignored subtitle_frame`.
@@ -995,5 +1124,64 @@ mod gpu {
         }
         println!("{:#?}", m.info());
         println!("to {w}x{h} BGRX: {:.1} ms a frame", convert.as_secs_f64() * 1000.0 / videos as f64);
+    }
+
+    /// A GPU-decoded frame goes to a display plane as the decoder's own
+    /// surface: exported once (same surface, same entry), letterboxed, its
+    /// matrix and range from the stream. Needs a VA-API GPU: skipped
+    /// without one (the frame is then decoded in software).
+    #[test]
+    fn gpu_frames_are_exported_for_display_planes() {
+        // 4K HEVC Main 10, BT.2020 PQ, like a UHD disc; 2.39:1 inside 16:9.
+        let Some(path) = clip(
+            "uhd.mkv",
+            &["testsrc2=size=3840x1608:rate=24:duration=1"],
+            &["-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-x265-params", "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc", "-preset", "ultrafast"],
+        ) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), true).unwrap();
+        m.set_video_output(1920, 1080);
+        m.set_hdr_output(Transfer::Pq);
+        let mut first = None;
+        for _ in 0..200 {
+            if let Frame::Video(_) = m.next_frame().unwrap() {
+                let pf = match m.video_plane(0).unwrap() {
+                    Ok(pf) => pf,
+                    Err(why) => {
+                        eprintln!("not on a plane ({why}): skipped");
+                        return;
+                    }
+                };
+                first = Some(pf);
+                break;
+            }
+        }
+        let pf = first.expect("a video frame");
+        assert_eq!(pf.src, [0, 0, 3840, 1608]);
+        assert_eq!(pf.dst, (0, 138, 1920, 804), "2.39:1 letterboxed in 1080p");
+        assert_eq!((pf.encoding, pf.full_range), (YcbcrEncoding::Bt2020, false));
+        let (surfaces, gen) = m.plane_surfaces();
+        let s = surfaces[pf.surface];
+        assert_eq!(s.fourcc, u32::from_le_bytes(*b"P010"), "10-bit stays 10-bit");
+        assert!(s.size.0 >= 3840 && s.size.1 >= 1608 && s.planes == 2, "{s:?}");
+        assert!(unsafe { libc::fcntl(s.fd, libc::F_GETFD) } >= 0, "the DMA-BUF fd is open");
+        println!("surface {s:?}, modifier {:#x}", s.modifier);
+        // An SDR screen: HDR needs tone mapping, which a plane doesn't do.
+        m.set_hdr_output(Transfer::Sdr);
+        assert!(m.video_plane(1).unwrap().is_err());
+        m.set_hdr_output(Transfer::Pq);
+        // More frames: surfaces come from a fixed pool, each exported once.
+        let mut seen = std::collections::BTreeSet::new();
+        for i in 0..20 {
+            if let Frame::Video(_) = m.next_frame().unwrap() {
+                let pf = m.video_plane(i % 4).unwrap().unwrap();
+                seen.insert(pf.surface);
+            }
+        }
+        let (surfaces, gen2) = m.plane_surfaces();
+        assert_eq!(gen, gen2);
+        assert!(seen.iter().all(|&i| i < surfaces.len()) && surfaces.len() <= 64);
+        m.plane_release();
     }
 }

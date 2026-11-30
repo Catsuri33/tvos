@@ -131,6 +131,10 @@ pub enum PlayerCommand {
         height: u32,
         #[serde(default)]
         signal: DynamicRange,
+        /// The shell can show frames decoded on the GPU on a display
+        /// plane, as they are (no copy): the player then sends those.
+        #[serde(default)]
+        planes: bool,
     },
     Play,
     Pause,
@@ -294,6 +298,14 @@ pub struct VideoStats {
     /// peak 1000 nits"); empty for SDR video.
     #[serde(default)]
     pub tone_mapping: String,
+    /// Frames go to the screen on a display plane as decoded (no copy,
+    /// scaled and converted by the display), not converted by the CPU.
+    #[serde(default)]
+    pub plane: bool,
+    /// Why they don't, when the shell could show them so ("subtitles are
+    /// drawn into the picture"); empty otherwise.
+    #[serde(default)]
+    pub plane_note: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

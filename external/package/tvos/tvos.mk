@@ -15,6 +15,11 @@ TVOS_SITE = $(BR2_EXTERNAL_TVOS_PATH)/..
 TVOS_SITE_METHOD = local
 TVOS_LICENSE = MIT
 TVOS_DEPENDENCIES = host-rustc ffmpeg alsa-lib libass
+# VA-API: GPU frames go on a display plane where the board has it (tav.c
+# is built with it only if its headers are there).
+ifeq ($(BR2_PACKAGE_LIBVA),y)
+TVOS_DEPENDENCIES += libva
+endif
 TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude buildroot --exclude output --exclude 'output-*' \
 	--exclude src/target --exclude .git --exclude docs --exclude tests \

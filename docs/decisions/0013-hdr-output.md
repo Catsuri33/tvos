@@ -32,8 +32,10 @@ video (controls, toasts, panels) is SDR: it is converted as it is blended,
 BT.709 to BT.2020 with SDR white at HDR reference white (BT.2408: 203
 nits in PQ, 75% in HLG), as a TV shows SDR in HDR mode.
 
-**Cost.** All on the CPU for now. A 4K HEVC Main 10 frame decoded by the
-GPU (i915, Tiger Lake, 8 cores) takes about 20 ms to reach the ring: 9 ms
+**Cost.** On a display plane (decision 0017), nothing: the frame goes up
+as decoded. Converted by the CPU instead (subtitles shown, or no plane), a
+4K HEVC Main 10 frame decoded by the GPU (i915, Tiger Lake, 8 cores)
+takes about 20 ms to reach the ring: 9 ms
 mapping the VA surface, 4 ms copying it out with streaming loads (GPU
 memory is mapped uncached), 7 ms in swscale. That fits 24 fps with
 little room; a slower CPU can't keep up. Frames already late are then

@@ -30,7 +30,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tvos_av::{Frame, Media, Pcm, Transfer};
 use tvos_ipc::*;
-use tvos_media::video::{mono_ns, ClockPoint, Ring};
+use tvos_media::video::{mono_ns, ClockPoint, Encoding, Kind, PlaneFrame as RingPlaneFrame, Ring, Surface as RingSurface};
 
 /// Video frames buffered ahead, in memory: frames at the screen's size.
 const RING_BUDGET_BYTES: usize = 160 << 20;
@@ -46,9 +46,19 @@ struct AudioQueue {
     queued_us: i64,
 }
 
-/// The screen frames are made for: its size, and the signal the TV gets
-/// (an HDR one takes HDR frames as they are, 10-bit).
-type OutSize = (u32, u32, DynamicRange);
+/// The screen frames are made for: its size, the signal the TV gets (an
+/// HDR one takes HDR frames as they are, 10-bit), and whether the shell can
+/// show GPU frames on a display plane as they are.
+type OutSize = (u32, u32, DynamicRange, bool);
+
+/// Plane frames ahead of the screen. Each keeps a decoder surface in use,
+/// and the decoder has room for 10 such (`extra_hw_frames` in tav.c): two
+/// rings' worth during a switch, plus the frame being decoded.
+const PLANE_SLOTS: usize = 4;
+/// The frames held for a ring's plane slots are numbered from bank * 8, the
+/// bank alternating with each new ring: the old ring's frames stay held
+/// (the screen may still show one) until the new ring's slots are reused.
+const HOLD_BANK: usize = 8;
 
 /// What sound is decoded to and sent as.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -136,6 +146,9 @@ struct Shared {
     tone_mapping: AtomicU8,
     /// Video frames skipped before conversion because they were late.
     frames_skipped: AtomicU64,
+    /// Frames go to a display plane; else why not (when planes were
+    /// offered), for the information panel.
+    plane: Mutex<(bool, String)>,
     /// Track changes for the decode thread (it owns the media), applied
     /// just before the seek that follows them.
     track_req: Mutex<Vec<TrackReq>>,
@@ -194,6 +207,52 @@ impl Shared {
 
 // ------------------------------------------------------------- decoding --
 
+/// A new frame ring of `kind` for the screen `out` (so no frame made for
+/// the old one is shown), keeping the generation and clock; the shell is
+/// told to show it. False if it can't be made.
+fn make_ring(sh: &Shared, media: &mut Media, kind: Kind, out: OutSize, gen: u64, frame_us: i64) -> bool {
+    let (w, h, signal, _) = out;
+    let slots = match kind {
+        Kind::Planes => PLANE_SLOTS,
+        // Within the memory budget, but at least 100 ms ahead (a full ring
+        // holds up the demuxer, and so the sound, too).
+        Kind::Pixels => {
+            let by_budget = RING_BUDGET_BYTES / (w as usize * h as usize * 4);
+            let by_time = (100_000 / frame_us.max(1) as usize + 1).min(8);
+            by_budget.max(by_time).clamp(3, 12)
+        }
+    };
+    *sh.ring.lock().unwrap() = None;
+    let made = match kind {
+        Kind::Planes => Ring::create_planes(w, h, slots),
+        Kind::Pixels => Ring::create(w, h, slots),
+    };
+    match made {
+        Ok(r) => {
+            let path = r.path().to_path_buf();
+            let r = Arc::new(r);
+            while r.generation() < gen {
+                r.flush();
+            }
+            r.set_clock(*sh.clock.lock().unwrap());
+            *sh.ring.lock().unwrap() = Some(r);
+            media.set_video_output(w, h);
+            media.set_hdr_output(match signal {
+                DynamicRange::Sdr => Transfer::Sdr,
+                DynamicRange::Hdr10 => Transfer::Pq,
+                DynamicRange::Hlg => Transfer::Hlg,
+            });
+            log::info!("video: {w}x{h}, {slots} frames ahead, {signal:?} signal, {kind:?}");
+            (sh.send)(PlayerEvent::Video { path: path.to_string_lossy().into(), width: w, height: h });
+            true
+        }
+        Err(e) => {
+            log::error!("video: can't make the frame ring: {e}");
+            false
+        }
+    }
+}
+
 fn decode_loop(sh: Arc<Shared>, mut media: Media) {
     let mut out_size: Option<OutSize> = None;
     let mut preroll_us = i64::MIN;
@@ -203,6 +262,15 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
     let mut stats = (0u64, 0u64); // video frames, audio chunks
     let mut tone = u8::MAX; // set before the first frame
     let slot_wait = Duration::from_micros((frame_us / 4).clamp(2_000, 10_000) as u64);
+    // The ring's kind, which hold bank its plane frames use, and the bank
+    // to let go of once the new ring's slots come back (see HOLD_BANK).
+    let mut kind = Kind::Pixels;
+    let mut bank = 0usize;
+    let mut stale_bank: Option<usize> = None;
+    let mut used = [false; 16];
+    // Why frames can't go on a plane although the shell takes them (a
+    // surface the driver can't export): for the whole title.
+    let mut export_failed: Option<String> = None;
     *sh.details.lock().unwrap() = Some(media.info());
     let mut details_at = std::time::Instant::now();
     loop {
@@ -287,36 +355,16 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
             }
         }
         // The shell's screen size and signal: (re)make the ring, so no
-        // frame made for the old one is shown.
+        // frame made for the old one is shown. Pixels until a frame shows
+        // it can go on a plane.
         let want = *sh.out_size.lock().unwrap();
-        if let Some((w, h, signal)) = want.filter(|_| sh.has_video && want != out_size) {
-            // Within the memory budget, but at least 100 ms ahead (a full
-            // ring holds up the demuxer, and so the sound, too).
-            let by_budget = RING_BUDGET_BYTES / (w as usize * h as usize * 4);
-            let by_time = (100_000 / frame_us.max(1) as usize + 1).min(8);
-            let slots = by_budget.max(by_time).clamp(3, 12);
-            *sh.ring.lock().unwrap() = None;
-            match Ring::create(w, h, slots) {
-                Ok(r) => {
-                    let path = r.path().to_path_buf();
-                    let r = Arc::new(r);
-                    // Keep the generation and clock across a resize.
-                    while r.generation() < gen {
-                        r.flush();
-                    }
-                    r.set_clock(*sh.clock.lock().unwrap());
-                    *sh.ring.lock().unwrap() = Some(r);
-                    media.set_video_output(w, h);
-                    media.set_hdr_output(match signal {
-                        DynamicRange::Sdr => Transfer::Sdr,
-                        DynamicRange::Hdr10 => Transfer::Pq,
-                        DynamicRange::Hlg => Transfer::Hlg,
-                    });
-                    log::info!("video: {w}x{h}, {slots} frames ahead, {signal:?} signal");
-                    (sh.send)(PlayerEvent::Video { path: path.to_string_lossy().into(), width: w, height: h });
-                }
-                Err(e) => log::error!("video: can't make the frame ring: {e}"),
+        if let Some(out) = want.filter(|_| sh.has_video && want != out_size) {
+            if kind == Kind::Planes {
+                stale_bank = Some(bank);
             }
+            kind = Kind::Pixels;
+            make_ring(&sh, &mut media, kind, out, gen, frame_us);
+            used = [false; 16];
             out_size = want;
         }
         if sh.eof.load(Ordering::Relaxed) {
@@ -344,19 +392,102 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                     }
                     continue;
                 }
+                // A display plane when the shell takes one and nothing about
+                // this frame needs the CPU; else pixels. The ring follows.
+                if let Some(out) = out_size {
+                    let blocker = if !out.3 { None } else { export_failed.clone().or_else(|| media.plane_blocker()) };
+                    let want_kind = if out.3 && blocker.is_none() { Kind::Planes } else { Kind::Pixels };
+                    *sh.plane.lock().unwrap() = (want_kind == Kind::Planes, blocker.clone().unwrap_or_default());
+                    if want_kind != kind {
+                        log::info!("video: {}", match &blocker {
+                            None => "frames go on a display plane as decoded".to_string(),
+                            Some(why) => format!("frames converted by the CPU: {why}"),
+                        });
+                        if kind == Kind::Planes {
+                            stale_bank = Some(bank);
+                        }
+                        kind = want_kind;
+                        if kind == Kind::Planes {
+                            bank ^= 1;
+                        }
+                        make_ring(&sh, &mut media, kind, out, gen, frame_us);
+                        used = [false; 16];
+                    }
+                }
                 let Some(ring) = sh.ring.lock().unwrap().clone() else { continue };
                 // Wait for a free slot: the shell frees them as it shows frames.
                 let slot = loop {
                     if let Some(i) = ring.acquire() {
                         break Some(i);
                     }
-                    if sh.interrupted() || sh.ring.lock().unwrap().as_ref().is_none_or(|r| !Arc::ptr_eq(r, &ring)) {
+                    // A seek, a new ring, or new output settings (another ring
+                    // to make): this frame won't go into this one.
+                    if sh.interrupted()
+                        || sh.ring.lock().unwrap().as_ref().is_none_or(|r| !Arc::ptr_eq(r, &ring))
+                        || *sh.out_size.lock().unwrap() != out_size
+                    {
                         break None;
                     }
                     // The shell frees one a refresh: check a few times a frame.
                     std::thread::sleep(slot_wait);
                 };
                 let Some(slot) = slot else { continue };
+                // A slot of this ring coming back means the screen has moved
+                // on from the previous ring's frames: they can go.
+                if used[slot] {
+                    if let Some(b) = stale_bank.take() {
+                        for i in 0..HOLD_BANK {
+                            media.plane_release_one(b * HOLD_BANK + i);
+                        }
+                    }
+                }
+                used[slot] = true;
+                if ring.kind() == Kind::Planes {
+                    match media.video_plane(bank * HOLD_BANK + slot) {
+                        Ok(Ok(pf)) => {
+                            let (surfaces, table_gen) = media.plane_surfaces();
+                            let table: Vec<RingSurface> = surfaces
+                                .iter()
+                                .map(|s| RingSurface {
+                                    fd: s.fd,
+                                    width: s.size.0,
+                                    height: s.size.1,
+                                    fourcc: s.fourcc,
+                                    modifier: s.modifier,
+                                    planes: s.planes,
+                                    offsets: s.offsets,
+                                    pitches: s.pitches,
+                                })
+                                .collect();
+                            ring.set_surfaces(table_gen, &table);
+                            let f = RingPlaneFrame {
+                                surface: pf.surface as u32,
+                                src: pf.src,
+                                dst: pf.dst,
+                                encoding: match pf.encoding {
+                                    tvos_av::YcbcrEncoding::Bt601 => Encoding::Bt601,
+                                    tvos_av::YcbcrEncoding::Bt709 => Encoding::Bt709,
+                                    tvos_av::YcbcrEncoding::Bt2020 => Encoding::Bt2020,
+                                },
+                                full_range: pf.full_range,
+                            };
+                            ring.publish_plane(slot, &f, pts * 1000, gen);
+                            sh.last_video_pts.store(pts, Ordering::Relaxed);
+                            stats.0 += 1;
+                        }
+                        Ok(Err(why)) => {
+                            // Can't be exported: pixels from the next frame on.
+                            ring.release(slot);
+                            log::warn!("video: no display plane: {why}");
+                            export_failed = Some(why);
+                        }
+                        Err(e) => {
+                            ring.release(slot);
+                            log::warn!("video: {e}");
+                        }
+                    }
+                    continue;
+                }
                 let stride = ring.stride();
                 let t = sh.tone_mapping.load(Ordering::Relaxed);
                 if t != tone {
@@ -938,6 +1069,7 @@ impl Session {
             pcm_delay_us: AtomicI64::new(0),
             pcm_open: AtomicBool::new(false),
             frames_skipped: AtomicU64::new(0),
+            plane: Mutex::new((false, String::new())),
             tone_mapping: AtomicU8::new(tone_mapping(settings.tone_mapping) as u8),
             track_req: Mutex::new(Vec::new()),
         });
@@ -1014,6 +1146,8 @@ impl Session {
         let out = *self.sh.out_size.lock().unwrap();
         let queued = self.sh.ring.lock().unwrap().as_ref().map(|r| r.queued() as u32).unwrap_or(0);
         let sink = self.sh.sink.lock().unwrap().clone();
+        // One lock, released at once: the decode thread takes it per frame.
+        let plane = self.sh.plane.lock().unwrap().clone();
         let sound = self.sh.audio_clock.load(Ordering::Relaxed);
         PlaybackStats {
             container: d.container.clone(),
@@ -1041,6 +1175,8 @@ impl Session {
                 frames_skipped: self.sh.frames_skipped.load(Ordering::Relaxed),
                 frames_queued: queued,
                 tone_mapping: d.tone_map.clone(),
+                plane: plane.0,
+                plane_note: plane.1,
             }),
             audio: i.audio.as_ref().map(|(codec, channels, rate, _)| AudioStats {
                 codec: codec.clone(),
@@ -1101,6 +1237,15 @@ fn gpu_kernel_driver() -> String {
 // ------------------------------------------------------------ connection --
 
 fn handle(conn: Connection) {
+    // The shell takes the decoder's surfaces (DMA-BUFs) from this process
+    // for its video plane (pidfd_getfd): with Yama's ptrace restrictions,
+    // only a process named here may.
+    if let Some(pid) = conn.peer_pid() {
+        let r = unsafe { libc::prctl(libc::PR_SET_PTRACER, pid as libc::c_ulong, 0, 0, 0) };
+        if r != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EINVAL) {
+            log::warn!("can't let the shell (pid {pid}) take video surfaces: {}", std::io::Error::last_os_error());
+        }
+    }
     let writer = Arc::new(Mutex::new(match conn.try_clone() {
         Ok(w) => w,
         Err(e) => return log::error!("{e}"),
@@ -1212,10 +1357,10 @@ fn handle(conn: Connection) {
                     }
                 }
             }
-            PlayerCommand::Output { width, height, signal } => {
-                *out_size.lock().unwrap() = Some((width, height, signal));
+            PlayerCommand::Output { width, height, signal, planes } => {
+                *out_size.lock().unwrap() = Some((width, height, signal, planes));
                 if let Some(s) = session.lock().unwrap().as_ref() {
-                    *s.sh.out_size.lock().unwrap() = Some((width, height, signal));
+                    *s.sh.out_size.lock().unwrap() = Some((width, height, signal, planes));
                 }
             }
             PlayerCommand::Play => {

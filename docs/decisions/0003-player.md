@@ -50,10 +50,10 @@ exactly the part we want to own.
 
 ## Limits of this version
 
-- Frames are copied by the CPU (decode, convert, copy, blend): fine at
-  1080p, heavy at 2160p. The next step is putting the decoded frames on a
-  KMS overlay plane (no copy, no conversion), with the UI on the primary
-  plane.
+- Frames decoded on the GPU go on a display plane as they are, the UI on
+  a plane above (decision 0017). The rest (software decoding, subtitles
+  shown, HDR tone-mapped for an SDR TV) is copied and converted by the CPU:
+  fine at 1080p, heavy at 2160p.
 - HDR video switches the TV to HDR (decision 0013), or is tone-mapped to
   SDR on the CPU (decision 0012).
 - Sound is decoded to PCM (2, 6 or 8 channels as the output and its

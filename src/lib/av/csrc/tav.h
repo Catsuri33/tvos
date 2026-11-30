@@ -53,6 +53,49 @@ struct tav_info {
     int max_cll, max_fall;
 };
 
+/* ---- Frames for a display plane (no copy) ------------------------------
+ * A frame decoded on the GPU can go to the screen as it is: the decoder's
+ * surface, exported once as a DMA-BUF, on a KMS plane that scales it and
+ * converts it to RGB. */
+#define TAV_MAX_SURFACES 64
+#define TAV_MAX_HELD 16
+
+/* One decoder surface as a DMA-BUF: its fd (this process's), its size, DRM
+ * format and modifier, and where its planes are in it. */
+typedef struct tav_surface {
+    int fd;
+    uint32_t width, height, fourcc;
+    uint64_t modifier;
+    uint32_t planes;
+    uint32_t offset[4], pitch[4];
+} tav_surface;
+
+/* Where a frame goes: the picture inside surface `surface`, onto the
+ * screen (letterboxed), with its YCbCr matrix (0 BT.601, 1 BT.709, 2
+ * BT.2020) and range. */
+typedef struct tav_plane_frame {
+    int surface;
+    int src_x, src_y, src_w, src_h;
+    int dst_x, dst_y, dst_w, dst_h;
+    int encoding, full_range;
+} tav_plane_frame;
+
+/* The last video frame for a plane: 1 and `pf` filled, the frame kept
+ * alive in `hold` (0..TAV_MAX_HELD-1; the frame held there before is let
+ * go); 0 if it can't go on a plane, `why` says why (then use tav_video);
+ * <0 on error. */
+int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen);
+/* The surfaces exported so far; `generation` changes when the decoder's
+ * surfaces do (the fds of the older ones are closed). */
+int tav_plane_surfaces(tav *t, const tav_surface **list, uint64_t *generation);
+/* Let every held frame go (no frame is on a plane any more). */
+void tav_plane_release(tav *t);
+/* Let the frame held in `hold` go. */
+void tav_plane_release_one(tav *t, int hold);
+/* Why the last video frame can't go on a plane (1, `why` filled), or 0 if
+ * it can, as far as can be known without exporting it. */
+int tav_plane_blocker(tav *t, char *why, int whylen);
+
 /* `hwaccel`: decode video on the GPU (VA-API) when it can. */
 tav *tav_open(const char *url, int hwaccel, char *err, int errlen);
 void tav_close(tav *t);
