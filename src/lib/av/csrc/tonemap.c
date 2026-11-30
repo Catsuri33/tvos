@@ -204,15 +204,6 @@ void tone_apply(const struct tone_map *m, const uint16_t *src, int src_stride, u
             pthread_join(th[i], NULL);
 }
 
-void tone_pack10(const uint16_t *src, int src_stride, uint8_t *dst, int dst_stride, int w, int h) {
-    for (int y = 0; y < h; y++) {
-        const uint16_t *s = src + (size_t)y * src_stride;
-        uint32_t *d = (uint32_t *)(dst + (size_t)y * dst_stride);
-        for (int x = 0; x < w; x++, s += 3)
-            d[x] = (uint32_t)(s[0] >> 6) << 20 | (uint32_t)(s[1] >> 6) << 10 | (uint32_t)(s[2] >> 6);
-    }
-}
-
 static double hlg_from_scene(double e) {
     const double a = 0.17883277, b = 0.28466892, c = 0.55991073;
     return e <= 1.0 / 12 ? sqrt(3 * fmax(e, 0)) : a * log(12 * e - b) + c;

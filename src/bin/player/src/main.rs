@@ -126,6 +126,8 @@ struct Shared {
     /// How HDR frames are tone-mapped (Settings > Display), as a
     /// `tvos_av::ToneMapping`: followed while playing.
     tone_mapping: AtomicU8,
+    /// Video frames skipped before conversion because they were late.
+    frames_skipped: AtomicU64,
     /// Track changes for the decode thread (it owns the media), applied
     /// just before the seek that follows them.
     track_req: Mutex<Vec<TrackReq>>,
@@ -308,6 +310,16 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                 let pts = pts.unwrap_or(preroll_us.max(0));
                 if pts + frame_us / 2 < preroll_us {
                     continue; // before the seek target: decoded only to get there
+                }
+                // Already late while playing: converting it would only make
+                // the next ones later and starve the sound (the same thread
+                // reads it). Skip it; the shell shows the next one in time.
+                if sh.playing.load(Ordering::Relaxed) && !sh.seeking() && pts + frame_us < sh.now_us() {
+                    let n = sh.frames_skipped.fetch_add(1, Ordering::Relaxed) + 1;
+                    if n == 1 || n.is_multiple_of(100) {
+                        log::warn!("video: {n} late frames skipped (conversion can't keep up)");
+                    }
+                    continue;
                 }
                 let Some(ring) = sh.ring.lock().unwrap().clone() else { continue };
                 // Wait for a free slot: the shell frees them as it shows frames.
@@ -845,6 +857,7 @@ impl Session {
             details: Mutex::new(None),
             pcm_delay_us: AtomicI64::new(0),
             pcm_open: AtomicBool::new(false),
+            frames_skipped: AtomicU64::new(0),
             tone_mapping: AtomicU8::new(tone_mapping(tvos_settings::Reader::new().get().tone_mapping) as u8),
             track_req: Mutex::new(Vec::new()),
         });
@@ -945,6 +958,7 @@ impl Session {
                 output_width: out.map(|o| o.0).unwrap_or(0),
                 output_height: out.map(|o| o.1).unwrap_or(0),
                 frames_decoded: d.frames_decoded,
+                frames_skipped: self.sh.frames_skipped.load(Ordering::Relaxed),
                 frames_queued: queued,
                 tone_mapping: d.tone_map.clone(),
             }),

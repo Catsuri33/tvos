@@ -25,11 +25,20 @@ XRGB8888 buffers.
 
 **The picture.** The shell tells the player the signal with the screen
 size (`PlayerCommand::Output { signal }`); the player makes a new frame
-ring and sends frames in that transfer as 10-bit BT.2020 RGB (swscale to
-RGB48, packed), subtitles converted into the signal. The UI over the
+ring and sends frames in that transfer as 10-bit BT.2020 RGB (swscale
+straight to XRGB2101010, full chroma interpolation for exact values),
+subtitles converted into the signal. The UI over the
 video (controls, toasts, panels) is SDR: it is converted as it is blended,
 BT.709 to BT.2020 with SDR white at HDR reference white (BT.2408: 203
 nits in PQ, 75% in HLG), as a TV shows SDR in HDR mode.
+
+**Cost.** All on the CPU for now. A 4K HEVC Main 10 frame decoded by the
+GPU (i915, Tiger Lake, 8 cores) takes about 20 ms to reach the ring: 9 ms
+mapping the VA surface, 4 ms copying it out with streaming loads (GPU
+memory is mapped uncached), 7 ms in swscale. That fits 24 fps with
+little room; a slower CPU can't keep up. Frames already late are then
+skipped before conversion (counted in the information panel), so the
+decode thread keeps reading sound and passthrough never starves.
 
 **Not done.** Dolby Vision (its HDR10 base layer plays, as HDR10) and
 HDR10+ dynamic metadata. HLG video on a TV that accepts only HDR10 is

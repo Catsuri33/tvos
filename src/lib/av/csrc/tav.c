@@ -742,6 +742,36 @@ static AVFrame *shown_frame(tav *t) {
     AVFrame *f = t->vlast;
     if (f->format != AV_PIX_FMT_VAAPI)
         return f;
+    /* Map the surface and copy it out with streaming loads: GPU memory is
+     * mapped uncached, where plain copies crawl. A 4K 10-bit frame on i915
+     * (Tiger Lake): 19 ms through av_hwframe_transfer_data (the driver
+     * copies it first), 13 ms this way, most of it the mapping. */
+    AVFrame *map = av_frame_alloc();
+    if (map) {
+        map->format = ((AVHWFramesContext *)f->hw_frames_ctx->data)->sw_format;
+        /* Direct: the surface itself (no copy by the driver first). */
+        if (av_hwframe_map(map, f, AV_HWFRAME_MAP_READ | AV_HWFRAME_MAP_DIRECT) >= 0) {
+            if (!t->sw->buf[0] || t->sw->width != f->width || t->sw->height != f->height || t->sw->format != map->format) {
+                av_frame_unref(t->sw);
+                t->sw->format = map->format;
+                t->sw->width = f->width;
+                t->sw->height = f->height;
+                if (av_frame_get_buffer(t->sw, 64) < 0) {
+                    av_frame_free(&map);
+                    return NULL;
+                }
+            }
+            av_image_copy_uc_from(t->sw->data, (const ptrdiff_t[4]){t->sw->linesize[0], t->sw->linesize[1], t->sw->linesize[2], t->sw->linesize[3]},
+                                  (const uint8_t **)map->data,
+                                  (const ptrdiff_t[4]){map->linesize[0], map->linesize[1], map->linesize[2], map->linesize[3]},
+                                  map->format, f->width, f->height);
+            av_frame_free(&map);
+            av_frame_copy_props(t->sw, f);
+            t->last_sw_format = t->sw->format;
+            return t->sw;
+        }
+        av_frame_free(&map);
+    }
     if (t->sw->buf[0] && (t->sw->width != f->width || t->sw->height != f->height))
         av_frame_unref(t->sw);
     int e = av_hwframe_transfer_data(t->sw, f, 0);
@@ -777,11 +807,12 @@ static int sws_matrix(const AVFrame *f) {
     }
 }
 
-/* The scaler for this frame and output size: made again only when one of
+/* The scaler for this frame, output size and format (BGR0; RGB48LE for
+ * tone mapping; X2RGB10LE for an HDR signal): made again only when one of
  * them changes; its slices run on every core. */
-static struct SwsContext *scaler(tav *t, const AVFrame *f, int w, int h, int hdr) {
+static struct SwsContext *scaler(tav *t, const AVFrame *f, int w, int h, enum AVPixelFormat dst) {
     int full = f->color_range == AVCOL_RANGE_JPEG;
-    int key[8] = {f->width, f->height, f->format, sws_matrix(f), full, w, h, hdr};
+    int key[8] = {f->width, f->height, f->format, sws_matrix(f), full, w, h, dst};
     if (t->sws && !memcmp(key, t->sws_key, sizeof key))
         return t->sws;
     sws_freeContext(t->sws);
@@ -793,8 +824,8 @@ static struct SwsContext *scaler(tav *t, const AVFrame *f, int w, int h, int hdr
     av_opt_set_int(c, "src_format", f->format, 0);
     av_opt_set_int(c, "dstw", w, 0);
     av_opt_set_int(c, "dsth", h, 0);
-    av_opt_set_int(c, "dst_format", hdr ? AV_PIX_FMT_RGB48LE : AV_PIX_FMT_BGR0, 0);
-    av_opt_set_int(c, "sws_flags", SWS_BILINEAR, 0);
+    av_opt_set_int(c, "dst_format", dst, 0);
+    av_opt_set_int(c, "sws_flags", dst == AV_PIX_FMT_X2RGB10LE ? (SWS_BILINEAR | SWS_FULL_CHR_H_INT) : SWS_BILINEAR, 0);
     av_opt_set_int(c, "threads", 0, 0); /* as many as there are cores */
     if (sws_init_context(c, NULL, NULL) < 0) {
         sws_freeContext(c);
@@ -1001,7 +1032,11 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     h &= ~1;
     int x0 = (t->out_w - w) / 2, y0 = (t->out_h - h) / 2;
     int transfer = frame_transfer(t, f);
-    struct SwsContext *sws = scaler(t, f, w, h, transfer != 0);
+    /* In the TV's own HDR signal: as it is, 10-bit, straight from swscale.
+     * Other HDR: RGB48 for the tone mapper. SDR: BGRX. */
+    int deep = transfer && transfer == t->out_transfer;
+    enum AVPixelFormat fmt = deep ? AV_PIX_FMT_X2RGB10LE : transfer ? AV_PIX_FMT_RGB48LE : AV_PIX_FMT_BGR0;
+    struct SwsContext *sws = scaler(t, f, w, h, fmt);
     if (!sws)
         return -1;
     /* Black bars (top/bottom, left/right), once per output buffer while
@@ -1035,8 +1070,8 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     uint8_t *pic = dst + (size_t)y0 * stride + (size_t)x0 * 4;
     out->width = w;
     out->height = h;
-    if (transfer) {
-        /* HDR: RGB48 first, tone-mapped into `dst` below. */
+    if (transfer && !deep) {
+        /* HDR on an SDR screen: RGB48 first, tone-mapped into `dst` below. */
         size_t need = (size_t)w * h * 6;
         if (need > t->hdr_size) {
             av_free(t->hdr_buf);
@@ -1053,7 +1088,7 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
         out->data[0] = (uint8_t *)t->hdr_buf;
         out->linesize[0] = w * 6;
     } else {
-        out->format = AV_PIX_FMT_BGR0;
+        out->format = fmt;
         out->data[0] = pic;
         out->linesize[0] = stride;
     }
@@ -1062,10 +1097,7 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     av_frame_free(&out);
     if (r < 0)
         return r;
-    /* In the TV's own HDR signal: as it is, 10-bit. */
-    int deep = transfer && transfer == t->out_transfer;
     if (deep) {
-        tone_pack10(t->hdr_buf, w * 3, pic, stride, w, h);
         t->tone_desc[0] = 0;
     } else if (transfer) {
         static const char *names[] = {"Natural", "Bright", "Filmic", "Reference"};

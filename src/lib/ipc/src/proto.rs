@@ -282,6 +282,10 @@ pub struct VideoStats {
     pub frames_decoded: u64,
     /// Frames decoded and waiting for their time.
     pub frames_queued: u32,
+    /// Frames decoded too late to be shown: skipped before conversion (the
+    /// conversion couldn't keep up), so sound keeps being fed.
+    #[serde(default)]
+    pub frames_skipped: u64,
     /// How HDR frames are tone-mapped for the SDR screen ("Natural · PQ
     /// peak 1000 nits"); empty for SDR video.
     #[serde(default)]

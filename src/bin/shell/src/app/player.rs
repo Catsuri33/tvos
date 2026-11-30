@@ -365,7 +365,8 @@ impl Shell {
                     }
                 };
                 line("VIDEO", "Decoder", decoder, false);
-                line("VIDEO", "Conversion", format!("{} → BGRX {} × {} (CPU)", v.frame_format, v.output_width, v.output_height), false);
+                let to = if self.hdr_on { "XRGB2101010" } else { "BGRX" };
+                line("VIDEO", "Conversion", format!("{} → {to} {} × {} (CPU)", v.frame_format, v.output_width, v.output_height), false);
                 if !v.tone_mapping.is_empty() {
                     line("VIDEO", "HDR", format!("Tone-mapped to SDR · {}", v.tone_mapping), false);
                 }
@@ -374,8 +375,11 @@ impl Shell {
                         line(
                             "VIDEO",
                             "Frames",
-                            format!("{} shown · {} dropped · {} queued", t.shown, t.dropped, v.frames_queued),
-                            t.dropped > t.shown / 100,
+                            match v.frames_skipped {
+                                0 => format!("{} shown · {} dropped · {} queued", t.shown, t.dropped, v.frames_queued),
+                                s => format!("{} shown · {} dropped · {s} skipped (late) · {} queued", t.shown, t.dropped, v.frames_queued),
+                            },
+                            t.dropped + v.frames_skipped > t.shown / 100,
                         );
                         let avg = t.late_us_sum.checked_div(t.shown).unwrap_or(0) / 1000;
                         line("VIDEO", "Lateness", format!("{avg} ms average"), avg > 20);

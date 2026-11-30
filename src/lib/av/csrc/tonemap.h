@@ -25,10 +25,6 @@ void tone_setup(struct tone_map *m, int profile, int transfer, double peak_nits,
  * every core. */
 void tone_apply(const struct tone_map *m, const uint16_t *src, int src_stride, uint8_t *dst, int dst_stride, int w, int h);
 
-/* RGB48 (as for tone_apply) packed as XRGB2101010, unchanged: for a screen
- * in the source's own HDR signal. */
-void tone_pack10(const uint16_t *src, int src_stride, uint8_t *dst, int dst_stride, int w, int h);
-
 /* An SDR colour (8-bit BT.709, gamma 2.4) in an HDR signal (BT.2408):
  * BT.2020, SDR white at 203 nits (PQ) or 75% (HLG), as 10-bit codes. */
 void tone_sdr_in_hdr(int transfer, uint8_t r, uint8_t g, uint8_t b, uint16_t out[3]);
