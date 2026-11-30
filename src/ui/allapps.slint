@@ -64,17 +64,20 @@ export component AllAppsScreen {
         }
     }
 
-    // Grid
+    // Grid. It clips while it scrolls, with room around the tiles for a
+    // focused one (it grows, gets a ring and a shadow); the tiles sit at the
+    // margins as before.
+    property <length> grid-pad: 40px;
     Rectangle {
-        x: Theme.margin-x;
-        y: Theme.margin-y + 120px + 56px;
-        width: root.width - 2 * Theme.margin-x;
+        x: Theme.margin-x - root.grid-pad;
+        y: Theme.margin-y + 120px + 56px - root.grid-pad;
+        width: root.width - 2 * Theme.margin-x + 2 * root.grid-pad;
         height: root.height - self.y - 120px;
         clip: true;
         for app[i] in root.apps: Rectangle {
             property <bool> f: root.active && root.focus-index == i;
-            x: mod(i, 6) * (root.tile-w + 32px);
-            y: floor(i / 6) * root.row-h - root.grid-y + 16px;
+            x: root.grid-pad + mod(i, 6) * (root.tile-w + 32px);
+            y: root.grid-pad + floor(i / 6) * root.row-h - root.grid-y + 16px;
             width: root.tile-w;
             height: root.row-h;
             AppTile {
@@ -84,6 +87,7 @@ export component AllAppsScreen {
                 height: root.tile-h;
                 label: app.name;
                 color: app.color;
+                icon: app.icon;
                 mono: app.mono;
                 focused: parent.f;
                 grow-factor: 1.08;
