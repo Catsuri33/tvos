@@ -1,12 +1,17 @@
 import { Theme, Icons } from "theme.slint";
-import { QuickTileData } from "types.slint";
-import { Icon, QuickTile } from "components.slint";
+import { QuickTileData, ChoiceRow } from "types.slint";
+import { Icon, IconButton, OptionRow, QuickTile } from "components.slint";
 
 // Side panel over the current screen. Opens with Menu or from Home's top bar.
+// The Audio output tile opens its list of devices in the panel itself.
 export component QuickSettingsPanel {
     in property <bool> open;
     in property <int> focus-index;
     in property <[QuickTileData]> tiles;
+    // Focus indices after the tiles: power off, restart, sleep, settings.
+    in property <bool> audio-open;
+    in property <int> audio-focus;
+    in property <[ChoiceRow]> audio-options;
     in property <string> clock;
     in property <string> date;
     width: 1920px;
@@ -50,7 +55,7 @@ export component QuickSettingsPanel {
                     font-size: 24px;
                 }
             }
-            GridLayout {
+            if !root.audio-open: GridLayout {
                 spacing: 16px;
                 for t[i] in root.tiles: QuickTile {
                     row: floor(i / 2);
@@ -64,48 +69,66 @@ export component QuickSettingsPanel {
                     focused: root.open && root.focus-index == i;
                 }
             }
-            Rectangle { vertical-stretch: 1; }
-            for row[j] in [
-                { label: "All settings", icon: Icons.gear, value: "" },
-                { label: "Power", icon: Icons.power, value: "Sleep · Restart · Off" },
-            ]: Rectangle {
-                property <bool> f: root.open && root.focus-index == root.tiles.length + j;
-                height: 80px;
-                Rectangle {
-                    border-radius: Theme.radius-tile;
-                    background: parent.f ? Theme.focus : Theme.surface-2;
-                }
+            if root.audio-open: VerticalLayout {
+                spacing: 12px;
                 HorizontalLayout {
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    spacing: 20px;
+                    spacing: 8px;
+                    alignment: start;
+                    padding-bottom: 8px;
                     Icon {
                         y: (parent.height - self.height) / 2;
-                        data: row.icon;
-                        color: f ? Theme.ground : Theme.text;
+                        data: Icons.chevron-left;
+                        size: 24px;
+                        color: Theme.text-2;
                     }
                     Text {
-                        horizontal-stretch: 1;
-                        text: row.label;
-                        vertical-alignment: center;
-                        color: f ? Theme.ground : Theme.text;
+                        text: "Audio output";
+                        color: Theme.text;
                         font-family: Theme.ui-font;
-                        font-size: 24px;
+                        font-size: 28px;
+                        font-weight: 600;
+                    }
+                }
+                for o[i] in root.audio-options: OptionRow {
+                    radio: true;
+                    label: o.label;
+                    description: o.description;
+                    available: o.available;
+                    selected: o.selected;
+                    focused: root.open && root.audio-focus == i;
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+            // Power off, restart and sleep on the left; Settings on the right.
+            // The focused button's name shows above it.
+            property <int> button: root.focus-index - root.tiles.length;
+            if !root.audio-open: VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 16px;
+                HorizontalLayout {
+                    height: 28px;
+                    // Centred over a left button; right-aligned for Settings.
+                    padding-left: button >= 0 && button < 3 ? max(0px, button * (64px + 16px) + 32px - label.preferred-width / 2) : 0px;
+                    label := Text {
+                        property <[string]> names: ["Power off", "Restart", "Sleep", "Settings"];
+                        text: button >= 0 && button < 4 ? self.names[button] : "";
+                        horizontal-alignment: button == 3 ? right : left;
+                        color: Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 22px;
                         font-weight: 500;
                     }
-                    if row.value != "": Text {
-                        text: row.value;
-                        vertical-alignment: center;
-                        color: f ? Theme.on-focus-2 : Theme.text-3;
-                        font-family: Theme.ui-font;
-                        font-size: 20px;
-                        font-weight: 500;
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    for ic[j] in [Icons.power, Icons.restart, Icons.moon]: IconButton {
+                        icon: ic;
+                        focused: root.open && button == j;
                     }
-                    if row.value == "": Icon {
-                        y: (parent.height - self.height) / 2;
-                        data: Icons.chevron-right;
-                        size: 24px;
-                        color: f ? Theme.ground : Theme.text-3;
+                    Rectangle { horizontal-stretch: 1; }
+                    IconButton {
+                        icon: Icons.gear;
+                        focused: root.open && button == 3;
                     }
                 }
             }

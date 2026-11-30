@@ -69,6 +69,9 @@ export component AppWindow inherits Window {
 
     in property <int> quick-focus;
     in property <[QuickTileData]> quick-tiles;
+    in property <bool> quick-audio-open;
+    in property <int> quick-audio-focus;
+    in property <[ChoiceRow]> quick-audio-options;
 
     in property <[NavEntry]> categories;
     in property <int> settings-category: 1;
@@ -247,6 +250,9 @@ export component AppWindow inherits Window {
             open: root.quick-open;
             focus-index: root.quick-focus;
             tiles: root.quick-tiles;
+            audio-open: root.quick-audio-open;
+            audio-focus: root.quick-audio-focus;
+            audio-options: root.quick-audio-options;
             clock: root.clock;
             date: root.date;
         }

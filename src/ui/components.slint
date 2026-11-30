@@ -330,6 +330,8 @@ export component OptionRow {
     in property <bool> available: true;
     in property <bool> selected;
     in property <bool> focused;
+    // A radio button on the left instead of a check mark on the right.
+    in property <bool> radio;
     height: root.description != "" ? 96px : 72px;
     Rectangle {
         border-radius: Theme.radius-tile;
@@ -341,6 +343,22 @@ export component OptionRow {
         padding-left: 28px;
         padding-right: 28px;
         spacing: 24px;
+        if root.radio: Rectangle {
+            property <color> c: root.focused ? Theme.ground : root.available ? Theme.text : Theme.disabled;
+            y: (parent.height - self.height) / 2;
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            border-width: 3px;
+            border-color: self.c;
+            Rectangle {
+                visible: root.selected;
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: parent.c;
+            }
+        }
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
@@ -371,7 +389,7 @@ export component OptionRow {
                 }
             }
         }
-        if root.selected: Icon {
+        if root.selected && !root.radio: Icon {
             y: (parent.height - self.height) / 2;
             data: Icons.check;
             size: 28px;

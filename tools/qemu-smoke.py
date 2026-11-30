@@ -224,7 +224,7 @@ try:
     check(wait_for("audiod info: output usb:", 15), "audiod found the USB audio device")
     check(wait_for("QEMU USB Audio, hw:1,0) [active]", 5), "the USB audio device is in use (plugged in last)")
     time.sleep(2.5)  # the shell's next audiod poll
-    q.key("compose", "down", "ret")  # Quick settings > Sound tile
+    q.key("home", "up", "right", "ret", "left", "down", "right")  # Settings > Sound
     time.sleep(0.6)
     q.shot("09c-settings-sound")
     q.key("down", "ret")  # the device's page (in use: first in the list)
@@ -233,6 +233,10 @@ try:
     q.key("down", "ret", "down", "down", "ret")  # Surround sound: Auto, PCM, [Stereo]
     time.sleep(0.4)
     q.shot("09e-sound-device-stereo")
+    q.key("compose", "right", "ret")  # Quick settings > Audio output: the device list
+    time.sleep(0.5)
+    q.shot("09f-quick-audio-output")
+    q.key("esc", "esc")
     q.cmd("device_del", id="audio0")
     n = serial_text().count("(Analog, Line out, hw:0,0) [active]")
     end = time.time() + 10
@@ -314,11 +318,10 @@ try:
     check("panicked" not in log and "exited with status" not in log and "killed by signal" not in log,
           "no service crashed")
 
-    # Power off through Quick settings -> Power -> "Power off".
-    q.key("compose")
-    q.key("down", "down", "down", "down", "ret")
-    q.shot("10-power-dialog")
-    q.key("down", "down", "ret")
+    # Power off through Quick settings' power off button.
+    q.key("compose", "down")
+    q.shot("10-quick-power-off")
+    q.key("ret")
     try:
         qemu.wait(timeout=15)
         check(True, "box powered off cleanly")

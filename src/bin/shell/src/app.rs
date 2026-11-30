@@ -194,7 +194,6 @@ const CATEGORIES: [(&str, &str); CAT_COUNT] = [
 ];
 
 const SCREEN_SAVER_STEPS: [u32; 5] = [0, 5, 10, 30, 60];
-const SLEEP_TIMER_STEPS: [u32; 5] = [0, 15, 30, 60, 90];
 
 /// What OK on a settings row does.
 #[derive(Debug, Clone, PartialEq)]
@@ -299,8 +298,6 @@ pub struct Shell {
     wifi_error_seq: u32,
 
     toast: Option<(String, i32, Instant)>,
-    sleep_timer_min: u32,
-    sleep_deadline: Option<Instant>,
     asleep: bool,
     last_input: Instant,
     started: Instant,
@@ -314,6 +311,7 @@ pub struct Shell {
     m_home_apps: Rc<VecModel<AppEntry>>,
     m_all_apps: Rc<VecModel<AppEntry>>,
     m_quick: Rc<VecModel<QuickTileData>>,
+    m_quick_audio: Rc<VecModel<ChoiceRow>>,
     m_rows: Rc<VecModel<SettingRow>>,
     m_drives: Rc<VecModel<NavEntry>>,
     m_files: Rc<VecModel<SettingRow>>,
@@ -508,8 +506,6 @@ impl Shell {
             keyboard: KeyboardView::default(),
             wifi_error_seq: 0,
             toast: None,
-            sleep_timer_min: 0,
-            sleep_deadline: None,
             asleep: false,
             last_input: Instant::now(),
             started: Instant::now(),
@@ -522,6 +518,7 @@ impl Shell {
             m_home_apps: Rc::new(VecModel::default()),
             m_all_apps: Rc::new(VecModel::default()),
             m_quick: Rc::new(VecModel::default()),
+            m_quick_audio: Rc::new(VecModel::default()),
             m_rows: Rc::new(VecModel::default()),
             m_drives: Rc::new(VecModel::default()),
             m_files: Rc::new(VecModel::default()),
@@ -535,6 +532,7 @@ impl Shell {
         ui.set_home_apps(ModelRc::from(s.m_home_apps.clone()));
         ui.set_all_apps(ModelRc::from(s.m_all_apps.clone()));
         ui.set_quick_tiles(ModelRc::from(s.m_quick.clone()));
+        ui.set_quick_audio_options(ModelRc::from(s.m_quick_audio.clone()));
         ui.set_detail_rows(ModelRc::from(s.m_rows.clone()));
         ui.set_files_drives(ModelRc::from(s.m_drives.clone()));
         ui.set_files_rows(ModelRc::from(s.m_files.clone()));
@@ -562,6 +560,10 @@ impl Shell {
                     self.choice_page(k).options.iter().map(|o| o.unavailable.is_none()).collect()
                 }
                 _ => vec![],
+            },
+            quick_audio: match self.nav.quick_audio {
+                Some(_) => self.choice_page(ChoiceKind::AudioOutput).options.iter().map(|o| o.unavailable.is_none()).collect(),
+                None => vec![],
             },
             keyboard: keyboard::rows(self.keyboard.page(), self.keyboard.shift),
         }
@@ -616,16 +618,19 @@ impl Shell {
                 }
                 Builtin::Files => self.nav.open_files(),
             },
-            Effect::QuickTile(t) => match t {
-                QS_INPUT => self.cec(CecRequest::ActiveSource, "TV switched to this input"),
-                QS_SLEEP => {
-                    let i = SLEEP_TIMER_STEPS.iter().position(|&m| m == self.sleep_timer_min).unwrap_or(0);
-                    self.sleep_timer_min = SLEEP_TIMER_STEPS[(i + 1) % SLEEP_TIMER_STEPS.len()];
-                    self.sleep_deadline = (self.sleep_timer_min > 0)
-                        .then(|| Instant::now() + Duration::from_secs(self.sleep_timer_min as u64 * 60));
+            Effect::QuickAudioOpen => {
+                let current = self.choice_page(ChoiceKind::AudioOutput).current;
+                self.nav.open_quick_audio(current);
+            }
+            Effect::QuickAudioChoose(i) => {
+                let page = self.choice_page(ChoiceKind::AudioOutput);
+                if let Some(ChoiceOption { value: ChoiceValue::AudioOutput(d), unavailable: None, .. }) = page.options.get(i) {
+                    let id = d.and_then(|d| self.audio_device_list().get(d).map(|x| x.0.clone()));
+                    if let Err(e) = self.store.update(|s| s.audio_output = id) {
+                        self.toast(format!("Couldn't save settings: {e}"), 2);
+                    }
                 }
-                _ => {}
-            },
+            }
             Effect::ActivateSetting { row, .. } => self.activate_row(row),
             Effect::PlayPause => {
                 let cmd = if self.player.state == Some(PlaybackState::Playing) {
@@ -1799,14 +1804,6 @@ impl Shell {
                 log::warn!("display: cannot return to UI mode: {e}");
             }
         }
-        if self.sleep_deadline.is_some_and(|t| now >= t) {
-            self.sleep_deadline = None;
-            self.sleep_timer_min = 0;
-            if self.nav.screen == Screen::Player {
-                self.stop_playback();
-            }
-            self.sleep(true);
-        }
         let saver = self.store.get().screen_saver_minutes;
         let playing = self.player.state == Some(PlaybackState::Playing);
         if saver > 0 && !self.asleep && !playing && now.duration_since(self.last_input) > Duration::from_secs(saver as u64 * 60) {
@@ -2613,11 +2610,8 @@ impl Shell {
             None if self.net.is_none() => ("Network", "Service not running".to_string()),
             None => (if has_wifi { "Wi-Fi" } else { "Network" }, "Not connected".to_string()),
         };
-        let active_out = self
-            .audio
-            .as_ref()
-            .and_then(|a| a.active.as_ref().and_then(|id| a.outputs.iter().find(|o| &o.id == id)))
-            .map(|o| o.name.clone());
+        let audio = self.choice_page(ChoiceKind::AudioOutput);
+        let audio_value = audio.options.get(audio.current).map(|o| o.label.clone()).unwrap_or_else(|| "None".into());
         let tile = |label: &str, value: String, ic: &str, active: bool| QuickTileData {
             label: label.into(),
             value: value.into(),
@@ -2626,25 +2620,7 @@ impl Shell {
         };
         vec![
             tile(net_label, net_value, if connected.is_some_and(|i| i.kind == LinkKind::Ethernet) { "ethernet" } else { "wifi" }, connected.is_some()),
-            tile(
-                "Picture",
-                self.host.display().map(|d| d.mode.label()).unwrap_or_else(|| "Window".into()),
-                "monitor",
-                false,
-            ),
-            tile("Sound", active_out.unwrap_or_else(|| "No output".into()), "volume", false),
-            tile(
-                "Input",
-                if self.cec.as_ref().is_some_and(|c| c.adapter.is_some()) { "Switch TV to this box" } else { "No CEC" }.into(),
-                "input",
-                false,
-            ),
-            tile(
-                "Sleep timer",
-                if self.sleep_timer_min == 0 { "Off".into() } else { format!("{} min", self.sleep_timer_min) },
-                "moon",
-                self.sleep_timer_min > 0,
-            ),
+            tile("Audio output", audio_value, "volume", false),
         ]
     }
 
@@ -2703,6 +2679,21 @@ impl Shell {
         ui.set_quick_focus(n.quick as i32);
         let tiles = self.quick_tiles(&ui);
         update_model(&self.m_quick, tiles);
+        ui.set_quick_audio_open(n.quick_audio.is_some());
+        ui.set_quick_audio_focus(n.quick_audio.map(|i| i as i32).unwrap_or(-1));
+        let page = self.choice_page(ChoiceKind::AudioOutput);
+        let rows: Vec<ChoiceRow> = page
+            .options
+            .iter()
+            .enumerate()
+            .map(|(i, o)| ChoiceRow {
+                label: o.label.as_str().into(),
+                description: o.unavailable.clone().unwrap_or_default().into(),
+                available: o.unavailable.is_none(),
+                selected: i == page.current,
+            })
+            .collect();
+        update_model(&self.m_quick_audio, rows);
 
         // Settings
         let (title, rows, ids, empty) = self.build_rows(n.settings_cat);

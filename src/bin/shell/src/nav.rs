@@ -55,15 +55,14 @@ pub const TOP_QUICK: usize = 0;
 pub const TOP_SETTINGS: usize = 1;
 pub const TOP_COUNT: usize = 2;
 
-/// Quick settings layout: five tiles in two columns, then two full-width rows.
-pub const QS_TILES: usize = 5;
-pub const QS_WIFI: usize = 0;
-pub const QS_PICTURE: usize = 1;
-pub const QS_SOUND: usize = 2;
-pub const QS_INPUT: usize = 3;
+/// Quick settings layout: two tiles side by side, then a row of buttons:
+/// power off, restart and sleep on the left, Settings on the right.
+pub const QS_NETWORK: usize = 0;
+pub const QS_AUDIO: usize = 1;
+pub const QS_POWER_OFF: usize = 2;
+pub const QS_RESTART: usize = 3;
 pub const QS_SLEEP: usize = 4;
-pub const QS_ALL_SETTINGS: usize = 5;
-pub const QS_POWER: usize = 6;
+pub const QS_SETTINGS: usize = 5;
 
 pub const ALL_APPS_COLUMNS: usize = 6;
 
@@ -125,6 +124,9 @@ pub struct Counts {
     /// Options on the Choice screen; `false` = unavailable (greyed out,
     /// focus skips it).
     pub choice_enabled: Vec<bool>,
+    /// Options of the quick settings' audio output list (`false` =
+    /// unavailable), while it is open.
+    pub quick_audio: Vec<bool>,
     /// The on-screen keyboard's current rows (they change with the page).
     pub keyboard: Vec<Vec<keyboard::Cap>>,
 }
@@ -141,8 +143,10 @@ pub enum Effect {
     /// Back on a settings sub-page (an audio device's settings): the
     /// category's own rows are shown again.
     CloseSubPage,
-    /// OK on a quick settings tile.
-    QuickTile(usize),
+    /// OK on the Audio output tile: open its list of devices.
+    QuickAudioOpen,
+    /// Option `i` chosen in the quick settings' audio output list.
+    QuickAudioChoose(usize),
     PlayPause,
     Seek(i64),
     StopPlayback,
@@ -178,6 +182,9 @@ pub struct Nav {
     /// Focused tile in the All apps grid.
     pub all_apps: usize,
     pub quick: usize,
+    /// The audio output list is open in quick settings, with this option
+    /// focused.
+    pub quick_audio: Option<usize>,
     pub settings_cat: usize,
     pub settings_row: usize,
     pub settings_in_detail: bool,
@@ -221,7 +228,8 @@ impl Nav {
             home_top: TOP_QUICK,
             home_app: 0,
             all_apps: 0,
-            quick: QS_WIFI,
+            quick: QS_NETWORK,
+            quick_audio: None,
             settings_cat: CAT_DISPLAY,
             settings_row: 0,
             settings_in_detail: false,
@@ -324,6 +332,18 @@ impl Nav {
         }
     }
 
+    /// Open quick settings with focus on the first tile.
+    pub fn open_quick(&mut self) {
+        self.quick_open = true;
+        self.quick = QS_NETWORK;
+        self.quick_audio = None;
+    }
+
+    /// Open the audio output list in quick settings, focus on `focus`.
+    pub fn open_quick_audio(&mut self, focus: usize) {
+        self.quick_audio = Some(focus);
+    }
+
     pub fn open_power_dialog(&mut self) {
         self.dialog = Some(Dialog { kind: DialogKind::Power, focus: POWER_SLEEP });
     }
@@ -374,8 +394,7 @@ impl Nav {
         // Menu opens quick settings over any screen except the player,
         // where it shows the playback controls instead.
         if action == Action::Menu && self.screen != Screen::Player {
-            self.quick_open = true;
-            self.quick = QS_WIFI;
+            self.open_quick();
             return vec![Effect::Moved];
         }
         match self.screen {
@@ -536,17 +555,45 @@ impl Nav {
     }
 
     fn handle_quick(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
+        if let Some(f) = self.quick_audio {
+            return match action {
+                Action::Up | Action::Down => {
+                    let d = if action == Action::Up { -1 } else { 1 };
+                    // Unavailable devices (not connected) are skipped.
+                    let mut i = f as i64 + d as i64;
+                    while i >= 0 && (i as usize) < c.quick_audio.len() && !c.quick_audio[i as usize] {
+                        i += d as i64;
+                    }
+                    if i >= 0 && (i as usize) < c.quick_audio.len() {
+                        self.quick_audio = Some(i as usize);
+                        vec![Effect::Moved]
+                    } else {
+                        vec![]
+                    }
+                }
+                Action::Ok if c.quick_audio.get(f) == Some(&true) => {
+                    self.quick_audio = None;
+                    vec![Effect::QuickAudioChoose(f)]
+                }
+                Action::Back | Action::Left => {
+                    self.quick_audio = None;
+                    vec![Effect::Moved]
+                }
+                Action::Menu => {
+                    self.quick_audio = None;
+                    self.quick_open = false;
+                    vec![Effect::Moved]
+                }
+                _ => vec![],
+            };
+        }
         let q = self.quick;
         let next = match action {
-            Action::Left if q < QS_TILES && q % 2 == 1 => Some(q - 1),
-            Action::Right if q % 2 == 0 && q + 1 < QS_TILES => Some(q + 1),
-            Action::Up if q >= 2 && q < QS_TILES => Some(q - 2),
-            // From the rows below the tiles: the first tile of the last row.
-            Action::Up if q == QS_ALL_SETTINGS => Some((QS_TILES - 1) / 2 * 2),
-            Action::Up if q == QS_POWER => Some(QS_ALL_SETTINGS),
-            Action::Down if q + 2 < QS_TILES => Some(q + 2),
-            Action::Down if q < QS_TILES => Some(QS_ALL_SETTINGS),
-            Action::Down if q == QS_ALL_SETTINGS => Some(QS_POWER),
+            Action::Left if q == QS_AUDIO || (q > QS_POWER_OFF && q <= QS_SETTINGS) => Some(q - 1),
+            Action::Right if q == QS_NETWORK || (q >= QS_POWER_OFF && q < QS_SETTINGS) => Some(q + 1),
+            Action::Up if q >= QS_POWER_OFF => Some(if q == QS_SETTINGS { QS_AUDIO } else { QS_NETWORK }),
+            Action::Down if q == QS_NETWORK => Some(QS_POWER_OFF),
+            Action::Down if q == QS_AUDIO => Some(QS_SETTINGS),
             _ => None,
         };
         if let Some(n) = next {
@@ -559,27 +606,21 @@ impl Nav {
                 vec![Effect::Moved]
             }
             Action::Ok => match q {
-                QS_ALL_SETTINGS => {
-                    self.open_settings(CAT_DISPLAY, c);
-                    vec![Effect::Moved]
-                }
-                QS_POWER => {
-                    self.open_power_dialog();
-                    vec![Effect::Moved]
-                }
-                QS_WIFI => {
+                QS_NETWORK => {
                     self.open_settings(CAT_NETWORK, c);
                     vec![Effect::Moved]
                 }
-                QS_PICTURE => {
+                QS_AUDIO => vec![Effect::QuickAudioOpen],
+                QS_POWER_OFF => vec![Effect::Poweroff],
+                QS_RESTART => vec![Effect::Restart],
+                QS_SLEEP => {
+                    self.quick_open = false;
+                    vec![Effect::Sleep]
+                }
+                _ => {
                     self.open_settings(CAT_DISPLAY, c);
                     vec![Effect::Moved]
                 }
-                QS_SOUND => {
-                    self.open_settings(CAT_SOUND, c);
-                    vec![Effect::Moved]
-                }
-                other => vec![Effect::QuickTile(other)],
             },
             _ => vec![],
         }
@@ -607,8 +648,7 @@ impl Nav {
                 match self.home_top {
                     TOP_SETTINGS => self.open_settings(CAT_DISPLAY, c),
                     _ => {
-                        self.quick_open = true;
-                        self.quick = QS_WIFI;
+                        self.open_quick();
                     }
                 }
                 moved
@@ -774,6 +814,7 @@ mod tests {
             files_rows: 3,
             files_depth: 0,
             choice_enabled: vec![true, false, true],
+            quick_audio: vec![true, true, false, true],
             keyboard: keyboard::rows(keyboard::Page::Letters, false),
         }
     }
@@ -854,23 +895,42 @@ mod tests {
         n.handle(Action::Menu, &c);
         assert!(n.quick_open);
         n.handle(Action::Right, &c);
-        assert_eq!(n.quick, QS_PICTURE);
+        assert_eq!(n.quick, QS_AUDIO);
         n.handle(Action::Down, &c);
-        assert_eq!(n.quick, QS_INPUT);
-        // Nothing below Input: the tile under the grid takes focus.
-        n.handle(Action::Down, &c);
-        assert_eq!(n.quick, QS_ALL_SETTINGS);
-        n.handle(Action::Up, &c);
+        assert_eq!(n.quick, QS_SETTINGS, "Settings sits under Audio output, on the right");
+        assert!(n.handle(Action::Right, &c).is_empty());
+        n.handle(Action::Left, &c);
         assert_eq!(n.quick, QS_SLEEP);
-        assert!(n.handle(Action::Right, &c).is_empty(), "Sleep is alone on its row");
+        n.handle(Action::Left, &c);
+        n.handle(Action::Left, &c);
+        assert_eq!(n.quick, QS_POWER_OFF);
+        n.handle(Action::Up, &c);
+        assert_eq!(n.quick, QS_NETWORK);
         n.handle(Action::Down, &c);
-        n.handle(Action::Down, &c);
-        assert_eq!(n.quick, QS_POWER);
-        n.handle(Action::Ok, &c);
-        assert!(n.dialog.is_some());
-        n.handle(Action::Down, &c);
+        n.handle(Action::Right, &c);
         assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Restart]);
-        assert!(n.dialog.is_none());
+        n.quick = QS_SLEEP;
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Sleep]);
+        assert!(!n.quick_open);
+    }
+
+    #[test]
+    fn quick_audio_list_skips_unavailable_and_closes_on_choice() {
+        let c = counts(); // options: ok, ok, unavailable, ok
+        let mut n = booted();
+        n.handle(Action::Menu, &c);
+        n.handle(Action::Right, &c);
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::QuickAudioOpen]);
+        n.open_quick_audio(1);
+        n.handle(Action::Down, &c);
+        assert_eq!(n.quick_audio, Some(3));
+        assert!(n.handle(Action::Down, &c).is_empty());
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::QuickAudioChoose(3)]);
+        assert_eq!(n.quick_audio, None);
+        assert!(n.quick_open, "back to the tiles");
+        n.open_quick_audio(0);
+        n.handle(Action::Back, &c);
+        assert!(n.quick_audio.is_none() && n.quick_open);
     }
 
     #[test]
