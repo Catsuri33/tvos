@@ -28,6 +28,17 @@ pub struct VideoLayer {
     /// The overlay must be drawn whole (just started).
     pub fresh: bool,
     stats: (u64, u64, Instant),
+    /// Since the start: frames shown, dropped, and the summed lateness of
+    /// shown frames at the moment they were picked (µs).
+    pub totals: FrameTotals,
+}
+
+/// How frames reached the screen, for the information panel.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FrameTotals {
+    pub shown: u64,
+    pub dropped: u64,
+    pub late_us_sum: u64,
 }
 
 impl VideoLayer {
@@ -43,6 +54,7 @@ impl VideoLayer {
             shown: None,
             fresh: true,
             stats: (0, 0, Instant::now()),
+            totals: FrameTotals::default(),
         })
     }
 
@@ -68,6 +80,13 @@ impl VideoLayer {
                 self.shown = Some(slot);
                 self.stats.0 += 1;
                 self.stats.1 += dropped as u64;
+                self.totals.shown += 1;
+                self.totals.dropped += dropped as u64;
+                // How long after its time this frame goes up (at the refresh).
+                let pts = self.ring.pts_ns(slot);
+                if clock.rate != 0 {
+                    self.totals.late_us_sum += ((now - pts).max(0) / 1000) as u64;
+                }
                 true
             }
             Pick::Keep => false,

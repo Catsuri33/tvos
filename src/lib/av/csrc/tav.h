@@ -15,6 +15,22 @@ struct tav_info {
     int hw;       /* video decoded by the GPU (VA-API) */
     int audio_channels, audio_rate;
     char video_codec[32], audio_codec[32], audio_lang[16], title[256];
+    /* Details for the player's information panel. */
+    char container[64];      /* "Matroska / WebM" */
+    char video_profile[32];  /* "Main 10" */
+    char pixel_format[32];   /* as coded: "yuv420p10le" */
+    int bit_depth;
+    char primaries[24], transfer_name[24], range[8];
+    int64_t video_bitrate, audio_bitrate, bitrate; /* bit/s, 0 if unknown */
+    char audio_profile[32];  /* "DTS-HD MA" */
+    char audio_layout[64];   /* "5.1(side)" */
+    char audio_sample_format[16];
+    int audio_tracks, subtitle_tracks;
+    int decode_threads;      /* software decoding threads */
+    char hw_driver[160];     /* VA-API driver vendor string, if on the GPU */
+    char frame_format[32];   /* what the decoder hands out: "vaapi", "yuv420p" */
+    char frame_sw_format[32];/* frames copied from the GPU are in this format */
+    int64_t frames_decoded, gpu_frames;
 };
 
 /* `lavfi`: `url` is an FFmpeg filter graph (generated streams). */

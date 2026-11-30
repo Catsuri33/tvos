@@ -30,6 +30,7 @@ pub fn desktop_key(text: &str) -> Option<Action> {
             "+" | "=" => Action::VolumeUp,
             "-" => Action::VolumeDown,
             "p" => Action::Power,
+            "i" => Action::Info,
             _ => return None,
         }
     })

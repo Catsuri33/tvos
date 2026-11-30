@@ -2,7 +2,7 @@
 // this file only renders it.
 
 import { Theme, Icons } from "theme.slint";
-import { AppEntry, ContinueItem, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
+import { AppEntry, ContinueItem, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
 import { Icon, Toast, DialogButton } from "components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
@@ -13,7 +13,7 @@ import { FilesScreen } from "files.slint";
 import { ChoiceScreen } from "choice.slint";
 import { KeyboardScreen } from "keyboard.slint";
 
-export { AppEntry, ContinueItem, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
+export { AppEntry, ContinueItem, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
@@ -96,6 +96,9 @@ export component AppWindow inherits Window {
     in property <bool> player-controls: true;
     in property <string> player-note;
     in property <bool> player-video;
+    in property <bool> player-info-open;
+    in property <[InfoRow]> player-info-rows;
+    in property <int> player-info-scroll;
     in property <int> player-art;
     in property <color> player-base: #16263A;
     in property <color> player-accent: #2A5072;
@@ -214,6 +217,9 @@ export component AppWindow inherits Window {
                 controls: root.player-controls;
                 note: root.player-note;
                 video: root.player-video;
+                info-open: root.player-info-open;
+                info-rows: root.player-info-rows;
+                info-scroll: root.player-info-scroll;
                 art: root.player-art;
                 base: root.player-base;
                 accent: root.player-accent;

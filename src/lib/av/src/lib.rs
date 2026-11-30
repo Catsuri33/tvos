@@ -19,6 +19,27 @@ struct RawInfo {
     audio_codec: [c_char; 32],
     audio_lang: [c_char; 16],
     title: [c_char; 256],
+    container: [c_char; 64],
+    video_profile: [c_char; 32],
+    pixel_format: [c_char; 32],
+    bit_depth: c_int,
+    primaries: [c_char; 24],
+    transfer_name: [c_char; 24],
+    range: [c_char; 8],
+    video_bitrate: i64,
+    audio_bitrate: i64,
+    bitrate: i64,
+    audio_profile: [c_char; 32],
+    audio_layout: [c_char; 64],
+    audio_sample_format: [c_char; 16],
+    audio_tracks: c_int,
+    subtitle_tracks: c_int,
+    decode_threads: c_int,
+    hw_driver: [c_char; 160],
+    frame_format: [c_char; 32],
+    frame_sw_format: [c_char; 32],
+    frames_decoded: i64,
+    gpu_frames: i64,
 }
 
 #[allow(non_camel_case_types)]
@@ -75,6 +96,40 @@ pub struct Info {
     /// (codec, channels, rate, language) of the audio.
     pub audio: Option<(String, u32, u32, Option<String>)>,
     pub title: Option<String>,
+    pub details: Details,
+}
+
+/// What the player's information panel shows about the media and the
+/// decoder. Strings are empty when unknown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Details {
+    pub container: String,
+    pub video_profile: String,
+    /// As coded, e.g. "yuv420p10le".
+    pub pixel_format: String,
+    pub bit_depth: u32,
+    pub primaries: String,
+    pub transfer: String,
+    pub range: String,
+    /// Bits per second, if the file says.
+    pub video_bitrate: Option<u64>,
+    pub audio_bitrate: Option<u64>,
+    pub bitrate: Option<u64>,
+    pub audio_profile: String,
+    pub audio_layout: String,
+    pub audio_sample_format: String,
+    pub audio_tracks: u32,
+    pub subtitle_tracks: u32,
+    /// Threads of the software decoder.
+    pub decode_threads: u32,
+    /// The VA-API driver's description, when the GPU decodes.
+    pub hw_driver: String,
+    /// What the decoder hands out ("vaapi": frames in GPU memory) and,
+    /// for those, the format they are copied out in ("p010le").
+    pub frame_format: String,
+    pub frame_sw_format: String,
+    pub frames_decoded: u64,
+    pub gpu_frames: u64,
 }
 
 /// What `next` decoded.
@@ -129,6 +184,29 @@ impl Media {
                 (cstr(&r.audio_codec), r.audio_channels as u32, r.audio_rate as u32, opt(cstr(&r.audio_lang)))
             }),
             title: opt(cstr(&r.title)),
+            details: Details {
+                container: cstr(&r.container),
+                video_profile: cstr(&r.video_profile),
+                pixel_format: cstr(&r.pixel_format),
+                bit_depth: r.bit_depth.max(0) as u32,
+                primaries: cstr(&r.primaries),
+                transfer: cstr(&r.transfer_name),
+                range: cstr(&r.range),
+                video_bitrate: (r.video_bitrate > 0).then_some(r.video_bitrate as u64),
+                audio_bitrate: (r.audio_bitrate > 0).then_some(r.audio_bitrate as u64),
+                bitrate: (r.bitrate > 0).then_some(r.bitrate as u64),
+                audio_profile: cstr(&r.audio_profile),
+                audio_layout: cstr(&r.audio_layout),
+                audio_sample_format: cstr(&r.audio_sample_format),
+                audio_tracks: r.audio_tracks.max(0) as u32,
+                subtitle_tracks: r.subtitle_tracks.max(0) as u32,
+                decode_threads: r.decode_threads.max(0) as u32,
+                hw_driver: cstr(&r.hw_driver),
+                frame_format: cstr(&r.frame_format),
+                frame_sw_format: cstr(&r.frame_sw_format),
+                frames_decoded: r.frames_decoded.max(0) as u64,
+                gpu_frames: r.gpu_frames.max(0) as u64,
+            },
         }
     }
 
@@ -309,7 +387,11 @@ mod tests {
             return;
         }
         let mut m = Media::open(path.to_str().unwrap(), false, false).unwrap();
-        assert!(m.info().duration_us.is_some_and(|d| (5_900_000..=6_100_000).contains(&d)));
+        let i = m.info();
+        assert!(i.duration_us.is_some_and(|d| (5_900_000..=6_100_000).contains(&d)));
+        assert!(i.details.container.contains("Matroska"), "{:?}", i.details);
+        assert_eq!((i.details.bit_depth, i.details.pixel_format.as_str()), (8, "yuv420p"));
+        assert!(i.details.decode_threads >= 1);
         m.seek(4_000_000).unwrap();
         let first = loop {
             if let Frame::Video(p) = m.next().unwrap() {
@@ -319,5 +401,24 @@ mod tests {
         // Lands on the keyframe at or before 4 s.
         assert!((3_000_000..=4_000_000).contains(&first), "{first}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod gpu {
+    /// Decodes with VA-API on this machine's GPU and prints the details:
+    /// `TAV_CLIP=file cargo test -p tvos-av -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn gpu_details() {
+        let path = std::env::var("TAV_CLIP").unwrap();
+        let mut m = super::Media::open(&path, false, true).unwrap();
+        let mut videos = 0;
+        while videos < 5 {
+            if let super::Frame::Video(_) = m.next().unwrap() {
+                videos += 1;
+            }
+        }
+        println!("{:#?}", m.info());
     }
 }

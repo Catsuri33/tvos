@@ -22,6 +22,8 @@
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
+#include <dlfcn.h>
+#include <libavutil/pixdesc.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -45,6 +47,10 @@ struct tav {
     int abuf_frames;
     int perm[8];
     int64_t vpts_us, apts_us;
+    /* For the information panel. */
+    int64_t frames_decoded, gpu_frames;
+    int last_format, last_sw_format;
+    char hw_driver[160];
 };
 
 static void err_str(int e, char *err, int len) {
@@ -134,6 +140,19 @@ tav *tav_open(const char *url, int lavfi, int hwaccel, char *err, int errlen) {
     t->sw = av_frame_alloc();
     t->vlast = av_frame_alloc();
     t->vpts_us = t->apts_us = AV_NOPTS_VALUE;
+    t->last_format = t->last_sw_format = AV_PIX_FMT_NONE;
+    if (t->hw) {
+        /* Which VA-API driver (and so which GPU) decodes: libva's own
+         * description, asked at run time so libva stays optional. */
+        AVHWDeviceContext *dev = (AVHWDeviceContext *)t->hw->data;
+        void *display = dev->hwctx ? *(void **)dev->hwctx : NULL;
+        void *va = dlopen("libva.so.2", RTLD_LAZY | RTLD_NOLOAD);
+        if (!va)
+            va = dlopen("libva.so.2", RTLD_LAZY);
+        const char *(*vendor)(void *) = va ? (const char *(*)(void *))dlsym(va, "vaQueryVendorString") : NULL;
+        if (vendor && display)
+            snprintf(t->hw_driver, sizeof t->hw_driver, "%s", vendor(display));
+    }
     return t;
 fail:
     err_str(r, err, errlen);
@@ -185,6 +204,47 @@ void tav_info(tav *t, struct tav_info *i) {
     AVDictionaryEntry *title = av_dict_get(t->fmt->metadata, "title", NULL, 0);
     if (title)
         snprintf(i->title, sizeof i->title, "%s", title->value);
+
+    snprintf(i->container, sizeof i->container, "%s",
+             t->fmt->iformat->long_name ? t->fmt->iformat->long_name : t->fmt->iformat->name);
+    i->bitrate = t->fmt->bit_rate;
+    for (unsigned s = 0; s < t->fmt->nb_streams; s++) {
+        enum AVMediaType type = t->fmt->streams[s]->codecpar->codec_type;
+        i->audio_tracks += type == AVMEDIA_TYPE_AUDIO;
+        i->subtitle_tracks += type == AVMEDIA_TYPE_SUBTITLE;
+    }
+    if (t->vi >= 0) {
+        AVCodecParameters *p = t->fmt->streams[t->vi]->codecpar;
+        const char *prof = avcodec_profile_name(p->codec_id, p->profile);
+        snprintf(i->video_profile, sizeof i->video_profile, "%s", prof ? prof : "");
+        const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(p->format);
+        snprintf(i->pixel_format, sizeof i->pixel_format, "%s", d ? d->name : "");
+        i->bit_depth = d ? d->comp[0].depth : 0;
+        const char *n = av_color_primaries_name(p->color_primaries);
+        snprintf(i->primaries, sizeof i->primaries, "%s", n && p->color_primaries != AVCOL_PRI_UNSPECIFIED ? n : "");
+        n = av_color_transfer_name(p->color_trc);
+        snprintf(i->transfer_name, sizeof i->transfer_name, "%s", n && p->color_trc != AVCOL_TRC_UNSPECIFIED ? n : "");
+        snprintf(i->range, sizeof i->range, "%s", p->color_range == AVCOL_RANGE_JPEG ? "full" : p->color_range == AVCOL_RANGE_MPEG ? "limited" : "");
+        i->video_bitrate = p->bit_rate;
+        i->decode_threads = t->vdec ? t->vdec->thread_count : 0;
+        i->hw = t->hw_active && (t->frames_decoded == 0 || t->last_format == AV_PIX_FMT_VAAPI);
+        snprintf(i->hw_driver, sizeof i->hw_driver, "%s", i->hw ? t->hw_driver : "");
+        n = t->last_format != AV_PIX_FMT_NONE ? av_get_pix_fmt_name(t->last_format) : NULL;
+        snprintf(i->frame_format, sizeof i->frame_format, "%s", n ? n : "");
+        n = t->last_sw_format != AV_PIX_FMT_NONE ? av_get_pix_fmt_name(t->last_sw_format) : NULL;
+        snprintf(i->frame_sw_format, sizeof i->frame_sw_format, "%s", n ? n : "");
+        i->frames_decoded = t->frames_decoded;
+        i->gpu_frames = t->gpu_frames;
+    }
+    if (t->ai >= 0) {
+        AVCodecParameters *p = t->fmt->streams[t->ai]->codecpar;
+        const char *prof = avcodec_profile_name(p->codec_id, p->profile);
+        snprintf(i->audio_profile, sizeof i->audio_profile, "%s", prof ? prof : "");
+        av_channel_layout_describe(&p->ch_layout, i->audio_layout, sizeof i->audio_layout);
+        const char *f = av_get_sample_fmt_name(p->format);
+        snprintf(i->audio_sample_format, sizeof i->audio_sample_format, "%s", f ? f : "");
+        i->audio_bitrate = p->bit_rate;
+    }
 }
 
 int tav_set_video_output(tav *t, int w, int h) {
@@ -242,13 +302,17 @@ int tav_next(tav *t, int64_t *pts_us) {
             int r = receive(t, t->vdec, t->vi, pts_us);
             if (r == 1) {
                 av_frame_unref(t->vlast);
+                t->frames_decoded++;
+                t->last_format = t->frame->format;
                 if (t->frame->format == AV_PIX_FMT_VAAPI) {
+                    t->gpu_frames++;
                     av_frame_unref(t->sw);
                     int e = av_hwframe_transfer_data(t->sw, t->frame, 0);
                     if (e < 0)
                         return e;
                     av_frame_move_ref(t->vlast, t->sw);
                     t->vlast->pts = t->frame->pts;
+                    t->last_sw_format = t->vlast->format;
                 } else {
                     av_frame_move_ref(t->vlast, t->frame);
                 }

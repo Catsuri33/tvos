@@ -27,10 +27,12 @@ pub enum Action {
     VolumeDown,
     Mute,
     Power,
+    /// The remote's Info key: what is playing and how.
+    Info,
 }
 
 impl Action {
-    pub const ALL: [Action; 18] = [
+    pub const ALL: [Action; 19] = [
         Action::Up,
         Action::Down,
         Action::Left,
@@ -49,6 +51,7 @@ impl Action {
         Action::VolumeDown,
         Action::Mute,
         Action::Power,
+        Action::Info,
     ];
 
     pub fn name(self) -> &'static str {
@@ -71,6 +74,7 @@ impl Action {
             Action::VolumeDown => "volume-down",
             Action::Mute => "mute",
             Action::Power => "power",
+            Action::Info => "info",
         }
     }
 
@@ -174,6 +178,83 @@ impl MediaInfo {
     }
 }
 
+/// Everything the player knows about what it plays and how: the player's
+/// part of the information panel (the shell adds the display's).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlaybackStats {
+    /// e.g. "Matroska / WebM".
+    pub container: String,
+    pub bitrate_kbps: Option<u32>,
+    pub video: Option<VideoStats>,
+    pub audio: Option<AudioStats>,
+    pub audio_tracks: u32,
+    pub subtitle_tracks: u32,
+    /// What the clock follows: "sound" (the audio device) or "system".
+    pub clock: String,
+    /// Position of the clock, for a sanity check against the picture.
+    pub position_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VideoStats {
+    /// "hevc", "h264", ...
+    pub codec: String,
+    /// "Main 10", "High", ...
+    pub profile: String,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate: f64,
+    /// As coded, e.g. "yuv420p10le", and its bit depth.
+    pub pixel_format: String,
+    pub bit_depth: u32,
+    /// Colour: primaries ("bt2020"), transfer ("smpte2084"), range.
+    pub primaries: String,
+    pub transfer: String,
+    pub range: String,
+    pub bitrate_kbps: Option<u32>,
+    /// Decoded by the GPU (VA-API) rather than the CPU.
+    pub gpu: bool,
+    /// The VA-API driver ("Intel iHD driver ..."), and the kernel driver of
+    /// the GPU ("i915"), when the GPU decodes.
+    pub gpu_driver: String,
+    pub kernel_driver: String,
+    /// Software decoder threads.
+    pub threads: u32,
+    /// Format of decoded frames as copied out of the GPU ("p010le"), or as
+    /// the software decoder makes them.
+    pub frame_format: String,
+    /// The size frames are scaled to (the screen).
+    pub output_width: u32,
+    pub output_height: u32,
+    pub frames_decoded: u64,
+    /// Frames decoded and waiting for their time.
+    pub frames_queued: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AudioStats {
+    pub codec: String,
+    /// "DTS-HD MA", "LC", ...
+    pub profile: String,
+    pub channels: u32,
+    /// "5.1(side)", "stereo", ...
+    pub layout: String,
+    pub sample_rate: u32,
+    pub bitrate_kbps: Option<u32>,
+    /// What reaches the device: decoded here to PCM with this many
+    /// channels at this rate (passthrough isn't in this build).
+    pub output_channels: u32,
+    pub output_rate: u32,
+    pub output_format: String,
+    /// The ALSA device, e.g. "hw:0,3"; None without sound.
+    pub device: Option<String>,
+    /// Sound buffered in the device, and the device's lip-sync setting.
+    pub device_delay_ms: u32,
+    pub lipsync_ms: i32,
+    /// Sound decoded and waiting.
+    pub queued_ms: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum PlayerEvent {
@@ -183,6 +264,9 @@ pub enum PlayerEvent {
     Video { path: String, width: u32, height: u32 },
     /// Something the user should know that doesn't stop playback.
     Notice { message: String },
+    /// What the player is doing, for the information panel. Sent every
+    /// second while something is open.
+    Stats { stats: PlaybackStats },
     State { state: PlaybackState },
     Position { position_ms: u64 },
     Error { message: String },

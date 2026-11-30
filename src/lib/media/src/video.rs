@@ -182,6 +182,11 @@ impl Ring {
         &self.header().slot[i]
     }
 
+    /// Slot `i`'s presentation time.
+    pub fn pts_ns(&self, i: usize) -> i64 {
+        self.slot(i).pts_ns.load(Ordering::Relaxed)
+    }
+
     /// Slot `i`'s pixels.
     pub fn frame(&self, i: usize) -> &[u8] {
         let h = self.header();

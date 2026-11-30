@@ -10,6 +10,7 @@
 "09" = "home"        # Root Menu
 "0a" = "menu"        # Setup Menu
 "0d" = "back"        # Exit
+"35" = "info"        # Display Information
 "41" = "volume-up"
 "42" = "volume-down"
 "43" = "mute"

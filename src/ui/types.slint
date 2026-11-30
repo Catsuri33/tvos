@@ -16,6 +16,14 @@ export struct ContinueItem {
     art-kind: int, // which abstract key-art composition to draw
 }
 
+// One line of the player's information panel. `header` starts a section.
+export struct InfoRow {
+    header: string,
+    label: string,
+    value: string,
+    warn: bool,
+}
+
 export struct SettingRow {
     header: string,      // section header shown above this row, if any
     label: string,

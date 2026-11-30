@@ -29,6 +29,7 @@ KEY_VOLUMEUP = "volume-up"
 KEY_VOLUMEDOWN = "volume-down"
 KEY_MUTE = "mute"
 KEY_POWER = "power"
+KEY_INFO = "info"
 
 # Game controllers (Xbox, PlayStation, Switch Pro, generic USB pads). The
 # D-pad, the hat and the left stick all arrive as BTN_DPAD_*. Names are
@@ -40,6 +41,7 @@ BTN_DPAD_RIGHT = "right"
 BTN_SOUTH = "ok"
 BTN_EAST = "back"
 BTN_WEST = "play-pause"
+BTN_NORTH = "info"
 BTN_TL = "rewind"
 BTN_TR = "fast-forward"
 BTN_SELECT = "back"

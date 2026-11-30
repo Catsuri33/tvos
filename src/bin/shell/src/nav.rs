@@ -81,6 +81,10 @@ pub const QS_COUNT: usize = 8;
 
 pub const ALL_APPS_COLUMNS: usize = 6;
 
+/// Scroll steps of the player's information panel (the panel clamps to
+/// its content).
+pub const PLAYER_INFO_MAX_SCROLL: usize = 12;
+
 /// Settings categories, in the order of the navigation list.
 pub const CAT_NETWORK: usize = 0;
 pub const CAT_DISPLAY: usize = 1;
@@ -205,6 +209,9 @@ pub struct Nav {
     /// A sub-page of the category is open in the detail pane (an audio
     /// device's settings), opened from this row of the category.
     pub settings_sub: Option<usize>,
+    /// The player's information panel is open, scrolled this many steps.
+    pub player_info: bool,
+    pub player_info_scroll: usize,
     /// Files: drive focused in the left pane, whether focus is in the folder
     /// listing, and the entry focused there.
     pub files_volume: usize,
@@ -247,6 +254,8 @@ impl Nav {
             settings_row: 0,
             settings_in_detail: false,
             settings_sub: None,
+            player_info: false,
+            player_info_scroll: 0,
             files_volume: 0,
             files_in_list: false,
             files_row: 0,
@@ -333,6 +342,7 @@ impl Nav {
 
     pub fn open_player(&mut self) {
         self.quick_open = false;
+        self.player_info = false;
         self.go(Screen::Player);
     }
 
@@ -826,12 +836,36 @@ impl Nav {
     }
 
     fn handle_player(&mut self, action: Action) -> Vec<Effect> {
+        if self.player_info {
+            // The information panel: Up/Down scroll it, Back closes it
+            // (playback goes on); the transport keys still work.
+            match action {
+                Action::Back | Action::Info | Action::Menu => {
+                    self.player_info = false;
+                    return vec![Effect::Moved];
+                }
+                Action::Up => {
+                    self.player_info_scroll = self.player_info_scroll.saturating_sub(1);
+                    return vec![Effect::Moved];
+                }
+                Action::Down => {
+                    self.player_info_scroll = (self.player_info_scroll + 1).min(PLAYER_INFO_MAX_SCROLL);
+                    return vec![Effect::Moved];
+                }
+                _ => {}
+            }
+        }
         match action {
+            Action::Down | Action::Info => {
+                self.player_info = true;
+                self.player_info_scroll = 0;
+                vec![Effect::Moved]
+            }
             Action::Back | Action::Stop => vec![Effect::StopPlayback],
             Action::Ok | Action::PlayPause | Action::Play | Action::Pause => vec![Effect::PlayPause],
             Action::Left | Action::Rewind => vec![Effect::Seek(-10_000)],
             Action::Right | Action::FastForward => vec![Effect::Seek(30_000)],
-            Action::Up | Action::Down | Action::Menu => vec![Effect::PlayerControls],
+            Action::Up | Action::Menu => vec![Effect::PlayerControls],
             _ => vec![],
         }
     }
@@ -976,6 +1010,28 @@ mod tests {
         // A second Back leaves the detail pane as usual.
         n.handle(Action::Back, &c);
         assert!(!n.settings_in_detail);
+    }
+
+    #[test]
+    fn player_info_panel_opens_scrolls_and_closes_without_stopping() {
+        let c = counts();
+        let mut n = booted();
+        n.open_player();
+        assert_eq!(n.handle(Action::Down, &c), vec![Effect::Moved]);
+        assert!(n.player_info);
+        n.handle(Action::Down, &c);
+        n.handle(Action::Down, &c);
+        n.handle(Action::Up, &c);
+        assert_eq!(n.player_info_scroll, 1);
+        // Transport keys still work with the panel open.
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::PlayPause]);
+        // Back closes the panel; a second Back stops playback.
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::Moved]);
+        assert!(!n.player_info);
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::StopPlayback]);
+        // The remote's Info key opens it too.
+        n.handle(Action::Info, &c);
+        assert!(n.player_info);
     }
 
     #[test]

@@ -1,6 +1,92 @@
 import { Theme, Icons } from "theme.slint";
 import { Icon } from "components.slint";
 import { KeyArt } from "art.slint";
+import { InfoRow } from "types.slint";
+
+// What plays and how: codecs, decoder, display, sound path. Slides in from
+// the right over the video; Up/Down scroll, Back closes.
+component InfoPanel {
+    in property <bool> open;
+    in property <[InfoRow]> rows;
+    in property <int> scroll;
+    width: 1920px;
+    height: 1080px;
+
+    panel := Rectangle {
+        x: root.open ? root.width - self.width : root.width + 40px;
+        animate x { duration: root.open ? Theme.panel-in : Theme.panel-out; easing: root.open ? Theme.ease : Theme.ease-exit; }
+        width: 820px;
+        background: Theme.surface-1;
+        border-top-left-radius: Theme.radius-panel;
+        border-bottom-left-radius: Theme.radius-panel;
+        drop-shadow-blur: 64px;
+        drop-shadow-color: #00000099;
+
+        Text {
+            x: 56px;
+            y: 52px;
+            text: "Playback information";
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 36px;
+            font-weight: 600;
+        }
+        Text {
+            x: 56px;
+            y: 102px;
+            text: "▲ ▼  scroll   ·   Back  close";
+            color: Theme.text-3;
+            font-family: Theme.ui-font;
+            font-size: 20px;
+        }
+        viewport := Rectangle {
+            y: 150px;
+            height: parent.height - self.y - 32px;
+            clip: true;
+            property <length> max-scroll: max(0px, content.preferred-height - self.height);
+            content := VerticalLayout {
+                y: -min(root.scroll * 180px, viewport.max-scroll);
+                animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+                height: self.preferred-height;
+                padding-left: 56px;
+                padding-right: 56px;
+                spacing: 10px;
+                for r in root.rows: VerticalLayout {
+                    spacing: 8px;
+                    if r.header != "": Text {
+                        height: 56px;
+                        vertical-alignment: bottom;
+                        text: r.header;
+                        color: Theme.text-3;
+                        font-family: Theme.ui-font;
+                        font-size: 18px;
+                        font-weight: 600;
+                        letter-spacing: 1px;
+                    }
+                    HorizontalLayout {
+                        spacing: 24px;
+                        Text {
+                            width: 190px;
+                            text: r.label;
+                            color: Theme.text-2;
+                            font-family: Theme.ui-font;
+                            font-size: 21px;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: r.value;
+                            color: r.warn ? Theme.warning : Theme.text;
+                            font-family: Theme.ui-font;
+                            font-size: 21px;
+                            font-weight: 500;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 export component PlayerScreen {
     in property <string> title;
@@ -13,6 +99,9 @@ export component PlayerScreen {
     in property <string> note;
     // The video is on screen under this one: draw only the controls.
     in property <bool> video;
+    in property <bool> info-open;
+    in property <[InfoRow]> info-rows;
+    in property <int> info-scroll;
     in property <int> art;
     in property <color> base;
     in property <color> accent;
@@ -121,5 +210,11 @@ export component PlayerScreen {
                 }
             }
         }
+    }
+
+    InfoPanel {
+        open: root.info-open;
+        rows: root.info-rows;
+        scroll: root.info-scroll;
     }
 }

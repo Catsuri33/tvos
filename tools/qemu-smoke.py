@@ -204,6 +204,14 @@ try:
     check(wait_for("player info: sound: plughw:", 5), "the player opened the sound output")
     time.sleep(2.0)
     q.shot("08-player")
+    # The information panel: what plays and how, from the player's reports.
+    q.key("down")
+    time.sleep(1.5)
+    q.shot("08b-player-info")
+    q.key("down", "down")
+    time.sleep(0.5)
+    q.shot("08c-player-info-scrolled")
+    q.key("esc")  # closes the panel, playback goes on
     q.key("right")
     q.key("esc")
     q.key("compose")

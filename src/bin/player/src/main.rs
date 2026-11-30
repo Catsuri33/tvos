@@ -72,6 +72,11 @@ struct Shared {
     /// Audio format the decoder converts to (rate, channels); 0 = no audio.
     audio_format: (u32, u32),
     has_video: bool,
+    /// The decoder's latest description (refreshed as it decodes: GPU or
+    /// not is only known once frames come out).
+    details: Mutex<Option<tvos_av::Info>>,
+    /// Sound buffered in the device at the last write.
+    pcm_delay_us: AtomicI64,
 }
 
 impl Shared {
@@ -100,7 +105,13 @@ fn decode_loop(sh: Arc<Shared>, mut source: Source, mut media: Media) {
     let fps = media.info().fps;
     let frame_us = if fps.0 > 0 { fps.1 as i64 * 1_000_000 / fps.0 as i64 } else { 40_000 };
     let mut stats = (0u64, 0u64); // video frames, audio chunks
+    *sh.details.lock().unwrap() = Some(media.info());
+    let mut details_at = std::time::Instant::now();
     loop {
+        if details_at.elapsed() > Duration::from_millis(900) {
+            *sh.details.lock().unwrap() = Some(media.info());
+            details_at = std::time::Instant::now();
+        }
         if sh.stop.load(Ordering::Relaxed) {
             return;
         }
@@ -334,7 +345,9 @@ fn audio_loop(sh: Arc<Shared>) {
             continue;
         }
         let end = pts + samples.len() as i64 / ch as i64 * 1_000_000 / rate as i64;
-        let heard = end - p.delay_us() + sink.delay_ms as i64 * 1000;
+        let delay = p.delay_us();
+        sh.pcm_delay_us.store(delay, Ordering::Relaxed);
+        let heard = end - delay + sink.delay_ms as i64 * 1000;
         if sh.generation.load(Ordering::Acquire) == gen && sh.playing.load(Ordering::Relaxed) {
             sh.audio_clock.store(true, Ordering::Relaxed);
             sh.set_clock(ClockPoint { media_ns: heard * 1000, mono_ns: mono_ns(), rate: 1 });
@@ -444,6 +457,8 @@ impl Session {
             sink: Mutex::new(sink.map(|s| s.0)),
             audio_format,
             has_video: i.video.is_some(),
+            details: Mutex::new(None),
+            pcm_delay_us: AtomicI64::new(0),
         });
         let mut threads = Vec::new();
         {
@@ -502,6 +517,62 @@ impl Session {
         self.sh.set_clock(ClockPoint { media_ns: to * 1000, mono_ns: mono_ns(), rate: if self.sh.audio_format.1 > 0 { 0 } else { rate } });
     }
 
+    /// What the information panel shows from the player's side.
+    fn stats(&self) -> PlaybackStats {
+        let Some(i) = self.sh.details.lock().unwrap().clone() else { return PlaybackStats::default() };
+        let d = &i.details;
+        let kbps = |b: Option<u64>| b.map(|b| (b / 1000) as u32);
+        let out = *self.sh.out_size.lock().unwrap();
+        let queued = self.sh.ring.lock().unwrap().as_ref().map(|r| r.queued() as u32).unwrap_or(0);
+        let sink = self.sh.sink.lock().unwrap().clone();
+        let sound = self.sh.audio_clock.load(Ordering::Relaxed);
+        PlaybackStats {
+            container: d.container.clone(),
+            bitrate_kbps: kbps(d.bitrate),
+            video: i.video.map(|(w, h)| VideoStats {
+                codec: i.video_codec.clone(),
+                profile: d.video_profile.clone(),
+                width: w,
+                height: h,
+                frame_rate: self.info.frame_rate(),
+                pixel_format: d.pixel_format.clone(),
+                bit_depth: d.bit_depth,
+                primaries: d.primaries.clone(),
+                transfer: d.transfer.clone(),
+                range: d.range.clone(),
+                bitrate_kbps: kbps(d.video_bitrate),
+                gpu: i.hw,
+                gpu_driver: d.hw_driver.clone(),
+                kernel_driver: if i.hw { gpu_kernel_driver() } else { String::new() },
+                threads: d.decode_threads,
+                frame_format: if d.frame_format == "vaapi" { d.frame_sw_format.clone() } else { d.frame_format.clone() },
+                output_width: out.map(|o| o.0).unwrap_or(0),
+                output_height: out.map(|o| o.1).unwrap_or(0),
+                frames_decoded: d.frames_decoded,
+                frames_queued: queued,
+            }),
+            audio: i.audio.as_ref().map(|(codec, channels, rate, _)| AudioStats {
+                codec: codec.clone(),
+                profile: d.audio_profile.clone(),
+                channels: *channels,
+                layout: d.audio_layout.clone(),
+                sample_rate: *rate,
+                bitrate_kbps: kbps(d.audio_bitrate),
+                output_channels: self.sh.audio_format.1,
+                output_rate: self.sh.audio_format.0,
+                output_format: "S16".into(),
+                device: sink.as_ref().map(|s| s.pcm.clone()),
+                device_delay_ms: (self.sh.pcm_delay_us.load(Ordering::Relaxed).max(0) / 1000) as u32,
+                lipsync_ms: sink.as_ref().map(|s| s.delay_ms).unwrap_or(0),
+                queued_ms: (self.sh.audio.lock().unwrap().queued_us.max(0) / 1000) as u32,
+            }),
+            audio_tracks: d.audio_tracks,
+            subtitle_tracks: d.subtitle_tracks,
+            clock: if sound { "sound" } else { "system" }.into(),
+            position_ms: self.position_ms(),
+        }
+    }
+
     /// Ended: everything decoded, heard and shown.
     fn check_ended(&mut self) -> bool {
         if self.ended || !self.sh.eof.load(Ordering::Relaxed) || !self.sh.playing.load(Ordering::Relaxed) {
@@ -526,6 +597,14 @@ impl Drop for Session {
             let _ = t.join();
         }
     }
+}
+
+/// The kernel driver of the GPU that VA-API uses (its first render node).
+fn gpu_kernel_driver() -> String {
+    std::fs::read_link("/sys/class/drm/renderD128/device/driver")
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_default()
 }
 
 // ------------------------------------------------------------ connection --
@@ -563,6 +642,10 @@ fn handle(conn: Connection) {
                         log::info!("sound: output now {:?}", sink.as_ref().map(|s| &s.pcm));
                         *cur = sink;
                     }
+                }
+                if tick % 4 == 0 {
+                    let stats = s.stats();
+                    send(PlayerEvent::Stats { stats });
                 }
                 if s.check_ended() {
                     let p = s.position_ms();

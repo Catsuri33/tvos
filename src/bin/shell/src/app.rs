@@ -6,7 +6,7 @@ use crate::files;
 use crate::keyboard::{self, Key, Page};
 use crate::nav::*;
 use crate::services::{Services, Update};
-use crate::{AppEntry, AppWindow, ChoiceRow, ContinueItem, DialogOption, KeyCap, NavEntry, QuickTileData, SettingRow};
+use crate::{AppEntry, AppWindow, ChoiceRow, InfoRow, ContinueItem, DialogOption, KeyCap, NavEntry, QuickTileData, SettingRow};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -31,6 +31,10 @@ pub trait Host {
     /// Show the player's video frames (the ring at `path`) under the UI, or
     /// stop (None). Backends without a display of their own ignore it.
     fn video(&self, _path: Option<&str>) {}
+    /// How the video's frames reached the screen so far.
+    fn video_totals(&self) -> Option<crate::platform::video::FrameTotals> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -264,6 +268,10 @@ struct PlayerView {
     now: Option<NowPlaying>,
     /// Video frames are on screen (the player sent its frame ring).
     video: bool,
+    /// The player's latest report, for the information panel.
+    stats: Option<PlaybackStats>,
+    /// What the display did for this video, in words.
+    display_note: String,
     info: Option<MediaInfo>,
     state: Option<PlaybackState>,
     position_ms: u64,
@@ -429,6 +437,62 @@ fn format_short(f: &str) -> String {
         "truehd" => "TrueHD".into(),
         other => other.to_uppercase(),
     }
+}
+
+/// One line of the player's information panel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InfoLine {
+    pub header: &'static str,
+    pub label: &'static str,
+    pub value: String,
+    /// Something isn't as good as it could be (late frames, HDR shown as SDR...).
+    pub warn: bool,
+}
+
+/// A codec's usual name.
+fn codec_name(c: &str) -> String {
+    match c {
+        "hevc" => "HEVC".into(),
+        "h264" => "H.264".into(),
+        "av1" => "AV1".into(),
+        "vp9" => "VP9".into(),
+        "vp8" => "VP8".into(),
+        "mpeg2video" => "MPEG-2".into(),
+        "mpeg4" => "MPEG-4".into(),
+        "vc1" => "VC-1".into(),
+        "wrapped_avframe" | "rawvideo" => "Raw video".into(),
+        "aac" => "AAC".into(),
+        "ac3" => "AC-3".into(),
+        "eac3" => "E-AC-3".into(),
+        "truehd" | "mlp" => "TrueHD".into(),
+        "dts" => "DTS".into(),
+        "flac" => "FLAC".into(),
+        "opus" => "Opus".into(),
+        "vorbis" => "Vorbis".into(),
+        "mp3" => "MP3".into(),
+        c if c.starts_with("pcm_") => "PCM".into(),
+        other => other.to_uppercase(),
+    }
+}
+
+/// The passthrough format name audiod uses for a codec, if it has one.
+fn passthrough_format(codec: &str, profile: &str) -> Option<&'static str> {
+    match codec {
+        "ac3" => Some("ac3"),
+        "eac3" => Some("eac3"),
+        "truehd" | "mlp" => Some("truehd"),
+        "dts" if profile.contains("MA") || profile.contains("HRA") => Some("dtshd-ma"),
+        "dts" => Some("dts"),
+        _ => None,
+    }
+}
+
+fn rate_text(r: u32) -> String {
+    if r % 1000 == 0 { format!("{} kHz", r / 1000) } else { format!("{:.1} kHz", r as f64 / 1000.0) }
+}
+
+fn kbps_text(k: u32) -> String {
+    if k >= 1000 { format!("{:.1} Mb/s", k as f64 / 1000.0) } else { format!("{k} kb/s") }
 }
 
 /// A mode change in words: the rate alone when only it changes ("50 Hz"),
@@ -1438,6 +1502,8 @@ impl Shell {
         }
         self.player.item = item;
         self.player.now = Some(now);
+        self.player.stats = None;
+        self.player.display_note = String::new();
         self.player.info = None;
         self.player.state = Some(PlaybackState::Opening);
         self.player.position_ms = from_ms;
@@ -1709,6 +1775,7 @@ impl Shell {
                 }
             }
             PlayerEvent::Notice { message } => self.toast(message, 1),
+            PlayerEvent::Stats { stats } => self.player.stats = Some(stats),
             PlayerEvent::Opened { info } => {
                 if info.width > 0 {
                     self.choose_playback_mode(&info);
@@ -1740,6 +1807,7 @@ impl Shell {
     fn choose_playback_mode(&mut self, info: &MediaInfo) {
         let (Some(policy), Some(disp)) = (&self.display_policy, self.host.display()) else {
             log::info!("player: {:.3} fps content; no display owned, no mode switch", info.frame_rate());
+            self.player.display_note = "None".into();
             return;
         };
         let setting = self.store.get().match_frame_rate;
@@ -1750,8 +1818,12 @@ impl Shell {
                 Ok(()) => {
                     log::info!("display: {fps:.3} fps content -> {}", mode.label());
                     self.mode_switched = true;
+                    self.player.display_note = format!("Switched to {}", mode.rate_label());
                 }
-                Err(e) => log::warn!("display: mode switch failed: {e}"),
+                Err(e) => {
+                    log::warn!("display: mode switch failed: {e}");
+                    self.player.display_note = format!("Switch to {} failed: {e}", mode.rate_label());
+                }
             },
             PlaybackOutput::Vrr { refresh, repeat } => match self.host.set_vrr(true) {
                 Ok(()) => {
@@ -1760,8 +1832,12 @@ impl Shell {
                         disp.mode.label()
                     );
                     self.vrr_on = true;
+                    self.player.display_note = format!("VRR · {refresh:.3} Hz · each frame ×{repeat}");
                 }
-                Err(e) => log::warn!("display: VRR failed, staying at {}: {e}", disp.mode.label()),
+                Err(e) => {
+                    log::warn!("display: VRR failed, staying at {}: {e}", disp.mode.label());
+                    self.player.display_note = format!("VRR failed: {e}");
+                }
             },
             PlaybackOutput::Stay => {
                 let why = match (setting, disp.tv_vrr, disp.vrr_capable) {
@@ -1770,6 +1846,10 @@ impl Shell {
                         " (seamless: the GPU driver can't do VRR on this output)"
                     }
                     _ => "",
+                };
+                self.player.display_note = match setting {
+                    tvos_settings::FrameRateMatching::Off => "None (setting Off)".into(),
+                    _ => "None".into(),
                 };
                 log::info!(
                     "display: staying at {} for {fps:.3} fps content (setting: {}){why}",
@@ -2226,6 +2306,248 @@ impl Shell {
         (rows, ids)
     }
 
+    /// Headless renders: the player screen with its information panel, as
+    /// for a 4K HDR10 film with DTS-HD on a receiver, decoded on the GPU.
+    pub fn demo_player_info(&mut self) {
+        self.player.now = Some(NowPlaying {
+            title: "Batman".into(),
+            subtitle: "MOVIES".into(),
+            art: 0,
+            base: 0x16263A,
+            accent: 0x2A5072,
+            demo: false,
+        });
+        self.player.state = Some(PlaybackState::Playing);
+        self.player.position_ms = 754_000;
+        self.player.info = Some(MediaInfo {
+            uri: "file:///run/media/sda1/batman.mkv".into(),
+            title: "Batman".into(),
+            duration_ms: 10_560_000,
+            width: 3840,
+            height: 2160,
+            frame_rate_num: 24000,
+            frame_rate_den: 1001,
+            dynamic_range: DynamicRange::Hdr10,
+            audio_tracks: vec![],
+            subtitle_tracks: vec![],
+            decoder: "hevc (GPU)".into(),
+        });
+        self.player.display_note = "Switched to 23.976 Hz".into();
+        self.player.stats = Some(PlaybackStats {
+            container: "Matroska / WebM".into(),
+            bitrate_kbps: Some(58_200),
+            video: Some(VideoStats {
+                codec: "hevc".into(),
+                profile: "Main 10".into(),
+                width: 3840,
+                height: 2160,
+                frame_rate: 23.976,
+                pixel_format: "yuv420p10le".into(),
+                bit_depth: 10,
+                primaries: "bt2020".into(),
+                transfer: "smpte2084".into(),
+                range: "limited".into(),
+                bitrate_kbps: None,
+                gpu: true,
+                gpu_driver: "Intel iHD driver for Intel(R) Gen Graphics - 26.3.5 ()".into(),
+                kernel_driver: "i915".into(),
+                threads: 15,
+                frame_format: "p010le".into(),
+                output_width: 1920,
+                output_height: 1080,
+                frames_decoded: 18_080,
+                frames_queued: 9,
+            }),
+            audio: Some(AudioStats {
+                codec: "dts".into(),
+                profile: "DTS-HD MA".into(),
+                channels: 6,
+                layout: "5.1(side)".into(),
+                sample_rate: 48000,
+                bitrate_kbps: Some(3_018),
+                output_channels: 6,
+                output_rate: 48000,
+                output_format: "S16".into(),
+                device: Some("hw:0,3".into()),
+                device_delay_ms: 182,
+                lipsync_ms: 40,
+                queued_ms: 1_960,
+            }),
+            audio_tracks: 2,
+            subtitle_tracks: 3,
+            clock: "sound".into(),
+            position_ms: 754_000,
+        });
+        self.nav.open_player();
+        self.nav.player_info = true;
+        self.sync();
+    }
+
+    /// The information panel's lines: values only.
+    fn player_info_lines(&self) -> Vec<InfoLine> {
+        let mut out = Vec::new();
+        let mut line = |header: &'static str, label: &'static str, value: String, warn: bool| {
+            out.push(InfoLine { header, label, value, warn });
+        };
+        let p = &self.player;
+        let Some(st) = &p.stats else {
+            line("PLAYBACK", "Status", "Waiting for the player".into(), false);
+            return out;
+        };
+        let demo = p.now.as_ref().is_some_and(|n| n.demo);
+        let disp = self.host.display();
+
+        match &st.video {
+            Some(v) => {
+                let codec = if v.profile.is_empty() { codec_name(&v.codec) } else { format!("{} · {}", codec_name(&v.codec), v.profile) };
+                line("VIDEO", "Codec", codec, false);
+                line("VIDEO", "Picture", format!("{} × {} · {:.3} fps", v.width, v.height, v.frame_rate).replace(".000 fps", " fps"), false);
+                let transfer = match v.transfer.as_str() {
+                    "smpte2084" => "PQ",
+                    "arib-std-b67" => "HLG",
+                    "" => "",
+                    t => t,
+                };
+                let mut fmt = vec![format!("{}-bit", v.bit_depth), v.pixel_format.clone()];
+                if !v.primaries.is_empty() {
+                    fmt.push(v.primaries.to_uppercase().replace("BT", "BT."));
+                }
+                if !transfer.is_empty() {
+                    fmt.push(transfer.into());
+                }
+                if !v.range.is_empty() {
+                    fmt.push(v.range.clone());
+                }
+                line("VIDEO", "Format", fmt.join(" · "), false);
+                if let Some(k) = v.bitrate_kbps.or(st.bitrate_kbps) {
+                    line("VIDEO", "Bitrate", kbps_text(k), false);
+                }
+                let decoder = if v.gpu {
+                    let mut d = vec!["VA-API".to_string()];
+                    if !v.gpu_driver.is_empty() {
+                        d.push(v.gpu_driver.trim_end_matches(" ()").to_string());
+                    }
+                    if !v.kernel_driver.is_empty() {
+                        d.push(v.kernel_driver.clone());
+                    }
+                    d.join(" · ")
+                } else {
+                    match v.threads.max(1) {
+                        1 => "Software · 1 thread".to_string(),
+                        n => format!("Software · {n} threads"),
+                    }
+                };
+                line("VIDEO", "Decoder", decoder, false);
+                line("VIDEO", "Conversion", format!("{} → BGRX {} × {} (CPU)", v.frame_format, v.output_width, v.output_height), false);
+                if !transfer.is_empty() && transfer != "bt709" {
+                    line("VIDEO", "HDR", "Shown as SDR, no tone mapping".into(), true);
+                }
+                match self.host.video_totals() {
+                    Some(t) => {
+                        line(
+                            "VIDEO",
+                            "Frames",
+                            format!("{} shown · {} dropped · {} queued", t.shown, t.dropped, v.frames_queued),
+                            t.dropped > t.shown / 100,
+                        );
+                        let avg = if t.shown > 0 { t.late_us_sum / t.shown / 1000 } else { 0 };
+                        line("VIDEO", "Lateness", format!("{avg} ms average"), avg > 20);
+                    }
+                    None => line("VIDEO", "Frames", format!("{} decoded", v.frames_decoded), false),
+                }
+            }
+            None => line("VIDEO", "Video", "None".into(), false),
+        }
+
+        if let Some(d) = &disp {
+            let tv = d.tv_name.clone().unwrap_or_else(|| "Unknown".into());
+            line("DISPLAY", "Output", format!("{} · {tv}", d.connector), false);
+            line("DISPLAY", "Mode", d.mode.label(), false);
+            if !p.display_note.is_empty() {
+                line("DISPLAY", "Rate match", p.display_note.clone(), false);
+            }
+            let vrr = match (self.vrr_on, d.tv_vrr, d.vrr_capable) {
+                (true, Some((lo, hi)), _) => format!("On · {lo:.0}–{hi:.0} Hz"),
+                (true, None, _) => "On".into(),
+                (false, Some((lo, hi)), true) => format!("Off · {lo:.0}–{hi:.0} Hz available"),
+                (false, Some(_), false) => "Off · not supported by the GPU driver".into(),
+                (false, None, _) => "Off · not supported by the TV".into(),
+            };
+            line("DISPLAY", "VRR", vrr, false);
+            line("DISPLAY", "Signal", "SDR · 8-bit RGB".into(), false);
+            let tv_hdr = match (d.hdr_pq, d.hdr_hlg) {
+                (true, true) => "HDR10 · HLG",
+                (true, false) => "HDR10",
+                (false, true) => "HLG",
+                _ => "None",
+            };
+            line("DISPLAY", "TV HDR", tv_hdr.into(), false);
+        } else {
+            line("DISPLAY", "Output", "None".into(), false);
+        }
+
+        match &st.audio {
+            Some(a) => {
+                let mut t = vec![codec_name(&a.codec)];
+                if !a.profile.is_empty() && !codec_name(&a.codec).contains(&a.profile) {
+                    t.push(a.profile.clone());
+                }
+                t.push(if a.layout.is_empty() { format!("{} ch", a.channels) } else { a.layout.clone() });
+                t.push(rate_text(a.sample_rate));
+                if let Some(k) = a.bitrate_kbps {
+                    t.push(kbps_text(k));
+                }
+                line("AUDIO", "Track", t.join(" · "), false);
+                if st.audio_tracks > 1 {
+                    line("AUDIO", "Tracks", format!("1 of {}", st.audio_tracks), false);
+                }
+                let out = self.audio.as_ref().and_then(|s| s.outputs.iter().find(|o| o.pcm.is_some() && o.pcm == a.device));
+                match (&a.device, out) {
+                    (Some(dev), Some(o)) => line("AUDIO", "Device", format!("{} · {} · {dev}", o.name, kind_label(o.kind)), false),
+                    (Some(dev), None) => line("AUDIO", "Device", dev.clone(), false),
+                    (None, _) => line("AUDIO", "Device", "None".into(), true),
+                }
+                let mut dec = format!("Software → PCM {} · {} ch · {}", a.output_format, a.output_channels, rate_text(a.output_rate));
+                if a.output_channels < a.channels {
+                    dec.push_str(&format!(" · downmix from {} ch", a.channels));
+                }
+                line("AUDIO", "Decoding", dec, false);
+                let pass = match (passthrough_format(&a.codec, &a.profile), out) {
+                    (None, _) => "n/a",
+                    (Some(_), None) => "No",
+                    (Some(f), Some(o)) if o.passthrough.iter().any(|x| x == f) => "No (not implemented)",
+                    (Some(f), Some(o)) if o.supported_passthrough.iter().any(|x| x == f) => "Off in device settings",
+                    (Some(_), Some(_)) => "Not supported by the device",
+                };
+                line("AUDIO", "Passthrough", pass.into(), false);
+                if a.device.is_some() {
+                    line("AUDIO", "Buffer", format!("{} ms", a.device_delay_ms), false);
+                    line("AUDIO", "Lip-sync", format!("{} ms", a.lipsync_ms), false);
+                }
+            }
+            None => line("AUDIO", "Track", "None".into(), false),
+        }
+
+        line("PLAYBACK", "Clock", if st.clock == "sound" { "Audio" } else { "System" }.into(), false);
+        let source = if demo {
+            "Demo (generated)".to_string()
+        } else {
+            p.info.as_ref().map(|i| i.uri.trim_start_matches("file://").to_string()).unwrap_or_default()
+        };
+        if !source.is_empty() {
+            line("PLAYBACK", "Source", source, false);
+        }
+        let mut c = st.container.clone();
+        if let Some(k) = st.bitrate_kbps {
+            c.push_str(&format!(" · {}", kbps_text(k)));
+        }
+        line("PLAYBACK", "Container", c, false);
+        if st.subtitle_tracks > 0 {
+            line("PLAYBACK", "Subtitles", format!("{} · not shown", st.subtitle_tracks), false);
+        }
+        out
+    }
+
     fn system_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Vec::new();
         let mut ids = Vec::new();
@@ -2574,9 +2896,25 @@ impl Shell {
         }
         ui.set_player_video(p.video && self.nav.screen == Screen::Player);
         ui.set_player_playing(p.state == Some(PlaybackState::Playing));
+        let info_open = self.nav.player_info && self.nav.screen == Screen::Player;
         ui.set_player_controls(
-            p.state != Some(PlaybackState::Playing) || p.controls_until.is_some_and(|t| Instant::now() < t),
+            !info_open && (p.state != Some(PlaybackState::Playing) || p.controls_until.is_some_and(|t| Instant::now() < t)),
         );
+        ui.set_player_info_open(info_open);
+        ui.set_player_info_scroll(self.nav.player_info_scroll as i32);
+        if info_open {
+            let mut last = "";
+            let rows: Vec<InfoRow> = self
+                .player_info_lines()
+                .into_iter()
+                .map(|l| {
+                    let header = if l.header != last { l.header } else { "" };
+                    last = l.header;
+                    InfoRow { header: header.into(), label: l.label.into(), value: l.value.into(), warn: l.warn }
+                })
+                .collect();
+            ui.set_player_info_rows(ModelRc::new(VecModel::from(rows)));
+        }
 
         // Toast
         match &self.toast {

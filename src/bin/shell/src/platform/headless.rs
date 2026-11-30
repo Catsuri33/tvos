@@ -234,11 +234,13 @@ pub fn run(script: &str, connect: bool) {
             // Underscores stand for spaces (steps are split on whitespace).
             with_shell(|s| s.type_text(&text.replace('_', " ")));
             advance(300);
+        } else if step == "info-demo" {
+            with_shell(|s| s.demo_player_info());
         } else if step == "audio-demo" {
             // An AV receiver on HDMI and a USB headset, the headset in use.
             use tvos_ipc::*;
             let fmts = |v: &[&str]| v.iter().map(|f| f.to_string()).collect::<Vec<_>>();
-            let out = |id: &str, name: &str, kind, pass: &[&str], ch| AudioOutput {
+            let out = |id: &str, name: &str, kind, pass: &[&str], ch, pcm: &str| AudioOutput {
                 id: id.into(),
                 name: name.into(),
                 kind,
@@ -248,12 +250,12 @@ pub fn run(script: &str, connect: bool) {
                 max_pcm_channels: ch,
                 device_max_channels: ch,
                 delay_ms: 0,
-                pcm: None,
+                pcm: Some(pcm.into()),
             };
             let status = AudioStatus {
                 outputs: vec![
-                    out("hdmi:110c2f00:AVR-X2800H", "AVR-X2800H", OutputKind::Hdmi, &["ac3", "eac3", "truehd", "dtshd-ma"], 8),
-                    out("usb:046d:0a44:Logitech USB Headset", "Logitech USB Headset", OutputKind::Usb, &[], 2),
+                    out("hdmi:110c2f00:AVR-X2800H", "AVR-X2800H", OutputKind::Hdmi, &["ac3", "eac3", "truehd", "dtshd-ma"], 8, "hw:0,3"),
+                    out("usb:046d:0a44:Logitech USB Headset", "Logitech USB Headset", OutputKind::Usb, &[], 2, "hw:1,0"),
                 ],
                 active: Some("usb:046d:0a44:Logitech USB Headset".into()),
                 volume_method: Some(VolumeMethod::Software),

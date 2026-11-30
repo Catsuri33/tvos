@@ -243,6 +243,10 @@ impl Host for KmsHost {
         self.display.borrow_mut().set_vrr(on).map_err(|e| e.to_string())
     }
 
+    fn video_totals(&self) -> Option<crate::platform::video::FrameTotals> {
+        self.video.borrow().as_ref().map(|v| v.totals)
+    }
+
     fn video(&self, path: Option<&str>) {
         let size = self.display.borrow().size();
         let layer = path.and_then(|p| match VideoLayer::open(std::path::Path::new(p), size) {

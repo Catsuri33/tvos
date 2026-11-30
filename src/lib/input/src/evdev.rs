@@ -98,6 +98,7 @@ const KEY_NAMES: &[(u16, &str)] = &[
     (207, "KEY_PLAY"),
     (208, "KEY_FASTFORWARD"),
     (0x160, "KEY_OK"),
+    (0x166, "KEY_INFO"),
     (0x161, "KEY_SELECT"),
     // Game controllers. Positional names: SOUTH is the bottom face button
     // (A on Xbox, Cross on PlayStation). Generic HID joysticks number
