@@ -76,7 +76,6 @@ Stated plainly so nothing pretends otherwise:
 
 * **Video decoding.** The player has the real clock, state machine, IPC and
   display-mode matching, but plays a simulated stream (decision 0003).
-* **Wi-Fi and Bluetooth.** Interfaces are reported and kept down.
 * **UI sounds.** audiod refuses `PlaySound` instead of dropping it silently.
 * **Apps.** The launcher's app list is fixed; apps without an implementation
   say so when opened.

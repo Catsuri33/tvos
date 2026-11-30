@@ -12,6 +12,7 @@ use tvos_ipc::*;
 #[derive(Debug, Clone)]
 pub enum Update {
     Net(Option<NetStatus>),
+    Bt(Option<BtStatus>),
     Audio(Option<AudioStatus>),
     Services(Option<Vec<ServiceStatus>>),
     Player(PlayerEvent),
@@ -32,6 +33,7 @@ pub struct Services {
 impl Services {
     pub fn start(sink: Sink) -> Self {
         spawn_subscriber(sink.clone());
+        spawn_bt(sink.clone());
         spawn_poller(sink.clone());
         spawn_dev(sink.clone());
         spawn_shell_server(sink.clone());
@@ -79,6 +81,23 @@ fn spawn_subscriber(sink: Sink) {
                 }
             }
             sink(Update::Net(None));
+            std::thread::sleep(Duration::from_secs(2));
+        })
+        .expect("spawn");
+}
+
+fn spawn_bt(sink: Sink) {
+    std::thread::Builder::new()
+        .name("btd".into())
+        .spawn(move || loop {
+            if let Ok(mut c) = Connection::connect("btd") {
+                if c.send(&BtRequest::Subscribe).is_ok() {
+                    while let Ok(Some(BtResponse::Status(s))) = c.recv::<BtResponse>() {
+                        sink(Update::Bt(Some(s)));
+                    }
+                }
+            }
+            sink(Update::Bt(None));
             std::thread::sleep(Duration::from_secs(2));
         })
         .expect("spawn");

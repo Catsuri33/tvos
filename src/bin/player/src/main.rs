@@ -341,12 +341,31 @@ fn audio_loop(sh: Arc<Shared>) {
 }
 
 /// The active output from audiod, if any.
-fn active_sink() -> Result<Option<(Sink, u32)>, String> {
+/// The rate to open the output at: the content's if the policy allows it
+/// and the device takes it, else 48 kHz, else the device's highest. A
+/// Bluetooth stream runs at the one rate agreed when it connected; HDMI,
+/// USB and analog devices list theirs. Empty: unknown, anything goes.
+pub fn output_rate(content: u32, policy_rates: Option<&[u32]>, device_rates: &[u32]) -> u32 {
+    let mut rate = match policy_rates {
+        Some(p) if p.contains(&content) => content,
+        _ => 48000,
+    };
+    if !device_rates.is_empty() && !device_rates.contains(&rate) {
+        rate = if device_rates.contains(&48000) { 48000 } else { device_rates.iter().copied().max().unwrap_or(48000) };
+    }
+    rate
+}
+
+/// The active output: its PCM, how many channels it gets, and the PCM
+/// rates it takes (from audiod's details).
+fn active_sink() -> Result<Option<(Sink, u32, Vec<u32>)>, String> {
     let mut c = Connection::connect("audiod").map_err(|e| e.to_string())?;
     c.set_read_timeout(Some(Duration::from_secs(1))).ok();
     match c.call::<_, AudioResponse>(&AudioRequest::Status).map_err(|e| e.to_string())? {
         AudioResponse::Status(s) => Ok(s.active.and_then(|id| s.outputs.into_iter().find(|o| o.id == id)).and_then(|o| {
-            Some((Sink { pcm: o.pcm?, delay_ms: o.delay_ms }, o.max_pcm_channels))
+            let f = &o.details.formats;
+            let rates = f.iter().find(|f| f.name == "LPCM").or(f.first()).map(|f| f.rates.clone()).unwrap_or_default();
+            Some((Sink { pcm: o.pcm?, delay_ms: o.delay_ms }, o.max_pcm_channels, rates))
         })),
         _ => Ok(None),
     }
@@ -380,10 +399,8 @@ impl Session {
         let mut audio_format = (0, 0);
         if let Some((_, ch, src_rate, _)) = &i.audio {
             let max_ch = sink.as_ref().map(|s| s.1).unwrap_or(2);
-            let rate = match &policy {
-                Some(p) if p.pcm_rates.contains(src_rate) => *src_rate,
-                _ => 48000,
-            };
+            let device_rates = sink.as_ref().map(|s| s.2.clone()).unwrap_or_default();
+            let rate = output_rate(*src_rate, policy.as_ref().map(|p| p.pcm_rates.as_slice()), &device_rates);
             let used = media.set_audio_output(rate, (*ch).min(max_ch))?;
             audio_format = (rate, used);
             if sink.is_none() {
@@ -742,4 +759,22 @@ fn main() {
     };
     log::info!("listening on {}", server.path().display());
     server.serve(handle);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::output_rate;
+
+    #[test]
+    fn rate_follows_content_policy_and_device() {
+        let policy = [44100, 48000, 96000];
+        // HDMI receiver taking everything: the content's rate.
+        assert_eq!(output_rate(44100, Some(&policy), &[32000, 44100, 48000, 96000]), 44100);
+        // Not allowed by the policy: 48 kHz.
+        assert_eq!(output_rate(22050, Some(&policy), &[]), 48000);
+        // A Bluetooth stream agreed at 48 kHz: 44.1 kHz content is resampled.
+        assert_eq!(output_rate(44100, Some(&policy), &[48000]), 48000);
+        // A device without 48 kHz: its highest rate.
+        assert_eq!(output_rate(96000, Some(&policy), &[32000, 44100]), 44100);
+    }
 }

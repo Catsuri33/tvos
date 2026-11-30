@@ -36,7 +36,7 @@ settings (tested). The shell only edits settings and remembers devices.
 `audio_delay_ms` still load; the old surround mode becomes the default for
 devices seen from then on, and neither key is written again.
 
-**Not done.** The player has no decoder yet, so the per-device decision is
-computed and reported but no sound is produced. Analog outputs (laptop
-headphone jacks: their codecs aren't built in) and Bluetooth are not
-outputs yet.
+**Not done.** Bitstream passthrough: the per-device decision is computed
+and reported, but sound is always decoded to PCM (decision 0003).
+Bluetooth headphones and speakers are outputs like the others (decision
+0011).

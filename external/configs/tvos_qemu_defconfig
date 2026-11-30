@@ -38,3 +38,20 @@ BR2_PACKAGE_TVOS=y
 
 # Wi-Fi: iwd (and the D-Bus system bus it needs).
 BR2_PACKAGE_IWD=y
+
+# Bluetooth: BlueZ pairs and connects (controllers and keyboards through
+# HID and HID over GATT), bluez-alsa plays to headphones (A2DP, SBC).
+# btd drives both; see docs/decisions/0011-bluetooth.md.
+BR2_PACKAGE_BLUEZ5_UTILS=y
+BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_AUDIO=y
+BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HID=y
+BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HOG=y
+# BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_NETWORK is not set
+BR2_PACKAGE_BLUEZ_ALSA=y
+# Intel Bluetooth firmware, built into the kernel: the host's adapter can be
+# passed to the VM for testing with real controllers and headphones.
+BR2_PACKAGE_LINUX_FIRMWARE=y
+BR2_PACKAGE_LINUX_FIRMWARE_IBT=y
+# The Bluetooth testbed: virtual controllers (btvirt) and a virtual speaker
+# (services.d/bt-testbed.toml).
+BR2_PACKAGE_BLUEZ_BTVIRT=y

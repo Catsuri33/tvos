@@ -10,6 +10,6 @@ must reach the receiver byte for byte, which is simplest with nothing in
 between.
 
 **Consequences.** We write the small mixer for UI sounds ourselves (not in
-this build yet), and Bluetooth audio would mean A2DP on top of BlueZ
-ourselves. Revisit only if Bluetooth audio becomes a requirement; then
-consider PipeWire as a mechanism with our own session manager.
+this build yet). Bluetooth audio was the reason to revisit this: it goes
+through bluez-alsa, an alsa-lib plugin that does A2DP and nothing else
+(decision 0011).

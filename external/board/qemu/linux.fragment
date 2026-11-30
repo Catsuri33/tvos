@@ -158,7 +158,9 @@ CONFIG_NLS_UTF8=y
 # QEMU's 60 Hz monitor (drm.edid_firmware= on the command line), so the
 # refresh-rate and HDR decisions see what a real TV offers ---
 CONFIG_DRM_LOAD_EDID_FIRMWARE=y
-CONFIG_EXTRA_FIRMWARE="edid/tvos-tv.bin"
+# Also built in: Intel Bluetooth firmware (as on the Intel board), so the
+# host's own adapter can be passed to the VM (run-qemu.sh BT_HOST=...).
+CONFIG_EXTRA_FIRMWARE="edid/tvos-tv.bin intel/ibt-20-1-3.sfi intel/ibt-20-1-3.ddc intel/ibt-20-1-4.sfi intel/ibt-20-1-4.ddc intel/ibt-19-0-4.sfi intel/ibt-19-0-4.ddc intel/ibt-0040-1020.sfi intel/ibt-0040-1020.ddc intel/ibt-0041-0041.sfi intel/ibt-0041-0041.ddc intel/ibt-0040-0041.sfi intel/ibt-0040-0041.ddc intel/ibt-1040-0041.sfi intel/ibt-1040-0041.ddc intel/ibt-0180-0041.sfi intel/ibt-0180-0041.ddc"
 
 # --- Wi-Fi core: cfg80211/mac80211 for iwd, and the kernel crypto iwd uses
 # (AF_ALG hashes and ciphers, keyctl). The same set Buildroot's iwd package
@@ -192,3 +194,18 @@ CONFIG_PKCS8_PRIVATE_KEY_PARSER=y
 # point on wlan1 (QEMU overlay, services.d/wifi-testbed.toml) and connects
 # to it from wlan0 like a real box would.
 CONFIG_MAC80211_HWSIM=y
+
+# --- Bluetooth: BlueZ drives it (management interface); controllers and
+# keyboards as HID through uhid, over Classic and LE; A2DP to headphones
+# needs only L2CAP. Every Intel, Realtek and MediaTek radio in a PC is a
+# USB device (btusb). See docs/decisions/0011-bluetooth.md. ---
+CONFIG_BT=y
+CONFIG_BT_BREDR=y
+CONFIG_BT_LE=y
+CONFIG_BT_HCIBTUSB=y
+CONFIG_UHID=y
+# AVRCP: headphone media buttons become key events (uinput).
+CONFIG_INPUT_MISC=y
+CONFIG_INPUT_UINPUT=y
+# Virtual controllers (hci_vhci): the Bluetooth testbed.
+CONFIG_BT_HCIVHCI=y

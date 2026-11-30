@@ -55,7 +55,9 @@ keyboard or game controller (no allowlist), audio outputs (HDMI by ELD, USB
 headsets/DACs) with settings per device (docs/decisions/0010-audio-per-device.md), CEC remote keys and
 One Touch Play, refresh-rate decision for content, supervised services,
 clean power off and reboot, notifications with a history in Quick settings
-(unread count on Home), Settings > Diagnostics with what the TV and audio
+(unread count on Home), Bluetooth: controllers, keyboards and remotes to
+navigate, headphones and speakers as audio outputs (docs/decisions/0011-bluetooth.md),
+Settings > Diagnostics with what the TV and audio
 devices report (EDID, ELD, USB and codec descriptors). Files app: browses USB drives
 (FAT32, exFAT, NTFS, ext4), mounted read-only by devd; the system's own
 partitions are never shown (see docs/decisions/0008-user-drives.md). Wi-Fi
@@ -68,6 +70,6 @@ The only apps are Files and Settings. Not yet: a media library (no recently
 played or continue watching on Home), search, profiles, video on a KMS overlay
 plane (frames are copied by the CPU), HDR output and tone mapping, audio
 passthrough to receivers, subtitles and track selection, a photo viewer,
-Enterprise Wi-Fi, Bluetooth, UI sounds, updates, Raspberry Pi 5.
+Enterprise Wi-Fi, Bluetooth headset microphones and codecs beyond SBC, UI sounds, updates, Raspberry Pi 5.
 See [docs/architecture.md](docs/architecture.md) and
 [docs/decisions/](docs/decisions/).

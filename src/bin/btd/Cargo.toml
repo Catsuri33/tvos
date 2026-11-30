@@ -1,0 +1,13 @@
+[package]
+name = "tvos-btd"
+description = "Bluetooth: pairing and connections through BlueZ"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+log.workspace = true
+tvos-ipc.workspace = true
+# BlueZ is only reachable over D-Bus.
+zbus = "5"

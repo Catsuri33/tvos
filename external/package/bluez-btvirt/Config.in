@@ -1,0 +1,8 @@
+config BR2_PACKAGE_BLUEZ_BTVIRT
+	bool "bluez-btvirt"
+	depends on BR2_PACKAGE_BLUEZ5_UTILS
+	help
+	  BlueZ's controller emulator (btvirt), built from the same source
+	  as bluez5_utils: virtual Bluetooth controllers (through the
+	  kernel's hci_vhci) that see each other. The QEMU board's
+	  Bluetooth testbed: a virtual speaker the box pairs with.

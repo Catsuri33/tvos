@@ -4297,6 +4297,7 @@ dependencies = [
  "tvos-ipc",
  "tvos-policy",
  "tvos-settings",
+ "zbus",
 ]
 
 [[package]]
@@ -4305,6 +4306,16 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "libc",
+]
+
+[[package]]
+name = "tvos-btd"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "tvos-ipc",
+ "zbus",
 ]
 
 [[package]]

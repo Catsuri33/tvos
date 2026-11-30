@@ -93,7 +93,7 @@ CONFIG_DRM_PANIC=y
 CONFIG_BACKLIGHT_CLASS_DEVICE=y
 # i915 loads before the root fs is mounted: its firmware is built in.
 # List and reasons: firmware.list.
-CONFIG_EXTRA_FIRMWARE="i915/skl_dmc_ver1_27.bin i915/kbl_dmc_ver1_04.bin i915/glk_dmc_ver1_04.bin i915/icl_dmc_ver1_09.bin i915/tgl_dmc_ver2_12.bin i915/rkl_dmc_ver2_03.bin i915/adls_dmc_ver2_01.bin i915/adlp_dmc.bin i915/mtl_dmc.bin i915/tgl_guc_70.bin i915/adlp_guc_70.bin i915/mtl_guc_70.bin iwlwifi-cc-a0-77.ucode iwlwifi-QuZ-a0-hr-b0-77.ucode iwlwifi-ty-a0-gf-a0-89.ucode iwlwifi-ty-a0-gf-a0.pnvm iwlwifi-so-a0-gf-a0-89.ucode iwlwifi-so-a0-gf-a0.pnvm regulatory.db regulatory.db.p7s"
+CONFIG_EXTRA_FIRMWARE="i915/skl_dmc_ver1_27.bin i915/kbl_dmc_ver1_04.bin i915/glk_dmc_ver1_04.bin i915/icl_dmc_ver1_09.bin i915/tgl_dmc_ver2_12.bin i915/rkl_dmc_ver2_03.bin i915/adls_dmc_ver2_01.bin i915/adlp_dmc.bin i915/mtl_dmc.bin i915/tgl_guc_70.bin i915/adlp_guc_70.bin i915/mtl_guc_70.bin iwlwifi-cc-a0-77.ucode iwlwifi-QuZ-a0-hr-b0-77.ucode iwlwifi-ty-a0-gf-a0-89.ucode iwlwifi-ty-a0-gf-a0.pnvm iwlwifi-so-a0-gf-a0-89.ucode iwlwifi-so-a0-gf-a0.pnvm regulatory.db regulatory.db.p7s intel/ibt-20-1-3.sfi intel/ibt-20-1-3.ddc intel/ibt-20-1-4.sfi intel/ibt-20-1-4.ddc intel/ibt-19-0-4.sfi intel/ibt-19-0-4.ddc intel/ibt-0040-1020.sfi intel/ibt-0040-1020.ddc intel/ibt-0041-0041.sfi intel/ibt-0041-0041.ddc intel/ibt-0040-0041.sfi intel/ibt-0040-0041.ddc intel/ibt-1040-0041.sfi intel/ibt-1040-0041.ddc intel/ibt-0180-0041.sfi intel/ibt-0180-0041.ddc"
 
 # --- input: evdev, laptop keyboard, USB HID ---
 CONFIG_INPUT=y
@@ -249,3 +249,16 @@ CONFIG_PKCS8_PRIVATE_KEY_PARSER=y
 CONFIG_WLAN_VENDOR_INTEL=y
 CONFIG_IWLWIFI=y
 CONFIG_IWLMVM=y
+
+# --- Bluetooth: BlueZ drives it (management interface); controllers and
+# keyboards as HID through uhid, over Classic and LE; A2DP to headphones
+# needs only L2CAP. Every Intel, Realtek and MediaTek radio in a PC is a
+# USB device (btusb). See docs/decisions/0011-bluetooth.md. ---
+CONFIG_BT=y
+CONFIG_BT_BREDR=y
+CONFIG_BT_LE=y
+CONFIG_BT_HCIBTUSB=y
+CONFIG_UHID=y
+# AVRCP: headphone media buttons become key events (uinput).
+CONFIG_INPUT_MISC=y
+CONFIG_INPUT_UINPUT=y

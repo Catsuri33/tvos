@@ -234,3 +234,16 @@ CONFIG_PKCS8_PRIVATE_KEY_PARSER=y
 # No Wi-Fi driver for this board yet (common mini-PC cards: MediaTek
 # MT7921/MT7922, Intel AX200/AX210). Without the core above, iwd would fail
 # to start and be restarted forever.
+
+# --- Bluetooth: BlueZ drives it (management interface); controllers and
+# keyboards as HID through uhid, over Classic and LE; A2DP to headphones
+# needs only L2CAP. Every Intel, Realtek and MediaTek radio in a PC is a
+# USB device (btusb). See docs/decisions/0011-bluetooth.md. ---
+CONFIG_BT=y
+CONFIG_BT_BREDR=y
+CONFIG_BT_LE=y
+CONFIG_BT_HCIBTUSB=y
+CONFIG_UHID=y
+# AVRCP: headphone media buttons become key events (uinput).
+CONFIG_INPUT_MISC=y
+CONFIG_INPUT_UINPUT=y

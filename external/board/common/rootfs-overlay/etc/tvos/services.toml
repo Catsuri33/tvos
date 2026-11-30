@@ -12,13 +12,18 @@ fstype = "ext4"
 options = "noexec"
 fallback_tmpfs = true
 
-# Runtime directory for the D-Bus system bus (iwd's only interface), and
-# iwd's saved networks on the data partition, private to root.
+# Runtime directory for the D-Bus system bus (iwd's and BlueZ's only
+# interface), iwd's saved networks and Bluetooth pairings on the data
+# partition, private to root.
 [[dir]]
 path = "/run/dbus"
 
 [[dir]]
 path = "/data/iwd"
+mode = "0700"
+
+[[dir]]
+path = "/data/bluetooth"
 mode = "0700"
 
 # The shell goes first so the splash is on screen within the first second.
@@ -27,7 +32,7 @@ name = "shell"
 exec = ["/usr/bin/tvos-shell", "--backend", "kms"]
 ready_socket = "shell"
 
-# D-Bus only because iwd speaks nothing else; netd is its one client.
+# D-Bus only because iwd, BlueZ and bluez-alsa speak nothing else.
 [[service]]
 name = "dbus"
 exec = ["/usr/bin/dbus-daemon", "--system", "--nofork", "--nopidfile", "--nosyslog"]
@@ -43,6 +48,25 @@ env = { STATE_DIRECTORY = "/data/iwd" }
 [[service]]
 name = "netd"
 exec = ["/usr/bin/tvos-netd", "--manage"]
+
+# Bluetooth: pairing and bonding (keys in /data/bluetooth), controllers and
+# keyboards as input devices (HID through uhid), A2DP endpoints. See
+# /etc/bluetooth/main.conf.
+[[service]]
+name = "bluetoothd"
+exec = ["/usr/libexec/bluetooth/bluetoothd", "--nodetach"]
+env = { STATE_DIRECTORY = "/data/bluetooth" }
+
+# A2DP to headphones and speakers: encodes (SBC) and sends what the player
+# writes into its ALSA PCM. audiod lists its devices as outputs.
+[[service]]
+name = "bluealsa"
+exec = ["/usr/bin/bluealsa", "-p", "a2dp-source"]
+
+# Our side of Bluetooth: the agent, and the shell's view and requests.
+[[service]]
+name = "btd"
+exec = ["/usr/bin/tvos-btd", "--manage"]
 
 [[service]]
 name = "devd"

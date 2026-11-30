@@ -16,6 +16,7 @@ members = [
     "bin/cecd",
     "bin/devd",
     "bin/netd",
+    "bin/btd",
 ]
 
 [workspace.package]

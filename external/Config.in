@@ -1,1 +1,2 @@
 source "$BR2_EXTERNAL_TVOS_PATH/package/tvos/Config.in"
+source "$BR2_EXTERNAL_TVOS_PATH/package/bluez-btvirt/Config.in"

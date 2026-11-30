@@ -19,7 +19,7 @@ TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude buildroot --exclude output --exclude 'output-*' \
 	--exclude src/target --exclude .git --exclude docs --exclude tests
 
-TVOS_BINS = init shell player netd devd audiod cecd
+TVOS_BINS = init shell player netd btd devd audiod cecd
 
 define TVOS_BUILD_CMDS
 	cd $(@D)/src && \

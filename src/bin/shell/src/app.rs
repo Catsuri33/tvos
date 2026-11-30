@@ -139,6 +139,8 @@ enum ChoiceKind {
     RefreshRate,
     /// What to do with a saved or connected Wi-Fi network.
     Wifi(String),
+    /// What to do with a paired Bluetooth device (its address).
+    Bt(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -156,6 +158,9 @@ enum ChoiceValue {
     WifiConnect,
     WifiDisconnect,
     WifiForget,
+    BtConnect,
+    BtDisconnect,
+    BtForget,
 }
 
 #[derive(Debug, Clone)]
@@ -199,6 +204,29 @@ impl KeyboardView {
 }
 
 /// Signal strength in words, from dBm.
+fn bt_kind_label(k: BtDeviceKind) -> &'static str {
+    match k {
+        BtDeviceKind::Controller => "Game controller",
+        BtDeviceKind::Headphones => "Headphones",
+        BtDeviceKind::Speaker => "Speaker",
+        BtDeviceKind::Keyboard => "Keyboard",
+        BtDeviceKind::Mouse => "Mouse",
+        BtDeviceKind::Remote => "Remote",
+        BtDeviceKind::Phone => "Phone",
+        BtDeviceKind::Computer => "Computer",
+        BtDeviceKind::Other => "Bluetooth device",
+    }
+}
+
+/// "Game controller · Connected · battery 80%".
+fn bt_device_summary(d: &BtDevice) -> String {
+    let mut parts = vec![bt_kind_label(d.kind).to_string(), if d.connected { "Connected" } else { "Paired" }.to_string()];
+    if let Some(b) = d.battery {
+        parts.push(format!("battery {b}%"));
+    }
+    parts.join(" · ")
+}
+
 fn signal_label(dbm: i16) -> &'static str {
     match dbm {
         -55.. => "Excellent signal",
@@ -226,7 +254,7 @@ const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Network & internet", "wifi"),
     ("Display", "monitor"),
     ("Sound", "volume"),
-    ("Remotes & accessories", "remote"),
+    ("Bluetooth & accessories", "bluetooth"),
     ("Privacy", "shield"),
     ("Accessibility", "accessibility"),
     ("System", "info"),
@@ -255,6 +283,11 @@ enum RowId {
     DeviceForget,
     WifiNetwork(String),
     WifiScan,
+    /// A paired Bluetooth device (its address): opens its choices.
+    BtDevice(String),
+    /// A device found by the scan: pairs it.
+    BtPair(String),
+    BtScan,
     RestartService(String),
     Restart,
     Poweroff,
@@ -336,6 +369,12 @@ pub struct Shell {
     keyboard: KeyboardView,
     /// Last Wi-Fi failure already shown (netd's WifiError::seq).
     wifi_error_seq: u32,
+    /// btd's view; `None` while btd isn't reachable.
+    bt: Option<BtStatus>,
+    bt_error_seq: u32,
+    /// When the shell last asked btd to scan (while the Bluetooth page is
+    /// open; renewed every minute, stopped when it closes).
+    bt_scan: Option<Instant>,
 
     toast: Option<(String, i32, Instant)>,
     /// Everything shown as a toast, newest first (this boot only).
@@ -388,6 +427,10 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "accessibility" => i.get_accessibility(),
         "info" => i.get_info(),
         "activity" => i.get_activity(),
+        "bluetooth" => i.get_bluetooth(),
+        "gamepad" => i.get_gamepad(),
+        "headphones" => i.get_headphones(),
+        "keyboard" => i.get_keyboard(),
         "ethernet" => i.get_ethernet(),
         "volume" => i.get_volume(),
         "input" => i.get_input(),
@@ -549,6 +592,9 @@ impl Shell {
             choice: None,
             keyboard: KeyboardView::default(),
             wifi_error_seq: 0,
+            bt: None,
+            bt_error_seq: 0,
+            bt_scan: None,
             toast: None,
             notifications: Default::default(),
             asleep: false,
@@ -899,6 +945,9 @@ impl Shell {
         if let ChoiceKind::Wifi(ssid) = &kind {
             return self.wifi_choice_page(ssid);
         }
+        if let ChoiceKind::Bt(address) = &kind {
+            return self.bt_choice_page(address);
+        }
         let s = self.store.get();
         let at = self.host.display().map(|d| d.ui_mode.rate_label()).unwrap_or_else(|| "the Refresh rate setting".into());
         let opt = |label: &str, description: String, unavailable: Option<String>, value: ChoiceValue| ChoiceOption {
@@ -995,7 +1044,7 @@ impl Shell {
                     })
                     .collect(),
             ),
-            ChoiceKind::Wifi(_) => unreachable!("handled above"),
+            ChoiceKind::Wifi(_) | ChoiceKind::Bt(_) => unreachable!("handled above"),
             ChoiceKind::Resolution => (
                 "Resolution",
                 "What the box and its menus run at, from the resolutions your TV offers. The menus are scaled to fit. You'll be asked to confirm a new resolution; if the screen stays black, it comes back by itself.",
@@ -1016,7 +1065,7 @@ impl Shell {
                 s.audio_output.as_ref().and_then(|p| self.audio_device_list().iter().position(|d| &d.0 == p)),
             )),
             ChoiceKind::ScreenSaver => Some(ChoiceValue::ScreenSaver(s.screen_saver_minutes)),
-            ChoiceKind::Resolution | ChoiceKind::RefreshRate | ChoiceKind::Wifi(_) => None, // below / above
+            ChoiceKind::Resolution | ChoiceKind::RefreshRate | ChoiceKind::Wifi(_) | ChoiceKind::Bt(_) => None, // below / above
         };
         let current = match kind {
             // Auto (first) unless a setting is saved; then the option giving
@@ -1046,7 +1095,7 @@ impl Shell {
     fn choose(&mut self, i: usize) {
         let Some(kind) = self.choice.clone() else { return };
         let ssid = match &kind {
-            ChoiceKind::Wifi(s) => s.clone(),
+            ChoiceKind::Wifi(s) | ChoiceKind::Bt(s) => s.clone(),
             _ => String::new(),
         };
         let page = self.choice_page(kind);
@@ -1077,6 +1126,20 @@ impl Shell {
             }
             ChoiceValue::WifiDisconnect => {
                 self.net_request(NetRequest::WifiDisconnect);
+                Ok(())
+            }
+            ChoiceValue::BtConnect => {
+                self.bt_request(BtRequest::Connect { address: ssid.clone() });
+                Ok(())
+            }
+            ChoiceValue::BtDisconnect => {
+                self.bt_request(BtRequest::Disconnect { address: ssid.clone() });
+                Ok(())
+            }
+            ChoiceValue::BtForget => {
+                let name = self.bt_device(&ssid).map(|d| d.name.clone()).unwrap_or(ssid.clone());
+                self.bt_request(BtRequest::Forget { address: ssid.clone() });
+                self.toast(format!("{name} forgotten"), 1);
                 Ok(())
             }
             ChoiceValue::WifiForget => {
@@ -1111,6 +1174,205 @@ impl Shell {
                 });
             }
         });
+    }
+
+    // ------------------------------------------------------- bluetooth ----
+
+    /// A request to btd; only a refusal comes back here (pairing and
+    /// connection outcomes arrive with the status).
+    fn bt_request(&self, req: BtRequest) {
+        let ui = self.ui.clone();
+        // Scans start and stop by themselves with the page: no toast.
+        let quiet = matches!(req, BtRequest::Scan { .. });
+        self.services.request::<_, BtResponse>("btd", req, move |r| {
+            if quiet {
+                return;
+            }
+            let msg = match r {
+                Ok(BtResponse::Error { message }) => Some(message),
+                Err(e) => Some(format!("Bluetooth service unavailable: {e}")),
+                _ => None,
+            };
+            if let Some(text) = msg {
+                let _ = ui.upgrade_in_event_loop(move |_| {
+                    crate::with_shell(|s| {
+                        s.toast(text, 2);
+                        s.sync();
+                    });
+                });
+            }
+        });
+    }
+
+    fn bt_device(&self, address: &str) -> Option<&BtDevice> {
+        self.bt.as_ref()?.devices.iter().find(|d| d.address == address)
+    }
+
+    /// New status from btd: say what connected, what failed, and what code
+    /// to type.
+    fn bt_changed(&mut self, new: Option<BtStatus>) {
+        let mut toasts = Vec::new();
+        if let (Some(old), Some(new)) = (&self.bt, &new) {
+            for d in new.devices.iter().filter(|d| d.paired) {
+                let was = old.devices.iter().find(|o| o.address == d.address);
+                match (was.map(|o| o.connected), d.connected) {
+                    (Some(false) | None, true) => toasts.push((format!("{} connected", d.name), 0)),
+                    (Some(true), false) => toasts.push((format!("{} disconnected", d.name), 1)),
+                    _ => {}
+                }
+            }
+            if let Some(p) = &new.prompt {
+                if old.prompt.as_ref() != Some(p) {
+                    toasts.push((format!("Type {} on {}, then press Enter", p.code, p.name), 1));
+                }
+            }
+        }
+        for (text, tone) in toasts {
+            self.toast(text, tone);
+        }
+        if let Some(e) = new.as_ref().and_then(|b| b.last_error.as_ref()) {
+            if e.seq > self.bt_error_seq {
+                // The first status after (re)connecting to btd: an old
+                // failure, already shown or not worth showing now.
+                if self.bt.is_some() {
+                    self.toast(format!("{}: {}", e.name, e.message), 2);
+                }
+                self.bt_error_seq = e.seq;
+            }
+        }
+        self.bt = new;
+    }
+
+    fn bt_choice_page(&self, address: &str) -> ChoicePage {
+        let dev = self.bt_device(address);
+        let opt = |label: &str, description: &str, value: ChoiceValue| ChoiceOption {
+            label: label.into(),
+            description: description.into(),
+            unavailable: None,
+            value,
+        };
+        let mut options = Vec::new();
+        if dev.is_some_and(|d| d.connected) {
+            options.push(opt("Disconnect", "Stays paired: it connects again when switched on.", ChoiceValue::BtDisconnect));
+        } else {
+            options.push(opt("Connect", "Switch the device on first.", ChoiceValue::BtConnect));
+        }
+        options.push(opt(
+            "Forget this device",
+            "Removes the pairing. To use it again, pair it again from the list.",
+            ChoiceValue::BtForget,
+        ));
+        let (title, intro) = match dev {
+            Some(d) => (d.name.clone(), bt_device_summary(d)),
+            None => (address.to_string(), "Paired".into()),
+        };
+        ChoicePage { title, intro, options, current: usize::MAX }
+    }
+
+    fn bt_rows(&self, ui: &AppWindow) -> (Vec<SettingRow>, Vec<RowId>) {
+        let mut rows = Vec::new();
+        let mut ids = Vec::new();
+        let info = |label: &str, value: &str, description: &str, header: &str, tone: i32| {
+            let mut r = row(label, value);
+            r.kind = 2;
+            r.tone = tone;
+            r.description = description.into();
+            r.header = header.into();
+            (r, RowId::Info)
+        };
+        let usb = info(
+            "USB remotes, keyboards and controllers",
+            "Plug and play",
+            "They work as soon as they're plugged in. Buttons are mapped by policy/keymaps/evdev.toml.",
+            "USB",
+            0,
+        );
+        let Some(bt) = &self.bt else {
+            let (r, i) = info("Bluetooth", "Service not running", "btd isn't reachable, so Bluetooth devices can't be paired.", "BLUETOOTH", 3);
+            rows.extend([r, usb.0]);
+            ids.extend([i, usb.1]);
+            return (rows, ids);
+        };
+        let Some(adapter) = &bt.adapter else {
+            let (r, i) = info("Bluetooth", "No adapter", "This box has no Bluetooth adapter that TV OS supports.", "BLUETOOTH", 0);
+            rows.extend([r, usb.0]);
+            ids.extend([i, usb.1]);
+            return (rows, ids);
+        };
+        if let Some(p) = &bt.prompt {
+            let (mut r, i) = info(&format!("Type {} on {}", p.code, p.name), "", "Then press Enter on it to finish pairing.", "PAIRING", 1);
+            r.icon = icon("keyboard", ui);
+            rows.push(r);
+            ids.push(i);
+        }
+        let device_icon = |d: &BtDevice| {
+            icon(
+                match d.kind {
+                    BtDeviceKind::Controller => "gamepad",
+                    BtDeviceKind::Headphones => "headphones",
+                    BtDeviceKind::Speaker => "volume",
+                    BtDeviceKind::Keyboard => "keyboard",
+                    BtDeviceKind::Remote => "remote",
+                    _ => "bluetooth",
+                },
+                ui,
+            )
+        };
+        let paired: Vec<&BtDevice> = bt.devices.iter().filter(|d| d.paired).collect();
+        for (n, d) in paired.iter().enumerate() {
+            let state = if d.busy {
+                "Connecting…".to_string()
+            } else if d.connected {
+                "Connected".to_string()
+            } else {
+                "Not connected".to_string()
+            };
+            let mut r = row(&d.name, match d.battery {
+                Some(b) if d.connected => format!("{state} · {b}%"),
+                _ => state,
+            });
+            r.kind = 0;
+            r.tone = if d.connected { 1 } else { 0 };
+            r.icon = device_icon(d);
+            r.description = bt_kind_label(d.kind).into();
+            if n == 0 {
+                r.header = "PAIRED DEVICES".into();
+            }
+            rows.push(r);
+            ids.push(RowId::BtDevice(d.address.clone()));
+        }
+        let found: Vec<&BtDevice> = bt.devices.iter().filter(|d| !d.paired).collect();
+        for (n, d) in found.iter().enumerate() {
+            let mut r = row(&d.name, if d.busy { "Pairing…" } else { "" });
+            r.kind = 0;
+            r.icon = device_icon(d);
+            r.description = match d.rssi {
+                Some(dbm) => format!("{} · {}", bt_kind_label(d.kind), signal_label(dbm)),
+                None => bt_kind_label(d.kind).into(),
+            }
+            .into();
+            if n == 0 {
+                r.header = "PAIR A NEW DEVICE".into();
+            }
+            rows.push(r);
+            ids.push(RowId::BtPair(d.address.clone()));
+        }
+        let mut r = row("Search for devices", if adapter.discovering { "Searching…" } else { "" });
+        r.kind = 3;
+        r.icon = icon("search", ui);
+        r.description = "Put the device in pairing mode first: on an Xbox controller, hold the pair button until the logo flashes fast; \
+             on a PlayStation controller, hold Create (or Share) and PS; headphones: see their manual."
+            .into();
+        if found.is_empty() {
+            r.header = "PAIR A NEW DEVICE".into();
+        }
+        rows.push(r);
+        ids.push(RowId::BtScan);
+        let (mut r, i) = info("This box", &adapter.name, &format!("Bluetooth address {}", adapter.address), "", 0);
+        r.header = "ABOUT".into();
+        rows.extend([r, usb.0]);
+        ids.extend([i, usb.1]);
+        (rows, ids)
     }
 
     fn wifi(&self) -> Option<&WifiStatus> {
@@ -1663,6 +1925,21 @@ impl Shell {
                 self.net_request(NetRequest::WifiScan);
                 Ok(())
             }
+            RowId::BtDevice(address) => {
+                self.open_choice(ChoiceKind::Bt(address));
+                Ok(())
+            }
+            RowId::BtPair(address) => {
+                let name = self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address.clone());
+                self.bt_request(BtRequest::Pair { address });
+                self.toast(format!("Pairing with {name}…"), 1);
+                Ok(())
+            }
+            RowId::BtScan => {
+                self.bt_scan = Some(Instant::now());
+                self.bt_request(BtRequest::Scan { on: true });
+                Ok(())
+            }
             RowId::Resolution | RowId::RefreshRate => {
                 if self.host.display().is_none() {
                     self.toast("No display is owned in this mode", 1);
@@ -1737,6 +2014,7 @@ impl Shell {
                 }
                 self.net = n;
             }
+            Update::Bt(b) => self.bt_changed(b),
             Update::Audio(a) => self.audio_changed(a),
             Update::Services(s) => self.init_services = s,
             Update::Cec(c) => self.cec = c,
@@ -1855,6 +2133,25 @@ impl Shell {
     /// Called four times a second.
     pub fn tick(&mut self) {
         let now = Instant::now();
+        // Look for devices to pair while the Bluetooth page is on screen.
+        let want_scan = self.nav.screen == Screen::Settings
+            && self.nav.settings_cat == CAT_REMOTES
+            && self.bt.as_ref().is_some_and(|b| b.adapter.is_some());
+        match (want_scan, self.bt_scan) {
+            (true, None) => {
+                self.bt_scan = Some(now);
+                self.bt_request(BtRequest::Scan { on: true });
+            }
+            (true, Some(t)) if now.duration_since(t) > Duration::from_secs(60) => {
+                self.bt_scan = Some(now);
+                self.bt_request(BtRequest::Scan { on: true });
+            }
+            (false, Some(_)) => {
+                self.bt_scan = None;
+                self.bt_request(BtRequest::Scan { on: false });
+            }
+            _ => {}
+        }
         if self.toast.as_ref().is_some_and(|t| now >= t.2) {
             self.toast = None;
         }
@@ -2636,13 +2933,10 @@ impl Shell {
                 };
                 (r, i, "")
             }
-            CAT_REMOTES => (
-                vec![],
-                vec![],
-                "Remotes, keyboards and game controllers work as soon as they're plugged in over USB. \
-                 Their keys and buttons are mapped by policy/keymaps/evdev.toml. \
-                 Pairing Bluetooth remotes and controllers isn't supported in this build.",
-            ),
+            CAT_REMOTES => {
+                let (r, i) = self.bt_rows(&ui);
+                (r, i, "")
+            }
             CAT_PRIVACY => (
                 vec![],
                 vec![],
@@ -2660,7 +2954,8 @@ impl Shell {
                 let display = self.host.display();
                 let lines = crate::diagnostics::display_lines(display.as_ref())
                     .into_iter()
-                    .chain(crate::diagnostics::audio_lines(self.audio.as_ref()));
+                    .chain(crate::diagnostics::audio_lines(self.audio.as_ref()))
+                    .chain(crate::diagnostics::bt_lines(self.bt.as_ref()));
                 let rows: Vec<SettingRow> = lines
                     .map(|l| SettingRow {
                         header: l.header.into(),

@@ -398,6 +398,38 @@ fn device_lines(o: &AudioOutput, active: bool) -> Vec<Line> {
     out
 }
 
+pub fn bt_lines(status: Option<&tvos_ipc::BtStatus>) -> Vec<Line> {
+    let first = |mut l: Line| {
+        l.header = "BLUETOOTH".into();
+        l
+    };
+    let Some(st) = status else {
+        let mut l = first(line("Bluetooth", "Service not running"));
+        l.tone = 2;
+        return vec![l];
+    };
+    let Some(a) = &st.adapter else { return vec![first(line("Adapter", "None"))] };
+    let mut out = vec![first(line("Adapter", join(&[a.name.clone(), a.address.clone()])))];
+    out.push(line("Powered", yes_no(a.powered)));
+    for d in &st.devices {
+        let state = match (d.paired, d.connected) {
+            (_, true) => "Connected",
+            (true, false) => "Paired",
+            (false, false) => "Found",
+        };
+        let mut l = line(&d.name, state);
+        l.description = join(&[
+            d.address.clone(),
+            format!("{:?}", d.kind),
+            if d.audio { "A2DP sink".into() } else { String::new() },
+            d.battery.map(|b| format!("battery {b}%")).unwrap_or_default(),
+            d.rssi.map(|r| format!("{r} dBm")).unwrap_or_default(),
+        ]);
+        out.push(l);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

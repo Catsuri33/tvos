@@ -252,6 +252,26 @@ try:
     check(serial_text().count("(Analog, Line out, hw:0,0) [active]") > n, "USB audio unplugged: sound back on the analog output")
     q.key("home")
 
+    # Bluetooth: two virtual controllers (btvirt); the second one is "TVOS
+    # Test Speaker" (services.d/bt-testbed.toml). Settings > Bluetooth &
+    # accessories scans while open; OK on the speaker pairs and connects it,
+    # and it becomes the active audio output.
+    check(wait_for("bt: connected to bluetoothd", 5) and wait_for("bt: adapter /org/bluez/hci0", 10),
+          "btd registered its agent and found the box's adapter")
+    q.key("up", "right", "ret", "left", "down", "down")  # Settings > Bluetooth & accessories
+    check(wait_for("bt: found TVOS Test Speaker", 30), "the scan found the virtual speaker")
+    time.sleep(1.5)
+    q.shot("09g-bluetooth-found")
+    q.key("right", "ret")  # its row, the first; OK pairs
+    check(wait_for("bt: paired TVOS Test Speaker", 30), "paired with the speaker")
+    check(wait_for("bt: connected TVOS Test Speaker", 30), "connected to the speaker")
+    check(wait_for("(Bluetooth, TVOS Test Speaker, bluealsa:DEV=", 15) and
+          re.search(r"TVOS Test Speaker, bluealsa:DEV=[0-9A-F:]+,PROFILE=a2dp\) \[active\]", serial_text()) is not None,
+          "the speaker is an audio output, in use (connected last)")
+    time.sleep(1.5)
+    q.shot("09h-bluetooth-paired")
+    q.key("home")
+
     # Files: hot-plug a USB stick (FAT32 "MOVIES" + exFAT "TRIP").
     stick = os.path.join(OUT, "stick.img")
     subprocess.run([os.path.join(os.path.dirname(__file__), "make-test-drive.sh"), stick], check=True)
@@ -287,7 +307,7 @@ try:
     q.key("down", "ret")  # Copper Coast (folder), [Arrival at Dawn.mkv]
     check(wait_for("player info: opened Arrival at Dawn", 10), "the player opened the video file")
     check(wait_for("shell info: video: showing frames", 10), "the shell shows the player's video frames")
-    check(wait_for("player info: sound: plughw:", 5), "the player opened the sound output")
+    check(wait_for("player info: sound: bluealsa:DEV=", 5), "the player plays to the Bluetooth speaker")
     time.sleep(1.5)
     q.shot("17-files-video-playing")
     # The information panel: what plays and how, from the player's reports.

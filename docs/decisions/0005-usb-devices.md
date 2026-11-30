@@ -24,4 +24,5 @@ meant every new accessory needed an entry first.
 like any keyboard; the box has no secrets behind its UI and no shell to
 type into, so this is accepted. Storage still follows
 `policy/storage.toml` (read-only mounts, system disks never offered).
-Bluetooth controllers need btd, which isn't built.
+Bluetooth controllers end up the same way: paired from Settings, they are
+HID devices to the same kernel drivers (decision 0011).

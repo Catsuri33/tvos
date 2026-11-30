@@ -14,6 +14,11 @@ exec = ["src/target/debug/tvos-netd"]
 name = "devd"
 exec = ["src/target/debug/tvos-devd"]
 
+# Observe-only: reports the PC's Bluetooth, never pairs or registers an agent.
+[[service]]
+name = "btd"
+exec = ["src/target/debug/tvos-btd"]
+
 [[service]]
 name = "player"
 exec = ["src/target/debug/tvos-player"]

@@ -42,3 +42,13 @@ BR2_PACKAGE_HOST_MTOOLS=y
 
 # Wi-Fi: iwd (and the D-Bus system bus it needs).
 BR2_PACKAGE_IWD=y
+
+# Bluetooth: BlueZ pairs and connects (controllers and keyboards through
+# HID and HID over GATT), bluez-alsa plays to headphones (A2DP, SBC).
+# btd drives both; see docs/decisions/0011-bluetooth.md.
+BR2_PACKAGE_BLUEZ5_UTILS=y
+BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_AUDIO=y
+BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HID=y
+BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HOG=y
+# BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_NETWORK is not set
+BR2_PACKAGE_BLUEZ_ALSA=y

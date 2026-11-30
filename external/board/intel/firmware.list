@@ -34,3 +34,28 @@ iwlwifi-so-a0-gf-a0.pnvm
 # country the access point announces instead of the restrictive world rules.
 regulatory.db
 regulatory.db.p7s
+
+# Bluetooth (btintel), the radios above: AX200 (ibt-20-1-3/4), AX201 on
+# Comet/Ice Lake (ibt-19-0-4) and Tiger Lake (ibt-0040-1020), AX210
+# (ibt-0041-0041), AX211 on Alder/Raptor Lake (ibt-0040-0041,
+# ibt-1040-0041) and Meteor Lake (ibt-0180-0041). Each with its DDC
+# (default settings). USB devices probe after the root fs may be mounted,
+# but not reliably: built in like the rest. linux-firmware's alias links
+# (ibt-0040-2120 -> ibt-0040-1020, ...) aren't installed, so chips that
+# ask for an alias aren't covered.
+intel/ibt-20-1-3.sfi
+intel/ibt-20-1-3.ddc
+intel/ibt-20-1-4.sfi
+intel/ibt-20-1-4.ddc
+intel/ibt-19-0-4.sfi
+intel/ibt-19-0-4.ddc
+intel/ibt-0040-1020.sfi
+intel/ibt-0040-1020.ddc
+intel/ibt-0041-0041.sfi
+intel/ibt-0041-0041.ddc
+intel/ibt-0040-0041.sfi
+intel/ibt-0040-0041.ddc
+intel/ibt-1040-0041.sfi
+intel/ibt-1040-0041.ddc
+intel/ibt-0180-0041.sfi
+intel/ibt-0180-0041.ddc

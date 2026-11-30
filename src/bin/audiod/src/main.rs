@@ -8,8 +8,13 @@
 //! connected, else the one plugged in last. The player asks audiod for
 //! this before choosing between passthrough and PCM.
 //!
-//! Not in this build: UI sound mixing and Bluetooth outputs. UI sound
-//! requests are refused, not silently dropped.
+//! Bluetooth headphones and speakers are outputs too, from bluez-alsa (see
+//! `bluetooth`).
+//!
+//! Not in this build: UI sound mixing. UI sound requests are refused, not
+//! silently dropped.
+
+mod bluetooth;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -91,7 +96,14 @@ fn output(
 /// Cards whose analog outputs have been unmuted.
 type Unmuted = std::collections::HashSet<String>;
 
-fn scan(policy: &AudioPolicy, settings: &Settings, arrivals: &mut Arrivals, unmuted: &mut Unmuted, proc_asound: &Path) -> AudioStatus {
+fn scan(
+    policy: &AudioPolicy,
+    settings: &Settings,
+    arrivals: &mut Arrivals,
+    unmuted: &mut Unmuted,
+    proc_asound: &Path,
+    bus: Option<&zbus::blocking::Connection>,
+) -> AudioStatus {
     let mut outputs: Vec<AudioOutput> = Vec::new();
     // Order of appearance decides Auto at boot (the last one wins): built-in
     // speakers and line outs, then HDMI, then headphones in the jack and USB
@@ -126,6 +138,10 @@ fn scan(policy: &AudioPolicy, settings: &Settings, arrivals: &mut Arrivals, unmu
     }
     for usb in usb_outputs(proc_asound) {
         outputs.push(output(policy, settings, usb.device_id(), usb.name.clone(), OutputKind::Usb, &usb.caps, Some(format!("hw:{},0", usb.card))));
+    }
+    // Bluetooth headphones and speakers, in the order they connected.
+    for bt in bus.map(bluetooth::outputs).unwrap_or_default() {
+        outputs.push(output(policy, settings, bt.device_id(), bt.name.clone(), OutputKind::Bluetooth, &bt.caps, Some(bt.pcm.clone())));
     }
     // Two identical devices: the second gets a suffix so each has its own id.
     let mut seen: HashMap<String, u32> = HashMap::new();
@@ -168,9 +184,13 @@ fn main() {
             let mut arrivals = Arrivals::default();
             let mut unmuted = Unmuted::new();
             loop {
+                // The system bus, for Bluetooth outputs (none without it).
+                // Opened every scan: a connection kept from before a D-Bus
+                // restart would see nothing.
+                let bus = zbus::blocking::Connection::system().ok();
                 // The shell writes the settings; read them fresh every scan.
                 let settings = tvos_settings::Store::open().get().clone();
-                let s = scan(&policy, &settings, &mut arrivals, &mut unmuted, Path::new("/proc/asound"));
+                let s = scan(&policy, &settings, &mut arrivals, &mut unmuted, Path::new("/proc/asound"), bus.as_ref());
                 if last.as_ref() != Some(&s) {
                     for o in &s.outputs {
                         log::info!(

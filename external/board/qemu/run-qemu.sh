@@ -2,6 +2,11 @@
 # Boot the TV OS image in QEMU.
 #   run-qemu.sh            window (GTK/SDL), serial console on stdio
 #   run-qemu.sh headless   no window; QMP socket for screenshots and keys
+#
+# BT_HOST=vvvv:pppp passes the host's USB Bluetooth adapter (lsusb shows its
+# id, e.g. 8087:0033 for Intel AX211) to the VM, to pair real controllers
+# and headphones. The host loses Bluetooth while the VM runs, and needs
+# write access to the device (/dev/bus/usb/BBB/DDD).
 set -eu
 DIR="$(cd "$(dirname "$0")" && pwd)"
 MODE="${1:-window}"
@@ -11,6 +16,11 @@ case "$MODE" in
     headless) DISPLAY_OPTS="-display none" ;;
     *)        DISPLAY_OPTS="-display gtk,zoom-to-fit=on" ;;
 esac
+
+BT_OPTS=""
+if [ -n "${BT_HOST:-}" ]; then
+    BT_OPTS="-device usb-host,vendorid=0x${BT_HOST%:*},productid=0x${BT_HOST#*:}"
+fi
 
 ACCEL="-accel tcg"
 [ -w /dev/kvm ] && ACCEL="-accel kvm -cpu host"
@@ -26,6 +36,7 @@ exec qemu-system-x86_64 \
     -device qemu-xhci \
     -audiodev none,id=snd0 \
     -device ich9-intel-hda -device hda-output,audiodev=snd0 \
+    $BT_OPTS \
     $DISPLAY_OPTS \
     -qmp unix:"$QMP",server=on,wait=off \
     -serial stdio -monitor none -no-reboot

@@ -307,6 +307,35 @@ pub fn run(script: &str, connect: bool) {
                 volume_method: Some(VolumeMethod::Software),
             };
             with_shell(|s| s.update(services::Update::Audio(Some(status))));
+        } else if step == "bt-demo" {
+            // A paired Xbox controller (connected) and headphones (off),
+            // and what a scan found, a keyboard waiting for its code.
+            use tvos_ipc::*;
+            let dev = |address: &str, name: &str, kind, paired, connected, rssi, battery, audio| BtDevice {
+                address: address.into(),
+                name: name.into(),
+                kind,
+                paired,
+                connected,
+                busy: false,
+                rssi,
+                battery,
+                audio,
+            };
+            let status = BtStatus {
+                adapter: Some(BtAdapter { name: "TV OS".into(), address: "8C:F8:C5:12:34:56".into(), powered: true, discovering: true }),
+                devices: vec![
+                    dev("98:7A:14:00:00:01", "Xbox Wireless Controller", BtDeviceKind::Controller, true, true, None, Some(80), false),
+                    dev("AC:80:0A:00:00:02", "WH-1000XM4", BtDeviceKind::Headphones, true, false, None, None, true),
+                    dev("A0:5A:5E:00:00:03", "DualSense Wireless Controller", BtDeviceKind::Controller, false, false, Some(-52), None, false),
+                    dev("F4:73:35:00:00:04", "Keyboard K380", BtDeviceKind::Keyboard, false, false, Some(-60), None, false),
+                    dev("10:94:97:00:00:05", "JBL Flip 6", BtDeviceKind::Speaker, false, false, Some(-78), None, true),
+                ],
+                prompt: Some(BtPrompt { address: "F4:73:35:00:00:04".into(), name: "Keyboard K380".into(), code: "482915".into() }),
+                last_error: None,
+            };
+            with_shell(|s| s.update(services::Update::Bt(Some(status))));
+            advance(300);
         } else if step == "wifi-demo" {
             use tvos_ipc::*;
             let net = |ssid: &str, security, signal_dbm, known, connected| WifiNetwork {
