@@ -48,8 +48,10 @@ The QEMU image and the development builds (`just image intel-dev`,
 `amd-dev`) have a root shell on the serial port: the terminal `just run-qemu`
 runs in, or `ttyS0` at 115200 on a PC. Release images have no shell at all.
 
-Desktop keys: arrows, Enter = OK, Esc/Backspace = Back, H = Home,
-M = Menu (quick settings), Space = play/pause, P = power.
+Keyboard keys (desktop, the QEMU window, any USB or Bluetooth keyboard):
+arrows, Enter = OK, Esc/Backspace = Back, H = Home, M = Menu (quick
+settings; in the player, audio & subtitles), Space = play/pause, P = power,
+I = playback information, T = audio & subtitles.
 
 ## State
 
