@@ -780,9 +780,10 @@ impl Shell {
             _ => None,
         };
         let (net_label, net_value) = match connected {
-            Some(i) if i.kind == LinkKind::Wifi => ("Wi-Fi", wifi_ssid.unwrap_or_else(|| i.name.clone())),
+            Some(i) if i.kind == LinkKind::Wifi => ("Wi-Fi", wifi_ssid.unwrap_or_else(|| "Connected".into())),
             Some(_) => ("Network", "Ethernet".to_string()),
             None if self.net.is_none() => ("Network", "Service not running".to_string()),
+            None if has_wifi && !self.store.get().wifi_enabled => ("Wi-Fi", "Off".to_string()),
             None => (if has_wifi { "Wi-Fi" } else { "Network" }, "Not connected".to_string()),
         };
         let audio_value = audio.options.get(audio.current).map(|o| o.label.clone()).unwrap_or_else(|| "None".into());

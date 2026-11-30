@@ -342,6 +342,9 @@ pub struct NetStatus {
 pub struct WifiStatus {
     /// Kernel interface name, e.g. "wlan0".
     pub device: String,
+    /// The radio is on (the `wifi_enabled` setting, as netd applied it).
+    #[serde(default = "yes")]
+    pub enabled: bool,
     pub state: WifiState,
     pub scanning: bool,
     /// Networks in range, strongest first.
@@ -387,6 +390,10 @@ pub struct WifiError {
     pub ssid: String,
     pub message: String,
     pub seq: u32,
+}
+
+fn yes() -> bool {
+    true
 }
 
 // ------------------------------------------------------------ bluetooth ----

@@ -9,6 +9,7 @@ license.workspace = true
 libc.workspace = true
 log.workspace = true
 tvos-ipc.workspace = true
+tvos-settings.workspace = true
 tvos-dbus.workspace = true
 # iwd is only reachable over D-Bus.
 zbus = "5"

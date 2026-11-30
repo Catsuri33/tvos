@@ -157,6 +157,9 @@ pub struct Settings {
     /// "Active Source"). Off by default: never pull the TV away from what
     /// someone else is watching unless asked.
     pub cec_take_over_input: bool,
+    /// Wi-Fi on. Off powers the radio down (netd tells iwd): no scanning,
+    /// no connection, saved networks kept.
+    pub wifi_enabled: bool,
 }
 
 impl Default for Settings {
@@ -173,6 +176,7 @@ impl Default for Settings {
             ui_refresh_hz: None,
             ui_resolution: None,
             cec_take_over_input: false,
+            wifi_enabled: true,
         }
     }
 }

@@ -208,8 +208,8 @@ try:
     # Wi-Fi: join the test access point (QEMU's second simulated radio)
     # through the UI, typing the password on the (emulated) keyboard.
     check(wait_for("wifi: in range: TVOS-Test", 30), "Wi-Fi scan found the test access point")
-    q.key(*["down"] * 14)          # to the bottom: "Search for networks"
-    q.key("up", "ret")             # the network above it: TVOS-Test
+    time.sleep(1.0)
+    q.key("down", "ret")           # the Wi-Fi switch, then the only network: TVOS-Test
     time.sleep(0.5)
     q.shot("06b-wifi-password")
     q.key(*list("tvostest1234"))   # typed like a real keyboard (evdev text keys)
@@ -218,8 +218,21 @@ try:
     check(wait_for("wifi: connected to TVOS-Test", 20), "iwd joined TVOS-Test (WPA2) with the typed password")
     check(wait_for("wlan0: 192.168.77.10", 20), "netd got an address on wlan0 over DHCP")
     time.sleep(1.5)
-    q.shot("06d-wifi-connected")
+    q.shot("06d-wifi-connected")  # Ethernet is connected too: "Ethernet is used first"
     check("tvostest1234" not in serial_text(), "the password never appears in any log")
+    # The Wi-Fi switch (the first row): off powers the radio down, on brings
+    # it back and iwd rejoins the saved network by itself.
+    q.key(*["up"] * 12)          # up to the top (focus stops there)
+    at = mark()
+    q.key("ret")
+    check(wait_for("wifi: wlan0 off", 5, at), "Wi-Fi switched off")
+    time.sleep(1.5)
+    q.shot("06e-wifi-off")
+    at = mark()
+    q.key("ret")
+    check(wait_for("wifi: wlan0 on", 5, at), "Wi-Fi switched on")
+    check(wait_for("wlan0: 192.168.77.10", 30, at), "back on, it rejoined TVOS-Test and got its address")
+    time.sleep(1.0)
     q.key("left")
     for _ in range(6):
         q.key("down")

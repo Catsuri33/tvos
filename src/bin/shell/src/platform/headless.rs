@@ -340,6 +340,41 @@ pub fn run(script: &str, connect: bool) {
             };
             with_shell(|s| s.update(services::Update::Bt(Some(status))));
             advance(300);
+        } else if step == "net-demo" {
+            // Ethernet and Wi-Fi both connected.
+            use tvos_ipc::*;
+            let iface = |name: &str, kind, mac: &str, address: &str| Interface {
+                name: name.into(),
+                kind,
+                mac: mac.into(),
+                state: LinkState::Connected,
+                ipv4: Some(Ipv4Config {
+                    address: address.into(),
+                    prefix_len: 24,
+                    gateway: Some("192.168.1.1".into()),
+                    dns: vec!["192.168.1.1".into()],
+                    lease_secs: 86_400,
+                }),
+            };
+            let status = NetStatus {
+                interfaces: vec![
+                    iface("eth0", LinkKind::Ethernet, "52:54:00:12:34:56", "192.168.1.20"),
+                    iface("wlan0", LinkKind::Wifi, "02:00:00:00:00:00", "192.168.1.21"),
+                ],
+                wifi: Some(WifiStatus {
+                    device: "wlan0".into(),
+                    enabled: true,
+                    state: WifiState::Connected { ssid: "Living Room".into() },
+                    scanning: false,
+                    networks: vec![
+                        WifiNetwork { ssid: "Living Room".into(), security: WifiSecurity::Psk, signal_dbm: -48, known: true, connected: true },
+                        WifiNetwork { ssid: "Neighbour 5G".into(), security: WifiSecurity::Psk, signal_dbm: -83, known: false, connected: false },
+                    ],
+                    last_error: None,
+                }),
+            };
+            with_shell(|s| s.update(services::Update::Net(Some(status))));
+            advance(300);
         } else if step == "wifi-demo" {
             use tvos_ipc::*;
             let net = |ssid: &str, security, signal_dbm, known, connected| WifiNetwork {
@@ -353,6 +388,7 @@ pub fn run(script: &str, connect: bool) {
                 interfaces: vec![],
                 wifi: Some(WifiStatus {
                     device: "wlan0".into(),
+                    enabled: true,
                     state: WifiState::Disconnected,
                     scanning: false,
                     networks: vec![

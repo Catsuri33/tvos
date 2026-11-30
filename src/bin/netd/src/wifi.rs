@@ -11,7 +11,9 @@
 //!     attempt ends, never logged);
 //!   - runs DHCP on the station interface once iwd reports it, like on
 //!     Ethernet (`manage_link`). Interfaces iwd runs as an access point
-//!     never get a DHCP client.
+//!     never get a DHCP client;
+//!   - keeps the radio on or off as the `wifi_enabled` setting says (iwd
+//!     doesn't remember it, so it is applied at every poll).
 
 use crate::{manage_link, Shared};
 use std::collections::{HashMap, HashSet};
@@ -97,13 +99,17 @@ fn prop_bool(props: &Props, key: &str) -> Option<bool> {
     prop(props, key)
 }
 
-/// The station: iwd's Device that has a Station interface (an access-point
-/// device has none). Returns (device path, interface name).
-fn station(objs: &Objects) -> Option<(String, String)> {
-    let mut v: Vec<(String, String)> = objs
+/// The station: iwd's Device in station mode (an access point's is in "ap"
+/// mode). It keeps its mode while powered off, when it has no Station
+/// interface. Returns (device path, interface name, powered).
+fn station(objs: &Objects) -> Option<(String, String, bool)> {
+    let mut v: Vec<(String, String, bool)> = objs
         .iter()
-        .filter(|(_, ifs)| ifs.contains_key("net.connman.iwd.Station"))
-        .filter_map(|(p, ifs)| Some((p.to_string(), prop_str(ifs.get("net.connman.iwd.Device")?, "Name")?)))
+        .filter_map(|(p, ifs)| {
+            let d = ifs.get("net.connman.iwd.Device")?;
+            let station = ifs.contains_key("net.connman.iwd.Station") || prop_str(d, "Mode").as_deref() == Some("station");
+            station.then(|| Some((p.to_string(), prop_str(d, "Name")?, prop_bool(d, "Powered").unwrap_or(false))))?
+        })
         .collect();
     v.sort();
     v.into_iter().next()
@@ -121,8 +127,22 @@ fn security(kind: &str) -> WifiSecurity {
 /// Build the shell's view from iwd's objects and the station's ordered list.
 /// The station's view; `last_error` is filled in by `State::set_wifi`.
 fn status(conn: &Connection, objs: &Objects) -> Option<WifiStatus> {
-    let (dev, name) = station(objs)?;
-    let st = objs.get(&OwnedObjectPath::try_from(dev.clone()).ok()?)?.get("net.connman.iwd.Station")?;
+    let (dev, name, powered) = station(objs)?;
+    let off = WifiStatus {
+        device: name.clone(),
+        enabled: false,
+        state: WifiState::Disconnected,
+        scanning: false,
+        networks: vec![],
+        last_error: None,
+    };
+    if !powered {
+        return Some(off);
+    }
+    // Powered but not a station yet (just switched on): nothing in range.
+    let Some(st) = objs.get(&OwnedObjectPath::try_from(dev.clone()).ok()?)?.get("net.connman.iwd.Station") else {
+        return Some(WifiStatus { enabled: true, ..off });
+    };
     let state = prop_str(st, "State").unwrap_or_default();
     let connected = prop_path(st, "ConnectedNetwork");
     let ssid_of = |path: &str| -> Option<String> {
@@ -159,7 +179,14 @@ fn status(conn: &Connection, objs: &Objects) -> Option<WifiStatus> {
             })
         })
         .collect();
-    Some(WifiStatus { device: name, state, scanning: prop_bool(st, "Scanning").unwrap_or(false), networks, last_error: None })
+    Some(WifiStatus {
+        device: name,
+        enabled: true,
+        state,
+        scanning: prop_bool(st, "Scanning").unwrap_or(false),
+        networks,
+        last_error: None,
+    })
 }
 
 /// Wi-Fi forever: wait for iwd, register the agent, then keep the status
@@ -173,10 +200,28 @@ pub fn run(shared: Shared) {
     let mut managed: HashSet<String> = HashSet::new();
     let mut announced = false;
     let mut in_range: Vec<String> = Vec::new();
+    let mut settings = tvos_settings::Reader::new();
     loop {
         let conn = ctl.bus.wait();
         match objects(&conn) {
             Ok(objs) => {
+                // The radio as the setting says.
+                let want = settings.get().wifi_enabled;
+                if let Some((dev, name, powered)) = station(&objs) {
+                    if powered != want {
+                        let set = conn.call_method(
+                            Some(IWD),
+                            dev.as_str(),
+                            Some("org.freedesktop.DBus.Properties"),
+                            "Set",
+                            &("net.connman.iwd.Device", "Powered", zbus::zvariant::Value::from(want)),
+                        );
+                        match set {
+                            Ok(_) => log::info!("wifi: {name} {}", if want { "on" } else { "off" }),
+                            Err(e) => log::warn!("wifi: can't turn {name} {}: {e}", if want { "on" } else { "off" }),
+                        }
+                    }
+                }
                 if !agent_registered {
                     let path = ObjectPath::try_from(AGENT_PATH).unwrap();
                     match conn.call_method(Some(IWD), "/net/connman/iwd", Some("net.connman.iwd.AgentManager"), "RegisterAgent", &(path,)) {
@@ -257,7 +302,10 @@ pub fn command(shared: &Shared, req: NetRequest) -> Result<(), String> {
     let ctl = CTL.get().ok_or("Wi-Fi isn't available (iwd isn't running)")?;
     let conn = ctl.bus.get().ok_or("Wi-Fi isn't available (no system bus)")?;
     let objs = objects(&conn).map_err(|e| format!("Wi-Fi isn't available: {e}"))?;
-    let (dev, _) = station(&objs).ok_or("No Wi-Fi adapter")?;
+    let (dev, _, powered) = station(&objs).ok_or("No Wi-Fi adapter")?;
+    if !powered {
+        return Err("Wi-Fi is off".into());
+    }
     let network_path = |ssid: &str| -> Option<String> {
         objs.iter()
             .filter_map(|(p, ifs)| Some((p, ifs.get("net.connman.iwd.Network")?)))

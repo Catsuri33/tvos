@@ -260,7 +260,8 @@ export component ListRow {
             on: root.on;
             on-white: root.focused;
         }
-        if root.kind == 0 || root.kind == 3 || root.kind == 4: Icon {
+        // Cards (a link's status) show something; nothing opens.
+        if root.kind == 0 || root.kind == 3: Icon {
             y: (parent.height - self.height) / 2;
             data: Icons.chevron-right;
             size: 24px;

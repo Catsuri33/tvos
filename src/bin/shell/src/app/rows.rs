@@ -18,6 +18,8 @@ pub(super) enum RowId {
     /// Opens the Choice screen for this setting.
     Choice(ChoiceKind),
     ReduceMotion,
+    /// The Wi-Fi switch.
+    WifiEnabled,
     TakeOverInput,
     Resolution,
     RefreshRate,
@@ -237,6 +239,8 @@ impl Shell {
                 r
             }
             RowId::ReduceMotion => self.store.update(|s| s.reduce_motion = !s.reduce_motion),
+            // netd applies it at its next poll (within a second).
+            RowId::WifiEnabled => self.store.update(|s| s.wifi_enabled = !s.wifi_enabled),
             RowId::TakeOverInput => self.store.update(|s| s.cec_take_over_input = !s.cec_take_over_input),
             RowId::WifiNetwork(ssid) => {
                 self.wifi_pick(&ssid);
@@ -300,82 +304,133 @@ impl Shell {
             r.description = "netd isn't reachable, so no network is configured.".into();
             return rows.finish();
         };
-        for iface in &net.interfaces {
-            let wifi = iface.kind == LinkKind::Wifi;
-            let name = if wifi { "Wi-Fi" } else { "Ethernet" };
+        // A link's address, router, DNS...: under its status.
+        let details = |rows: &mut Rows, iface: &Interface| {
+            let Some(c) = &iface.ipv4 else { return };
+            let mut d = vec![
+                ("IP address", format!("{}/{}", c.address, c.prefix_len)),
+                ("Router", c.gateway.clone().unwrap_or_else(|| "None".into())),
+                ("DNS", if c.dns.is_empty() { "None".into() } else { c.dns.join(", ") }),
+                ("MAC address", iface.mac.clone()),
+            ];
+            if c.lease_secs > 0 {
+                d.push(("Lease", format!("{} min", c.lease_secs / 60)));
+            }
+            for (label, value) in d {
+                rows.info(label, value);
+            }
+        };
+        let ethernet: Vec<&Interface> = net.interfaces.iter().filter(|i| i.kind == LinkKind::Ethernet).collect();
+        let wifi_iface = net.interfaces.iter().find(|i| i.kind == LinkKind::Wifi);
+        let up = |i: &&Interface| i.state == LinkState::Connected;
+
+        // Wi-Fi first: the switch, the connection, the networks.
+        match &net.wifi {
+            None => {
+                let r = rows.info("Wi-Fi", "No adapter");
+                r.header = "WI-FI".into();
+                r.icon = icon("wifi", ui);
+                r.description = "This box has no Wi-Fi adapter that TV OS supports.".into();
+            }
+            Some(w) => {
+                let want = self.store.get().wifi_enabled;
+                let connected_to = match &w.state {
+                    WifiState::Connected { ssid } if w.enabled => Some(ssid.clone()),
+                    _ => None,
+                };
+                let r = rows.push(RowId::WifiEnabled, "Wi-Fi", "");
+                r.kind = kind::SWITCH;
+                r.on = want;
+                r.header = "WI-FI".into();
+                r.icon = icon("wifi", ui);
+                r.description = match (want, w.enabled, &w.state) {
+                    (true, false, _) => "Turning on…".to_string(),
+                    (false, true, _) => "Turning off…".into(),
+                    (false, false, _) => "Off. Saved networks are kept.".into(),
+                    (true, true, WifiState::Connected { ssid }) => format!("Connected to {ssid}"),
+                    (true, true, WifiState::Connecting { ssid }) if !ssid.is_empty() => format!("Connecting to {ssid}…"),
+                    (true, true, WifiState::Connecting { .. }) => "Connecting…".into(),
+                    (true, true, _) => "Not connected".into(),
+                }
+                .into();
+                if want && w.enabled {
+                    if let Some(ssid) = &connected_to {
+                        if ethernet.iter().any(up) {
+                            let r = rows.info("Ethernet is used first", "");
+                            r.icon = icon("info", ui);
+                            r.description = "Both are connected: while the cable is plugged in, everything goes over Ethernet. \
+                                Wi-Fi stays connected and takes over if the cable is unplugged."
+                                .into();
+                        }
+                        let signal = w.networks.iter().find(|n| n.connected).map(|n| signal_label(n.signal_dbm)).unwrap_or("");
+                        let r = rows.info("Network", if signal.is_empty() { ssid.clone() } else { format!("{ssid} · {signal}") });
+                        r.header = "CONNECTION".into();
+                        if let Some(i) = wifi_iface {
+                            if i.state == LinkState::Configuring {
+                                rows.info("IP address", "Getting an address…");
+                            } else if i.state == LinkState::Failed {
+                                rows.info("IP address", "No DHCP server answered").tone = tone::WARNING;
+                            }
+                            details(&mut rows, i);
+                        }
+                    }
+                    for (n, net) in w.networks.iter().enumerate() {
+                        let connecting = matches!(&w.state, WifiState::Connecting { ssid } if *ssid == net.ssid);
+                        let value = if net.connected {
+                            "Connected"
+                        } else if connecting {
+                            "Connecting…"
+                        } else if net.known {
+                            "Saved"
+                        } else {
+                            ""
+                        };
+                        let r = rows.push(RowId::WifiNetwork(net.ssid.clone()), &net.ssid, value);
+                        r.icon = icon("wifi", ui);
+                        r.tone = if net.connected { tone::SUCCESS } else { tone::NORMAL };
+                        let security = match net.security {
+                            WifiSecurity::Open => "Open network (no password)",
+                            WifiSecurity::Psk => "Password protected",
+                            WifiSecurity::Enterprise => "Enterprise (802.1X), not supported yet",
+                            WifiSecurity::Wep => "WEP, not supported",
+                        };
+                        r.description = format!("{security} · {}", signal_label(net.signal_dbm)).into();
+                        if n == 0 {
+                            r.header = "NETWORKS".into();
+                        }
+                    }
+                    let r = rows.push(RowId::WifiScan, "Search for networks", if w.scanning { "Searching…" } else { "" });
+                    r.kind = kind::ACTION;
+                    r.icon = icon("search", ui);
+                    if w.networks.is_empty() {
+                        r.header = "NETWORKS".into();
+                        r.description = "No networks in range yet.".into();
+                    }
+                }
+            }
+        }
+
+        // Ethernet: each port's status, and its connection under it.
+        for (n, iface) in ethernet.iter().enumerate() {
             let (status, t) = match iface.state {
                 LinkState::Connected => (
                     format!("Connected · {}", iface.ipv4.as_ref().map(|c| c.address.as_str()).unwrap_or("")),
                     tone::SUCCESS,
                 ),
                 LinkState::Configuring => ("Getting an address…".into(), tone::NORMAL),
-                LinkState::NoCarrier if wifi => ("Not connected".into(), tone::NORMAL),
                 LinkState::NoCarrier => ("No cable".into(), tone::NORMAL),
                 LinkState::Disabled => ("Off".into(), tone::NORMAL),
                 LinkState::Failed => ("No DHCP server answered".into(), tone::WARNING),
             };
-            let r = rows.info(&format!("{name} · {}", iface.name), status);
+            let name = if ethernet.len() > 1 { format!("Ethernet {}", n + 1) } else { "Ethernet".into() };
+            let r = rows.info(&name, status);
             r.kind = kind::CARD;
             r.tone = t;
-            r.icon = icon(if wifi { "wifi" } else { "ethernet" }, ui);
-            if let Some(c) = &iface.ipv4 {
-                let mut details = vec![
-                    ("IP address", format!("{}/{}", c.address, c.prefix_len)),
-                    ("Router", c.gateway.clone().unwrap_or_else(|| "None".into())),
-                    ("DNS", if c.dns.is_empty() { "None".into() } else { c.dns.join(", ") }),
-                    ("MAC address", iface.mac.clone()),
-                ];
-                if c.lease_secs > 0 {
-                    details.push(("Lease", format!("{} min", c.lease_secs / 60)));
-                }
-                for (n, (label, value)) in details.into_iter().enumerate() {
-                    let r = rows.info(label, value);
-                    if n == 0 {
-                        r.header = format!("{} DETAILS", name.to_uppercase()).into();
-                    }
-                }
+            r.icon = icon("ethernet", ui);
+            if n == 0 {
+                r.header = "ETHERNET".into();
             }
-        }
-        match &net.wifi {
-            None => {
-                let r = rows.info("Wi-Fi", "No Wi-Fi adapter");
-                r.header = "WI-FI".into();
-                r.description = "This box has no Wi-Fi adapter that TV OS supports.".into();
-            }
-            Some(w) => {
-                for (n, net) in w.networks.iter().enumerate() {
-                    let connecting = matches!(&w.state, WifiState::Connecting { ssid } if *ssid == net.ssid);
-                    let value = if net.connected {
-                        "Connected"
-                    } else if connecting {
-                        "Connecting…"
-                    } else if net.known {
-                        "Saved"
-                    } else {
-                        ""
-                    };
-                    let r = rows.push(RowId::WifiNetwork(net.ssid.clone()), &net.ssid, value);
-                    r.icon = icon("wifi", ui);
-                    r.tone = if net.connected { tone::SUCCESS } else { tone::NORMAL };
-                    let security = match net.security {
-                        WifiSecurity::Open => "Open network (no password)",
-                        WifiSecurity::Psk => "Password protected",
-                        WifiSecurity::Enterprise => "Enterprise (802.1X), not supported yet",
-                        WifiSecurity::Wep => "WEP, not supported",
-                    };
-                    r.description = format!("{security} · {}", signal_label(net.signal_dbm)).into();
-                    if n == 0 {
-                        r.header = "WI-FI NETWORKS".into();
-                    }
-                }
-                let r = rows.push(RowId::WifiScan, "Search for networks", if w.scanning { "Searching…" } else { "" });
-                r.kind = kind::ACTION;
-                r.icon = icon("search", ui);
-                if w.networks.is_empty() {
-                    r.header = "WI-FI NETWORKS".into();
-                    r.description = "No networks in range yet.".into();
-                }
-            }
+            details(&mut rows, iface);
         }
         rows.finish()
     }
