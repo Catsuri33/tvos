@@ -435,15 +435,26 @@ impl Shell {
                     (Some(dev), None) => line("AUDIO", "Device", dev.clone(), false),
                     (None, _) => line("AUDIO", "Device", "None".into(), true),
                 }
-                let mut dec = format!("Software → PCM {} · {} ch · {}", a.output_format, a.output_channels, crate::labels::rate(a.output_rate));
-                if a.output_channels < a.channels {
-                    dec.push_str(&format!(" · downmix from {} ch", a.channels));
+                let passing = a.output_format.starts_with("IEC 61937");
+                if passing {
+                    line(
+                        "AUDIO",
+                        "Decoding",
+                        format!("None: sent as is, {} · {} ch · {}", a.output_format, a.output_channels, crate::labels::rate(a.output_rate)),
+                        false,
+                    );
+                } else {
+                    let mut dec = format!("Software → PCM {} · {} ch · {}", a.output_format, a.output_channels, crate::labels::rate(a.output_rate));
+                    if a.output_channels < a.channels {
+                        dec.push_str(&format!(" · downmix from {} ch", a.channels));
+                    }
+                    line("AUDIO", "Decoding", dec, false);
                 }
-                line("AUDIO", "Decoding", dec, false);
                 let pass = match (passthrough_format(&a.codec, &a.profile), out) {
                     (None, _) => "n/a",
+                    _ if passing => "Yes: the device decodes it",
                     (Some(_), None) => "No",
-                    (Some(f), Some(o)) if o.passthrough.iter().any(|x| x == f) => "No (not implemented)",
+                    (Some(f), Some(o)) if o.passthrough.iter().any(|x| x == f) => "Starting",
                     (Some(f), Some(o)) if o.supported_passthrough.iter().any(|x| x == f) => "Off in device settings",
                     (Some(_), Some(_)) => "Not supported by the device",
                 };

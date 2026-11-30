@@ -344,7 +344,7 @@ impl Shell {
             ),
             ChoiceKind::PcmRate => (
                 "Sample rate",
-                "The rate this device gets when sound is decoded here. Applies from the next video.",
+                "The rate this device gets when sound is decoded here. Changes apply within seconds, even while a video plays.",
                 std::iter::once(0)
                     .chain(pcm.map(|o| o.pcm_rates.clone()).unwrap_or_default())
                     .map(|r| opt(&pcm_rate_label(r), pcm_rate_description(r), None, ChoiceValue::PcmRate(r)))
@@ -352,7 +352,7 @@ impl Shell {
             ),
             ChoiceKind::PcmBits => (
                 "Bit depth",
-                "The sample size this device gets when sound is decoded here. Applies from the next video.",
+                "The sample size this device gets when sound is decoded here. Changes apply within seconds, even while a video plays.",
                 std::iter::once(0)
                     .chain(pcm.map(|o| o.pcm_bits.clone()).unwrap_or_default())
                     .map(|b| opt(&pcm_bits_label(b), pcm_bits_description(b), None, ChoiceValue::PcmBits(b)))
@@ -363,7 +363,7 @@ impl Shell {
                 let max = crate::labels::channels(choices.last().copied().unwrap_or(2));
                 (
                     "Channels",
-                    "The most channels this device gets when sound is decoded here. Applies from the next video.",
+                    "The most channels this device gets when sound is decoded here. Changes apply within seconds, even while a video plays.",
                     std::iter::once(0)
                         .chain(choices)
                         .map(|c| {

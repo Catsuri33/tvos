@@ -100,6 +100,15 @@ struct tav {
     size_t abuf_size;
     int perm[8];
     int req_ch; /* channels asked for: kept when the audio track changes */
+    /* Passthrough (tav_set_passthrough): the audio track's packets go into
+     * an IEC 61937 muxer instead of the decoder; its bursts wait in `iec`
+     * (from the packet at `iec_pts` on) for tav_audio. */
+    AVFormatContext *spdif;
+    char pt_mode[16];
+    int pt_rate, pt_ch;
+    uint8_t *iec;
+    size_t iec_len, iec_cap;
+    int64_t iec_pts;
     int64_t vpts_us, apts_us;
     /* Subtitles: the track shown (a stream index, TAV_EXTERNAL + n for a
      * file, -1 for none). Text goes through libass, pictures are kept in
@@ -290,6 +299,143 @@ static void sub_off(tav *t) {
     t->sbitmap = 0;
 }
 
+/* ------------------------------------------------------ passthrough ---- */
+
+static void pt_close(tav *t) {
+    if (!t->spdif)
+        return;
+    if (t->spdif->pb) {
+        av_freep(&t->spdif->pb->buffer);
+        avio_context_free(&t->spdif->pb);
+    }
+    avformat_free_context(t->spdif);
+    t->spdif = NULL;
+    t->iec_len = 0;
+}
+
+#if defined(FF_API_AVIO_WRITE_NONCONST) && FF_API_AVIO_WRITE_NONCONST
+static int iec_write(void *opaque, uint8_t *buf, int size) {
+#else
+static int iec_write(void *opaque, const uint8_t *buf, int size) {
+#endif
+    tav *t = opaque;
+    if (t->iec_len + (size_t)size > t->iec_cap) {
+        size_t cap = (t->iec_len + (size_t)size) * 2;
+        uint8_t *n = av_realloc(t->iec, cap);
+        if (!n)
+            return AVERROR(ENOMEM);
+        t->iec = n;
+        t->iec_cap = cap;
+    }
+    memcpy(t->iec + t->iec_len, buf, (size_t)size);
+    t->iec_len += (size_t)size;
+    return size;
+}
+
+/* A new IEC 61937 muxer for the audio track, in mode `t->pt_mode`. */
+static int pt_open(tav *t) {
+    pt_close(t);
+    const AVStream *in = t->fmt->streams[t->ai];
+    const AVOutputFormat *of = av_guess_format("spdif", NULL, NULL);
+    if (!of)
+        return AVERROR_MUXER_NOT_FOUND;
+    AVFormatContext *m = NULL;
+    int r = avformat_alloc_output_context2(&m, of, NULL, NULL);
+    if (r < 0)
+        return r;
+    AVStream *st = avformat_new_stream(m, NULL);
+    uint8_t *buf = av_malloc(4096);
+    if (!st || !buf || (r = avcodec_parameters_copy(st->codecpar, in->codecpar)) < 0) {
+        av_free(buf);
+        avformat_free_context(m);
+        return r < 0 ? r : AVERROR(ENOMEM);
+    }
+    st->time_base = in->time_base;
+    m->pb = avio_alloc_context(buf, 4096, 1, t, NULL, iec_write, NULL);
+    if (!m->pb) {
+        av_free(buf);
+        avformat_free_context(m);
+        return AVERROR(ENOMEM);
+    }
+    t->spdif = m;
+    AVDictionary *o = NULL;
+    /* DTS-HD MA whole (high bit rate); plain DTS: the core only. */
+    if (!strcmp(t->pt_mode, "dtshd-ma"))
+        av_dict_set(&o, "dtshd_rate", "768000", 0);
+    r = avformat_write_header(m, &o);
+    av_dict_free(&o);
+    if (r < 0) {
+        pt_close(t);
+        return r;
+    }
+    t->iec_len = 0;
+    return 0;
+}
+
+int tav_set_passthrough(tav *t, const char *mode, int *rate, int *channels) {
+    pt_close(t);
+    t->pt_mode[0] = 0;
+    if (!mode || !*mode || t->ai < 0)
+        return 0;
+    const AVCodecParameters *p = t->fmt->streams[t->ai]->codecpar;
+    int sr = p->sample_rate > 0 ? p->sample_rate : 48000;
+    /* What the bursts travel as (IEC 61937): 16-bit stereo at the codec's
+     * rate (AC-3, DTS core) or four times it (E-AC-3); high bit rate
+     * formats as 8 channels at 192 kHz (176.4 for the 44.1 kHz family). */
+    int ok = 1;
+    switch (p->codec_id) {
+    case AV_CODEC_ID_AC3:
+        ok = !strcmp(mode, "ac3");
+        *rate = sr, *channels = 2;
+        break;
+    case AV_CODEC_ID_EAC3:
+        ok = !strcmp(mode, "eac3");
+        *rate = sr * 4, *channels = 2;
+        break;
+    case AV_CODEC_ID_DTS:
+        ok = !strcmp(mode, "dts") || !strcmp(mode, "dtshd-ma");
+        if (!strcmp(mode, "dtshd-ma"))
+            *rate = 192000, *channels = 8;
+        else
+            *rate = sr, *channels = 2;
+        break;
+    case AV_CODEC_ID_TRUEHD:
+        ok = !strcmp(mode, "truehd");
+        *rate = sr % 44100 == 0 ? 176400 : 192000, *channels = 8;
+        break;
+    default:
+        ok = 0;
+    }
+    if (!ok)
+        return AVERROR(EINVAL);
+    snprintf(t->pt_mode, sizeof t->pt_mode, "%s", mode);
+    int r = pt_open(t);
+    if (r < 0) {
+        t->pt_mode[0] = 0;
+        return r;
+    }
+    t->pt_rate = *rate;
+    t->pt_ch = *channels;
+    return 0;
+}
+
+static int64_t to_us(tav *t, int idx, int64_t ts);
+
+/* One audio packet into the muxer. */
+static void pt_write(tav *t, AVPacket *pkt) {
+    if (t->iec_len == 0) {
+        int64_t ts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
+        t->iec_pts = to_us(t, t->ai, ts);
+    }
+    AVPacket *p = av_packet_clone(pkt);
+    if (!p)
+        return;
+    p->stream_index = 0;
+    /* A broken frame is skipped (the receiver mutes for it). */
+    av_write_frame(t->spdif, p);
+    av_packet_free(&p);
+}
+
 void tav_close(tav *t) {
     if (!t)
         return;
@@ -315,6 +461,8 @@ void tav_close(tav *t) {
     av_frame_free(&t->sw);
     av_frame_free(&t->vlast);
     sws_freeContext(t->sws);
+    pt_close(t);
+    av_free(t->iec);
     tone_free(t->tm);
     av_free(t->hdr_buf);
     swr_free(&t->swr);
@@ -565,6 +713,15 @@ int tav_next(tav *t, int64_t *pts_us) {
         if (t->sdec && t->pkt->stream_index == t->si) {
             decode_subtitle(t, t->pkt);
             av_packet_unref(t->pkt);
+            continue;
+        }
+        if (t->spdif && t->pkt->stream_index == t->ai) {
+            pt_write(t, t->pkt);
+            av_packet_unref(t->pkt);
+            if (t->iec_len >= (size_t)t->pt_ch * 2) {
+                *pts_us = t->apts_us = t->iec_pts;
+                return TAV_AUDIO;
+            }
             continue;
         }
         AVCodecContext *c = t->pkt->stream_index == t->vi ? t->vdec : t->pkt->stream_index == t->ai ? t->adec : NULL;
@@ -940,6 +1097,22 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
 }
 
 int tav_audio(tav *t, const void **data) {
+    if (t->spdif) {
+        /* Whole frames of bursts; a part frame waits for the next. */
+        size_t fb = (size_t)t->pt_ch * 2, n = t->iec_len / fb;
+        if (n * fb > t->abuf_size) {
+            av_free(t->abuf);
+            t->abuf = av_malloc(n * fb);
+            t->abuf_size = t->abuf ? n * fb : 0;
+            if (!t->abuf)
+                return AVERROR(ENOMEM);
+        }
+        memcpy(t->abuf, t->iec, n * fb);
+        memmove(t->iec, t->iec + n * fb, t->iec_len - n * fb);
+        t->iec_len -= n * fb;
+        *data = t->abuf;
+        return (int)n;
+    }
     if (!t->swr)
         return -1;
     int max = swr_get_out_samples(t->swr, t->frame->nb_samples);
@@ -988,6 +1161,8 @@ int tav_seek(tav *t, int64_t us) {
         swr_close(t->swr);
         swr_init(t->swr);
     }
+    if (t->spdif)
+        pt_open(t); /* a new burst sequence from here */
     if (t->sdec) {
         avcodec_flush_buffers(t->sdec);
         bsubs_clear(t);
@@ -1093,6 +1268,9 @@ int tav_select_audio(tav *t, int id) {
         return r;
     avcodec_free_context(&t->adec);
     t->adec = c;
+    /* Another stream: passthrough is decided again (tav_set_passthrough). */
+    pt_close(t);
+    t->pt_mode[0] = 0;
     if (t->ai >= 0)
         t->fmt->streams[t->ai]->discard = AVDISCARD_ALL;
     t->fmt->streams[id]->discard = AVDISCARD_DEFAULT;
@@ -1247,7 +1425,78 @@ done:
 struct tav_pcm {
     snd_pcm_t *pcm;
     int rate, channels, bytes;
+    /* Passthrough: the card and IEC958 control set to non-audio, and the
+     * status it had, put back on close. */
+    int iec_card, iec_index;
+    unsigned char iec_old[4];
 };
+
+/* Set an HDMI/S/PDIF output's channel status ("IEC958 Playback Default"
+ * `index` of card `card`); the previous one into `old`. */
+static int set_iec958(int card, int index, const unsigned char aes[4], unsigned char old[4]) {
+    char name[16];
+    snprintf(name, sizeof name, "hw:%d", card);
+    snd_ctl_t *ctl;
+    int r = snd_ctl_open(&ctl, name, 0);
+    if (r < 0)
+        return r;
+    snd_ctl_elem_id_t *id;
+    snd_ctl_elem_id_alloca(&id);
+    snd_ctl_elem_id_set_interface(id, SND_CTL_ELEM_IFACE_MIXER);
+    snd_ctl_elem_id_set_name(id, SND_CTL_NAME_IEC958("", PLAYBACK, DEFAULT));
+    snd_ctl_elem_id_set_index(id, (unsigned)index);
+    snd_ctl_elem_value_t *v;
+    snd_ctl_elem_value_alloca(&v);
+    snd_ctl_elem_value_set_id(v, id);
+    r = snd_ctl_elem_read(ctl, v);
+    if (r >= 0) {
+        snd_aes_iec958_t iec;
+        snd_ctl_elem_value_get_iec958(v, &iec);
+        if (old)
+            memcpy(old, iec.status, 4);
+        memcpy(iec.status, aes, 4);
+        snd_ctl_elem_value_set_iec958(v, &iec);
+        r = snd_ctl_elem_write(ctl, v);
+    }
+    snd_ctl_close(ctl);
+    return r;
+}
+
+tav_pcm *tav_pcm_open_iec(int card, int device, int ctl_index, int rate, int channels, char *err, int errlen) {
+    /* Non-audio (the receiver decodes), consumer, rate as sent: 768 kHz
+     * for 8-channel high bit rate. */
+    unsigned char fs;
+    switch (channels == 8 ? 768000 : rate) {
+    case 32000: fs = IEC958_AES3_CON_FS_32000; break;
+    case 44100: fs = IEC958_AES3_CON_FS_44100; break;
+    case 88200: fs = IEC958_AES3_CON_FS_88200; break;
+    case 96000: fs = IEC958_AES3_CON_FS_96000; break;
+    case 176400: fs = IEC958_AES3_CON_FS_176400; break;
+    case 192000: fs = IEC958_AES3_CON_FS_192000; break;
+    case 768000: fs = 0x09; break; /* IEC958_AES3_CON_FS_768000 */
+    default: fs = IEC958_AES3_CON_FS_48000;
+    }
+    unsigned char aes[4] = {IEC958_AES0_NONAUDIO | IEC958_AES0_CON_NOT_COPYRIGHT,
+                            IEC958_AES1_CON_ORIGINAL | IEC958_AES1_CON_PCM_CODER, 0, fs};
+    unsigned char old[4];
+    int r = set_iec958(card, ctl_index, aes, old);
+    if (r < 0) {
+        snprintf(err, errlen, "can't mark the output as non-audio: %s", snd_strerror(r));
+        return NULL;
+    }
+    char dev[32];
+    snprintf(dev, sizeof dev, "hw:%d,%d", card, device);
+    /* Bit exact: hw, S16_LE, no conversion. */
+    tav_pcm *p = tav_pcm_open(dev, rate, channels, 16, err, errlen);
+    if (!p) {
+        set_iec958(card, ctl_index, old, NULL);
+        return NULL;
+    }
+    p->iec_card = card;
+    p->iec_index = ctl_index;
+    memcpy(p->iec_old, old, 4);
+    return p;
+}
 
 tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, int bits, char *err, int errlen) {
     snd_pcm_t *pcm;
@@ -1275,6 +1524,7 @@ tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, int bits, char *e
     p->rate = rate;
     p->channels = channels;
     p->bytes = bits > 16 ? 4 : 2;
+    p->iec_card = -1;
     return p;
 }
 
@@ -1314,6 +1564,8 @@ void tav_pcm_close(tav_pcm *p) {
     if (!p)
         return;
     snd_pcm_close(p->pcm);
+    if (p->iec_card >= 0)
+        set_iec958(p->iec_card, p->iec_index, p->iec_old, NULL);
     free(p);
 }
 

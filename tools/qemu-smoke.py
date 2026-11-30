@@ -356,7 +356,7 @@ try:
     check(wait_for("tracks: 2 audio, 2 subtitles (1 files)", 5, at), "the player found both audio tracks, the subtitles and the subtitle file")
     check(wait_for("shell info: video: showing frames", 10, at), "the shell shows the player's video frames")
     check(wait_for("player info: sound: bluealsa:DEV=", 5, at), "the player plays to the Bluetooth speaker")
-    check(re.search(r"player info: sound: bluealsa:DEV=\S+ 48000 Hz, 16 bits", serial_text()) is not None, "at the rate and sample size of its A2DP stream (48 kHz, 16 bits)")
+    check(re.search(r"player info: sound: bluealsa:DEV=\S+ 48000 Hz, 2 channels, S16,", serial_text()) is not None, "at the rate and sample size of its A2DP stream (48 kHz, 16 bits)")
     time.sleep(1.5)
     q.shot("17-files-video-playing")
     # Audio and subtitles (Menu): English subtitles, drawn into the frames.

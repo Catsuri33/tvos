@@ -54,6 +54,10 @@ struct AudioFormat {
     channels: u32,
     /// 16, 24 or 32 (24 travels as S32).
     bits: u32,
+    /// Passthrough: the track sent as it is ("ac3", "eac3", "dts",
+    /// "dtshd-ma", "truehd"), in IEC 61937 bursts carried as 16-bit
+    /// frames at `rate` on `channels`.
+    passthrough: Option<&'static str>,
 }
 
 impl AudioFormat {
@@ -66,8 +70,12 @@ impl AudioFormat {
         (bytes / self.frame_bytes().max(1)) as i64 * 1_000_000 / self.rate.max(1) as i64
     }
 
-    /// What the information panel shows: "S16", "S32 (24-bit)".
+    /// What the information panel shows: "S16", "S32 (24-bit)",
+    /// "IEC 61937 (TrueHD)".
     fn label(&self) -> String {
+        if let Some(p) = self.passthrough {
+            return format!("IEC 61937 ({})", passthrough_label(p));
+        }
         match self.bits {
             16 => "S16".into(),
             b => format!("S32 ({b}-bit)"),
@@ -100,8 +108,13 @@ struct Shared {
     audio: Mutex<AudioQueue>,
     audio_cv: Condvar,
     sink: Mutex<Option<Sink>>,
-    /// Audio format the decoder converts to; channels 0 = no audio.
-    audio_format: AudioFormat,
+    /// The output as audiod last reported it: what decides the format.
+    output: Mutex<Option<ActiveOutput>>,
+    /// Audio format the decoder converts to (or passthrough); channels 0
+    /// = no sound. Changed by the decode thread, before a seek.
+    audio_format: Mutex<AudioFormat>,
+    /// audio-formats.toml's PCM rates.
+    pcm_rates: Option<Vec<u32>>,
     has_video: bool,
     /// The decoder's latest description (refreshed as it decodes: GPU or
     /// not is only known once frames come out).
@@ -122,9 +135,15 @@ struct Shared {
 enum TrackReq {
     Audio(usize),
     Subtitle(Option<usize>),
+    /// The output or its settings changed: choose the sound's format again.
+    Output,
 }
 
 impl Shared {
+    fn fmt(&self) -> AudioFormat {
+        *self.audio_format.lock().unwrap()
+    }
+
     fn now_us(&self) -> i64 {
         self.clock.lock().unwrap().at(mono_ns()) / 1000
     }
@@ -171,10 +190,18 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
         }
         let reqs = std::mem::take(&mut *sh.track_req.lock().unwrap());
         if !reqs.is_empty() {
+            let mut rechoose = false;
             for r in reqs {
                 let res = match r {
-                    TrackReq::Audio(i) => media.select_audio(i),
+                    TrackReq::Audio(i) => {
+                        rechoose = true;
+                        media.select_audio(i)
+                    }
                     TrackReq::Subtitle(i) => media.select_subtitle(i),
+                    TrackReq::Output => {
+                        rechoose = true;
+                        continue;
+                    }
                 };
                 match res {
                     Ok(()) => log::info!("tracks: {r:?}"),
@@ -182,6 +209,20 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                         log::warn!("tracks: {r:?} failed: {e}");
                         (sh.send)(PlayerEvent::Notice { message: format!("Can't switch tracks: {e}") });
                     }
+                }
+            }
+            // The track or the output changed: passthrough or PCM, and
+            // which PCM, are decided again (the seek below starts afresh).
+            if rechoose && sh.fmt().channels > 0 {
+                let out = sh.output.lock().unwrap().clone();
+                match choose_audio(&mut media, out.as_ref(), sh.pcm_rates.as_deref()) {
+                    Ok(f) => {
+                        if f != sh.fmt() {
+                            log::info!("sound: now {} Hz, {} channels, {}", f.rate, f.channels, f.label());
+                        }
+                        *sh.audio_format.lock().unwrap() = f;
+                    }
+                    Err(e) => log::warn!("sound: can't set the output up: {e}"),
                 }
             }
             let (audio, subtitle) = media.selected();
@@ -258,7 +299,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
             continue;
         }
         // Don't run further ahead of the sound than the queue allows.
-        if sh.audio_format.channels > 0 && sh.audio.lock().unwrap().queued_us > AUDIO_AHEAD_US {
+        if sh.fmt().channels > 0 && sh.audio.lock().unwrap().queued_us > AUDIO_AHEAD_US {
             std::thread::sleep(Duration::from_millis(20));
             continue;
         }
@@ -300,7 +341,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                 }
             }
             Ok(Frame::Audio(pts)) => {
-                let f = sh.audio_format;
+                let f = sh.fmt();
                 let Ok(samples) = media.audio() else { continue };
                 if f.channels == 0 || samples.is_empty() {
                     continue;
@@ -343,9 +384,8 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
 // ----------------------------------------------------------------- sound --
 
 fn audio_loop(sh: Arc<Shared>) {
-    let f = sh.audio_format;
-    let mut pcm: Option<(Sink, Pcm)> = None;
-    let mut failed: Option<Sink> = None;
+    let mut pcm: Option<(Sink, AudioFormat, Pcm)> = None;
+    let mut failed: Option<(Sink, AudioFormat)> = None;
     let mut gen = sh.generation.load(Ordering::Relaxed);
     let mut was_playing = false;
     loop {
@@ -353,28 +393,28 @@ fn audio_loop(sh: Arc<Shared>) {
         if sh.stop.load(Ordering::Relaxed) {
             return;
         }
-        // Follow the active output (headphones plugged in, ...).
-        let want = sh.sink.lock().unwrap().clone();
-        if pcm.as_ref().map(|p| &p.0) != want.as_ref() && failed != want {
+        // Follow the active output (headphones plugged in, ...) and the
+        // format (passthrough or not, chosen again when either changes).
+        let f = sh.fmt();
+        let want = sh.sink.lock().unwrap().clone().map(|s| (s, f));
+        if pcm.as_ref().map(|p| (&p.0, &p.1)) != want.as_ref().map(|w| (&w.0, &w.1)) && failed != want {
             pcm = None;
             sh.audio_clock.store(false, Ordering::Relaxed);
-            if let Some(s) = &want {
-                // plughw: the device converts rate and format if it must.
-                let dev = s.pcm.replacen("hw:", "plughw:", 1);
-                match Pcm::open(&dev, f.rate, f.channels, f.bits) {
-                    Ok(p) => {
+            if let Some((s, f)) = &want {
+                match open_pcm(s, f) {
+                    Ok((p, dev)) => {
                         log::info!(
-                            "sound: {dev}, {} Hz, {} bits, {} channels, lip-sync delay {} ms",
+                            "sound: {dev}, {} Hz, {} channels, {}, lip-sync delay {} ms",
                             f.rate,
-                            f.bits,
                             f.channels,
+                            f.label(),
                             s.delay_ms
                         );
-                        pcm = Some((s.clone(), p));
+                        pcm = Some((s.clone(), *f, p));
                         failed = None;
                     }
                     Err(e) => {
-                        log::warn!("sound: can't open {dev}: {e}");
+                        log::warn!("sound: can't open {}: {e}", s.pcm);
                         (sh.send)(PlayerEvent::Notice { message: format!("No sound: {e}") });
                         failed = want.clone();
                     }
@@ -389,7 +429,7 @@ fn audio_loop(sh: Arc<Shared>) {
         let g = sh.generation.load(Ordering::Acquire);
         if g != gen {
             gen = g;
-            if let Some((_, p)) = &mut pcm {
+            if let Some((_, _, p)) = &mut pcm {
                 p.drop_buffered();
             }
         }
@@ -397,7 +437,7 @@ fn audio_loop(sh: Arc<Shared>) {
         if !playing {
             // Paused: silence at once, then wait.
             if was_playing {
-                if let Some((_, p)) = &mut pcm {
+                if let Some((_, _, p)) = &mut pcm {
                     p.drop_buffered();
                 }
             }
@@ -417,7 +457,7 @@ fn audio_loop(sh: Arc<Shared>) {
                 None => {
                     if sh.eof.load(Ordering::Relaxed) && !sh.audio_done.load(Ordering::Relaxed) {
                         drop(q);
-                        if let Some((_, p)) = &mut pcm {
+                        if let Some((_, _, p)) = &mut pcm {
                             p.drain();
                         }
                         sh.audio_done.store(true, Ordering::Relaxed);
@@ -432,7 +472,7 @@ fn audio_loop(sh: Arc<Shared>) {
         if cgen != gen {
             continue;
         }
-        let Some((sink, p)) = &mut pcm else {
+        let Some((sink, _, p)) = &mut pcm else {
             continue; // no device: the system clock runs, samples are dropped
         };
         if let Err(e) = p.write(&samples) {
@@ -529,6 +569,89 @@ pub fn output_rate(content: u32, policy_rates: Option<&[u32]>, device_rates: &[u
     rate
 }
 
+/// How the selected track is passed through to an output that takes these
+/// formats (audiod's list, with the device's settings applied), if it is:
+/// DTS-HD whole if allowed, else its DTS core.
+pub fn passthrough_mode(codec: &str, profile: &str, allowed: &[String]) -> Option<&'static str> {
+    let on = |f: &str| allowed.iter().any(|a| a == f);
+    match codec {
+        "ac3" if on("ac3") => Some("ac3"),
+        "eac3" if on("eac3") => Some("eac3"),
+        "truehd" if on("truehd") => Some("truehd"),
+        // DTS-HD (MA or HRA): the whole stream at high bit rate.
+        "dts" if profile.starts_with("DTS-HD") && on("dtshd-ma") => Some("dtshd-ma"),
+        "dts" if on("dts") => Some("dts"),
+        _ => None,
+    }
+}
+
+fn passthrough_label(mode: &str) -> &'static str {
+    match mode {
+        "ac3" => "Dolby Digital",
+        "eac3" => "Dolby Digital Plus",
+        "truehd" => "Dolby TrueHD",
+        "dts" => "DTS",
+        "dtshd-ma" => "DTS-HD MA",
+        _ => "bitstream",
+    }
+}
+
+/// The sound's format for the selected track on this output: passed
+/// through if the output takes it, else PCM with as many channels as it
+/// takes (Stereo setting: 2), at the content's rate if audio-formats.toml
+/// allows it, unless its PCM settings fix the rate or the sample size.
+fn choose_audio(media: &mut Media, out: Option<&ActiveOutput>, pcm_rates: Option<&[u32]>) -> Result<AudioFormat, String> {
+    let i = media.info();
+    let Some((codec, ch, src_rate, _)) = &i.audio else { return Ok(AudioFormat::default()) };
+    if let Some(mode) = out.and_then(|o| passthrough_mode(codec, &i.details.audio_profile, &o.passthrough)) {
+        match media.set_passthrough(Some(mode)) {
+            Ok(Some((rate, channels))) => return Ok(AudioFormat { rate, channels, bits: 16, passthrough: Some(mode) }),
+            Ok(None) => {}
+            Err(e) => log::warn!("sound: can't pass {mode} through, decoding it: {e}"),
+        }
+    }
+    media.set_passthrough(None)?;
+    let max_ch = out.map(|s| s.max_channels).unwrap_or(2);
+    let rate = match out {
+        Some(ActiveOutput { fixed_rate: Some(r), .. }) => *r,
+        s => output_rate(*src_rate, pcm_rates, s.map(|s| s.rates.as_slice()).unwrap_or(&[])),
+    };
+    let bits = match out {
+        Some(s) => output_bits(s.fixed_bits, &i.details.audio_sample_format, &s.bits),
+        None => 16,
+    };
+    let used = media.set_audio_output(rate, (*ch).min(max_ch), bits)?;
+    Ok(AudioFormat { rate, channels: used, bits, passthrough: None })
+}
+
+/// Card and device of an ALSA "hw:C,D" name.
+fn hw_device(pcm: &str) -> Option<(u32, u32)> {
+    let (c, d) = pcm.strip_prefix("hw:")?.split_once(',')?;
+    Some((c.parse().ok()?, d.parse().ok()?))
+}
+
+/// The IEC958 control index of an HDMI PCM device: N in its name, "HDMI N"
+/// (HD-Audio; 0 if it says otherwise).
+fn iec958_index(card: u32, device: u32) -> u32 {
+    std::fs::read_to_string(format!("/proc/asound/card{card}/pcm{device}p/info"))
+        .ok()
+        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("id: ")?.trim().strip_prefix("HDMI ")?.parse().ok()))
+        .unwrap_or(0)
+}
+
+/// Open the sink for this format: passthrough bit for bit on hw: with the
+/// output marked non-audio, PCM through plughw: (it converts if it must).
+fn open_pcm(s: &Sink, f: &AudioFormat) -> Result<(Pcm, String), String> {
+    if f.passthrough.is_some() {
+        let (card, device) = hw_device(&s.pcm).ok_or_else(|| format!("{} can't take a bitstream", s.pcm))?;
+        let ctl = iec958_index(card, device);
+        let p = Pcm::open_iec(card, device, ctl, f.rate, f.channels)?;
+        return Ok((p, format!("{} (IEC958 #{ctl}, non-audio)", s.pcm)));
+    }
+    let dev = s.pcm.replacen("hw:", "plughw:", 1);
+    Ok((Pcm::open(&dev, f.rate, f.channels, f.bits)?, dev))
+}
+
 fn tone_mapping(t: tvos_settings::ToneMapping) -> tvos_av::ToneMapping {
     use tvos_settings::ToneMapping as S;
     match t {
@@ -559,6 +682,7 @@ pub fn output_bits(fixed: Option<u32>, content_format: &str, device_bits: &[u32]
 }
 
 /// The active output as audiod reports it.
+#[derive(Debug, Clone, PartialEq)]
 struct ActiveOutput {
     sink: Sink,
     /// Channels it gets with its settings.
@@ -570,6 +694,8 @@ struct ActiveOutput {
     /// Rate and sample size fixed by its settings (None: Auto).
     fixed_rate: Option<u32>,
     fixed_bits: Option<u32>,
+    /// Formats passed through to it, with its settings.
+    passthrough: Vec<String>,
 }
 
 fn active_sink() -> Result<Option<ActiveOutput>, String> {
@@ -586,6 +712,7 @@ fn active_sink() -> Result<Option<ActiveOutput>, String> {
                 bits: o.pcm_bits,
                 fixed_rate: o.pcm_rate,
                 fixed_bits: o.pcm_sample_bits,
+                passthrough: o.passthrough,
             })
         })),
         _ => Ok(None),
@@ -644,11 +771,8 @@ impl Session {
             selected.0,
             selected.1
         );
-        let i = media.info();
-        // Sound: as many channels as the output takes (Stereo setting: 2),
-        // at the content's rate if audio-formats.toml allows it, unless the
-        // output's PCM settings fix the rate or the sample size.
         let policy = tvos_policy::AudioPolicy::load().ok();
+        let pcm_rates = policy.map(|p| p.pcm_rates);
         let sink = match active_sink() {
             Ok(s) => s,
             Err(e) => {
@@ -656,27 +780,11 @@ impl Session {
                 None
             }
         };
-        let mut audio_format = AudioFormat::default();
-        if let Some((_, ch, src_rate, _)) = &i.audio {
-            let max_ch = sink.as_ref().map(|s| s.max_channels).unwrap_or(2);
-            let rate = match &sink {
-                Some(ActiveOutput { fixed_rate: Some(r), .. }) => *r,
-                s => output_rate(
-                    *src_rate,
-                    policy.as_ref().map(|p| p.pcm_rates.as_slice()),
-                    s.as_ref().map(|s| s.rates.as_slice()).unwrap_or(&[]),
-                ),
-            };
-            let bits = match &sink {
-                Some(s) => output_bits(s.fixed_bits, &i.details.audio_sample_format, &s.bits),
-                None => 16,
-            };
-            let used = media.set_audio_output(rate, (*ch).min(max_ch), bits)?;
-            audio_format = AudioFormat { rate, channels: used, bits };
-            if sink.is_none() {
-                send(PlayerEvent::Notice { message: "No audio output: playing without sound".into() });
-            }
+        let audio_format = choose_audio(&mut media, sink.as_ref(), pcm_rates.as_deref())?;
+        if audio_format.channels > 0 && sink.is_none() {
+            send(PlayerEvent::Notice { message: "No audio output: playing without sound".into() });
         }
+        let i = media.info();
         let duration_us = i.duration_us;
         let title = i
             .title
@@ -729,8 +837,10 @@ impl Session {
             last_video_pts: AtomicI64::new(0),
             audio: Mutex::new(AudioQueue { chunks: VecDeque::new(), queued_us: 0 }),
             audio_cv: Condvar::new(),
-            sink: Mutex::new(sink.map(|s| s.sink)),
-            audio_format,
+            sink: Mutex::new(sink.as_ref().map(|s| s.sink.clone())),
+            audio_format: Mutex::new(audio_format),
+            pcm_rates,
+            output: Mutex::new(sink.clone()),
             has_video: i.video.is_some(),
             details: Mutex::new(None),
             pcm_delay_us: AtomicI64::new(0),
@@ -766,7 +876,7 @@ impl Session {
         if self.ended {
             return;
         }
-        if self.sh.audio_format.channels > 0 && self.sh.sink.lock().unwrap().is_some() {
+        if self.sh.fmt().channels > 0 && self.sh.sink.lock().unwrap().is_some() {
             // Restart sound and picture together from the exact position.
             *self.sh.seek_to.lock().unwrap() = Some(pos);
             self.sh.audio_clock.store(false, Ordering::Relaxed);
@@ -800,7 +910,7 @@ impl Session {
         self.sh.audio_clock.store(false, Ordering::Relaxed);
         *self.sh.seek_to.lock().unwrap() = Some(to);
         let rate = self.sh.playing.load(Ordering::Relaxed) as i64;
-        self.sh.set_clock(ClockPoint { media_ns: to * 1000, mono_ns: mono_ns(), rate: if self.sh.audio_format.channels > 0 { 0 } else { rate } });
+        self.sh.set_clock(ClockPoint { media_ns: to * 1000, mono_ns: mono_ns(), rate: if self.sh.fmt().channels > 0 { 0 } else { rate } });
     }
 
     /// What the information panel shows from the player's side.
@@ -845,9 +955,9 @@ impl Session {
                 layout: d.audio_layout.clone(),
                 sample_rate: *rate,
                 bitrate_kbps: kbps(d.audio_bitrate),
-                output_channels: self.sh.audio_format.channels,
-                output_rate: self.sh.audio_format.rate,
-                output_format: self.sh.audio_format.label(),
+                output_channels: self.sh.fmt().channels,
+                output_rate: self.sh.fmt().rate,
+                output_format: self.sh.fmt().label(),
                 device: sink.as_ref().map(|s| s.pcm.clone()),
                 device_delay_ms: (self.sh.pcm_delay_us.load(Ordering::Relaxed).max(0) / 1000) as u32,
                 lipsync_ms: sink.as_ref().map(|s| s.delay_ms).unwrap_or(0),
@@ -865,7 +975,7 @@ impl Session {
         if self.ended || !self.sh.eof.load(Ordering::Relaxed) || !self.sh.playing.load(Ordering::Relaxed) {
             return false;
         }
-        let audio_ok = self.sh.audio_format.channels == 0 || self.sh.audio_done.load(Ordering::Relaxed) || self.sh.sink.lock().unwrap().is_none();
+        let audio_ok = self.sh.fmt().channels == 0 || self.sh.audio_done.load(Ordering::Relaxed) || self.sh.sink.lock().unwrap().is_none();
         let video_ok = !self.sh.has_video || self.sh.now_us() >= self.sh.last_video_pts.load(Ordering::Relaxed);
         if audio_ok && video_ok {
             self.ended = true;
@@ -922,14 +1032,28 @@ fn handle(conn: Connection) {
             while alive.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(250));
                 tick += 1;
-                let sink = if tick.is_multiple_of(8) { Some(active_sink().ok().flatten().map(|s| s.sink)) } else { None };
+                let out = if tick.is_multiple_of(8) { active_sink().ok() } else { None };
                 let mut g = session.lock().unwrap();
                 let Some(s) = g.as_mut() else { continue };
-                if let Some(sink) = sink {
+                if let Some(out) = out {
+                    let sink = out.as_ref().map(|o| o.sink.clone());
                     let mut cur = s.sh.sink.lock().unwrap();
                     if *cur != sink {
                         log::info!("sound: output now {:?}", sink.as_ref().map(|s| &s.pcm));
                         *cur = sink;
+                    }
+                    drop(cur);
+                    // Another device, or its settings changed (passthrough
+                    // formats, Surround sound, PCM): choose the format again,
+                    // from where it is.
+                    let decides = |o: &Option<ActiveOutput>| o.clone().map(|mut o| {
+                        o.sink.delay_ms = 0;
+                        o
+                    });
+                    let changed = decides(&s.sh.output.lock().unwrap()) != decides(&out);
+                    *s.sh.output.lock().unwrap() = out;
+                    if changed && s.sh.fmt().channels > 0 {
+                        s.select(TrackReq::Output);
                     }
                 }
                 if tick.is_multiple_of(4) {
@@ -1059,7 +1183,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{output_bits, output_rate};
+    use super::{hw_device, output_bits, output_rate, passthrough_mode};
 
     #[test]
     fn finds_subtitle_files_next_to_the_video() {
@@ -1081,6 +1205,22 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn passthrough_follows_what_the_output_takes() {
+        let all: Vec<String> = ["ac3", "eac3", "dts", "dtshd-ma", "truehd"].map(String::from).to_vec();
+        assert_eq!(passthrough_mode("truehd", "", &all), Some("truehd"));
+        assert_eq!(passthrough_mode("dts", "DTS-HD MA + DTS:X", &all), Some("dtshd-ma"));
+        assert_eq!(passthrough_mode("dts", "DTS", &all), Some("dts"));
+        // DTS-HD turned off for the device: its core still passes.
+        let core: Vec<String> = vec!["dts".into()];
+        assert_eq!(passthrough_mode("dts", "DTS-HD MA", &core), Some("dts"));
+        // Not taken, or not a bitstream format: decoded.
+        assert_eq!(passthrough_mode("eac3", "", &core), None);
+        assert_eq!(passthrough_mode("aac", "LC", &all), None);
+        assert_eq!(hw_device("hw:0,3"), Some((0, 3)));
+        assert_eq!(hw_device("bluealsa:DEV=00:11:22:33:44:55,PROFILE=a2dp"), None);
     }
 
     #[test]

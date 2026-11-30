@@ -1,0 +1,37 @@
+# 0014: Audio passthrough (IEC 61937) over HDMI
+
+**Decision.** A sound track in a format the output decodes, and that is
+on for it (Settings > Sound > the device: Surround sound Auto and the
+format's switch, decision 0010), is sent to it untouched: Dolby Digital,
+Dolby Digital Plus (Atmos included), Dolby TrueHD (Atmos included), DTS
+(the core) and DTS-HD (MA or HRA, whole). The receiver or TV decodes it.
+Everything else is decoded to PCM as before.
+
+**How.** The player (`tav.c`) feeds the track's packets to FFmpeg's
+`spdif` muxer instead of the decoder; its IEC 61937 bursts are 16-bit
+frames that go through the same sound queue, clock and lip-sync delay as
+PCM:
+
+| Format | Burst rate | Channels |
+| --- | --- | --- |
+| Dolby Digital, DTS core | content rate (48 kHz) | 2 |
+| Dolby Digital Plus | 4 × content rate (192 kHz) | 2 |
+| TrueHD (MAT), DTS-HD (`dtshd_rate` 768 kHz) | 192 kHz (176.4 for 44.1 kHz content) | 8, high bit rate |
+
+The device is opened as `hw:` (bit exact, no plug conversion), S16_LE,
+with its channel status ("IEC958 Playback Default", the index N of its
+"HDMI N" PCM) set to non-audio, consumer, at the burst rate (768 kHz for
+high bit rate) while it is open, and put back on close. That is what
+alsa-lib's `hdmi:` PCM does, done directly so the device's own `hw:` name
+from audiod is enough.
+
+**Following the output.** audiod's report of the active output (every
+2 s) decides: another device (headphones plugged in, the TV picked in
+Quick settings) or other settings for it (a format switched off,
+Surround sound changed, PCM settings) make the player choose passthrough
+or PCM again and pick up from where it is, as an audio track change does.
+
+**Not done.** UI sounds are never mixed into a bitstream (there are none
+yet; `ui_sounds_during_passthrough` in audio-formats.toml). Volume stays
+with the receiver while passing through. MPEG-H, AAC and DTS:X Pro
+passthrough aren't offered.

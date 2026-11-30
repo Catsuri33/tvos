@@ -85,6 +85,11 @@ void tav_selected(tav *t, int *audio, int *subtitle);
 /* Switch the audio track; the output format stays. Seek afterwards so the
  * new track's sound starts where the picture is. */
 int tav_select_audio(tav *t, int id);
+/* Passthrough: `mode` "ac3", "eac3", "dts" (the core), "dtshd-ma" or
+ * "truehd" sends the audio track as it is, in IEC 61937 bursts (tav_audio
+ * gives them as S16_LE frames, *channels at *rate); NULL decodes it again
+ * (call tav_set_audio_output). The mode must suit the track's codec. */
+int tav_set_passthrough(tav *t, const char *mode, int *rate, int *channels);
 /* Show subtitle track `id` (-1: none), drawn into the frames by tav_video.
  * Seek afterwards so an embedded track's packets around now are read. */
 int tav_select_subtitle(tav *t, int id);
@@ -94,8 +99,13 @@ int tav_add_subtitle_file(tav *t, const char *path, const char *lang, const char
 /* Font for text subtitles that name none the file carries. */
 void tav_set_subtitle_font(tav *t, const char *path);
 
-/* `bits`: 16 (S16_LE) or 24/32 (S32_LE), as tav_set_audio_output. */
+/* `bits`: 16 (S16_LE) or 24/32 (S32_LE), as tav_set_audio_output. `dev`
+ * is any ALSA name ("plughw:0,3"). */
 tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, int bits, char *err, int errlen);
+/* An HDMI or S/PDIF output for passthrough: its IEC958 status (control
+ * `ctl_index` of `card`) set to non-audio while it is open, hw:card,device
+ * opened as S16_LE with `channels` at `rate` (tav_set_passthrough's). */
+tav_pcm *tav_pcm_open_iec(int card, int device, int ctl_index, int rate, int channels, char *err, int errlen);
 int tav_pcm_write(tav_pcm *p, const void *data, int frames);
 int64_t tav_pcm_delay_us(tav_pcm *p);
 void tav_pcm_drop(tav_pcm *p);

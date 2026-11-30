@@ -56,10 +56,9 @@ exactly the part we want to own.
   plane.
 - HDR video switches the TV to HDR (decision 0013), or is tone-mapped to
   SDR on the CPU (decision 0012).
-- Sound is always decoded to PCM (2, 6 or 8 channels as the output and
-  its Surround setting allow). Bitstream passthrough (IEC 61937) to a
-  receiver is not done yet, although audiod already reports which formats
-  each device would take.
+- Sound is decoded to PCM (2, 6 or 8 channels as the output and its
+  settings allow), or passed through to a receiver that decodes it
+  (decision 0014).
 - Picture subtitle files (`.sup`, `.idx/.sub`) next to the video aren't
   read; picture subtitles inside the file are. No language preference
   yet (each title starts on its own defaults).

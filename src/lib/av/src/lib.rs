@@ -73,6 +73,8 @@ extern "C" {
     fn tav_set_video_output(t: *mut tav, w: c_int, h: c_int) -> c_int;
     fn tav_set_tone_mapping(t: *mut tav, profile: c_int);
     fn tav_set_hdr_output(t: *mut tav, transfer: c_int);
+    fn tav_set_passthrough(t: *mut tav, mode: *const c_char, rate: *mut c_int, channels: *mut c_int) -> c_int;
+    fn tav_pcm_open_iec(card: c_int, device: c_int, ctl: c_int, rate: c_int, ch: c_int, err: *mut c_char, len: c_int) -> *mut tav;
     fn tav_set_audio_output(t: *mut tav, rate: c_int, channels: c_int, bits: c_int) -> c_int;
     fn tav_next(t: *mut tav, pts_us: *mut i64) -> c_int;
     fn tav_video(t: *mut tav, dst: *mut u8, stride: c_int) -> c_int;
@@ -306,6 +308,25 @@ impl Media {
         }
     }
 
+    /// Send the audio track as it is (`mode`: "ac3", "eac3", "dts" for
+    /// the core, "dtshd-ma", "truehd"), in IEC 61937 bursts that `audio`
+    /// gives as S16_LE frames: returns their (rate, channels). `None`:
+    /// decode again (then call `set_audio_output`).
+    pub fn set_passthrough(&mut self, mode: Option<&str>) -> Result<Option<(u32, u32)>, String> {
+        let m = mode.map(|m| CString::new(m).map_err(|e| e.to_string())).transpose()?;
+        let (mut rate, mut ch) = (0, 0);
+        let r = unsafe { tav_set_passthrough(self.t, m.as_ref().map_or(std::ptr::null(), |m| m.as_ptr()), &mut rate, &mut ch) };
+        if r < 0 {
+            return Err(av_error(r));
+        }
+        if mode.is_none() {
+            return Ok(None);
+        }
+        self.channels = ch as usize;
+        self.sample_bytes = 2;
+        Ok(Some((rate as u32, ch as u32)))
+    }
+
     /// The screen's signal, from the next frame on: SDR (HDR frames are
     /// tone-mapped into BGRX), or an HDR transfer: frames in it are sent
     /// as they are, XRGB2101010 BT.2020.
@@ -481,6 +502,28 @@ impl Pcm {
             return Err(cstr(&err));
         }
         Ok(Self { p, frame_bytes: channels as usize * sample_bytes(bits) })
+    }
+
+    /// An HDMI or S/PDIF output (`hw:card,device`) for passthrough: marked
+    /// non-audio (its IEC958 control `ctl_index`) while open, taking the
+    /// bursts of `Media::set_passthrough` bit for bit.
+    pub fn open_iec(card: u32, device: u32, ctl_index: u32, rate: u32, channels: u32) -> Result<Self, String> {
+        let mut err = [0 as c_char; 256];
+        let p = unsafe {
+            tav_pcm_open_iec(
+                card as c_int,
+                device as c_int,
+                ctl_index as c_int,
+                rate as c_int,
+                channels as c_int,
+                err.as_mut_ptr(),
+                err.len() as c_int,
+            )
+        };
+        if p.is_null() {
+            return Err(cstr(&err));
+        }
+        Ok(Self { p, frame_bytes: channels as usize * 2 })
     }
 
     /// Write interleaved samples (as from Media::audio); blocks while the
@@ -707,6 +750,58 @@ mod tests {
         let mut m = Media::open(sdr.to_str().unwrap(), false).unwrap();
         assert!((146..=150).contains(&grey(&mut m)));
         assert_eq!(m.info().details.tone_map, "");
+    }
+
+    #[test]
+    fn passes_compressed_sound_through_as_iec61937() {
+        // (encoder, passthrough mode, IEC 61937 data type, rate, channels)
+        let cases = [
+            ("ac3", "ac3", 0x01, 48000, 2),
+            ("eac3", "eac3", 0x15, 192000, 2),
+            ("dca", "dts", 0x0b, 48000, 2), // DTS type I (512 samples a frame)
+            ("truehd", "truehd", 0x16, 192000, 8), // MAT, high bit rate
+        ];
+        for (enc, mode, kind, rate, ch) in cases {
+            let Some(path) = clip(
+                &format!("pt-{mode}.mkv"),
+                &["sine=frequency=440:sample_rate=48000:duration=2"],
+                &["-ac", "2", "-c:a", enc, "-strict", "-2"],
+            ) else {
+                return;
+            };
+            let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+            assert_eq!(m.set_passthrough(Some(mode)).unwrap(), Some((rate, ch)), "{mode}");
+            let (mut frames, mut bursts) = (0usize, 0);
+            loop {
+                match m.next_frame().unwrap() {
+                    Frame::Audio(_) => {
+                        let a = m.audio().unwrap();
+                        assert_eq!(a.len() % (ch as usize * 2), 0);
+                        // Each burst starts with Pa Pb (F872 4E1F) and its type.
+                        let w = |i: usize| u16::from_le_bytes([a[i], a[i + 1]]);
+                        for i in (0..a.len().saturating_sub(6)).step_by(2) {
+                            if w(i) == 0xF872 && w(i + 2) == 0x4E1F {
+                                assert_eq!(w(i + 4) & 0x7f, kind, "{mode} data type");
+                                bursts += 1;
+                            }
+                        }
+                        frames += a.len() / (ch as usize * 2);
+                    }
+                    Frame::End => break,
+                    Frame::Video(_) => {}
+                }
+            }
+            assert!(bursts > 10, "{mode}: {bursts} bursts");
+            // The bursts take the clip's time at the IEC rate.
+            let secs = frames as f64 / rate as f64;
+            assert!((1.8..2.2).contains(&secs), "{mode}: {secs} s");
+            // And back to decoding.
+            assert_eq!(m.set_passthrough(None).unwrap(), None);
+        }
+        // A mode that doesn't suit the track is refused.
+        let Some(path) = clip("pt-aac.mkv", &["sine=duration=1"], &["-c:a", "aac"]) else { return };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        assert!(m.set_passthrough(Some("ac3")).is_err());
     }
 
     #[test]

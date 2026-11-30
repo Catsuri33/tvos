@@ -25,7 +25,8 @@ headset, DAC or speaker. Each device keeps its own
   Only values the device lists (its ELD, USB descriptors, codec, or the
   Bluetooth stream) and `audio-formats.toml` allows are offered; a saved
   value the device doesn't take counts as Auto and stays saved. The
-  format is chosen when a video starts: a change applies from the next.
+  player follows the device and its settings while a video plays (it
+checks every 2 s) and picks the format again from where it is.
 
 Plug the headset in and its settings apply; unplug it and the TV's are
 back. Devices are remembered while unplugged (listed as "Not connected",
@@ -55,7 +56,6 @@ settings (tested). The shell only edits settings and remembers devices.
 `audio_delay_ms` still load; the old surround mode becomes the default for
 devices seen from then on, and neither key is written again.
 
-**Not done.** Bitstream passthrough: the per-device decision is computed
-and reported, but sound is always decoded to PCM (decision 0003).
-Bluetooth headphones and speakers are outputs like the others (decision
-0011).
+Formats on for a device are passed through to it untouched (decision
+0014). Bluetooth headphones and speakers are outputs like the others
+(decision 0011).
