@@ -6,7 +6,7 @@ use crate::files;
 use crate::keyboard::{self, Key, Page};
 use crate::nav::*;
 use crate::services::{Services, Update};
-use crate::{AppEntry, AppWindow, ChoiceRow, InfoRow, DialogOption, KeyCap, NavEntry, QuickTileData, SettingRow};
+use crate::{AppEntry, AppWindow, ChoiceRow, InfoRow, DialogOption, NotificationRow, KeyCap, NavEntry, QuickTileData, SettingRow};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -82,6 +82,37 @@ impl Host for NoHost {
     }
     fn set_vrr(&self, _: bool) -> Result<(), String> {
         Err("no display owned in this backend".into())
+    }
+}
+
+/// How many notifications the history keeps.
+const NOTIFICATIONS_KEPT: usize = 50;
+
+/// A toast, kept in the history.
+#[derive(Debug, Clone)]
+struct Notification {
+    text: String,
+    /// 0 success, 1 info, 2 warning.
+    tone: i32,
+    /// Unix time it was shown.
+    at: i64,
+    read: bool,
+}
+
+/// "14:05" today, "29 Nov 14:05" before.
+fn notification_time(at: i64, now: i64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let local = |t: i64| {
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        unsafe { libc::localtime_r(&(t as libc::time_t), &mut tm) };
+        tm
+    };
+    let (t, today) = (local(at), local(now));
+    let hm = format!("{:02}:{:02}", t.tm_hour, t.tm_min);
+    if (t.tm_year, t.tm_yday) == (today.tm_year, today.tm_yday) {
+        hm
+    } else {
+        format!("{} {} {hm}", t.tm_mday, MONTHS[t.tm_mon as usize % 12])
     }
 }
 
@@ -298,6 +329,8 @@ pub struct Shell {
     wifi_error_seq: u32,
 
     toast: Option<(String, i32, Instant)>,
+    /// Everything shown as a toast, newest first (this boot only).
+    notifications: std::collections::VecDeque<Notification>,
     asleep: bool,
     last_input: Instant,
     started: Instant,
@@ -312,6 +345,7 @@ pub struct Shell {
     m_all_apps: Rc<VecModel<AppEntry>>,
     m_quick: Rc<VecModel<QuickTileData>>,
     m_quick_audio: Rc<VecModel<ChoiceRow>>,
+    m_notifications: Rc<VecModel<NotificationRow>>,
     m_rows: Rc<VecModel<SettingRow>>,
     m_drives: Rc<VecModel<NavEntry>>,
     m_files: Rc<VecModel<SettingRow>>,
@@ -506,6 +540,7 @@ impl Shell {
             keyboard: KeyboardView::default(),
             wifi_error_seq: 0,
             toast: None,
+            notifications: Default::default(),
             asleep: false,
             last_input: Instant::now(),
             started: Instant::now(),
@@ -519,6 +554,7 @@ impl Shell {
             m_all_apps: Rc::new(VecModel::default()),
             m_quick: Rc::new(VecModel::default()),
             m_quick_audio: Rc::new(VecModel::default()),
+            m_notifications: Rc::new(VecModel::default()),
             m_rows: Rc::new(VecModel::default()),
             m_drives: Rc::new(VecModel::default()),
             m_files: Rc::new(VecModel::default()),
@@ -533,6 +569,7 @@ impl Shell {
         ui.set_all_apps(ModelRc::from(s.m_all_apps.clone()));
         ui.set_quick_tiles(ModelRc::from(s.m_quick.clone()));
         ui.set_quick_audio_options(ModelRc::from(s.m_quick_audio.clone()));
+        ui.set_notifications(ModelRc::from(s.m_notifications.clone()));
         ui.set_detail_rows(ModelRc::from(s.m_rows.clone()));
         ui.set_files_drives(ModelRc::from(s.m_drives.clone()));
         ui.set_files_rows(ModelRc::from(s.m_files.clone()));
@@ -565,6 +602,7 @@ impl Shell {
                 Some(_) => self.choice_page(ChoiceKind::AudioOutput).options.iter().map(|o| o.unavailable.is_none()).collect(),
                 None => vec![],
             },
+            notifications: self.notifications.len(),
             keyboard: keyboard::rows(self.keyboard.page(), self.keyboard.shift),
         }
     }
@@ -579,8 +617,21 @@ impl Shell {
         self.sync();
     }
 
+    /// Show a toast; it stays in the notification history.
     pub fn toast(&mut self, text: impl Into<String>, tone: i32) {
-        self.toast = Some((text.into(), tone, Instant::now() + Duration::from_secs(4)));
+        let text = text.into();
+        self.notifications.push_front(Notification {
+            text: text.clone(),
+            tone,
+            at: unsafe { libc::time(std::ptr::null_mut()) },
+            read: false,
+        });
+        self.notifications.truncate(NOTIFICATIONS_KEPT);
+        self.toast = Some((text, tone, Instant::now() + Duration::from_secs(4)));
+    }
+
+    fn unread_notifications(&self) -> usize {
+        self.notifications.iter().filter(|n| !n.read).count()
     }
 
     /// One remote action, from any source.
@@ -593,10 +644,15 @@ impl Shell {
             self.sync();
             return;
         }
+        let quick_was_open = self.nav.quick_open;
         let counts = self.counts();
         let effects = self.nav.handle(action, &counts);
         for e in effects {
             self.apply(e);
+        }
+        // Seen in quick settings: read once the panel closes.
+        if quick_was_open && !self.nav.quick_open {
+            self.notifications.iter_mut().for_each(|n| n.read = true);
         }
         self.files_reconcile();
         // Home or Power closed "Keep this refresh rate?" without an answer.
@@ -618,6 +674,7 @@ impl Shell {
                 }
                 Builtin::Files => self.nav.open_files(),
             },
+            Effect::ClearNotifications => self.notifications.clear(),
             Effect::QuickAudioOpen => {
                 let current = self.choice_page(ChoiceKind::AudioOutput).current;
                 self.nav.open_quick_audio(current);
@@ -2785,6 +2842,22 @@ impl Shell {
                 .collect();
             ui.set_player_info_rows(ModelRc::new(VecModel::from(rows)));
         }
+
+        // Notifications
+        let unread = self.unread_notifications();
+        ui.set_unread_notifications(if unread > 9 { "9+".into() } else if unread > 0 { unread.to_string().into() } else { "".into() });
+        let rows: Vec<NotificationRow> = self
+            .notifications
+            .iter()
+            .map(|x| NotificationRow {
+                text: x.text.as_str().into(),
+                time: notification_time(x.at, now).into(),
+                tone: x.tone,
+                unread: !x.read,
+            })
+            .collect();
+        update_model(&self.m_notifications, rows);
+        ui.set_quick_notif_focus(self.nav.quick_notif.map(|i| i as i32).unwrap_or(-1));
 
         // Toast
         match &self.toast {

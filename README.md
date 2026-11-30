@@ -54,7 +54,8 @@ navigation, settings persisted on the data partition, DHCP networking, any USB
 keyboard or game controller (no allowlist), audio outputs (HDMI by ELD, USB
 headsets/DACs) with settings per device (docs/decisions/0010-audio-per-device.md), CEC remote keys and
 One Touch Play, refresh-rate decision for content, supervised services,
-clean power off and reboot. Files app: browses USB drives
+clean power off and reboot, notifications with a history in Quick settings
+(unread count on Home). Files app: browses USB drives
 (FAT32, exFAT, NTFS, ext4), mounted read-only by devd; the system's own
 partitions are never shown (see docs/decisions/0008-user-drives.md). Wi-Fi
 (WPA2/WPA3 Personal) through iwd: Settings > Network, with an on-screen

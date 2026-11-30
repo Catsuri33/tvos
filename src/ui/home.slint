@@ -9,6 +9,9 @@ export component HomeScreen {
     in property <bool> active;   // false while an overlay has focus
     in property <[AppEntry]> apps; // shown on Home (the "All apps" tile is added here)
     in property <string> clock;
+    in property <string> unread; // unread notifications, "" when none
+    // Where the quick settings button starts, for the toast beside it.
+    out property <length> quick-left: Theme.margin-x + quick.x;
     in property <string> network-icon;
 
     property <bool> f-top: root.active && root.zone == 0;
@@ -55,6 +58,20 @@ export component HomeScreen {
                         font-family: Theme.ui-font;
                         font-size: 28px;
                         font-weight: 500;
+                    }
+                    if root.unread != "": Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: max(32px, count.preferred-width + 20px);
+                        height: 32px;
+                        border-radius: 16px;
+                        background: quick.f ? Theme.ground : Theme.accent;
+                        count := Text {
+                            text: root.unread;
+                            color: quick.f ? Theme.text : Theme.ground;
+                            font-family: Theme.ui-font;
+                            font-size: 18px;
+                            font-weight: 700;
+                        }
                     }
                 }
             }

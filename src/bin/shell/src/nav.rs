@@ -127,6 +127,8 @@ pub struct Counts {
     /// Options of the quick settings' audio output list (`false` =
     /// unavailable), while it is open.
     pub quick_audio: Vec<bool>,
+    /// Notifications in the history.
+    pub notifications: usize,
     /// The on-screen keyboard's current rows (they change with the page).
     pub keyboard: Vec<Vec<keyboard::Cap>>,
 }
@@ -147,6 +149,8 @@ pub enum Effect {
     QuickAudioOpen,
     /// Option `i` chosen in the quick settings' audio output list.
     QuickAudioChoose(usize),
+    /// "Clear all" in the quick settings' notifications.
+    ClearNotifications,
     PlayPause,
     Seek(i64),
     StopPlayback,
@@ -185,6 +189,9 @@ pub struct Nav {
     /// The audio output list is open in quick settings, with this option
     /// focused.
     pub quick_audio: Option<usize>,
+    /// Focus is in the quick settings' notifications: 0 = "Clear all",
+    /// i + 1 = notification i (newest first).
+    pub quick_notif: Option<usize>,
     pub settings_cat: usize,
     pub settings_row: usize,
     pub settings_in_detail: bool,
@@ -230,6 +237,7 @@ impl Nav {
             all_apps: 0,
             quick: QS_NETWORK,
             quick_audio: None,
+            quick_notif: None,
             settings_cat: CAT_DISPLAY,
             settings_row: 0,
             settings_in_detail: false,
@@ -337,6 +345,7 @@ impl Nav {
         self.quick_open = true;
         self.quick = QS_NETWORK;
         self.quick_audio = None;
+        self.quick_notif = None;
     }
 
     /// Open the audio output list in quick settings, focus on `focus`.
@@ -587,7 +596,54 @@ impl Nav {
                 _ => vec![],
             };
         }
+        // Between the tiles and the buttons: "Clear all", then the list.
+        if let Some(f) = self.quick_notif {
+            let n = c.notifications;
+            return match action {
+                Action::Up if f == 0 => {
+                    self.quick_notif = None;
+                    self.quick = QS_NETWORK;
+                    vec![Effect::Moved]
+                }
+                Action::Up => {
+                    self.quick_notif = Some(f - 1);
+                    vec![Effect::Moved]
+                }
+                Action::Down if f < n => {
+                    self.quick_notif = Some(f + 1);
+                    vec![Effect::Moved]
+                }
+                Action::Down => {
+                    self.quick_notif = None;
+                    self.quick = QS_POWER_OFF;
+                    vec![Effect::Moved]
+                }
+                Action::Ok if f == 0 => {
+                    self.quick_notif = None;
+                    self.quick = QS_NETWORK;
+                    vec![Effect::ClearNotifications]
+                }
+                Action::Back | Action::Menu => {
+                    self.quick_notif = None;
+                    self.quick_open = false;
+                    vec![Effect::Moved]
+                }
+                _ => vec![],
+            };
+        }
         let q = self.quick;
+        let into_list = c.notifications > 0;
+        match action {
+            Action::Down if q < QS_POWER_OFF && into_list => {
+                self.quick_notif = Some(0);
+                return vec![Effect::Moved];
+            }
+            Action::Up if q >= QS_POWER_OFF && into_list => {
+                self.quick_notif = Some(c.notifications);
+                return vec![Effect::Moved];
+            }
+            _ => {}
+        }
         let next = match action {
             Action::Left if q == QS_AUDIO || (q > QS_POWER_OFF && q <= QS_SETTINGS) => Some(q - 1),
             Action::Right if q == QS_NETWORK || (q >= QS_POWER_OFF && q < QS_SETTINGS) => Some(q + 1),
@@ -815,6 +871,7 @@ mod tests {
             files_depth: 0,
             choice_enabled: vec![true, false, true],
             quick_audio: vec![true, true, false, true],
+            notifications: 3,
             keyboard: keyboard::rows(keyboard::Page::Letters, false),
         }
     }
@@ -890,7 +947,7 @@ mod tests {
 
     #[test]
     fn quick_settings_layout() {
-        let c = counts();
+        let c = Counts { notifications: 0, ..counts() };
         let mut n = booted();
         n.handle(Action::Menu, &c);
         assert!(n.quick_open);
@@ -912,6 +969,30 @@ mod tests {
         n.quick = QS_SLEEP;
         assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Sleep]);
         assert!(!n.quick_open);
+    }
+
+    #[test]
+    fn quick_notifications_sit_between_tiles_and_buttons() {
+        let c = counts(); // 3 notifications
+        let mut n = booted();
+        n.handle(Action::Menu, &c);
+        n.handle(Action::Down, &c);
+        assert_eq!(n.quick_notif, Some(0), "Clear all first");
+        n.handle(Action::Down, &c);
+        n.handle(Action::Down, &c);
+        n.handle(Action::Down, &c);
+        assert_eq!(n.quick_notif, Some(3));
+        n.handle(Action::Down, &c);
+        assert_eq!((n.quick_notif, n.quick), (None, QS_POWER_OFF));
+        n.handle(Action::Up, &c);
+        assert_eq!(n.quick_notif, Some(3), "back up into the last one");
+        n.quick_notif = Some(0);
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::ClearNotifications]);
+        assert_eq!((n.quick_notif, n.quick), (None, QS_NETWORK));
+        // Without notifications, Down goes straight to the buttons.
+        let empty = Counts { notifications: 0, ..counts() };
+        n.handle(Action::Down, &empty);
+        assert_eq!((n.quick_notif, n.quick), (None, QS_POWER_OFF));
     }
 
     #[test]

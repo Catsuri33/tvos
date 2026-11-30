@@ -1,5 +1,5 @@
 import { Theme, Icons } from "theme.slint";
-import { QuickTileData, ChoiceRow } from "types.slint";
+import { QuickTileData, ChoiceRow, NotificationRow } from "types.slint";
 import { Icon, IconButton, OptionRow, QuickTile } from "components.slint";
 
 // Side panel over the current screen. Opens with Menu or from Home's top bar.
@@ -12,6 +12,9 @@ export component QuickSettingsPanel {
     in property <bool> audio-open;
     in property <int> audio-focus;
     in property <[ChoiceRow]> audio-options;
+    // Newest first. Focus: 0 = "Clear all", i + 1 = notification i.
+    in property <[NotificationRow]> notifications;
+    in property <int> notif-focus;
     in property <string> clock;
     in property <string> date;
     width: 1920px;
@@ -98,7 +101,117 @@ export component QuickSettingsPanel {
                     focused: root.open && root.audio-focus == i;
                 }
             }
-            Rectangle { vertical-stretch: 1; }
+            // Notifications, between the tiles and the buttons.
+            if !root.audio-open: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 16px;
+                HorizontalLayout {
+                    height: 44px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Notifications";
+                        vertical-alignment: center;
+                        color: Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 22px;
+                        font-weight: 600;
+                    }
+                    if root.notifications.length > 0: Rectangle {
+                        property <bool> f: root.open && root.notif-focus == 0;
+                        width: clear.preferred-width + 36px;
+                        border-radius: 22px;
+                        background: self.f ? Theme.focus : Theme.surface-2;
+                        clear := Text {
+                            text: "Clear all";
+                            color: parent.f ? Theme.ground : Theme.text;
+                            font-family: Theme.ui-font;
+                            font-size: 20px;
+                            font-weight: 500;
+                        }
+                    }
+                }
+                list := Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+                    // Keep the focused notification in view.
+                    property <length> pitch: 88px;
+                    property <length> scroll: max(0px, root.notif-focus * self.pitch - self.height);
+                    animate scroll { duration: Theme.row-scroll; easing: Theme.ease; }
+                    if root.notifications.length == 0: Text {
+                        y: 0;
+                        height: 32px;
+                        text: "No notifications";
+                        color: Theme.text-3;
+                        font-family: Theme.ui-font;
+                        font-size: 20px;
+                    }
+                    for n[i] in root.notifications: Rectangle {
+                        property <bool> f: root.open && root.notif-focus == i + 1;
+                        y: i * list.pitch - list.scroll;
+                        height: 80px;
+                        border-radius: Theme.radius-tile;
+                        background: self.f ? Theme.focus : Theme.surface-2;
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 16px;
+                            Icon {
+                                y: (parent.height - self.height) / 2;
+                                size: 24px;
+                                data: n.tone == 0 ? Icons.check-circle : n.tone == 2 ? Icons.alert : Icons.info;
+                                color: f ? Theme.ground : n.tone == 0 ? Theme.success : n.tone == 2 ? Theme.warning : Theme.accent;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                // At most two lines; the rest is elided.
+                                Rectangle {
+                                    height: min(t.preferred-height, 52px);
+                                    clip: true;
+                                    t := Text {
+                                        x: 0;
+                                        y: 0;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        vertical-alignment: top;
+                                        text: n.text;
+                                        wrap: word-wrap;
+                                        overflow: elide;
+                                        color: f ? Theme.ground : Theme.text;
+                                        font-family: Theme.ui-font;
+                                        font-size: 20px;
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                Text {
+                                    text: n.time;
+                                    horizontal-alignment: right;
+                                    color: f ? Theme.on-focus-2 : Theme.text-3;
+                                    font-family: Theme.ui-font;
+                                    font-size: 18px;
+                                }
+                                // Unread: not seen in this panel yet.
+                                HorizontalLayout {
+                                    alignment: end;
+                                    height: 10px;
+                                    if n.unread: Rectangle {
+                                        width: 10px;
+                                        height: 10px;
+                                        border-radius: 5px;
+                                        background: f ? Theme.ground : Theme.accent;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.audio-open: Rectangle { vertical-stretch: 1; }
             // Power off, restart and sleep on the left; Settings on the right.
             // The focused button's name shows above it.
             property <int> button: root.focus-index - root.tiles.length;

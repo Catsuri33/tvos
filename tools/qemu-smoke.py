@@ -318,9 +318,15 @@ try:
     check("panicked" not in log and "exited with status" not in log and "killed by signal" not in log,
           "no service crashed")
 
-    # Power off through Quick settings' power off button.
-    q.key("compose", "down")
-    q.shot("10-quick-power-off")
+    # Every toast of this run is in the notification history; Home showed
+    # the unread count. Clear it, then power off through the power off
+    # button.
+    q.key("compose")
+    time.sleep(0.5)
+    q.shot("10-quick-notifications")
+    q.key("down", "ret")  # Clear all (focus goes back to the tiles)
+    q.key("down")
+    q.shot("10b-quick-power-off")
     q.key("ret")
     try:
         qemu.wait(timeout=15)

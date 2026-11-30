@@ -5,6 +5,14 @@ export struct AppEntry {
     mono: string,
 }
 
+// One notification in the quick settings' history.
+export struct NotificationRow {
+    text: string,
+    time: string,
+    tone: int, // 0 success, 1 info, 2 warning
+    unread: bool,
+}
+
 // One line of the player's information panel. `header` starts a section.
 export struct InfoRow {
     header: string,

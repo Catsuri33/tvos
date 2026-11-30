@@ -2,7 +2,7 @@
 // this file only renders it.
 
 import { Theme, Icons } from "theme.slint";
-import { AppEntry, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
+import { AppEntry, NotificationRow, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
 import { Icon, Toast, DialogButton } from "components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
@@ -13,7 +13,7 @@ import { FilesScreen } from "files.slint";
 import { ChoiceScreen } from "choice.slint";
 import { KeyboardScreen } from "keyboard.slint";
 
-export { AppEntry, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
+export { AppEntry, NotificationRow, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
@@ -70,6 +70,9 @@ export component AppWindow inherits Window {
     in property <int> quick-focus;
     in property <[QuickTileData]> quick-tiles;
     in property <bool> quick-audio-open;
+    in property <[NotificationRow]> notifications;
+    in property <int> quick-notif-focus;
+    in property <string> unread-notifications; // "" when none
     in property <int> quick-audio-focus;
     in property <[ChoiceRow]> quick-audio-options;
 
@@ -152,13 +155,14 @@ export component AppWindow inherits Window {
 
         Layer {
             shown: root.screen == 1;
-            HomeScreen {
+            home := HomeScreen {
                 active: root.screen == 1 && !root.overlay;
                 zone: root.home-zone;
                 top-focus: root.home-top;
                 app-focus: root.home-app;
                 apps: root.home-apps;
                 clock: root.clock;
+                unread: root.unread-notifications;
                 network-icon: root.network-icon;
             }
         }
@@ -253,6 +257,8 @@ export component AppWindow inherits Window {
             audio-open: root.quick-audio-open;
             audio-focus: root.quick-audio-focus;
             audio-options: root.quick-audio-options;
+            notifications: root.notifications;
+            notif-focus: root.quick-notif-focus;
             clock: root.clock;
             date: root.date;
         }
@@ -302,15 +308,20 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Toast: top-right, never focusable.
+        // Toast: never focusable. On Home it comes in to the left of the
+        // quick settings button; over the quick settings panel, beside it;
+        // elsewhere, top-right.
         Rectangle {
             property <length> w: toast.preferred-width;
-            x: parent.width - Theme.margin-x - self.w;
-            y: root.toast-visible ? 48px : 24px;
+            property <bool> on-home: root.screen == 1 && !root.quick-open;
+            x: self.on-home ? home.quick-left - 16px - self.w + (root.toast-visible ? 0px : 24px)
+                : root.quick-open ? parent.width - 640px - 32px - self.w
+                : parent.width - Theme.margin-x - self.w;
+            y: self.on-home ? 48px + (64px - self.height) / 2 : root.toast-visible ? 48px : 24px;
             width: self.w;
             height: toast.preferred-height;
             opacity: root.toast-visible ? 1 : 0;
-            animate opacity, y { duration: Theme.toast; easing: Theme.ease; }
+            animate opacity, x, y { duration: Theme.toast; easing: Theme.ease; }
             border-radius: Theme.radius-tile;
             background: Theme.surface-3;
             drop-shadow-offset-y: 16px;
