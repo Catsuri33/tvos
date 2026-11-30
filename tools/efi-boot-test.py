@@ -11,6 +11,8 @@ partition, so the test also screenshots the framebuffer and reads
 /data/log back from the stick afterwards.
 
 usage: tools/efi-boot-test.py <board> <out-dir>
+OVMF_CODE / OVMF_VARS select the firmware files (default: the first of
+Arch's, Debian's and Fedora's usual paths that exists).
 """
 import json, os, shutil, socket, subprocess, sys, time
 
@@ -23,7 +25,22 @@ SERIAL = os.path.join(OUT, "serial.log")
 DISK = os.path.join(OUT, "disk.img")   # a copy: the test never touches the build output
 QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"tvos-efi-{BOARD}.sock")
 shutil.copy(os.path.join(IMAGES, "disk.img"), DISK)
-shutil.copy("/usr/share/edk2/x64/OVMF_VARS.4m.fd", os.path.join(OUT, "vars.fd"))
+
+
+def ovmf(env, candidates):
+    path = os.environ.get(env) or next((c for c in candidates if os.path.exists(c)), None)
+    if not path:
+        sys.exit(f"no OVMF firmware found; set {env} (tried {', '.join(candidates)})")
+    return path
+
+
+OVMF_CODE = ovmf("OVMF_CODE", ["/usr/share/edk2/x64/OVMF_CODE.4m.fd",       # Arch
+                               "/usr/share/OVMF/OVMF_CODE_4M.fd",           # Debian, Ubuntu
+                               "/usr/share/edk2/ovmf/OVMF_CODE.fd"])        # Fedora
+OVMF_VARS = ovmf("OVMF_VARS", ["/usr/share/edk2/x64/OVMF_VARS.4m.fd",
+                               "/usr/share/OVMF/OVMF_VARS_4M.fd",
+                               "/usr/share/edk2/ovmf/OVMF_VARS.fd"])
+shutil.copy(OVMF_VARS, os.path.join(OUT, "vars.fd"))
 failures = []
 
 
@@ -54,7 +71,7 @@ if os.path.exists(QMP):
     os.remove(QMP)
 qemu = subprocess.Popen([
     "qemu-system-x86_64", "-machine", "q35", *accel, "-smp", "2", "-m", "1024",
-    "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd",
+    "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
     "-drive", f"if=pflash,format=raw,file={OUT}/vars.fd",
     "-device", "qemu-xhci,id=xhci",
     "-drive", f"file={DISK},if=none,id=stick,format=raw",
@@ -74,7 +91,10 @@ try:
     else:
         check(wait_serial("simple-framebuffer", 10) or wait_serial("simpledrm", 10),
               "kernel log on the firmware framebuffer (simpledrm)")
-        time.sleep(20)  # let the services run and fail/settle; their logs go to the screen
+        # The services' logs go to the screen, the kernel's to serial too:
+        # once the NIC is up (DHCP running), give them a moment to settle.
+        check(wait_serial("NIC Link is Up", 40), "the Intel e1000e NIC came up")
+        time.sleep(5)
         s = socket.socket(socket.AF_UNIX)
         s.connect(QMP)
         f = s.makefile("rw")

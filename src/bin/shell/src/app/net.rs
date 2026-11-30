@@ -1,0 +1,183 @@
+use super::*;
+
+/// What kind of Bluetooth device it is, in words.
+pub(super) fn bt_kind_label(k: BtDeviceKind) -> &'static str {
+    match k {
+        BtDeviceKind::Controller => "Game controller",
+        BtDeviceKind::Headphones => "Headphones",
+        BtDeviceKind::Speaker => "Speaker",
+        BtDeviceKind::Keyboard => "Keyboard",
+        BtDeviceKind::Mouse => "Mouse",
+        BtDeviceKind::Remote => "Remote",
+        BtDeviceKind::Phone => "Phone",
+        BtDeviceKind::Computer => "Computer",
+        BtDeviceKind::Other => "Bluetooth device",
+    }
+}
+
+/// "Game controller · Connected · battery 80%".
+pub(super) fn bt_device_summary(d: &BtDevice) -> String {
+    let mut parts = vec![bt_kind_label(d.kind).to_string(), if d.connected { "Connected" } else { "Paired" }.to_string()];
+    if let Some(b) = d.battery {
+        parts.push(format!("battery {b}%"));
+    }
+    parts.join(" · ")
+}
+
+/// Signal strength in words, from dBm.
+pub(super) fn signal_label(dbm: i16) -> &'static str {
+    match dbm {
+        -55.. => "Excellent signal",
+        -67..=-56 => "Good signal",
+        -75..=-68 => "Fair signal",
+        _ => "Weak signal",
+    }
+}
+
+impl Shell {
+    // ----------------------------------------------------------- wi-fi ----
+
+    /// A request to netd; only a refusal comes back here (the outcome of a
+    /// connection attempt arrives with the status).
+    pub(super) fn net_request(&self, req: NetRequest) {
+        self.request("netd", req, |r| match r {
+            Ok(NetResponse::Error { message }) => Some((message, 2)),
+            Err(e) => Some((format!("Network service unavailable: {e}"), 2)),
+            _ => None,
+        });
+    }
+
+    // ------------------------------------------------------- bluetooth ----
+
+    /// A request to btd; only a refusal comes back here (pairing and
+    /// connection outcomes arrive with the status).
+    pub(super) fn bt_request(&self, req: BtRequest) {
+        // Scans start and stop by themselves with the page: no toast.
+        let quiet = matches!(req, BtRequest::Scan { .. });
+        self.request("btd", req, move |r| match r {
+            _ if quiet => None,
+            Ok(BtResponse::Error { message }) => Some((message, 2)),
+            Err(e) => Some((format!("Bluetooth service unavailable: {e}"), 2)),
+            _ => None,
+        });
+    }
+
+    pub(super) fn bt_device(&self, address: &str) -> Option<&BtDevice> {
+        self.bt.as_ref()?.devices.iter().find(|d| d.address == address)
+    }
+
+    /// New status from btd: say what connected, what failed, and what code
+    /// to type.
+    pub(super) fn bt_changed(&mut self, new: Option<BtStatus>) {
+        let mut toasts = Vec::new();
+        if let (Some(old), Some(new)) = (&self.bt, &new) {
+            for d in new.devices.iter().filter(|d| d.paired) {
+                let was = old.devices.iter().find(|o| o.address == d.address);
+                match (was.map(|o| o.connected), d.connected) {
+                    (Some(false) | None, true) => toasts.push((format!("{} connected", d.name), 0)),
+                    (Some(true), false) => toasts.push((format!("{} disconnected", d.name), 1)),
+                    _ => {}
+                }
+            }
+            if let Some(p) = &new.prompt {
+                if old.prompt.as_ref() != Some(p) {
+                    toasts.push((format!("Type {} on {}, then press Enter", p.code, p.name), 1));
+                }
+            }
+        }
+        for (text, tone) in toasts {
+            self.toast(text, tone);
+        }
+        if let Some(e) = new.as_ref().and_then(|b| b.last_error.as_ref()) {
+            if e.seq > self.bt_error_seq {
+                // The first status after (re)connecting to btd: an old
+                // failure, already shown or not worth showing now.
+                if self.bt.is_some() {
+                    self.toast(format!("{}: {}", e.name, e.message), 2);
+                }
+                self.bt_error_seq = e.seq;
+            }
+        }
+        self.bt = new;
+    }
+
+    pub(super) fn bt_choice_page(&self, address: &str) -> ChoicePage {
+        let dev = self.bt_device(address);
+        let opt = |label: &str, description: &str, value: ChoiceValue| ChoiceOption {
+            label: label.into(),
+            description: description.into(),
+            unavailable: None,
+            value,
+        };
+        let mut options = Vec::new();
+        if dev.is_some_and(|d| d.connected) {
+            options.push(opt("Disconnect", "Stays paired: it connects again when switched on.", ChoiceValue::BtDisconnect));
+        } else {
+            options.push(opt("Connect", "Switch the device on first.", ChoiceValue::BtConnect));
+        }
+        options.push(opt(
+            "Forget this device",
+            "Removes the pairing. To use it again, pair it again from the list.",
+            ChoiceValue::BtForget,
+        ));
+        let (title, intro) = match dev {
+            Some(d) => (d.name.clone(), bt_device_summary(d)),
+            None => (address.to_string(), "Paired".into()),
+        };
+        ChoicePage { title, intro, options, current: usize::MAX }
+    }
+
+    pub(super) fn wifi(&self) -> Option<&WifiStatus> {
+        self.net.as_ref()?.wifi.as_ref()
+    }
+
+    pub(super) fn wifi_choice_page(&self, ssid: &str) -> ChoicePage {
+        let net = self.wifi().and_then(|w| w.networks.iter().find(|n| n.ssid == ssid));
+        let connected = net.is_some_and(|n| n.connected);
+        let opt = |label: &str, description: &str, value: ChoiceValue| ChoiceOption {
+            label: label.into(),
+            description: description.into(),
+            unavailable: None,
+            value,
+        };
+        let mut options = Vec::new();
+        if connected {
+            options.push(opt("Disconnect", "Stays saved: join it again from the list.", ChoiceValue::WifiDisconnect));
+        } else {
+            options.push(opt("Connect", "Uses the saved password.", ChoiceValue::WifiConnect));
+        }
+        options.push(opt(
+            "Forget this network",
+            "Deletes its saved password. The box won't join it by itself again.",
+            ChoiceValue::WifiForget,
+        ));
+        let intro = match net {
+            Some(n) if n.connected => format!("Connected · {}", signal_label(n.signal_dbm)),
+            Some(n) => format!("Saved · {}", signal_label(n.signal_dbm)),
+            None => "Saved · out of range".into(),
+        };
+        ChoicePage { title: ssid.into(), intro, options, current: usize::MAX }
+    }
+
+    /// OK on a Wi-Fi network in Settings.
+    pub(super) fn wifi_pick(&mut self, ssid: &str) {
+        let Some(net) = self.wifi().and_then(|w| w.networks.iter().find(|n| n.ssid == ssid)).cloned() else {
+            return self.toast(format!("{ssid} is out of range"), 2);
+        };
+        if net.known || net.connected {
+            return self.open_choice(ChoiceKind::Wifi(ssid.into()));
+        }
+        match net.security {
+            WifiSecurity::Open => {
+                self.net_request(NetRequest::WifiConnect { ssid: ssid.into(), passphrase: None });
+                self.toast(format!("Connecting to {ssid}…"), 1);
+            }
+            WifiSecurity::Psk => {
+                self.keyboard = KeyboardView { ssid: ssid.into(), ..Default::default() };
+                self.nav.open_keyboard();
+            }
+            WifiSecurity::Enterprise => self.toast("Enterprise (802.1X) networks aren't supported yet", 1),
+            WifiSecurity::Wep => self.toast("WEP networks aren't supported: WEP is no longer secure", 1),
+        }
+    }
+}

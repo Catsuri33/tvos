@@ -22,9 +22,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tvos_dbus::{get_prop, managed_objects, prop, prop_strings, Objects, Props, SystemBus};
 use tvos_ipc::*;
 use zbus::blocking::Connection as Bus;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
 
 const BLUEZ: &str = "org.bluez";
 const AGENT_PATH: &str = "/tvos/btd/agent";
@@ -36,7 +37,7 @@ const A2DP_SINK: &str = "0000110b-0000-1000-8000-00805f9b34fb";
 #[derive(Default)]
 struct State {
     status: BtStatus,
-    subscribers: Vec<Connection>,
+    publisher: Publisher,
     /// Devices the user asked to pair (object paths): the agent answers
     /// for these only.
     pairing: HashSet<String>,
@@ -52,8 +53,7 @@ impl State {
     fn set_status(&mut self, s: BtStatus) {
         if self.status != s {
             self.status = s;
-            let msg = BtResponse::Status(self.status.clone());
-            self.subscribers.retain_mut(|c| c.send(&msg).is_ok());
+            self.publisher.publish(&BtResponse::Status(self.status.clone()));
         }
     }
 
@@ -65,27 +65,25 @@ impl State {
 }
 
 type Shared = Arc<Mutex<State>>;
-static BUS: OnceLock<Bus> = OnceLock::new();
+/// The system bus; reconnected (and the agent exported again) after a
+/// D-Bus restart.
+static BUS: OnceLock<SystemBus> = OnceLock::new();
 static MANAGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn managing() -> bool {
     MANAGE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-type Props = HashMap<String, OwnedValue>;
-type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
+fn bus() -> Option<Bus> {
+    BUS.get()?.get()
+}
 
 fn objects(bus: &Bus) -> zbus::Result<Objects> {
-    let reply = bus.call_method(Some(BLUEZ), "/", Some("org.freedesktop.DBus.ObjectManager"), "GetManagedObjects", &())?;
-    reply.body().deserialize()
+    managed_objects(bus, BLUEZ, "/")
 }
 
-fn prop<T: TryFrom<OwnedValue>>(props: &Props, key: &str) -> Option<T> {
-    props.get(key).and_then(|v| T::try_from(v.try_clone().ok()?).ok())
-}
-
-fn prop_strings(props: &Props, key: &str) -> Vec<String> {
-    props.get(key).and_then(|v| <Vec<String>>::try_from(v.try_clone().ok()?).ok()).unwrap_or_default()
+fn device_prop<T: TryFrom<zbus::zvariant::OwnedValue>>(bus: &Bus, device: &OwnedObjectPath, name: &str) -> Option<T> {
+    get_prop(bus, BLUEZ, device.as_str(), "org.bluez.Device1", name)
 }
 
 /// What a device is, from BlueZ's icon name (from its class of device or
@@ -218,7 +216,7 @@ impl Agent {
     }
 
     fn show(&self, device: &OwnedObjectPath, code: String) {
-        let Some(bus) = BUS.get() else { return };
+        let Some(bus) = bus() else { return };
         let props: Props = bus
             .call_method(Some(BLUEZ), device.as_str(), Some("org.freedesktop.DBus.Properties"), "GetAll", &("org.bluez.Device1",))
             .and_then(|r| r.body().deserialize())
@@ -238,12 +236,7 @@ impl Agent {
     /// (old controllers and headsets) the usual "0000".
     fn request_pin_code(&self, device: OwnedObjectPath) -> Result<String, AgentError> {
         self.asked(&device)?;
-        let icon: String = BUS
-            .get()
-            .and_then(|b| b.call_method(Some(BLUEZ), device.as_str(), Some("org.freedesktop.DBus.Properties"), "Get", &("org.bluez.Device1", "Icon")).ok())
-            .and_then(|r| r.body().deserialize::<OwnedValue>().ok())
-            .and_then(|v| String::try_from(v).ok())
-            .unwrap_or_default();
+        let icon: String = bus().and_then(|b| device_prop(&b, &device, "Icon")).unwrap_or_default();
         if icon == "input-keyboard" {
             let pin = format!("{:06}", random() % 1_000_000);
             self.show(&device, pin.clone());
@@ -284,12 +277,7 @@ impl Agent {
     /// A profile connection from a device that isn't trusted: allowed for
     /// paired devices (btd trusts them anyway) and pairings in progress.
     fn authorize_service(&self, device: OwnedObjectPath, _uuid: String) -> Result<(), AgentError> {
-        let paired = BUS
-            .get()
-            .and_then(|b| b.call_method(Some(BLUEZ), device.as_str(), Some("org.freedesktop.DBus.Properties"), "Get", &("org.bluez.Device1", "Paired")).ok())
-            .and_then(|r| r.body().deserialize::<OwnedValue>().ok())
-            .and_then(|v| bool::try_from(&*v).ok())
-            .unwrap_or(false);
+        let paired: bool = bus().and_then(|b| device_prop(&b, &device, "Paired")).unwrap_or(false);
         if paired {
             Ok(())
         } else {
@@ -352,7 +340,7 @@ fn spawn_device_call(shared: &Shared, address: String, name: String, f: impl FnO
     let shared = shared.clone();
     shared.lock().unwrap().busy.insert(address.clone());
     std::thread::spawn(move || {
-        let r = BUS.get().ok_or(zbus::Error::Failure("no bus".into())).and_then(|b| f(b));
+        let r = bus().ok_or(zbus::Error::Failure("no bus".into())).and_then(|b| f(&b));
         let mut st = shared.lock().unwrap();
         st.busy.remove(&address);
         if let Err(e) = r {
@@ -365,7 +353,7 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
     if !managing() {
         return Err("btd only observes on this machine (no --manage)".into());
     }
-    let bus = BUS.get().ok_or("Bluetooth isn't available (bluetoothd isn't running)")?;
+    let bus = &bus().ok_or("Bluetooth isn't available (no system bus)")?;
     let objs = objects(bus).map_err(|e| format!("Bluetooth isn't available: {e}"))?;
     let (apath, _) = adapter(&objs).ok_or("No Bluetooth adapter")?;
     let find = |address: &str| device_path(&objs, address).ok_or_else(|| format!("{address} isn't in range"));
@@ -463,19 +451,17 @@ fn testbed_peer(hci: &str) -> ! {
     let path = format!("/org/bluez/{hci}");
     // D-Bus object paths: letters, digits and underscores only.
     let agent = "/tvos/btd/testbed_agent";
-    let bus = loop {
-        match Bus::system() {
-            Ok(b) => break b,
-            Err(_) => std::thread::sleep(Duration::from_secs(1)),
-        }
-    };
-    if let Err(e) = bus.object_server().at(agent, TestbedAgent) {
-        log::error!("testbed: cannot serve the agent: {e}");
-        std::process::exit(1);
-    }
+    let system = SystemBus::new(move |b| b.object_server().at(agent, TestbedAgent).map(|_| ()));
     let mut ready = false;
     loop {
-        let present = objects(&bus).is_ok_and(|o| o.keys().any(|p| p.as_str() == path));
+        let bus = system.wait();
+        let present = match objects(&bus) {
+            Ok(o) => o.keys().any(|p| p.as_str() == path),
+            Err(e) => {
+                system.check(&e);
+                false
+            }
+        };
         if present {
             let a = ObjectPath::try_from(agent).unwrap();
             let _ = bus.call_method(Some(BLUEZ), "/org/bluez", Some("org.bluez.AgentManager1"), "RegisterAgent", &(a.clone(), "NoInputNoOutput"));
@@ -504,27 +490,22 @@ fn testbed_peer(hci: &str) -> ! {
 /// Bluetooth forever: wait for bluetoothd, register the agent, power the
 /// adapter on, then keep the status fresh.
 fn run(shared: Shared) {
-    let bus = loop {
-        match Bus::system() {
-            Ok(b) => break b,
-            Err(e) => {
-                log::debug!("bt: no system bus yet ({e})");
-                std::thread::sleep(Duration::from_secs(1));
+    let agent_shared = shared.clone();
+    let system = BUS.get_or_init(|| {
+        SystemBus::new(move |b| {
+            if managing() {
+                b.object_server().at(AGENT_PATH, Agent { shared: agent_shared.clone() })?;
             }
-        }
-    };
-    if managing() {
-        if let Err(e) = bus.object_server().at(AGENT_PATH, Agent { shared: shared.clone() }) {
-            return log::error!("bt: cannot serve the agent: {e}");
-        }
-    }
-    let _ = BUS.set(bus.clone());
+            Ok(())
+        })
+    });
     // Observing only: nothing to register.
     let mut agent_registered = !managing();
     let mut adapter_seen: Option<String> = None;
     let mut reconnected = false;
     let mut known: HashMap<String, bool> = HashMap::new();
     loop {
+        let bus = system.wait();
         match objects(&bus) {
             Ok(objs) => {
                 if !agent_registered {
@@ -556,17 +537,21 @@ fn run(shared: Shared) {
                     None if adapter_seen.take().is_some() => log::info!("bt: adapter gone"),
                     None => {}
                 }
-                let st = {
+                let (st, lease_over) = {
                     let mut s = shared.lock().unwrap();
-                    if s.scan_until.is_some_and(|t| Instant::now() >= t) {
+                    let over = s.scan_until.is_some_and(|t| Instant::now() >= t);
+                    if over {
                         s.scan_until = None;
-                        if let Some((p, ..)) = &apath {
-                            let _ = call(&bus, p, "org.bluez.Adapter1", "StopDiscovery");
-                        }
-                        log::info!("bt: scan stopped (not renewed)");
                     }
-                    status(&objs, &s)
+                    (status(&objs, &s), over)
                 };
+                // Not under the lock: the agent and IPC requests need it.
+                if lease_over {
+                    if let Some((p, ..)) = &apath {
+                        let _ = call(&bus, p, "org.bluez.Adapter1", "StopDiscovery");
+                    }
+                    log::info!("bt: scan stopped (not renewed)");
+                }
                 // Log what the scan finds (the smoke test waits for it).
                 for d in st.devices.iter().filter(|d| !d.paired) {
                     if !known.contains_key(&d.address) {
@@ -584,26 +569,25 @@ fn run(shared: Shared) {
                 if managing() && !reconnected && st.adapter.as_ref().is_some_and(|a| a.powered) {
                     reconnected = true;
                     for d in st.devices.iter().filter(|d| d.paired && d.audio && !d.connected) {
-                        if let Ok(objs) = objects(&bus) {
-                            if let Some((path, name)) = device_path(&objs, &d.address) {
-                                std::thread::spawn(move || {
-                                    if let Some(b) = BUS.get() {
-                                        match call(b, &path, "org.bluez.Device1", "Connect") {
-                                            Ok(()) => log::info!("bt: reconnected {name}"),
-                                            Err(e) => log::debug!("bt: {name} didn't come back: {e}"),
-                                        }
-                                    }
-                                });
-                            }
+                        if let Some((path, name)) = device_path(&objs, &d.address) {
+                            let b = bus.clone();
+                            std::thread::spawn(move || match call(&b, &path, "org.bluez.Device1", "Connect") {
+                                Ok(()) => log::info!("bt: reconnected {name}"),
+                                Err(e) => log::debug!("bt: {name} didn't come back: {e}"),
+                            });
                         }
                     }
                 }
                 shared.lock().unwrap().set_status(st);
             }
             Err(e) => {
+                // A new connection must register the agent again.
+                let reconnect = system.check(&e);
                 if agent_registered && managing() {
                     log::warn!("bt: lost bluetoothd ({e})");
                     agent_registered = false;
+                } else if reconnect {
+                    agent_registered = !managing();
                 }
                 let mut s = shared.lock().unwrap();
                 let last_error = s.last_error.clone();
@@ -643,12 +627,8 @@ fn main() {
             let reply = match req {
                 BtRequest::Status => BtResponse::Status(shared.lock().unwrap().status.clone()),
                 BtRequest::Subscribe => {
-                    let mut st = shared.lock().unwrap();
-                    if c.send(&BtResponse::Status(st.status.clone())).is_ok() {
-                        if let Ok(clone) = c.try_clone() {
-                            st.subscribers.push(clone);
-                        }
-                    }
+                    let st = shared.lock().unwrap();
+                    st.publisher.subscribe(&c, &BtResponse::Status(st.status.clone()));
                     continue;
                 }
                 other => match command(&shared, other) {

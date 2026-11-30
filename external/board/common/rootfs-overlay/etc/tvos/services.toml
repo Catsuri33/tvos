@@ -4,7 +4,9 @@
 hostname = "tvos"
 
 # The data partition holds settings. If it can't be mounted the box still
-# boots, on a tmpfs, and settings are not kept.
+# boots, on a tmpfs, and settings are not kept. init mounts every [[mount]]
+# nosuid,nodev,noatime; `options` adds ro/noexec (anything else goes to the
+# filesystem as mount data).
 [[mount]]
 source = "LABEL=data"
 target = "/data"

@@ -104,7 +104,8 @@ fn bracket_hex(v: &str) -> Option<u32> {
 pub fn parse_eld(text: &str) -> SinkCaps {
     let mut caps = SinkCaps::default();
     // Per SAD: coding type, its name, channels, rates, bits, max bit rate.
-    let mut sads: std::collections::BTreeMap<u32, (u32, String, u32, Vec<u32>, Vec<u32>, Option<u32>)> = Default::default();
+    type Sad = (u32, String, u32, Vec<u32>, Vec<u32>, Option<u32>);
+    let mut sads: std::collections::BTreeMap<u32, Sad> = Default::default();
     for line in text.lines() {
         let mut it = line.splitn(2, char::is_whitespace);
         let (Some(key), Some(value)) = (it.next(), it.next()) else { continue };
@@ -509,9 +510,31 @@ pub fn connected_hdmi_pcms(card: u32) -> Vec<u32> {
 }
 
 /// The codec chip `codec` of `card` ("Intel Kabylake HDMI").
+/// A parsed codec file: name, output rates, sample sizes.
+type CodecInfo = (Option<String>, Vec<u32>, Vec<u32>);
+
+/// Codec files are large (every widget of the chip) and only change when
+/// cards come and go, while audiod looks every 2 s: each is parsed once per
+/// card set (the text of /proc/asound/cards).
+static CODECS: std::sync::Mutex<Option<(String, std::collections::HashMap<PathBuf, CodecInfo>)>> = std::sync::Mutex::new(None);
+
+fn codec_info(proc_asound: &Path, path: &Path) -> Option<CodecInfo> {
+    let cards = std::fs::read_to_string(proc_asound.join("cards")).unwrap_or_default();
+    let mut cache = CODECS.lock().unwrap();
+    if cache.as_ref().is_none_or(|(c, _)| *c != cards) {
+        *cache = Some((cards, Default::default()));
+    }
+    let map = &mut cache.as_mut()?.1;
+    if let Some(i) = map.get(path) {
+        return Some(i.clone());
+    }
+    let info = parse_hda_codec(&std::fs::read_to_string(path).ok()?);
+    map.insert(path.to_path_buf(), info.clone());
+    Some(info)
+}
+
 fn codec_name(proc_asound: &Path, card: u32, codec: &str) -> Option<String> {
-    let text = std::fs::read_to_string(proc_asound.join(format!("card{card}/codec#{codec}"))).ok()?;
-    parse_hda_codec(&text).0
+    codec_info(proc_asound, &proc_asound.join(format!("card{card}/codec#{codec}")))?.0
 }
 
 /// What an analog output of `card` takes: stereo, at the rates and sample
@@ -529,8 +552,7 @@ pub fn analog_caps(proc_asound: &Path, card: u32) -> SinkCaps {
         .unwrap_or_default();
     codecs.sort();
     for path in codecs {
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let (name, rates, bits) = parse_hda_codec(&text);
+        let Some((name, rates, bits)) = codec_info(proc_asound, &path) else { continue };
         if name.as_deref().is_some_and(|n| n.contains("HDMI")) {
             continue;
         }

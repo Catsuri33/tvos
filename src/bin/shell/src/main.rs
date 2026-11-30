@@ -11,6 +11,7 @@ mod diagnostics;
 mod files;
 mod keyboard;
 mod keys;
+mod labels;
 mod nav;
 mod platform;
 mod services;

@@ -18,14 +18,13 @@ use std::sync::{Arc, Mutex};
 use tvos_ipc::*;
 use tvos_policy::StoragePolicy;
 
-type Subscribers = Arc<Mutex<Vec<Connection>>>;
 type Volumes = Arc<Mutex<Vec<Volume>>>;
 
 /// Replace the published volume list and tell every subscriber.
-fn publish(volumes: &Volumes, subs: &Subscribers, list: Vec<Volume>) {
+fn publish(volumes: &Volumes, subs: &Publisher, list: Vec<Volume>) {
     let mut v = volumes.lock().unwrap();
     *v = list;
-    broadcast(subs, &DevEvent::Volumes { volumes: v.clone() });
+    subs.publish(&DevEvent::Volumes { volumes: v.clone() });
 }
 
 /// Interface classes from a device's `descriptors` sysfs file (the device
@@ -49,10 +48,6 @@ pub fn interface_classes(desc: &[u8]) -> Vec<String> {
         i += len;
     }
     out
-}
-
-fn broadcast(subs: &Subscribers, ev: &DevEvent) {
-    subs.lock().unwrap().retain_mut(|c| c.send(ev).is_ok());
 }
 
 /// Parse a uevent datagram: "action@devpath\0KEY=VALUE\0...".
@@ -85,7 +80,7 @@ fn read(path: &Path, file: &str) -> Option<String> {
 
 /// A USB device was plugged in (or was there at boot): log what it is and
 /// tell subscribers.
-fn connected(sys: &Path, vendor: &str, product: &str, class: &str, subs: &Subscribers) {
+fn connected(sys: &Path, vendor: &str, product: &str, class: &str, subs: Option<&Publisher>) {
     let id = format!("{vendor}:{product}");
     let name = read(sys, "product").unwrap_or_else(|| format!("USB device {id}"));
     let interfaces = std::fs::read(sys.join("descriptors")).map(|d| interface_classes(&d)).unwrap_or_default();
@@ -93,7 +88,9 @@ fn connected(sys: &Path, vendor: &str, product: &str, class: &str, subs: &Subscr
     // Hubs say nothing; drives are announced as volumes once mounted.
     let drive = !interfaces.is_empty() && interfaces.iter().all(|i| i == "08");
     if class != "09" && !drive {
-        broadcast(subs, &DevEvent::Connected { id, name });
+        if let Some(s) = subs {
+            s.publish(&DevEvent::Connected { id, name });
+        }
     }
 }
 
@@ -109,7 +106,7 @@ fn coldplug() {
         }
         let (Some(v), Some(p)) = (read(&sys, "idVendor"), read(&sys, "idProduct")) else { continue };
         let class = read(&sys, "bDeviceClass").unwrap_or_default();
-        connected(&sys, &v, &p, &class, &Subscribers::default());
+        connected(&sys, &v, &p, &class, None);
     }
 }
 
@@ -125,6 +122,12 @@ fn netlink_socket() -> std::io::Result<i32> {
     if r < 0 {
         return Err(std::io::Error::last_os_error());
     }
+    // A stick with several partitions, or a hub full of devices, is a
+    // burst of uevents: room for it (FORCE, as root, past rmem_max).
+    let size: libc::c_int = 4 << 20;
+    unsafe {
+        libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVBUFFORCE, &size as *const _ as *const libc::c_void, std::mem::size_of::<libc::c_int>() as u32)
+    };
     Ok(fd)
 }
 
@@ -138,7 +141,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let subs: Subscribers = Arc::new(Mutex::new(Vec::new()));
+    let subs = Publisher::new();
     let volumes: Volumes = Arc::new(Mutex::new(Vec::new()));
 
     {
@@ -151,11 +154,10 @@ fn main() {
             };
             server.serve(move |mut c| {
                 if let Ok(Some(DevRequest::Subscribe)) = c.recv::<DevRequest>() {
-                    // Lock order: volumes, then subscribers (as in publish).
+                    // Under the volumes lock, as in publish: nothing
+                    // published in between is missed.
                     let v = volumes.lock().unwrap();
-                    if c.send(&DevEvent::Volumes { volumes: v.clone() }).is_ok() {
-                        subs.lock().unwrap().push(c);
-                    }
+                    subs.subscribe(&c, &DevEvent::Volumes { volumes: v.clone() });
                 }
             });
         });
@@ -192,6 +194,11 @@ fn main() {
         }
         let n = unsafe { libc::recv(fd, buf.as_mut_ptr() as *mut _, buf.len(), 0) };
         if n <= 0 {
+            if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOBUFS) {
+                // Uevents were lost: a drive may have come or gone unseen.
+                log::warn!("netlink: uevents lost; looking at the drives again");
+                dirty |= storage.rescan();
+            }
             continue;
         }
         let Some(ev) = parse_uevent(&buf[..n as usize]) else { continue };
@@ -215,11 +222,11 @@ fn main() {
             "add" => {
                 let Some((v, p)) = ids_from_product(get("PRODUCT")) else { continue };
                 let class = get("TYPE").split('/').next().map(|c| format!("{:02x}", c.parse::<u8>().unwrap_or(0))).unwrap_or_default();
-                connected(&sys, &v, &p, &class, &subs);
+                connected(&sys, &v, &p, &class, Some(&subs));
             }
             "remove" => {
                 if let Some((v, p)) = ids_from_product(get("PRODUCT")) {
-                    broadcast(&subs, &DevEvent::Removed { id: format!("{v}:{p}") });
+                    subs.publish(&DevEvent::Removed { id: format!("{v}:{p}") });
                 }
             }
             _ => {}

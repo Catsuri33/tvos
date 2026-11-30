@@ -44,7 +44,7 @@ struct Kms {
     shadow: RefCell<Vec<Xrgb>>,
     /// Size of `shadow` (the display's, until a resolution change).
     size: Cell<(u32, u32)>,
-    blanked: Rc<RefCell<bool>>,
+    blanked: Rc<Cell<bool>>,
     /// Video playing under the UI, see `platform::video`.
     video: Rc<RefCell<Option<VideoLayer>>>,
     /// The UI must be drawn whole into the shadow (video just stopped).
@@ -84,7 +84,7 @@ impl Platform for Kms {
             }
 
             let playing_video = self.video.borrow().is_some();
-            if playing_video && !*self.blanked.borrow() {
+            if playing_video && !self.blanked.get() {
                 let width = self.size.get().0 as usize;
                 let mut v = self.video.borrow_mut();
                 let v = v.as_mut().unwrap();
@@ -98,22 +98,25 @@ impl Platform for Kms {
                     let rects: Vec<(i32, i32, u32, u32)> = region.iter().map(|(p, s)| (p.x, p.y, s.width, s.height)).collect();
                     v.ui_rendered(&rects);
                 });
-                // The frame for the coming refresh: half a refresh ahead.
-                let lead = Duration::from_secs_f64(0.5 / self.display.borrow().info.mode.refresh.max(1.0));
+                // The frame due when the next refresh starts (from the last
+                // page flip); without flips, half a refresh from now.
+                let lead = {
+                    let d = self.display.borrow();
+                    d.next_vblank()
+                        .map(|t| t.saturating_duration_since(Instant::now()))
+                        .unwrap_or_else(|| Duration::from_secs_f64(0.5 / d.info.mode.refresh.max(1.0)))
+                };
                 if v.tick(lead) || ui {
-                    let mut shadow = self.shadow.borrow_mut();
-                    v.compose(&mut shadow);
-                    let (w, h) = self.size.get();
-                    let px: &[u32] = unsafe { std::slice::from_raw_parts(shadow.as_ptr() as *const u32, shadow.len()) };
-                    if let Err(e) = self.display.borrow_mut().present_shadow(px, w as usize, &[(0, 0, w, h)]) {
+                    // Straight into the scanout buffer, one pass.
+                    if let Err(e) = self.display.borrow_mut().present_frame(|px, stride| v.compose(px, stride)) {
                         log::error!("present failed: {e}");
                     }
                 }
-            } else if !*self.blanked.borrow() {
+            } else if !self.blanked.get() {
                 let width = self.size.get().0 as usize;
                 let mut disp = self.display.borrow_mut();
                 let redraw_all = self.redraw_all.replace(false);
-                let drawn = self.window.draw_if_needed(|renderer| {
+                self.window.draw_if_needed(|renderer| {
                     if resized || redraw_all {
                         // Nothing of the old frame is reusable: draw it all.
                         renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
@@ -157,11 +160,9 @@ impl Platform for Kms {
                         first_frame = false;
                     }
                 });
-                // Without a draw, nothing paces the loop; with one, present() waited for vblank.
-                let _ = drawn;
             }
 
-            let timeout = if self.window.has_active_animations() && !*self.blanked.borrow() {
+            let timeout = if self.window.has_active_animations() && !self.blanked.get() {
                 Duration::ZERO
             } else if playing_video {
                 // Frames are due every few milliseconds; presenting waits
@@ -194,7 +195,7 @@ struct KmsHost {
     display: Rc<RefCell<KmsDisplay>>,
     video: Rc<RefCell<Option<VideoLayer>>>,
     redraw_all: Rc<Cell<bool>>,
-    blanked: Rc<RefCell<bool>>,
+    blanked: Rc<Cell<bool>>,
     window: Rc<MinimalSoftwareWindow>,
 }
 
@@ -228,7 +229,7 @@ impl Host for KmsHost {
         if let Err(e) = r {
             log::warn!("display: blank={blank} failed: {e}");
         }
-        *self.blanked.borrow_mut() = blank;
+        self.blanked.set(blank);
         if !blank {
             self.window.request_redraw();
         }
@@ -300,7 +301,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // last frame's pixels: only what changed is redrawn.
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
     let (tx, rx) = mpsc::channel();
-    let blanked = Rc::new(RefCell::new(false));
+    let blanked = Rc::new(Cell::new(false));
     let video: Rc<RefCell<Option<VideoLayer>>> = Rc::new(RefCell::new(None));
     let redraw_all = Rc::new(Cell::new(false));
     slint::platform::set_platform(Box::new(Kms {

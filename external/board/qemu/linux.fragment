@@ -1,211 +1,45 @@
-# TV OS kernel for QEMU x86_64, on top of `make tinyconfig`.
-# No modules: what is compiled in is exactly what the box supports.
-# `tools/kernel-config.sh qemu` regenerates linux.config from this file.
+# TV OS kernel for QEMU x86_64, on top of board/common/linux.fragment;
+# built-in firmware from firmware.list. `tools/kernel-config.sh qemu
+# <kernel-src>` regenerates linux.config.
 
 # --- core ---
-CONFIG_64BIT=y
-CONFIG_SMP=y
 CONFIG_NR_CPUS=8
-CONFIG_PRINTK=y
-CONFIG_PRINTK_TIME=y
-CONFIG_BUG=y
-CONFIG_MULTIUSER=y
-CONFIG_FUTEX=y
-CONFIG_EPOLL=y
-CONFIG_SIGNALFD=y
-CONFIG_TIMERFD=y
-CONFIG_EVENTFD=y
-CONFIG_SHMEM=y
-CONFIG_INOTIFY_USER=y
-CONFIG_POSIX_TIMERS=y
-CONFIG_BINFMT_ELF=y
-CONFIG_KALLSYMS=y
-CONFIG_PCI=y
-CONFIG_PCI_MSI=y
-CONFIG_ACPI=y
-CONFIG_RTC_CLASS=y
-CONFIG_RTC_DRV_CMOS=y
-CONFIG_HW_RANDOM=y
 CONFIG_HW_RANDOM_VIRTIO=y
-# CONFIG_MODULES is not set
+# Watchdog: QEMU's i6300esb.
+CONFIG_I6300ESB_WDT=y
 
-# Memory types: without MTRR and PAT the kernel can't map memory
-# write-combined, and GPU drivers fall back to uncached mappings for the
-# display buffers (i915: through the aperture). Measured on an i7-11850H:
-# over a second per 1080p frame. tinyconfig turns both off.
-CONFIG_MTRR=y
-CONFIG_X86_PAT=y
-
-# --- console: serial only, nothing drawn on the screen ---
-CONFIG_TTY=y
-CONFIG_SERIAL_8250=y
-CONFIG_SERIAL_8250_CONSOLE=y
-# CONFIG_VT is not set
-# CONFIG_FRAMEBUFFER_CONSOLE is not set
-# CONFIG_LOGO is not set
-
-# --- storage and filesystems ---
-CONFIG_BLOCK=y
-CONFIG_BLK_DEV=y
+# --- disks: virtio ---
 CONFIG_VIRTIO_MENU=y
 CONFIG_VIRTIO_PCI=y
 CONFIG_VIRTIO_BLK=y
-CONFIG_MISC_FILESYSTEMS=y
-CONFIG_SQUASHFS=y
-CONFIG_SQUASHFS_ZSTD=y
-CONFIG_EXT4_FS=y
-CONFIG_PROC_FS=y
-CONFIG_SYSFS=y
-CONFIG_TMPFS=y
-CONFIG_DEVTMPFS=y
-CONFIG_DEVTMPFS_MOUNT=y
 
-# --- display: DRM/KMS only, panic screen through the GPU ---
-CONFIG_DRM=y
+# --- display: virtio-gpu ---
 CONFIG_DRM_VIRTIO_GPU=y
-CONFIG_DRM_PANIC=y
-# CONFIG_DRM_FBDEV_EMULATION is not set
 
-# --- input: evdev, PS/2 keyboard (QEMU), USB HID remotes ---
-CONFIG_INPUT=y
-CONFIG_INPUT_EVDEV=y
+# --- input: PS/2 keyboard (QEMU's), virtio input ---
 CONFIG_INPUT_KEYBOARD=y
 CONFIG_KEYBOARD_ATKBD=y
-CONFIG_SERIO=y
 CONFIG_SERIO_I8042=y
 CONFIG_VIRTIO_INPUT=y
-CONFIG_USB_SUPPORT=y
-CONFIG_USB=y
-CONFIG_USB_PCI=y
-CONFIG_USB_XHCI_HCD=y
-CONFIG_HID_SUPPORT=y
-CONFIG_HID=y
-CONFIG_HID_GENERIC=y
-CONFIG_USB_HID=y
-# Any keyboard or game controller works when plugged in (decision 0005):
-# drivers for the common ones whose generic HID path falls short.
-# Keyboards and receivers with quirks:
-CONFIG_HID_APPLE=y
-CONFIG_HID_LOGITECH=y
-CONFIG_HIDRAW=y
-CONFIG_HID_LOGITECH_DJ=y
-CONFIG_HID_LOGITECH_HIDPP=y
-CONFIG_HID_MICROSOFT=y
-# Controllers: Xbox 360/One/Series and XInput pads (8BitDo, ...), PS3/PS4
-# (sony), PS5 (playstation), Switch Pro (nintendo). Others are generic HID.
-CONFIG_INPUT_JOYSTICK=y
-CONFIG_JOYSTICK_XPAD=y
-CONFIG_HID_SONY=y
-CONFIG_HID_PLAYSTATION=y
-CONFIG_HID_NINTENDO=y
-# ...which need LEDs (player lights) and battery reporting.
-CONFIG_NEW_LEDS=y
-CONFIG_LEDS_CLASS=y
-CONFIG_LEDS_CLASS_MULTICOLOR=y
-CONFIG_POWER_SUPPLY=y
 
-# --- HDMI audio (ALSA, HDA) ---
-CONFIG_SOUND=y
-CONFIG_SND=y
-CONFIG_SND_PCI=y
-CONFIG_SND_HDA_INTEL=y
-# Analog output: QEMU's HD-Audio codec (hda-output) uses the generic parser.
-CONFIG_SND_HDA_GENERIC=y
-# USB audio: headsets, DACs, speakers (each keeps its own settings).
-CONFIG_SND_USB=y
-CONFIG_SND_USB_AUDIO=y
-
-# --- HDMI-CEC ---
-CONFIG_MEDIA_SUPPORT=y
-# PC GPUs don't wire CEC: the Pulse-Eight USB adapter provides it
-# (attached to its serial port by a userspace helper at boot).
-CONFIG_MEDIA_CEC_SUPPORT=y
-CONFIG_USB_PULSE8_CEC=y
-CONFIG_USB_ACM=y
-CONFIG_SERIO_SERPORT=y
-
-# --- network: IPv4, Ethernet ---
-CONFIG_NET=y
-CONFIG_INET=y
-CONFIG_UNIX=y
-CONFIG_PACKET=y
-CONFIG_NETDEVICES=y
-CONFIG_NET_CORE=y
-CONFIG_ETHERNET=y
+# --- network: virtio ---
 CONFIG_VIRTIO_NET=y
-# CONFIG_IPV6 is not set
 
-# --- reliability ---
-CONFIG_WATCHDOG=y
-CONFIG_I6300ESB_WDT=y
-
-# --- user drives (Files app): USB mass storage, FAT32/exFAT/NTFS/ext4 ---
-# devd mounts them read-only per policy/storage.toml.
-CONFIG_SCSI=y
-CONFIG_BLK_DEV_SD=y
-CONFIG_USB_STORAGE=y
-CONFIG_USB_UAS=y
+# --- user drives ---
 CONFIG_FAT_FS=y
-CONFIG_VFAT_FS=y
-CONFIG_FAT_DEFAULT_UTF8=y
-CONFIG_EXFAT_FS=y
-CONFIG_NTFS3_FS=y
-CONFIG_NLS_CODEPAGE_437=y
-CONFIG_NLS_ISO8859_1=y
-CONFIG_NLS_UTF8=y
 
 # --- simulated TV: the kernel reads tools/make-edid.py's EDID instead of
 # QEMU's 60 Hz monitor (drm.edid_firmware= on the command line), so the
-# refresh-rate and HDR decisions see what a real TV offers ---
+# refresh-rate and HDR decisions see what a real TV offers. Built in
+# (firmware.list), with Intel's Bluetooth firmware so the host's own
+# adapter can be passed to the VM (run-qemu.sh BT_HOST=...). ---
 CONFIG_DRM_LOAD_EDID_FIRMWARE=y
-# Also built in: Intel Bluetooth firmware (as on the Intel board), so the
-# host's own adapter can be passed to the VM (run-qemu.sh BT_HOST=...).
-CONFIG_EXTRA_FIRMWARE="edid/tvos-tv.bin intel/ibt-20-1-3.sfi intel/ibt-20-1-3.ddc intel/ibt-20-1-4.sfi intel/ibt-20-1-4.ddc intel/ibt-19-0-4.sfi intel/ibt-19-0-4.ddc intel/ibt-0040-1020.sfi intel/ibt-0040-1020.ddc intel/ibt-0041-0041.sfi intel/ibt-0041-0041.ddc intel/ibt-0040-0041.sfi intel/ibt-0040-0041.ddc intel/ibt-1040-0041.sfi intel/ibt-1040-0041.ddc intel/ibt-0180-0041.sfi intel/ibt-0180-0041.ddc"
 
-# --- Wi-Fi core: cfg80211/mac80211 for iwd, and the kernel crypto iwd uses
-# (AF_ALG hashes and ciphers, keyctl). The same set Buildroot's iwd package
-# would patch in silently; listed here so linux.config shows it.
-CONFIG_WIRELESS=y
-CONFIG_WLAN=y
-CONFIG_CFG80211=y
-CONFIG_MAC80211=y
-CONFIG_RFKILL=y
-CONFIG_CRYPTO_USER_API_HASH=y
-CONFIG_CRYPTO_USER_API_SKCIPHER=y
-CONFIG_CRYPTO_AES=y
-CONFIG_CRYPTO_CBC=y
-CONFIG_CRYPTO_CMAC=y
-CONFIG_CRYPTO_DES=y
-CONFIG_CRYPTO_ECB=y
-CONFIG_CRYPTO_HMAC=y
-CONFIG_CRYPTO_MD5=y
-CONFIG_CRYPTO_SHA1=y
-CONFIG_CRYPTO_SHA256=y
-CONFIG_CRYPTO_SHA512=y
-CONFIG_KEYS=y
-CONFIG_KEY_DH_OPERATIONS=y
-CONFIG_ASYMMETRIC_KEY_TYPE=y
-CONFIG_ASYMMETRIC_PUBLIC_KEY_SUBTYPE=y
-CONFIG_X509_CERTIFICATE_PARSER=y
-CONFIG_PKCS7_MESSAGE_PARSER=y
-CONFIG_PKCS8_PRIVATE_KEY_PARSER=y
-
-# Two simulated radios (wlan0, wlan1): the smoke test runs a WPA2 access
-# point on wlan1 (QEMU overlay, services.d/wifi-testbed.toml) and connects
-# to it from wlan0 like a real box would.
+# --- Wi-Fi testbed: two simulated radios (wlan0, wlan1); the smoke test
+# runs a WPA2 access point on wlan1 (QEMU overlay,
+# services.d/wifi-testbed.toml) and connects to it from wlan0 like a real
+# box would. ---
 CONFIG_MAC80211_HWSIM=y
 
-# --- Bluetooth: BlueZ drives it (management interface); controllers and
-# keyboards as HID through uhid, over Classic and LE; A2DP to headphones
-# needs only L2CAP. Every Intel, Realtek and MediaTek radio in a PC is a
-# USB device (btusb). See docs/decisions/0011-bluetooth.md. ---
-CONFIG_BT=y
-CONFIG_BT_BREDR=y
-CONFIG_BT_LE=y
-CONFIG_BT_HCIBTUSB=y
-CONFIG_UHID=y
-# AVRCP: headphone media buttons become key events (uinput).
-CONFIG_INPUT_MISC=y
-CONFIG_INPUT_UINPUT=y
-# Virtual controllers (hci_vhci): the Bluetooth testbed.
+# --- Bluetooth testbed: virtual controllers (hci_vhci) ---
 CONFIG_BT_HCIVHCI=y

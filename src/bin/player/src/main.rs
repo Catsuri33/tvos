@@ -75,6 +75,8 @@ struct Shared {
     details: Mutex<Option<tvos_av::Info>>,
     /// Sound buffered in the device at the last write.
     pcm_delay_us: AtomicI64,
+    /// A sound device is open: after a seek, it starts the clock.
+    pcm_open: AtomicBool,
 }
 
 impl Shared {
@@ -82,15 +84,22 @@ impl Shared {
         self.clock.lock().unwrap().at(mono_ns()) / 1000
     }
 
+    /// One writer at a time (decode, sound and command threads all set
+    /// it): the ring's copy is written under the same lock.
     fn set_clock(&self, c: ClockPoint) {
-        *self.clock.lock().unwrap() = c;
+        let mut clock = self.clock.lock().unwrap();
+        *clock = c;
         if let Some(r) = self.ring.lock().unwrap().as_ref() {
             r.set_clock(c);
         }
     }
 
+    fn seeking(&self) -> bool {
+        self.seek_to.lock().unwrap().is_some()
+    }
+
     fn interrupted(&self) -> bool {
-        self.stop.load(Ordering::Relaxed) || self.seek_to.lock().unwrap().is_some()
+        self.stop.load(Ordering::Relaxed) || self.seeking()
     }
 }
 
@@ -103,6 +112,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
     let fps = media.info().fps;
     let frame_us = if fps.0 > 0 { fps.1 as i64 * 1_000_000 / fps.0 as i64 } else { 40_000 };
     let mut stats = (0u64, 0u64); // video frames, audio chunks
+    let slot_wait = Duration::from_micros((frame_us / 4).clamp(2_000, 10_000) as u64);
     *sh.details.lock().unwrap() = Some(media.info());
     let mut details_at = std::time::Instant::now();
     loop {
@@ -113,7 +123,10 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
         if sh.stop.load(Ordering::Relaxed) {
             return;
         }
-        if let Some(to) = sh.seek_to.lock().unwrap().take() {
+        // The request stays pending (the sound thread leaves the clock
+        // alone) until the new generation is in place.
+        let seek = *sh.seek_to.lock().unwrap();
+        if let Some(to) = seek {
             if let Err(e) = media.seek(to) {
                 log::warn!("seek to {} ms failed: {e}", to / 1000);
                 (sh.send)(PlayerEvent::Notice { message: format!("Can't seek here: {e}") });
@@ -133,16 +146,24 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
             sh.eof.store(false, Ordering::Relaxed);
             sh.audio_done.store(false, Ordering::Relaxed);
             sh.last_video_pts.store(to, Ordering::Relaxed);
-            // The clock holds at the new position until sound (or, without
-            // sound, Play) moves it.
-            let rate = (sh.playing.load(Ordering::Relaxed) && !sh.audio_clock.load(Ordering::Relaxed)) as i64;
+            // The clock holds at the new position until sound moves it;
+            // without a sound device, it runs from there.
+            let rate = (sh.playing.load(Ordering::Relaxed) && !sh.pcm_open.load(Ordering::Relaxed)) as i64;
             sh.set_clock(ClockPoint { media_ns: to * 1000, mono_ns: mono_ns(), rate });
+            let mut pending = sh.seek_to.lock().unwrap();
+            // A newer request made meanwhile is handled next time round.
+            if *pending == Some(to) {
+                *pending = None;
+            }
         }
         // The shell's screen size: (re)make the ring.
         let want = *sh.out_size.lock().unwrap();
-        if sh.has_video && want.is_some() && want != out_size {
-            let (w, h) = want.unwrap();
-            let slots = (RING_BUDGET_BYTES / (w as usize * h as usize * 4)).clamp(3, 12);
+        if let Some((w, h)) = want.filter(|_| sh.has_video && want != out_size) {
+            // Within the memory budget, but at least 100 ms ahead (a full
+            // ring holds up the demuxer, and so the sound, too).
+            let by_budget = RING_BUDGET_BYTES / (w as usize * h as usize * 4);
+            let by_time = (100_000 / frame_us.max(1) as usize + 1).min(8);
+            let slots = by_budget.max(by_time).clamp(3, 12);
             *sh.ring.lock().unwrap() = None;
             match Ring::create(w, h, slots) {
                 Ok(r) => {
@@ -163,15 +184,15 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
             out_size = want;
         }
         if sh.eof.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(50));
             continue;
         }
         // Don't run further ahead of the sound than the queue allows.
         if sh.audio_format.1 > 0 && sh.audio.lock().unwrap().queued_us > AUDIO_AHEAD_US {
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(20));
             continue;
         }
-        match media.next() {
+        match media.next_frame() {
             Ok(Frame::Video(pts)) => {
                 let pts = pts.unwrap_or(preroll_us.max(0));
                 if pts + frame_us / 2 < preroll_us {
@@ -186,7 +207,8 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                     if sh.interrupted() || sh.ring.lock().unwrap().as_ref().is_none_or(|r| !Arc::ptr_eq(r, &ring)) {
                         break None;
                     }
-                    std::thread::sleep(Duration::from_millis(2));
+                    // The shell frees one a refresh: check a few times a frame.
+                    std::thread::sleep(slot_wait);
                 };
                 let Some(slot) = slot else { continue };
                 let stride = ring.stride();
@@ -250,7 +272,9 @@ fn audio_loop(sh: Arc<Shared>) {
     let mut pcm: Option<(Sink, Pcm)> = None;
     let mut failed: Option<Sink> = None;
     let mut gen = sh.generation.load(Ordering::Relaxed);
+    let mut was_playing = false;
     loop {
+        sh.pcm_open.store(pcm.is_some(), Ordering::Relaxed);
         if sh.stop.load(Ordering::Relaxed) {
             return;
         }
@@ -288,14 +312,20 @@ fn audio_loop(sh: Arc<Shared>) {
                 p.drop_buffered();
             }
         }
-        if !sh.playing.load(Ordering::Relaxed) {
-            if let Some((_, p)) = &mut pcm {
-                p.drop_buffered();
+        let playing = sh.playing.load(Ordering::Relaxed);
+        if !playing {
+            // Paused: silence at once, then wait.
+            if was_playing {
+                if let Some((_, p)) = &mut pcm {
+                    p.drop_buffered();
+                }
             }
+            was_playing = false;
             let q = sh.audio.lock().unwrap();
             let _ = sh.audio_cv.wait_timeout(q, Duration::from_millis(20));
             continue;
         }
+        was_playing = true;
         let chunk = {
             let mut q = sh.audio.lock().unwrap();
             match q.chunks.pop_front() {
@@ -333,14 +363,14 @@ fn audio_loop(sh: Arc<Shared>) {
         let delay = p.delay_us();
         sh.pcm_delay_us.store(delay, Ordering::Relaxed);
         let heard = end - delay + sink.delay_ms as i64 * 1000;
-        if sh.generation.load(Ordering::Acquire) == gen && sh.playing.load(Ordering::Relaxed) {
+        // Not while a seek is pending: this chunk is from the old position.
+        if sh.generation.load(Ordering::Acquire) == gen && sh.playing.load(Ordering::Relaxed) && !sh.seeking() {
             sh.audio_clock.store(true, Ordering::Relaxed);
             sh.set_clock(ClockPoint { media_ns: heard * 1000, mono_ns: mono_ns(), rate: 1 });
         }
     }
 }
 
-/// The active output from audiod, if any.
 /// The rate to open the output at: the content's if the policy allows it
 /// and the device takes it, else 48 kHz, else the device's highest. A
 /// Bluetooth stream runs at the one rate agreed when it connected; HDMI,
@@ -384,7 +414,7 @@ struct Session {
 impl Session {
     fn open(uri: &str, send: Emit) -> Result<Self, String> {
         let path = uri.strip_prefix("file://").unwrap_or(uri);
-        let mut media = Media::open(path, false, true)?;
+        let mut media = Media::open(path, true)?;
         let i = media.info();
         // Sound: as many channels as the output takes (Stereo setting: 2),
         // at the content's rate if audio-formats.toml allows it.
@@ -465,6 +495,7 @@ impl Session {
             has_video: i.video.is_some(),
             details: Mutex::new(None),
             pcm_delay_us: AtomicI64::new(0),
+            pcm_open: AtomicBool::new(false),
         });
         let mut threads = Vec::new();
         {
@@ -639,7 +670,7 @@ fn handle(conn: Connection) {
             while alive.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(250));
                 tick += 1;
-                let sink = if tick % 8 == 0 { Some(active_sink().ok().flatten().map(|s| s.0)) } else { None };
+                let sink = if tick.is_multiple_of(8) { Some(active_sink().ok().flatten().map(|s| s.0)) } else { None };
                 let mut g = session.lock().unwrap();
                 let Some(s) = g.as_mut() else { continue };
                 if let Some(sink) = sink {
@@ -649,7 +680,7 @@ fn handle(conn: Connection) {
                         *cur = sink;
                     }
                 }
-                if tick % 4 == 0 {
+                if tick.is_multiple_of(4) {
                     let stats = s.stats();
                     send(PlayerEvent::Stats { stats });
                 }

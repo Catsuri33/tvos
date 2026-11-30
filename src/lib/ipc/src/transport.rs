@@ -52,6 +52,11 @@ impl Connection {
         self.writer.write_all(&buf)
     }
 
+    /// Send an already encoded message (one JSON document and its `\n`).
+    pub fn send_raw(&mut self, line: &[u8]) -> io::Result<()> {
+        self.writer.write_all(line)
+    }
+
     /// Receive one message. Returns `Ok(None)` when the peer closed the socket.
     pub fn recv<T: DeserializeOwned>(&mut self) -> io::Result<Option<T>> {
         self.line.clear();
@@ -71,6 +76,10 @@ impl Connection {
 
     pub fn set_read_timeout(&self, t: Option<Duration>) -> io::Result<()> {
         self.reader.get_ref().set_read_timeout(t)
+    }
+
+    pub fn set_write_timeout(&self, t: Option<Duration>) -> io::Result<()> {
+        self.writer.set_write_timeout(t)
     }
 
     /// A second handle on the same socket, for a writer thread.
@@ -138,11 +147,8 @@ mod tests {
         std::thread::spawn(move || {
             server.serve(|mut c| {
                 while let Ok(Some(req)) = c.recv::<NetRequest>() {
-                    match req {
-                        NetRequest::Status => {
-                            c.send(&NetResponse::Status(NetStatus::default())).unwrap()
-                        }
-                        _ => {}
+                    if let NetRequest::Status = req {
+                        c.send(&NetResponse::Status(NetStatus::default())).unwrap()
                     }
                 }
             })

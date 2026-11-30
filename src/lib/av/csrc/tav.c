@@ -14,7 +14,6 @@
 
 #include <alsa/asoundlib.h>
 #include <libavcodec/avcodec.h>
-#include <libavdevice/avdevice.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/hwcontext.h>
@@ -38,8 +37,17 @@ struct tav {
     int eof_sent;
     /* video output */
     struct SwsContext *sws;
+    /* What `sws` was made for: source size, format, colours; output size. */
+    int sws_key[7];
     int out_w, out_h;
-    AVFrame *vlast; /* last decoded video frame (system memory) */
+    /* Last decoded video frame: on the GPU (VAAPI) or in system memory.
+     * A GPU frame is copied out only when it is shown (tav_video), into
+     * `sw`, whose buffers are kept from frame to frame. */
+    AVFrame *vlast;
+    /* Output buffers whose black bars are already drawn for the current
+     * picture geometry (the bars never change while it stays the same). */
+    uint8_t *barred[16];
+    int nbarred, bar_key[3];
     /* audio output */
     SwrContext *swr;
     int out_rate, out_ch;
@@ -86,6 +94,9 @@ static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwacce
         if (hwaccel && av_hwdevice_ctx_create(&t->hw, AV_HWDEVICE_TYPE_VAAPI, NULL, NULL, 0) == 0) {
             c->hw_device_ctx = av_buffer_ref(t->hw);
             c->get_format = get_hw_format;
+            /* The last frame stays referenced (vlast) while the next ones
+             * decode: room for it in the surface pool. */
+            c->extra_hw_frames = 2;
             t->hw_active = 1;
         }
     }
@@ -99,17 +110,14 @@ fail:
     return r;
 }
 
-tav *tav_open(const char *url, int lavfi, int hwaccel, char *err, int errlen) {
+tav *tav_open(const char *url, int hwaccel, char *err, int errlen) {
     struct tav *t = calloc(1, sizeof *t);
-    if (!t)
+    if (!t) {
+        err_str(AVERROR(ENOMEM), err, errlen);
         return NULL;
-    t->vi = t->ai = -1;
-    const AVInputFormat *ifmt = NULL;
-    if (lavfi) {
-        avdevice_register_all();
-        ifmt = av_find_input_format("lavfi");
     }
-    int r = avformat_open_input(&t->fmt, url, ifmt, NULL);
+    t->vi = t->ai = -1;
+    int r = avformat_open_input(&t->fmt, url, NULL, NULL);
     if (r < 0)
         goto fail;
     r = avformat_find_stream_info(t->fmt, NULL);
@@ -139,6 +147,10 @@ tav *tav_open(const char *url, int lavfi, int hwaccel, char *err, int errlen) {
     t->frame = av_frame_alloc();
     t->sw = av_frame_alloc();
     t->vlast = av_frame_alloc();
+    if (!t->pkt || !t->frame || !t->sw || !t->vlast) {
+        r = AVERROR(ENOMEM);
+        goto fail;
+    }
     t->vpts_us = t->apts_us = AV_NOPTS_VALUE;
     t->last_format = t->last_sw_format = AV_PIX_FMT_NONE;
     if (t->hw) {
@@ -284,10 +296,11 @@ static int64_t to_us(tav *t, int idx, int64_t ts) {
     return av_rescale_q(ts, t->fmt->streams[idx]->time_base, AV_TIME_BASE_Q);
 }
 
-/* Try to take one frame out of a decoder: 1 got one, 0 needs input, <0 eof/error. */
+/* Try to take one frame out of a decoder: 1 got one, 0 needs input or is
+ * drained, <0 a decoding error. */
 static int receive(tav *t, AVCodecContext *c, int idx, int64_t *pts_us) {
     int r = avcodec_receive_frame(c, t->frame);
-    if (r == AVERROR(EAGAIN))
+    if (r == AVERROR(EAGAIN) || r == AVERROR_EOF)
         return 0;
     if (r < 0)
         return r;
@@ -300,29 +313,23 @@ int tav_next(tav *t, int64_t *pts_us) {
         /* Drain what the decoders already have. */
         if (t->vdec) {
             int r = receive(t, t->vdec, t->vi, pts_us);
+            if (r < 0)
+                return r;
             if (r == 1) {
                 av_frame_unref(t->vlast);
                 t->frames_decoded++;
                 t->last_format = t->frame->format;
-                if (t->frame->format == AV_PIX_FMT_VAAPI) {
-                    t->gpu_frames++;
-                    av_frame_unref(t->sw);
-                    int e = av_hwframe_transfer_data(t->sw, t->frame, 0);
-                    if (e < 0)
-                        return e;
-                    av_frame_move_ref(t->vlast, t->sw);
-                    t->vlast->pts = t->frame->pts;
-                    t->last_sw_format = t->vlast->format;
-                } else {
-                    av_frame_move_ref(t->vlast, t->frame);
-                }
-                av_frame_unref(t->frame);
+                t->gpu_frames += t->frame->format == AV_PIX_FMT_VAAPI;
+                /* GPU frames stay on the GPU until shown (tav_video). */
+                av_frame_move_ref(t->vlast, t->frame);
                 t->vpts_us = *pts_us;
                 return TAV_VIDEO;
             }
         }
         if (t->adec) {
             int r = receive(t, t->adec, t->ai, pts_us);
+            if (r < 0)
+                return r;
             if (r == 1) {
                 t->apts_us = *pts_us;
                 return TAV_AUDIO;
@@ -354,9 +361,87 @@ int tav_next(tav *t, int64_t *pts_us) {
     }
 }
 
-int tav_video(tav *t, uint8_t *dst, int stride) {
+/* The shown frame in system memory: a GPU frame is copied out into `sw`,
+ * reusing its buffers while the size and format stay the same. */
+static AVFrame *shown_frame(tav *t) {
     AVFrame *f = t->vlast;
-    if (!f->width || !t->out_w)
+    if (f->format != AV_PIX_FMT_VAAPI)
+        return f;
+    if (t->sw->buf[0] && (t->sw->width != f->width || t->sw->height != f->height))
+        av_frame_unref(t->sw);
+    int e = av_hwframe_transfer_data(t->sw, f, 0);
+    if (e < 0 && t->sw->buf[0]) {
+        /* Its format changed (8 to 10-bit): allocate anew. */
+        av_frame_unref(t->sw);
+        e = av_hwframe_transfer_data(t->sw, f, 0);
+    }
+    if (e < 0)
+        return NULL;
+    av_frame_copy_props(t->sw, f);
+    t->last_sw_format = t->sw->format;
+    return t->sw;
+}
+
+/* swscale's YUV matrix for a frame; SD and HD differ when unspecified. */
+static int sws_matrix(const AVFrame *f) {
+    switch (f->colorspace) {
+    case AVCOL_SPC_BT709:
+        return SWS_CS_ITU709;
+    case AVCOL_SPC_BT2020_NCL:
+    case AVCOL_SPC_BT2020_CL:
+        return SWS_CS_BT2020;
+    case AVCOL_SPC_SMPTE170M:
+    case AVCOL_SPC_BT470BG:
+        return SWS_CS_ITU601;
+    case AVCOL_SPC_SMPTE240M:
+        return SWS_CS_SMPTE240M;
+    case AVCOL_SPC_FCC:
+        return SWS_CS_FCC;
+    default:
+        return f->height >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+    }
+}
+
+/* The scaler for this frame and output size: made again only when one of
+ * them changes; its slices run on every core. */
+static struct SwsContext *scaler(tav *t, const AVFrame *f, int w, int h) {
+    int full = f->color_range == AVCOL_RANGE_JPEG;
+    int key[7] = {f->width, f->height, f->format, sws_matrix(f), full, w, h};
+    if (t->sws && !memcmp(key, t->sws_key, sizeof key))
+        return t->sws;
+    sws_freeContext(t->sws);
+    struct SwsContext *c = t->sws = sws_alloc_context();
+    if (!c)
+        return NULL;
+    av_opt_set_int(c, "srcw", f->width, 0);
+    av_opt_set_int(c, "srch", f->height, 0);
+    av_opt_set_int(c, "src_format", f->format, 0);
+    av_opt_set_int(c, "dstw", w, 0);
+    av_opt_set_int(c, "dsth", h, 0);
+    av_opt_set_int(c, "dst_format", AV_PIX_FMT_BGR0, 0);
+    av_opt_set_int(c, "sws_flags", SWS_BILINEAR, 0);
+    av_opt_set_int(c, "threads", 0, 0); /* as many as there are cores */
+    if (sws_init_context(c, NULL, NULL) < 0) {
+        sws_freeContext(c);
+        t->sws = NULL;
+        return NULL;
+    }
+    const int *coefs = sws_getCoefficients(key[3]);
+    sws_setColorspaceDetails(c, coefs, full, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
+    memcpy(t->sws_key, key, sizeof key);
+    return c;
+}
+
+static void no_free(void *opaque, uint8_t *data) {
+    (void)opaque;
+    (void)data;
+}
+
+int tav_video(tav *t, uint8_t *dst, int stride) {
+    if (!t->vlast->width || !t->out_w)
+        return -1;
+    AVFrame *f = shown_frame(t);
+    if (!f)
         return -1;
     /* Fit the picture in the output, keeping its shape (sample aspect
      * included); black bars fill the rest. */
@@ -370,24 +455,46 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     w &= ~1;
     h &= ~1;
     int x0 = (t->out_w - w) / 2, y0 = (t->out_h - h) / 2;
-    t->sws = sws_getCachedContext(t->sws, f->width, f->height, f->format, w, h, AV_PIX_FMT_BGR0, SWS_BILINEAR, NULL,
-                                  NULL, NULL);
-    if (!t->sws)
+    struct SwsContext *sws = scaler(t, f, w, h);
+    if (!sws)
         return -1;
-    /* Black bars (top/bottom, left/right). */
-    for (int y = 0; y < t->out_h; y++) {
-        uint32_t *row = (uint32_t *)(dst + (size_t)y * stride);
-        if (y < y0 || y >= y0 + h) {
-            memset(row, 0, (size_t)t->out_w * 4);
-        } else {
-            memset(row, 0, (size_t)x0 * 4);
-            memset(row + x0 + w, 0, (size_t)(t->out_w - x0 - w) * 4);
-        }
+    /* Black bars (top/bottom, left/right), once per output buffer while
+     * the geometry stays the same. */
+    int bar_key[3] = {w, h, stride};
+    if (memcmp(bar_key, t->bar_key, sizeof bar_key)) {
+        memcpy(t->bar_key, bar_key, sizeof bar_key);
+        t->nbarred = 0;
     }
-    uint8_t *out[4] = {dst + (size_t)y0 * stride + (size_t)x0 * 4, NULL, NULL, NULL};
-    int outs[4] = {stride, 0, 0, 0};
-    sws_scale(t->sws, (const uint8_t *const *)f->data, f->linesize, 0, f->height, out, outs);
-    return 0;
+    int barred = 0;
+    for (int i = 0; i < t->nbarred; i++)
+        barred |= t->barred[i] == dst;
+    if (!barred) {
+        for (int y = 0; y < t->out_h; y++) {
+            uint32_t *row = (uint32_t *)(dst + (size_t)y * stride);
+            if (y < y0 || y >= y0 + h) {
+                memset(row, 0, (size_t)t->out_w * 4);
+            } else {
+                memset(row, 0, (size_t)x0 * 4);
+                memset(row + x0 + w, 0, (size_t)(t->out_w - x0 - w) * 4);
+            }
+        }
+        if (t->nbarred < (int)(sizeof t->barred / sizeof t->barred[0]))
+            t->barred[t->nbarred++] = dst;
+    }
+    /* The picture, straight into `dst`: a frame that wraps it (no copy, no
+     * free) so swscale's threaded frame API can write there. */
+    AVFrame *out = av_frame_alloc();
+    if (!out)
+        return -1;
+    out->width = w;
+    out->height = h;
+    out->format = AV_PIX_FMT_BGR0;
+    out->data[0] = dst + (size_t)y0 * stride + (size_t)x0 * 4;
+    out->linesize[0] = stride;
+    out->buf[0] = av_buffer_create(out->data[0], (size_t)stride * h, no_free, NULL, 0);
+    int r = out->buf[0] ? sws_scale_frame(sws, out, f) : AVERROR(ENOMEM);
+    av_frame_free(&out);
+    return r < 0 ? r : 0;
 }
 
 int tav_audio(tav *t, const int16_t **data) {
@@ -431,6 +538,8 @@ int tav_seek(tav *t, int64_t us) {
         swr_close(t->swr);
         swr_init(t->swr);
     }
+    av_frame_unref(t->vlast);
+    t->vpts_us = t->apts_us = AV_NOPTS_VALUE;
     t->eof_sent = 0;
     return 0;
 }
@@ -458,6 +567,11 @@ tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, char *err, int er
         return NULL;
     }
     struct tav_pcm *p = calloc(1, sizeof *p);
+    if (!p) {
+        snprintf(err, errlen, "out of memory");
+        snd_pcm_close(pcm);
+        return NULL;
+    }
     p->pcm = pcm;
     p->rate = rate;
     p->channels = channels;

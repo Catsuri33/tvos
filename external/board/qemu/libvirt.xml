@@ -5,7 +5,8 @@
        - direct kernel boot: there is no bootloader in the QEMU image
        - disks on the virtio bus, squashfs first (root=/dev/vda)
        - network model virtio
-       - keyboard: PS/2 (always present on q35) or any USB keyboard -->
+       - keyboard: PS/2 (always present on q35) or any USB keyboard
+       - sound: Intel HD-Audio with an output codec -->
 <domain type="kvm">
   <name>tvos</name>
   <memory unit="MiB">1024</memory>
@@ -45,6 +46,9 @@
         <resolution x="1920" y="1080"/>
       </model>
     </video>
+    <!-- ich9-intel-hda with an output codec, as run-qemu.sh: the analog
+         audio output audiod finds. -->
+    <sound model="ich9"><codec type="output"/></sound>
     <controller type="usb" model="qemu-xhci"/>
     <memballoon model="none"/>
   </devices>

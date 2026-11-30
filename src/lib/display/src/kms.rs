@@ -89,12 +89,34 @@ pub struct DisplayInfo {
     pub hdr_metadata: bool,
 }
 
+/// A scanout buffer mapped into our memory for as long as it exists:
+/// mapping it for every frame would fault every page in again.
+struct Mapping {
+    ptr: *mut u8,
+    len: usize,
+}
+
+impl Mapping {
+    fn pixels(&mut self) -> &mut [u32] {
+        unsafe { std::slice::from_raw_parts_mut(self.ptr as *mut u32, self.len / 4) }
+    }
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        unsafe { libc::munmap(self.ptr as *mut libc::c_void, self.len) };
+    }
+}
+
 pub struct KmsDisplay {
     card: Card,
     crtc: crtc::Handle,
     connector: connector::Handle,
     buffers: [DumbBuffer; 2],
+    maps: [Mapping; 2],
     fbs: [framebuffer::Handle; 2],
+    /// When the last page flip reached the screen (vblank pacing).
+    last_flip: Option<std::time::Instant>,
     back: usize,
     present: Present,
     /// Rectangles copied into the scanout buffers last frame: with two
@@ -206,8 +228,8 @@ impl KmsDisplay {
         };
 
         let (w, h) = drm_mode.size();
-        let (b0, f0) = scanout_buffer(&card, (w as u32, h as u32))?;
-        let (b1, f1) = scanout_buffer(&card, (w as u32, h as u32))?;
+        let (b0, f0, m0) = scanout_buffer(&card, (w as u32, h as u32))?;
+        let (b1, f1, m1) = scanout_buffer(&card, (w as u32, h as u32))?;
         card.set_crtc(crtc, Some(f0), (0, 0), &[conn.handle()], Some(drm_mode))?;
 
         let mode = to_mode(&drm_mode);
@@ -224,7 +246,9 @@ impl KmsDisplay {
             crtc,
             connector: conn.handle(),
             buffers: [b0, b1],
+            maps: [m0, m1],
             fbs: [f0, f1],
+            last_flip: None,
             // Damage mode draws into the buffer on screen.
             back: if present == Present::Flip { 1 } else { 0 },
             present,
@@ -253,12 +277,35 @@ impl KmsDisplay {
     }
 
     /// Draw into the back buffer (XRGB8888, little endian).
-    pub fn draw<R>(&mut self, f: impl FnOnce(&mut [u32], usize) -> R) -> io::Result<R> {
+    pub fn draw<R>(&mut self, f: impl FnOnce(&mut [u32], usize) -> R) -> R {
         let stride = self.stride();
-        let mut map = self.card.map_dumb_buffer(&mut self.buffers[self.back])?;
-        let bytes: &mut [u8] = map.as_mut();
-        let (_, px, _) = unsafe { bytes.align_to_mut::<u32>() };
-        Ok(f(px, stride))
+        f(self.maps[self.back].pixels(), stride)
+    }
+
+    /// Draw a whole frame straight into the back buffer with `f` (pixels,
+    /// stride), then show it. For callers that write each pixel once and
+    /// never read it back (video): write-combined memory is fast for that.
+    pub fn present_frame(&mut self, f: impl FnOnce(&mut [u32], usize)) -> io::Result<()> {
+        let (w, h) = self.size();
+        self.draw(f);
+        let full = [(0, 0, w, h)];
+        self.prev_damage = full.to_vec();
+        self.present(&full)
+    }
+
+    /// When the next refresh starts, from the last page flip: a frame
+    /// picked now is shown then. None until a flip happened (or without
+    /// page flips).
+    pub fn next_vblank(&self) -> Option<std::time::Instant> {
+        let last = self.last_flip?;
+        let period = std::time::Duration::from_secs_f64(1.0 / self.info.mode.refresh.max(1.0));
+        let now = std::time::Instant::now();
+        let mut t = last + period;
+        // Too close to make it: the one after.
+        while t < now + std::time::Duration::from_millis(1) {
+            t += period;
+        }
+        Some(t)
     }
 
     /// Present a frame rendered in ordinary memory (`shadow`, `stride`
@@ -274,9 +321,11 @@ impl KmsDisplay {
     /// write-combining is made for.
     pub fn present_shadow(&mut self, shadow: &[u32], stride: usize, damage: &[(i32, i32, u32, u32)]) -> io::Result<()> {
         let (w, h) = self.size();
-        let older = if self.present == Present::Flip { self.prev_damage.as_slice() } else { &[] };
+        // A full-screen change covers whatever the older buffer lacks.
+        let full = damage.iter().any(|&(x, y, dw, dh)| x <= 0 && y <= 0 && x + dw as i32 >= w as i32 && y + dh as i32 >= h as i32);
+        let older = if self.present == Present::Flip && !full { self.prev_damage.as_slice() } else { &[] };
         let rects = copy_rects(damage, older, w, h);
-        self.draw(|px, dst_stride| copy_into(px, dst_stride, shadow, stride, &rects))?;
+        self.draw(|px, dst_stride| copy_into(px, dst_stride, shadow, stride, &rects));
         self.prev_damage = damage.to_vec();
         self.present(damage)
     }
@@ -310,6 +359,7 @@ impl KmsDisplay {
                 'wait: loop {
                     for ev in self.card.receive_events()? {
                         if let drm::control::Event::PageFlip(_) = ev {
+                            self.last_flip = Some(std::time::Instant::now());
                             break 'wait;
                         }
                     }
@@ -381,22 +431,26 @@ impl KmsDisplay {
             .find(|m| to_mode(m) == mode)
             .ok_or_else(|| io::Error::other("mode not offered by the display"))?;
         if mode.size() != self.info.mode.size() {
-            let (b0, f0) = scanout_buffer(&self.card, mode.size())?;
-            let (b1, f1) = match scanout_buffer(&self.card, mode.size()) {
+            let (b0, f0, m0) = scanout_buffer(&self.card, mode.size())?;
+            let (b1, f1, m1) = match scanout_buffer(&self.card, mode.size()) {
                 Ok(b) => b,
                 Err(e) => {
+                    drop(m0);
                     let _ = self.card.destroy_framebuffer(f0);
                     let _ = self.card.destroy_dumb_buffer(b0);
                     return Err(e);
                 }
             };
             if let Err(e) = self.card.set_crtc(self.crtc, Some(f0), (0, 0), &[self.connector], Some(m)) {
+                drop((m0, m1));
                 for (fb, db) in [(f0, b0), (f1, b1)] {
                     let _ = self.card.destroy_framebuffer(fb);
                     let _ = self.card.destroy_dumb_buffer(db);
                 }
                 return Err(e);
             }
+            // Unmapped (dropped) before the buffers go.
+            drop(std::mem::replace(&mut self.maps, [m0, m1]));
             let old_fbs = std::mem::replace(&mut self.fbs, [f0, f1]);
             let old_buffers = std::mem::replace(&mut self.buffers, [b0, b1]);
             for (fb, db) in old_fbs.into_iter().zip(old_buffers) {
@@ -405,6 +459,7 @@ impl KmsDisplay {
             }
             self.back = if self.present == Present::Flip { 1 } else { 0 };
             self.prev_damage.clear();
+            self.last_flip = None;
             self.current = m;
             self.info.mode = mode;
             log::info!("display: now {}", mode.label());
@@ -428,16 +483,21 @@ impl Drop for KmsDisplay {
     }
 }
 
-/// A black XRGB8888 scanout buffer and its framebuffer.
-fn scanout_buffer(card: &Card, (w, h): (u32, u32)) -> io::Result<(DumbBuffer, framebuffer::Handle)> {
+/// A black XRGB8888 scanout buffer, its framebuffer, and its mapping.
+fn scanout_buffer(card: &Card, (w, h): (u32, u32)) -> io::Result<(DumbBuffer, framebuffer::Handle, Mapping)> {
     let mut db = card.create_dumb_buffer((w, h), drm::buffer::DrmFourcc::Xrgb8888, 32)?;
-    {
-        // Start black: same as what the TV shows while it syncs.
+    let mapping = {
         let mut map = card.map_dumb_buffer(&mut db)?;
-        map.as_mut().fill(0);
-    }
+        let bytes: &mut [u8] = map.as_mut();
+        // Start black: same as what the TV shows while it syncs.
+        bytes.fill(0);
+        let m = Mapping { ptr: bytes.as_mut_ptr(), len: bytes.len() };
+        // Kept mapped: `Mapping` unmaps it when the buffer goes.
+        std::mem::forget(map);
+        m
+    };
     let fb = card.add_framebuffer(&db, 24, 32)?;
-    Ok((db, fb))
+    Ok((db, fb, mapping))
 }
 
 /// Rectangles (x1, y1, x2, y2) to copy into the buffer about to be shown:
@@ -467,71 +527,6 @@ fn copy_into(dst: &mut [u32], dst_stride: usize, src: &[u32], src_stride: usize,
         for row in y1..y2 {
             dst[row * dst_stride + x1..row * dst_stride + x2].copy_from_slice(&src[row * src_stride + x1..row * src_stride + x2]);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Two scanout buffers flipped every frame, a shadow frame changed in
-    /// random rectangles: after every flip, the buffer on screen must equal
-    /// the shadow exactly.
-    #[test]
-    fn flipped_buffers_always_show_the_whole_frame() {
-        let (w, h, pitch) = (64u32, 48u32, 70usize); // pitch > width, like real buffers
-        let mut shadow = vec![0u32; (w * h) as usize];
-        let mut bufs = [vec![0u32; pitch * h as usize], vec![0u32; pitch * h as usize]];
-        let mut back = 1;
-        let mut prev: Vec<(i32, i32, u32, u32)> = Vec::new();
-        let mut seed = 0x2545F491u32;
-        let mut rnd = |n: u32| {
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            seed % n
-        };
-        for frame in 1..=500u32 {
-            // Change one to three rectangles (some off the edge).
-            let mut damage = Vec::new();
-            for _ in 0..1 + rnd(3) {
-                let (x, y) = (rnd(w + 8) as i32 - 4, rnd(h + 8) as i32 - 4);
-                let (dw, dh) = (1 + rnd(20), 1 + rnd(20));
-                for yy in y.max(0)..(y + dh as i32).min(h as i32) {
-                    for xx in x.max(0)..(x + dw as i32).min(w as i32) {
-                        shadow[(yy as u32 * w + xx as u32) as usize] = frame * 7919 + xx as u32;
-                    }
-                }
-                damage.push((x, y, dw, dh));
-            }
-            let rects = copy_rects(&damage, &prev, w, h);
-            copy_into(&mut bufs[back], pitch, &shadow, w as usize, &rects);
-            prev = damage;
-            // Flip: the back buffer is now on screen.
-            let front = back;
-            back ^= 1;
-            for y in 0..h as usize {
-                assert_eq!(
-                    &bufs[front][y * pitch..y * pitch + w as usize],
-                    &shadow[y * w as usize..(y + 1) * w as usize],
-                    "frame {frame}, row {y}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn without_last_frame_the_back_buffer_would_be_stale() {
-        // The same scenario, forgetting last frame's damage, must fail:
-        // proves the test above can catch the mistake.
-        let (w, h) = (8u32, 1u32);
-        let mut shadow = vec![0u32; 8];
-        let mut bufs = [vec![0u32; 8], vec![0u32; 8]];
-        shadow[0] = 1; // frame 1 changes pixel 0, drawn into buffer 1
-        copy_into(&mut bufs[1], 8, &shadow, 8, &copy_rects(&[(0, 0, 1, 1)], &[], w, h));
-        shadow[7] = 2; // frame 2 changes pixel 7, drawn into buffer 0
-        copy_into(&mut bufs[0], 8, &shadow, 8, &copy_rects(&[(7, 0, 1, 1)], &[], w, h));
-        assert_ne!(bufs[0], shadow, "buffer 0 misses frame 1's change");
     }
 }
 
@@ -603,4 +598,69 @@ pub fn find_card(policy: &DisplayPolicy) -> Option<std::path::PathBuf> {
             .min()
     };
     cards.into_iter().filter_map(|p| best_rank(&p).map(|r| (r, p))).min_by_key(|(r, _)| *r).map(|(_, p)| p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two scanout buffers flipped every frame, a shadow frame changed in
+    /// random rectangles: after every flip, the buffer on screen must equal
+    /// the shadow exactly.
+    #[test]
+    fn flipped_buffers_always_show_the_whole_frame() {
+        let (w, h, pitch) = (64u32, 48u32, 70usize); // pitch > width, like real buffers
+        let mut shadow = vec![0u32; (w * h) as usize];
+        let mut bufs = [vec![0u32; pitch * h as usize], vec![0u32; pitch * h as usize]];
+        let mut back = 1;
+        let mut prev: Vec<(i32, i32, u32, u32)> = Vec::new();
+        let mut seed = 0x2545F491u32;
+        let mut rnd = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % n
+        };
+        for frame in 1..=500u32 {
+            // Change one to three rectangles (some off the edge).
+            let mut damage = Vec::new();
+            for _ in 0..1 + rnd(3) {
+                let (x, y) = (rnd(w + 8) as i32 - 4, rnd(h + 8) as i32 - 4);
+                let (dw, dh) = (1 + rnd(20), 1 + rnd(20));
+                for yy in y.max(0)..(y + dh as i32).min(h as i32) {
+                    for xx in x.max(0)..(x + dw as i32).min(w as i32) {
+                        shadow[(yy as u32 * w + xx as u32) as usize] = frame * 7919 + xx as u32;
+                    }
+                }
+                damage.push((x, y, dw, dh));
+            }
+            let rects = copy_rects(&damage, &prev, w, h);
+            copy_into(&mut bufs[back], pitch, &shadow, w as usize, &rects);
+            prev = damage;
+            // Flip: the back buffer is now on screen.
+            let front = back;
+            back ^= 1;
+            for y in 0..h as usize {
+                assert_eq!(
+                    &bufs[front][y * pitch..y * pitch + w as usize],
+                    &shadow[y * w as usize..(y + 1) * w as usize],
+                    "frame {frame}, row {y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn without_last_frame_the_back_buffer_would_be_stale() {
+        // The same scenario, forgetting last frame's damage, must fail:
+        // proves the test above can catch the mistake.
+        let (w, h) = (8u32, 1u32);
+        let mut shadow = vec![0u32; 8];
+        let mut bufs = [vec![0u32; 8], vec![0u32; 8]];
+        shadow[0] = 1; // frame 1 changes pixel 0, drawn into buffer 1
+        copy_into(&mut bufs[1], 8, &shadow, 8, &copy_rects(&[(0, 0, 1, 1)], &[], w, h));
+        shadow[7] = 2; // frame 2 changes pixel 7, drawn into buffer 0
+        copy_into(&mut bufs[0], 8, &shadow, 8, &copy_rects(&[(7, 0, 1, 1)], &[], w, h));
+        assert_ne!(bufs[0], shadow, "buffer 0 misses frame 1's change");
+    }
 }

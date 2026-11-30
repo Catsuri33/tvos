@@ -255,6 +255,8 @@ pub struct AudioStats {
     pub queued_ms: u32,
 }
 
+// Encoded and sent, never kept in bulk: the size gap is harmless.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum PlayerEvent {
@@ -378,6 +380,8 @@ pub enum BtRequest {
     Forget { address: String },
 }
 
+// Encoded and sent, never kept in bulk: the size gap is harmless.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum BtResponse {
@@ -528,8 +532,6 @@ pub enum InitResponse {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum AudioRequest {
     Status,
-    /// Play a named UI sound. Ignored (by design) while a bitstream plays.
-    PlaySound { name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

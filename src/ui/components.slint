@@ -26,56 +26,6 @@ export component Icon {
     }
 }
 
-// Pill button: primary (accent), secondary (raised), tertiary (text only).
-export component PillButton {
-    in property <string> text;
-    in property <string> icon;
-    in property <bool> icon-filled: true;
-    in property <bool> focused;
-    in property <bool> disabled;
-    in property <int> kind: 1; // 0 primary, 1 secondary, 2 tertiary
-    in property <length> pill-height: 64px;
-    in property <length> font-size: 24px;
-    property <length> grow: root.focused ? root.width * 0.03 : 0px;
-    property <color> fg: root.disabled ? Theme.disabled : root.focused ? Theme.ground : root.kind == 0 ? Theme.ground : root.kind == 1 ? Theme.text : Theme.text-2;
-    height: root.pill-height;
-
-    Rectangle {
-        x: -root.grow;
-        y: -root.grow;
-        width: root.width + 2 * root.grow;
-        height: root.height + 2 * root.grow;
-        border-radius: self.height / 2;
-        background: root.disabled ? (root.kind == 2 ? transparent : Theme.surface-2) : root.focused ? Theme.focus : root.kind == 0 ? Theme.accent : root.kind == 1 ? Theme.surface-3 : transparent;
-        drop-shadow-offset-y: root.focused ? 12px : 0px;
-        drop-shadow-blur: root.focused ? 32px : 0px;
-        drop-shadow-color: root.focused ? #00000080 : transparent;
-        animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
-    }
-
-    HorizontalLayout {
-        padding-left: root.icon != "" && root.text != "" ? 28px : root.text == "" ? 0px : 36px;
-        padding-right: root.text == "" ? 0px : 36px;
-        spacing: 12px;
-        alignment: center;
-        if root.icon != "": Icon {
-            y: (parent.height - self.height) / 2;
-            data: root.icon;
-            filled: root.icon-filled;
-            size: 24px;
-            color: root.fg;
-        }
-        if root.text != "": Text {
-            text: root.text;
-            color: root.fg;
-            font-family: Theme.ui-font;
-            font-size: root.font-size;
-            font-weight: root.kind == 2 && !root.focused ? 500 : 600;
-            vertical-alignment: center;
-        }
-    }
-}
-
 // Round icon-only button (64x64).
 export component IconButton {
     in property <string> icon;
@@ -109,7 +59,7 @@ export component IconButton {
 // Focus ring drawn around a tile: 4px white, 4px gap.
 export component FocusRing {
     in property <bool> focused;
-    in property <length> radius: Theme.radius-tile;
+    property <length> radius: Theme.radius-tile;
     Rectangle {
         x: root.focused ? -8px : 0px;
         y: root.focused ? -8px : 0px;
@@ -127,7 +77,6 @@ export component AppTile {
     in property <string> label;
     in property <color> color;
     in property <string> icon;
-    in property <bool> icon-filled;
     in property <string> mono;
     in property <bool> focused;
     in property <float> grow-factor: 1.1;
@@ -152,7 +101,6 @@ export component AppTile {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             data: root.icon;
-            filled: root.icon-filled;
             size: 44px;
             color: #FFFFFF;
         }
@@ -554,18 +502,10 @@ export component DialogButton {
     in property <string> text;
     in property <bool> focused;
     in property <bool> danger;
-    in property <bool> selected;
     height: 64px;
     Rectangle {
         border-radius: 32px;
         background: root.focused ? Theme.focus : Theme.surface-3;
-    }
-    if root.selected: Icon {
-        x: parent.width - self.width - 28px;
-        y: (parent.height - self.height) / 2;
-        data: Icons.check;
-        size: 24px;
-        color: root.focused ? Theme.ground : Theme.accent;
     }
     Text {
         text: root.text;

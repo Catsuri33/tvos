@@ -1,0 +1,108 @@
+//! The system bus, for the services that talk to iwd (netd), BlueZ (btd)
+//! and bluez-alsa (audiod).
+//!
+//! `SystemBus` keeps one connection and opens a new one after a transport
+//! error, so a D-Bus restart (init restarts it like any service) is
+//! survived: whatever a service exported on the old connection (its
+//! agents) is exported again by its `on_connect` callback. Object
+//! properties come as `OwnedValue`s; `prop` converts them.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use zbus::blocking::Connection;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+
+pub use zbus;
+
+/// One interface's properties.
+pub type Props = HashMap<String, OwnedValue>;
+/// What `GetManagedObjects` returns: object path → interface → properties.
+pub type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
+
+/// A property converted to `T`, if present and of that type.
+pub fn prop<T: TryFrom<OwnedValue>>(props: &Props, key: &str) -> Option<T> {
+    props.get(key).and_then(|v| T::try_from(v.try_clone().ok()?).ok())
+}
+
+/// A string array property (empty if absent).
+pub fn prop_strings(props: &Props, key: &str) -> Vec<String> {
+    prop(props, key).unwrap_or_default()
+}
+
+/// `org.freedesktop.DBus.ObjectManager.GetManagedObjects` of `service` at `path`.
+pub fn managed_objects(bus: &Connection, service: &str, path: &str) -> zbus::Result<Objects> {
+    bus.call_method(Some(service), path, Some("org.freedesktop.DBus.ObjectManager"), "GetManagedObjects", &())?
+        .body()
+        .deserialize()
+}
+
+/// One property of one object, through `org.freedesktop.DBus.Properties.Get`.
+pub fn get_prop<T: TryFrom<OwnedValue>>(bus: &Connection, service: &str, path: &str, iface: &str, name: &str) -> Option<T> {
+    let v: OwnedValue = bus
+        .call_method(Some(service), path, Some("org.freedesktop.DBus.Properties"), "Get", &(iface, name))
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()?;
+    T::try_from(v).ok()
+}
+
+/// The connection itself failed (the bus went away), as opposed to the
+/// call being refused or the service being absent.
+pub fn is_disconnect(e: &zbus::Error) -> bool {
+    !matches!(e, zbus::Error::MethodError(..) | zbus::Error::FDO(_))
+}
+
+type OnConnect = Box<dyn Fn(&Connection) -> zbus::Result<()> + Send + Sync>;
+
+/// The system bus, reconnected on demand.
+pub struct SystemBus {
+    conn: Mutex<Option<Connection>>,
+    on_connect: OnConnect,
+}
+
+impl SystemBus {
+    /// `on_connect` runs on every new connection (export agent objects
+    /// there); a failure there drops the connection and retries later.
+    pub fn new(on_connect: impl Fn(&Connection) -> zbus::Result<()> + Send + Sync + 'static) -> Self {
+        Self { conn: Mutex::new(None), on_connect: Box::new(on_connect) }
+    }
+
+    /// The current connection, opening one if needed (`None` while the
+    /// bus isn't there).
+    pub fn get(&self) -> Option<Connection> {
+        let mut c = self.conn.lock().unwrap();
+        if c.is_none() {
+            match Connection::system() {
+                Ok(new) => match (self.on_connect)(&new) {
+                    Ok(()) => *c = Some(new),
+                    Err(e) => log::warn!("dbus: connected, but setting up failed: {e}"),
+                },
+                Err(e) => log::debug!("dbus: no system bus yet ({e})"),
+            }
+        }
+        c.clone()
+    }
+
+    /// Wait until the bus is there.
+    pub fn wait(&self) -> Connection {
+        loop {
+            if let Some(c) = self.get() {
+                return c;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+
+    /// After a failed call: if the connection itself broke, drop it so the
+    /// next `get` opens a new one. Returns whether it did.
+    pub fn check(&self, e: &zbus::Error) -> bool {
+        if is_disconnect(e) {
+            log::warn!("dbus: connection lost ({e}); reconnecting");
+            *self.conn.lock().unwrap() = None;
+            true
+        } else {
+            false
+        }
+    }
+}

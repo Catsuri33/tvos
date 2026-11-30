@@ -2,18 +2,33 @@
 """Boot the QEMU image headless and drive it like a remote.
 
 Checks, in order:
-  1. tvos-init starts and the shell puts its first frame on screen,
-  2. netd gets an address over DHCP (QEMU user networking: 10.0.2.15),
-  3. remote keys move through Home, All apps, Settings and the player,
-  4. any USB keyboard and mouse hot-plugged over QMP is accepted (no
+  1. tvos-init starts and the shell puts its first frame on screen; netd
+     gets an address over DHCP (QEMU user networking: 10.0.2.15),
+  2. Settings > Display: Resolution and Refresh rate switch the output
+     (720p and 640x480 tried and not kept, 50 Hz kept, a change left
+     unanswered goes back by itself), Match content frame rate set to Off,
+  3. Wi-Fi: the test access point (services.d/wifi-testbed.toml) is joined
+     through the UI, the password typed on the keyboard and never logged,
+  4. Settings > System and Diagnostics, Quick settings,
+  5. any USB keyboard and mouse hot-plugged over QMP is accepted (no
      allowlist): the keyboard drives the shell, the mouse is ignored,
-  5. a USB stick hot-plugged over QMP has its partitions mounted read-only
+  6. audio: the analog output, a USB audio device with its own setting
+     (Stereo), Quick settings' audio output list, back to analog when
+     unplugged,
+  7. Bluetooth: the virtual speaker (services.d/bt-testbed.toml) found,
+     paired and connected through the UI, and used as the audio output,
+  8. a USB stick hot-plugged over QMP has its partitions mounted read-only
      and Files lists them, while the system disks (root, data) are never
-     offered; unplugging unmounts it,
-  6. Settings > Resolution and Refresh rate switches the output (50 Hz, kept), a change
-     left unanswered goes back by itself, and the next boot starts at 50 Hz,
-  7. the power dialog's "Power off" shuts the box down cleanly.
-Screenshots of each step go to the output directory.
+     offered; a video on it plays to the end (frames on screen, sound on
+     the Bluetooth speaker, the information panel), a broken file is
+     refused; unplugging unmounts it,
+  9. the notification history is cleared and the power-off button shuts
+     the box down cleanly; settings, the audio device's setting and the
+     Wi-Fi network are on the data partition, and the next boot starts at
+     50 Hz and rejoins the network by itself.
+The box boots on a fresh data disk in the output directory (the image's
+own data.ext4, which `just run-qemu` uses, is left alone). Screenshots of
+each step go to the output directory.
 
 usage: tools/qemu-smoke.py <images-dir> <out-dir>
 """
@@ -47,7 +62,10 @@ class Qmp:
                 self.s.connect(path)
                 break
             except OSError:
+                self.s.close()
                 time.sleep(0.1)
+        else:
+            raise RuntimeError(f"QEMU's QMP socket {path} never accepted a connection")
         self.f = self.s.makefile("rw")
         json.loads(self.f.readline())  # greeting
         self.cmd("qmp_capabilities")
@@ -80,23 +98,32 @@ def serial_text():
         return f.read()
 
 
-def wait_for(text, timeout):
+def mark():
+    """The serial log's length now: pass it as `since` to wait only for
+    lines logged after this point (a line seen earlier doesn't count)."""
+    return len(serial_text())
+
+
+def wait_for(text, timeout, since=0):
     end = time.time() + timeout
     while time.time() < end:
-        if text in serial_text():
+        if text in serial_text()[since:]:
             return True
         time.sleep(0.2)
     return False
 
 
 HOST = os.path.join(IMAGES, "..", "host", "sbin")
-DATA = os.path.join(IMAGES, "data.ext4")
-# Start from factory settings every run.
+# Factory settings every run, on a data disk of our own: the image's
+# data.ext4 is the one `just run-qemu` uses.
+DATA = os.path.join(OUT, "data.ext4")
+with open(DATA, "wb") as f:
+    f.truncate(64 * 1024 * 1024)
 subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", DATA], check=True)
 
 if os.path.exists(QMP):
     os.remove(QMP)
-env = dict(os.environ, QMP_SOCKET=QMP)
+env = dict(os.environ, QMP_SOCKET=QMP, DATA_DISK=DATA)
 start = time.time()
 qemu = subprocess.Popen(
     [os.path.join(IMAGES, "run-qemu.sh"), "headless"],
@@ -127,20 +154,24 @@ try:
     q.key("ret")
     time.sleep(0.4)
     q.shot("05r-choice-resolution")
+    at = mark()
     q.key("down", "down", "ret")  # Auto, 1080p, [720p]
-    check(wait_for("display: trying 720p 60 Hz", 5) and wait_for("display: now 720p 60 Hz", 3),
+    check(wait_for("display: trying 720p 60 Hz", 5, at) and wait_for("display: now 720p 60 Hz", 3, at),
           "output switched to 720p")
     time.sleep(1)
     q.shot("05s-keep-720p")
+    at = mark()
     q.key("ret")  # "Go back" has the focus
-    check(wait_for("display: back to 1080p 60 Hz (not kept)", 5), "720p not kept: back to 1080p")
+    check(wait_for("display: back to 1080p 60 Hz (not kept)", 5, at), "720p not kept: back to 1080p")
     time.sleep(0.5)
+    at = mark()
     q.key("ret", "down", "down", "down", "ret")  # Auto, 1080p, 720p, [640 x 480]
-    check(wait_for("display: now 640 × 480 60 Hz", 5), "output switched to 640x480")
+    check(wait_for("display: now 640 × 480 60 Hz", 5, at), "output switched to 640x480")
     time.sleep(1)
     q.shot("05t-keep-640x480")
+    at = mark()
     q.key("ret")
-    check(wait_for("display: back to 1080p 60 Hz (not kept)", 5), "640x480 not kept: back to 1080p")
+    check(wait_for("display: back to 1080p 60 Hz (not kept)", 5, at), "640x480 not kept: back to 1080p")
     time.sleep(0.5)
     # Change a setting on its own screen: Match content frame rate -> Off.
     # virtio-gpu has no VRR, so "Seamless only" is listed greyed out with
@@ -155,8 +186,9 @@ try:
     q.key("up", "up", "ret")
     time.sleep(0.4)
     q.shot("05c-choice-refresh-rate")
+    at = mark()
     q.key(*["down"] * 6, "ret")  # fastest first: Auto, 120, 119.88, 100, 60, 59.94, [50]
-    check(wait_for("display: trying 1080p 50 Hz", 5) and wait_for("display: now 1080p 50 Hz", 3),
+    check(wait_for("display: trying 1080p 50 Hz", 5, at) and wait_for("display: now 1080p 50 Hz", 3, at),
           "output switched to 50 Hz")
     time.sleep(0.5)
     q.shot("05d-keep-50hz")
@@ -164,10 +196,11 @@ try:
     time.sleep(0.5)
     q.shot("05e-refresh-kept")
     # Try 24 Hz and leave the question unanswered: it must come back alone.
+    at = mark()
     q.key("ret")
     q.key("down", "down", "down", "down", "ret")  # from 50 Hz down to 24 Hz
-    check(wait_for("display: trying 1080p 24 Hz", 5), "output switched to 24 Hz")
-    check(wait_for("display: back to 1080p 50 Hz (no answer)", 20), "unanswered change went back to 50 Hz")
+    check(wait_for("display: trying 1080p 24 Hz", 5, at), "output switched to 24 Hz")
+    check(wait_for("display: back to 1080p 50 Hz (no answer)", 20, at), "unanswered change went back to 50 Hz")
     q.key("left", "up", "ret")
     time.sleep(0.5)
     q.shot("06-settings-network")
@@ -304,10 +337,11 @@ try:
     # analog output. It plays to the end and Files comes back.
     q.key("up", "right", "ret")  # MOVIES, its first folder (Movies)
     time.sleep(0.8)
+    at = mark()
     q.key("down", "ret")  # Copper Coast (folder), [Arrival at Dawn.mkv]
-    check(wait_for("player info: opened Arrival at Dawn", 10), "the player opened the video file")
-    check(wait_for("shell info: video: showing frames", 10), "the shell shows the player's video frames")
-    check(wait_for("player info: sound: bluealsa:DEV=", 5), "the player plays to the Bluetooth speaker")
+    check(wait_for("player info: opened Arrival at Dawn", 10, at), "the player opened the video file")
+    check(wait_for("shell info: video: showing frames", 10, at), "the shell shows the player's video frames")
+    check(wait_for("player info: sound: bluealsa:DEV=", 5, at), "the player plays to the Bluetooth speaker")
     time.sleep(1.5)
     q.shot("17-files-video-playing")
     # The information panel: what plays and how, from the player's reports.
@@ -318,12 +352,13 @@ try:
     time.sleep(0.4)
     q.shot("17c-player-info-scrolled")
     q.key("esc")  # closes the panel, playback goes on
-    check(wait_for("decoded to the end", 15), "the file decoded to its end")
+    check(wait_for("decoded to the end", 15, at), "the file decoded to its end")
     time.sleep(2.0)
     q.shot("18-files-after-video")
     # A file that isn't media: refused, Files stays.
+    at = mark()
     q.key("up", "ret", "down", "ret")  # Copper Coast > Copper Coast.mp4 (random bytes)
-    check(wait_for("cannot open", 10), "a broken file is refused")
+    check(wait_for("cannot open", 10, at), "a broken file is refused")
     time.sleep(1)
     q.shot("19-files-broken-file")
     q.cmd("device_del", id="stick0")

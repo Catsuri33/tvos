@@ -258,7 +258,7 @@ impl Ring {
         let h = self.header();
         loop {
             let s1 = h.clock_seq.load(Ordering::Acquire);
-            if s1 % 2 == 1 {
+            if !s1.is_multiple_of(2) {
                 std::hint::spin_loop();
                 continue;
             }
@@ -267,7 +267,10 @@ impl Ring {
                 mono_ns: h.mono_ns.load(Ordering::Relaxed),
                 rate: h.rate.load(Ordering::Relaxed),
             };
-            if h.clock_seq.load(Ordering::Acquire) == s1 {
+            // The fields must be read before the sequence is checked again
+            // (a seqlock reader; on x86 this costs nothing).
+            std::sync::atomic::fence(Ordering::Acquire);
+            if h.clock_seq.load(Ordering::Relaxed) == s1 {
                 return c;
             }
         }
@@ -310,6 +313,16 @@ impl Ring {
             },
             None => return Pick::Keep,
         };
+        // Claim it first: the player may have flushed it (a seek) and even
+        // be writing into it again since it was looked at.
+        let c = self.slot(chosen.0);
+        if c.state.compare_exchange(READY, SHOWN, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+            return Pick::Keep;
+        }
+        if c.generation.load(Ordering::Relaxed) != self.generation() {
+            c.state.store(FREE, Ordering::Release);
+            return Pick::Keep;
+        }
         let mut dropped = 0;
         for i in 0..self.slots() {
             if i == chosen.0 {
@@ -317,16 +330,18 @@ impl Ring {
             }
             let s = self.slot(i);
             match s.state.load(Ordering::Acquire) {
-                SHOWN => s.state.store(FREE, Ordering::Release),
-                READY if s.pts_ns.load(Ordering::Relaxed) < chosen.1 => {
-                    if s.state.compare_exchange(READY, FREE, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
-                        dropped += 1;
-                    }
+                // What was on screen until now.
+                SHOWN => {
+                    let _ = s.state.compare_exchange(SHOWN, FREE, Ordering::AcqRel, Ordering::Relaxed);
+                }
+                READY if s.pts_ns.load(Ordering::Relaxed) < chosen.1
+                    && s.state.compare_exchange(READY, FREE, Ordering::AcqRel, Ordering::Relaxed).is_ok() =>
+                {
+                    dropped += 1;
                 }
                 _ => {}
             }
         }
-        self.slot(chosen.0).state.store(SHOWN, Ordering::Release);
         Pick::Show { slot: chosen.0, dropped }
     }
 

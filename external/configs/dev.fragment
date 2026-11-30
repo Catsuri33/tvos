@@ -1,5 +1,6 @@
-# Development variant: appended to tvos_<board>_defconfig by
-# tools/configure.sh for `<board>-dev` (amd-dev, intel-dev).
+# Development variant: appended after common.fragment and
+# tvos_<board>_defconfig by tools/configure.sh for `<board>-dev` (amd-dev,
+# intel-dev).
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_TVOS_PATH)/board/common/dev/linux.fragment"
 
 # A root shell on the serial port (ttyS0, 115200), no password: busybox for

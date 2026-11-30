@@ -6,12 +6,19 @@
 //! `handle_message`; any other message is ignored. We never switch the TV's
 //! input or power on our own: only when the shell asks (One Touch Play,
 //! Standby, volume keys).
+//!
+//! PCs have no CEC on their HDMI ports; a Pulse-Eight USB adapter adds it.
+//! It is a USB serial device: `attach_pulse8` hands its tty to the kernel's
+//! pulse8-cec driver (what inputattach does elsewhere), which then creates
+//! /dev/cec*.
 
 mod msg;
 
 use msg::*;
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tvos_ipc::*;
@@ -135,8 +142,9 @@ impl Adapter {
         Ok(())
     }
 
+    /// The next message; blocks until there is one (timeout 0: none).
     fn receive(&self) -> std::io::Result<Vec<u8>> {
-        let mut m = CecMsg { timeout: 1000, ..Default::default() };
+        let mut m = CecMsg { timeout: 0, ..Default::default() };
         self.ioctl(CEC_RECEIVE, &mut m)?;
         Ok(m.msg[..(m.len as usize).min(16)].to_vec())
     }
@@ -154,8 +162,53 @@ fn find_adapter() -> Option<String> {
     v.into_iter().next()
 }
 
+/// Pulse-Eight USB-CEC adapter: a USB serial device (2548:1002).
+const PULSE8: (&str, &str) = ("2548", "1002");
+/// The serio line discipline (N_MOUSE, which serport registers).
+const N_SERIO: libc::c_int = 2;
+/// _IOW('q', 0x01, unsigned long) and the serio type of the pulse8-cec driver.
+const SPIOCSTYPE: libc::c_ulong = 0x4008_7101;
+const SERIO_PULSE8_CEC: libc::c_ulong = 0x40;
+
+/// ttyACM devices that are Pulse-Eight adapters.
+fn pulse8_ttys() -> Vec<String> {
+    let read = |p: &Path, f: &str| std::fs::read_to_string(p.join(f)).ok().map(|s| s.trim().to_string());
+    let mut v: Vec<String> = std::fs::read_dir("/sys/class/tty")
+        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("ttyACM")).collect())
+        .unwrap_or_default();
+    v.retain(|n| {
+        // device: the USB interface; its parent: the USB device.
+        let usb = Path::new("/sys/class/tty").join(n).join("device/..");
+        (read(&usb, "idVendor"), read(&usb, "idProduct")) == (Some(PULSE8.0.into()), Some(PULSE8.1.into()))
+    });
+    v.sort();
+    v
+}
+
+/// Hand a Pulse-Eight's tty to the kernel's pulse8-cec driver: raw 9600
+/// 8N1, serio line discipline, serio type. The driver stays bound while
+/// the returned file is open.
+fn attach_pulse8(tty: &str) -> std::io::Result<File> {
+    let f = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY).open(format!("/dev/{tty}"))?;
+    let fd = f.as_raw_fd();
+    let check = |r: libc::c_int| if r < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) };
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        check(libc::tcgetattr(fd, &mut t))?;
+        libc::cfmakeraw(&mut t);
+        t.c_cflag |= libc::CS8 | libc::CREAD | libc::CLOCAL;
+        check(libc::cfsetspeed(&mut t, libc::B9600))?;
+        check(libc::tcsetattr(fd, libc::TCSANOW, &t))?;
+        check(libc::ioctl(fd, libc::TIOCSETD, &N_SERIO))?;
+        check(libc::ioctl(fd, SPIOCSTYPE as _, &SERIO_PULSE8_CEC))?;
+    }
+    Ok(f)
+}
+
 struct Shared {
-    adapter: Option<Adapter>,
+    /// Shared with transmits, which run without the lock (a frame can
+    /// take a second).
+    adapter: Option<Arc<Adapter>>,
     tv_power_on: Option<bool>,
 }
 
@@ -169,22 +222,39 @@ fn status(s: &Shared) -> CecStatus {
     }
 }
 
-fn to_shell(action: Action) {
-    match Connection::connect("shell") {
-        Ok(mut c) => {
-            let _ = c.send(&ShellMessage::Action { action });
+/// Remote keys go to the shell over one connection, opened again if the
+/// shell restarted.
+#[derive(Default)]
+struct ToShell(Option<Connection>);
+
+impl ToShell {
+    fn send(&mut self, action: Action) {
+        let msg = ShellMessage::Action { action };
+        if let Some(c) = &mut self.0 {
+            if c.send(&msg).is_ok() {
+                return;
+            }
         }
-        Err(e) => log::warn!("cannot reach shell: {e}"),
+        match Connection::connect("shell") {
+            Ok(mut c) => {
+                let _ = c.send(&msg);
+                self.0 = Some(c);
+            }
+            Err(e) => {
+                log::warn!("cannot reach shell: {e}");
+                self.0 = None;
+            }
+        }
     }
 }
 
 /// React to one received message. Returns replies to transmit.
-fn handle_message(m: &[u8], me: u8, pa: Option<u16>, keymap: &Keymap, shared: &mut Shared) -> Vec<Vec<u8>> {
+fn handle_message(m: &[u8], me: u8, keymap: &Keymap, shell: &mut ToShell, shared: &Mutex<Shared>) -> Vec<Vec<u8>> {
     let Some(parsed) = parse(m) else { return vec![] };
     match parsed {
         Message::UserControlPressed { operand, .. } => {
             match keymap.lookup(&format!("{operand:02x}")) {
-                Some(action) => to_shell(action),
+                Some(action) => shell.send(action),
                 None => log::debug!("ignored remote key {operand:#04x}"),
             }
             vec![]
@@ -192,13 +262,12 @@ fn handle_message(m: &[u8], me: u8, pa: Option<u16>, keymap: &Keymap, shared: &m
         Message::GiveDevicePowerStatus { from } => vec![report_power_status(me, from, true)],
         Message::MenuRequest { from, .. } => vec![menu_status(me, from, true)],
         Message::ReportPowerStatus { from: 0, on } => {
-            shared.tv_power_on = Some(on);
+            shared.lock().unwrap().tv_power_on = Some(on);
             vec![]
         }
         Message::RequestActiveSource => vec![], // we never claim active source unasked
         Message::Other { opcode, from } => {
             log::debug!("ignored opcode {opcode:#04x} from {from}");
-            let _ = pa;
             vec![]
         }
         _ => vec![],
@@ -219,7 +288,23 @@ fn main() {
     // Adapter thread: open, claim an address, read messages.
     {
         let shared = shared.clone();
+        let mut shell = ToShell::default();
+        // Pulse-Eight ttys handed to the kernel (closed once they're gone).
+        let mut attached: Vec<(String, File)> = Vec::new();
         std::thread::spawn(move || loop {
+            let ttys = pulse8_ttys();
+            attached.retain(|(t, _)| ttys.contains(t));
+            for tty in ttys {
+                if !attached.iter().any(|(t, _)| *t == tty) {
+                    match attach_pulse8(&tty) {
+                        Ok(f) => {
+                            log::info!("{tty}: Pulse-Eight USB-CEC adapter attached");
+                            attached.push((tty, f));
+                        }
+                        Err(e) => log::warn!("{tty}: can't attach the Pulse-Eight adapter: {e}"),
+                    }
+                }
+            }
             let Some(path) = find_adapter() else {
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
@@ -240,17 +325,13 @@ fn main() {
                 Ok(f) => Adapter { file: f, name: a.name.clone(), logical: a.logical },
                 Err(_) => continue,
             };
-            shared.lock().unwrap().adapter = Some(a);
+            shared.lock().unwrap().adapter = Some(Arc::new(a));
             loop {
                 match rx.receive() {
                     Ok(m) => {
                         let me = rx.logical.unwrap_or(4);
-                        let mut s = shared.lock().unwrap();
-                        let pa = s.adapter.as_ref().and_then(|a| a.physical_address());
-                        for reply in handle_message(&m, me, pa, &keymap, &mut s) {
-                            if let Some(a) = &s.adapter {
-                                let _ = a.transmit(&reply);
-                            }
+                        for reply in handle_message(&m, me, &keymap, &mut shell, &shared) {
+                            let _ = rx.transmit(&reply);
                         }
                     }
                     Err(e) if e.raw_os_error() == Some(libc::ETIMEDOUT) => {}
@@ -273,9 +354,13 @@ fn main() {
     };
     server.serve(move |mut c| {
         while let Ok(Some(req)) = c.recv::<CecRequest>() {
-            let s = shared.lock().unwrap();
-            let resp = match (&req, &s.adapter) {
-                (CecRequest::Status, _) => CecResponse::Status(status(&s)),
+            // Transmits block up to a second per frame: not under the lock.
+            let (adapter, st) = {
+                let s = shared.lock().unwrap();
+                (s.adapter.clone(), matches!(req, CecRequest::Status).then(|| status(&s)))
+            };
+            let resp = match (&req, &adapter) {
+                (CecRequest::Status, _) => CecResponse::Status(st.unwrap()),
                 (_, None) => CecResponse::Error { message: "No HDMI-CEC adapter".into() },
                 (_, Some(a)) => {
                     let me = a.logical.unwrap_or(4);
@@ -303,7 +388,6 @@ fn main() {
                     }
                 }
             };
-            drop(s);
             if c.send(&resp).is_err() {
                 return;
             }

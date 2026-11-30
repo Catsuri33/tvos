@@ -30,7 +30,7 @@ pub struct Probe {
 /// (the btrfs superblock magic is at 64 KiB + 64).
 pub const PROBE_LEN: usize = 0x10048;
 
-fn at<'a>(b: &'a [u8], off: usize, len: usize) -> Option<&'a [u8]> {
+fn at(b: &[u8], off: usize, len: usize) -> Option<&[u8]> {
     b.get(off..off + len)
 }
 
@@ -266,6 +266,21 @@ impl Storage {
         }
     }
 
+    /// After lost uevents: drop volumes whose device is gone, add the new
+    /// ones. Mounts that are still there are kept.
+    pub fn rescan(&mut self) -> bool {
+        let present = Sysfs.names();
+        let gone: Vec<String> = self.volumes.keys().filter(|n| !present.contains(n)).cloned().collect();
+        let mut changed = false;
+        for n in gone {
+            changed |= self.remove(&n);
+        }
+        for n in present {
+            changed |= self.add(&n);
+        }
+        changed
+    }
+
     fn clear_mount_root(&self) {
         let Ok(dir) = std::fs::read_dir(&self.policy.mount_root) else { return };
         for e in dir.flatten() {
@@ -371,23 +386,25 @@ impl Storage {
     /// Media changed on a disk (card swapped in a reader): look again at the
     /// disk and its partitions.
     pub fn change(&mut self, disk: &str) -> bool {
-        let stale: Vec<String> = self
-            .volumes
-            .keys()
-            .filter(|n| Sysfs.disk_of(n).map_or(true, |d| d == disk) || n.as_str() == disk)
-            .cloned()
-            .collect();
+        let known: Vec<String> = self.volumes.keys().cloned().collect();
+        let (stale, fresh) = on_disk(&Sysfs, &known, disk);
         let mut changed = false;
         for n in stale {
             changed |= self.remove(&n);
         }
-        for n in Sysfs.names() {
-            if n == disk || Sysfs.disk_of(&n).as_deref() == Some(disk) {
-                changed |= self.add(&n);
-            }
+        for n in fresh {
+            changed |= self.add(&n);
         }
         changed
     }
+}
+
+/// When the media in `disk` changed: the volumes to drop (on that disk, or
+/// whose device is gone) and the devices to look at again.
+pub fn on_disk(sys: &dyn BlockSys, volumes: &[String], disk: &str) -> (Vec<String>, Vec<String>) {
+    let stale = volumes.iter().filter(|n| sys.disk_of(n).is_none_or(|d| d == disk) || n.as_str() == disk).cloned().collect();
+    let fresh = sys.names().into_iter().filter(|n| n == disk || sys.disk_of(n).as_deref() == Some(disk)).collect();
+    (stale, fresh)
 }
 
 #[cfg(test)]
@@ -479,8 +496,10 @@ mod tests {
         assert_eq!(m[1], ((253, 16), "/data".to_string()));
     }
 
-    /// name -> (disk, is_partition, physical, size, devno)
-    struct Fake(HashMap<&'static str, (&'static str, bool, bool, u64, (u32, u32))>);
+    /// (disk, is_partition, physical, size, devno)
+    type Entry = (&'static str, bool, bool, u64, (u32, u32));
+    /// name -> entry
+    struct Fake(HashMap<&'static str, Entry>);
 
     impl BlockSys for Fake {
         fn names(&self) -> Vec<String> {
@@ -537,5 +556,19 @@ mod tests {
         let system = system_disks(&sys, &mounts, Path::new("/run/media"));
         let cands: Vec<String> = sys.names().into_iter().filter(|n| is_candidate(&sys, &system, n)).collect();
         assert_eq!(cands, vec!["sda".to_string()]);
+    }
+
+    #[test]
+    fn media_change_drops_the_disks_volumes_and_looks_again() {
+        let sys = Fake(HashMap::from([
+            ("sda", ("sda", false, true, 1 << 30, (8, 0))),
+            ("sda1", ("sda", true, true, 1 << 29, (8, 1))),
+            ("sdb1", ("sdb", true, true, 1 << 29, (8, 17))),
+        ]));
+        // sda2 vanished with the old card; sdb1 is on another disk.
+        let known = vec!["sda1".to_string(), "sda2".to_string(), "sdb1".to_string()];
+        let (stale, fresh) = on_disk(&sys, &known, "sda");
+        assert_eq!(stale, vec!["sda1", "sda2"]);
+        assert_eq!(fresh, vec!["sda", "sda1"]);
     }
 }

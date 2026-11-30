@@ -125,6 +125,8 @@ struct Service {
     recent_failures: Vec<Instant>,
     restart_at: Option<Instant>,
     stopping: bool,
+    /// A restart asked it to stop: killed if it hasn't by then.
+    kill_at: Option<Instant>,
 }
 
 enum Control {
@@ -152,8 +154,6 @@ fn mount(source: &str, target: &str, fstype: &str, flags: libc::c_ulong, data: &
     Ok(())
 }
 
-/// Find the block device whose ext4 filesystem has this label. No udev, so
-/// no /dev/disk/by-label: read each superblock ourselves.
 /// Disk of a block device: its parent for a partition, itself otherwise.
 fn disk_of(name: &str) -> Option<String> {
     let dir = std::fs::canonicalize(Path::new("/sys/class/block").join(name)).ok()?;
@@ -188,6 +188,8 @@ fn label_allowed(disk: Option<&str>, root_disk: Option<&str>) -> bool {
     }
 }
 
+/// Find the block device whose ext4 filesystem has this label. No udev, so
+/// no /dev/disk/by-label: read each superblock ourselves.
 fn find_by_label(label: &str) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let root = root_disk();
@@ -261,26 +263,45 @@ fn set_hostname(name: &str) {
     }
 }
 
+/// A service's log file grows to this, then moves to `<name>.log.1` (one
+/// older generation kept): /run is a small tmpfs that also holds the
+/// sockets, and a chatty service must not fill it.
+const LOG_MAX_BYTES: u64 = 1 << 20;
+
 /// Copy a child's output to the console (our stderr) and its log file.
 fn pump(name: String, pipe: impl std::io::Read + Send + 'static, log_dir: PathBuf) {
     std::thread::spawn(move || {
         // On a development build this directory is on the data partition;
         // devlog's syncer thread makes it durable.
-        let mut file = devlog::SyncedFile::create(&log_dir.join(format!("{name}.log")));
+        let path = log_dir.join(format!("{name}.log"));
+        let mut file = devlog::SyncedFile::create(&path);
+        let mut size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
             eprintln!("{line}");
+            if size >= LOG_MAX_BYTES {
+                let _ = std::fs::rename(&path, path.with_extension("log.1"));
+                file = devlog::SyncedFile::create(&path);
+                size = 0;
+            }
             if let Some(f) = &mut file {
                 f.line(&line);
+                size += line.len() as u64 + 1;
             }
         }
     });
+}
+
+/// Sent to ourselves by the control thread so the main loop picks up a
+/// request at once instead of at its next timeout.
+fn wake_signal() -> libc::c_int {
+    libc::SIGRTMIN()
 }
 
 fn signal_mask() -> libc::sigset_t {
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
-        for s in [libc::SIGCHLD, libc::SIGTERM, libc::SIGINT, libc::SIGUSR1, libc::SIGUSR2, libc::SIGPWR] {
+        for s in [libc::SIGCHLD, libc::SIGTERM, libc::SIGINT, libc::SIGUSR1, libc::SIGUSR2, libc::SIGPWR, wake_signal()] {
             libc::sigaddset(&mut set, s);
         }
         set
@@ -330,7 +351,7 @@ fn schedule_restart(svc: &mut Service) {
     svc.recent_failures.push(now);
     // 100 ms, doubling, capped at 10 s.
     let n = svc.recent_failures.len() as u32;
-    let delay = Duration::from_millis(100 * 2u64.pow(n.min(7).saturating_sub(1))).min(Duration::from_secs(10));
+    let delay = Duration::from_millis(100 * 2u64.pow(n.min(8).saturating_sub(1))).min(Duration::from_secs(10));
     svc.restart_at = Some(now + delay);
     log::warn!("{} will restart in {:?} ({} failures in the last minute)", svc.spec.name, delay, n);
 }
@@ -360,10 +381,17 @@ fn wait_path(path: &str, timeout: Duration) {
 
 fn shutdown(services: &mut [Service], reboot: bool) -> ! {
     log::info!("{}", if reboot { "rebooting" } else { "powering off" });
+    // Each service leads its own session (setsid): its whole process group
+    // is asked to stop, children included.
     for s in services.iter_mut().rev() {
         s.stopping = true;
         if let Some(pid) = s.pid {
-            unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            // A hangup too, as when a terminal closes: interactive shells
+            // (the development serial shell) ignore SIGTERM.
+            unsafe {
+                libc::kill(-(pid as i32), libc::SIGTERM);
+                libc::kill(-(pid as i32), libc::SIGHUP);
+            }
         }
     }
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -383,18 +411,39 @@ fn shutdown(services: &mut [Service], reboot: bool) -> ! {
     for s in services.iter() {
         if let Some(pid) = s.pid {
             log::warn!("{} did not stop; killing", s.spec.name);
-            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+            unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
         }
     }
     if !is_pid1() {
         std::process::exit(0);
     }
+    // Then everything else (orphans, anything a service left behind): as
+    // PID 1, kill(-1) reaches every process but us. Reap them all so no
+    // file on /data is still open when it goes read-only.
+    let reap_all = |within: Duration| {
+        let end = Instant::now() + within;
+        while Instant::now() < end {
+            let pid = unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) };
+            if pid < 0 {
+                return; // ECHILD: nothing left
+            }
+            if pid == 0 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    unsafe { libc::kill(-1, libc::SIGTERM) };
+    reap_all(Duration::from_millis(500));
+    unsafe { libc::kill(-1, libc::SIGKILL) };
+    reap_all(Duration::from_secs(1));
     unsafe {
         libc::sync();
-        // Remount everything read-only so the data partition is clean.
+        // Remount read-only so the data partition is clean.
         let data = std::ffi::CString::new("/data").unwrap();
         let none = std::ffi::CString::new("").unwrap();
-        libc::mount(none.as_ptr(), data.as_ptr(), none.as_ptr(), libc::MS_REMOUNT | libc::MS_RDONLY, std::ptr::null());
+        if libc::mount(none.as_ptr(), data.as_ptr(), none.as_ptr(), libc::MS_REMOUNT | libc::MS_RDONLY, std::ptr::null()) != 0 {
+            log::warn!("/data stays writable: {}", std::io::Error::last_os_error());
+        }
         libc::sync();
         libc::reboot(if reboot { libc::RB_AUTOBOOT } else { libc::RB_POWER_OFF });
     }
@@ -411,24 +460,28 @@ fn control_server(tx: mpsc::Sender<Control>, status: Arc<Mutex<Vec<ServiceStatus
         };
         let tx = Arc::new(Mutex::new(tx));
         server.serve(move |mut c| {
+            let send = |ctl: Control| {
+                let _ = tx.lock().unwrap().send(ctl);
+                unsafe { libc::kill(libc::getpid(), wake_signal()) };
+            };
             while let Ok(Some(req)) = c.recv::<InitRequest>() {
                 let resp = match req {
                     InitRequest::Status => InitResponse::Services { services: status.lock().unwrap().clone() },
                     InitRequest::Restart { service } => {
                         let known = status.lock().unwrap().iter().any(|s| s.name == service);
                         if known {
-                            let _ = tx.lock().unwrap().send(Control::Restart(service));
+                            send(Control::Restart(service));
                             InitResponse::Ok
                         } else {
                             InitResponse::Error { message: format!("no service named {service}") }
                         }
                     }
                     InitRequest::Poweroff => {
-                        let _ = tx.lock().unwrap().send(Control::Poweroff);
+                        send(Control::Poweroff);
                         InitResponse::Ok
                     }
                     InitRequest::Reboot => {
-                        let _ = tx.lock().unwrap().send(Control::Reboot);
+                        send(Control::Reboot);
                         InitResponse::Ok
                     }
                 };
@@ -489,7 +542,7 @@ fn main() {
     let mut services: Vec<Service> = cfg
         .service
         .iter()
-        .map(|spec| Service { spec: spec.clone(), pid: None, restarts: 0, recent_failures: vec![], restart_at: None, stopping: false })
+        .map(|spec| Service { spec: spec.clone(), pid: None, restarts: 0, recent_failures: vec![], restart_at: None, stopping: false, kill_at: None })
         .collect();
 
     let status = Arc::new(Mutex::new(Vec::new()));
@@ -507,8 +560,11 @@ fn main() {
     }
 
     loop {
-        // Wait for a signal (or 200 ms) and handle it.
-        let timeout = libc::timespec { tv_sec: 0, tv_nsec: 200_000_000 };
+        // Wait for a signal (a child exited, a request came in) or the next
+        // scheduled restart or kill.
+        let next = services.iter().filter_map(|s| if s.pid.is_none() { s.restart_at } else { s.kill_at }).min();
+        let wait = next.map_or(Duration::from_secs(60), |t| t.saturating_duration_since(Instant::now())).max(Duration::from_millis(1));
+        let timeout = libc::timespec { tv_sec: wait.as_secs() as libc::time_t, tv_nsec: wait.subsec_nanos() as libc::c_long };
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         let sig = unsafe { libc::sigtimedwait(&mask, &mut info, &timeout) };
         match sig {
@@ -526,6 +582,7 @@ fn main() {
             }
             if let Some(svc) = services.iter_mut().find(|s| s.pid == Some(pid as u32)) {
                 svc.pid = None;
+                svc.kill_at = None;
                 let how = if libc::WIFSIGNALED(wstatus) {
                     format!("killed by signal {}", libc::WTERMSIG(wstatus))
                 } else {
@@ -553,7 +610,8 @@ fn main() {
                             Some(pid) => {
                                 svc.stopping = true;
                                 svc.restarts += 1;
-                                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+                                svc.kill_at = Some(Instant::now() + Duration::from_secs(5));
+                                unsafe { libc::kill(-(pid as i32), libc::SIGTERM) };
                             }
                             None => svc.restart_at = Some(Instant::now()),
                         }
@@ -568,12 +626,24 @@ fn main() {
                 svc.restart_at = None;
                 spawn(svc, &log_dir);
             }
+            // Asked to restart, ignored SIGTERM: killed.
+            if let (Some(pid), Some(t)) = (svc.pid, svc.kill_at) {
+                if now >= t {
+                    log::warn!("{} did not stop; killing", svc.spec.name);
+                    unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+                    svc.kill_at = None;
+                }
+            }
         }
 
-        *status.lock().unwrap() = services
+        let st: Vec<ServiceStatus> = services
             .iter()
             .map(|s| ServiceStatus { name: s.spec.name.clone(), pid: s.pid, restarts: s.restarts, running: s.pid.is_some() })
             .collect();
+        let mut current = status.lock().unwrap();
+        if *current != st {
+            *current = st;
+        }
     }
 }
 

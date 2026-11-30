@@ -252,7 +252,9 @@ pub struct EvdevReader {
     dir: PathBuf,
     keymap: Keymap,
     devices: Vec<Device>,
-    ignored: Vec<PathBuf>,
+    /// Nodes that aren't remotes, keyboards or controllers, with their
+    /// inode: a node recreated for another device has a new one.
+    ignored: Vec<(PathBuf, u64)>,
     repeater: Repeater,
     last_scan: Option<Instant>,
     text: Option<TextMap>,
@@ -283,10 +285,15 @@ impl EvdevReader {
     /// Pick up devices plugged in since the last scan. Cheap; called every 2 s.
     fn rescan(&mut self) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
+        use std::os::unix::fs::MetadataExt;
+        let ino = |p: &Path| std::fs::metadata(p).map(|m| m.ino()).ok();
+        // A node that went away (a mouse unplugged) frees its name: the
+        // next device given it must be looked at, not skipped.
+        self.ignored.retain(|(p, i)| ino(p) == Some(*i));
         for e in entries.flatten() {
             let path = e.path();
             let is_event = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("event"));
-            if !is_event || self.devices.iter().any(|d| d.path == path) || self.ignored.contains(&path) {
+            if !is_event || self.devices.iter().any(|d| d.path == path) || self.ignored.iter().any(|(p, _)| *p == path) {
                 continue;
             }
             let opened = std::fs::OpenOptions::new().read(true).custom_flags_nonblock().open(&path);
@@ -301,7 +308,9 @@ impl EvdevReader {
                 }
                 Ok((None, file)) => {
                     log::debug!("input: ignoring {} ({})", path.display(), device_name(&file));
-                    self.ignored.push(path);
+                    if let Some(i) = ino(&path) {
+                        self.ignored.push((path, i));
+                    }
                 }
                 Err(e) => log::debug!("input: cannot open {}: {e}", path.display()),
             }

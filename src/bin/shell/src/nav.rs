@@ -77,7 +77,6 @@ pub const CAT_SOUND: usize = 2;
 pub const CAT_REMOTES: usize = 3;
 pub const CAT_PRIVACY: usize = 4;
 pub const CAT_ACCESSIBILITY: usize = 5;
-#[allow(dead_code)]
 pub const CAT_SYSTEM: usize = 6;
 pub const CAT_DIAGNOSTICS: usize = 7;
 pub const CAT_COUNT: usize = 8;
@@ -98,8 +97,7 @@ pub const CONFIRM_REVERT: usize = 1;
 pub const POWER_SLEEP: usize = 0;
 pub const POWER_RESTART: usize = 1;
 pub const POWER_OFF: usize = 2;
-#[allow(dead_code)]
-pub const POWER_CANCEL: usize = 3;
+/// The last button is Cancel.
 pub const POWER_COUNT: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,8 +113,8 @@ pub struct Counts {
     /// App tiles on Home, including the trailing "All apps" tile.
     pub home_apps: usize,
     pub all_apps: usize,
-    /// Focusable rows in each settings category's detail pane.
-    pub setting_rows: [usize; CAT_COUNT],
+    /// Focusable rows in the open settings category's detail pane.
+    pub setting_rows: usize,
     /// Drives in Files, entries in the open folder, and how deep that
     /// folder is below the drive's root (0 = root).
     pub files_volumes: usize,
@@ -137,12 +135,12 @@ pub struct Counts {
 /// Side effects requested by navigation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    /// Focus moved: play the move sound.
+    /// Focus moved; nothing else to do (UI sounds aren't implemented).
     Moved,
     /// Launch app `i` (index into the full app list).
     LaunchApp(usize),
-    /// OK on a settings row.
-    ActivateSetting { category: usize, row: usize },
+    /// OK on settings row `row` of the open category.
+    ActivateSetting { row: usize },
     /// Back on a settings sub-page (an audio device's settings): the
     /// category's own rows are shown again.
     CloseSubPage,
@@ -281,12 +279,14 @@ impl Nav {
         self.home_zone = HomeZone::Apps;
     }
 
-    pub fn open_settings(&mut self, category: usize, counts: &Counts) {
+    /// Open Settings on `category`, focus in its rows (`clamp` moves it to
+    /// the category list if the category has none).
+    pub fn open_settings(&mut self, category: usize) {
         self.quick_open = false;
         self.settings_cat = category.min(CAT_COUNT - 1);
         self.settings_row = 0;
         self.settings_sub = None;
-        self.settings_in_detail = counts.setting_rows[self.settings_cat] > 0;
+        self.settings_in_detail = true;
         self.go(Screen::Settings);
     }
 
@@ -363,8 +363,8 @@ impl Nav {
         let clamp = |i: &mut usize, len: usize| *i = (*i).min(len.saturating_sub(1));
         clamp(&mut self.home_app, c.home_apps);
         clamp(&mut self.all_apps, c.all_apps);
-        clamp(&mut self.settings_row, c.setting_rows[self.settings_cat]);
-        if self.settings_in_detail && c.setting_rows[self.settings_cat] == 0 {
+        clamp(&mut self.settings_row, c.setting_rows);
+        if self.settings_in_detail && c.setting_rows == 0 {
             self.settings_in_detail = false;
         }
         clamp(&mut self.files_volume, c.files_volumes);
@@ -396,7 +396,7 @@ impl Nav {
             return vec![];
         }
         if let Some(d) = self.dialog {
-            return self.handle_dialog(d, action, c);
+            return self.handle_dialog(d, action);
         }
         if self.quick_open {
             return self.handle_quick(action, c);
@@ -521,13 +521,12 @@ impl Nav {
         }
     }
 
-    fn handle_dialog(&mut self, mut d: Dialog, action: Action, c: &Counts) -> Vec<Effect> {
-        let _ = c;
+    fn handle_dialog(&mut self, mut d: Dialog, action: Action) -> Vec<Effect> {
         let len = match d.kind {
             DialogKind::Power => POWER_COUNT,
             DialogKind::ConfirmMode => 2,
         };
-        let effects = match action {
+        match action {
             Action::Up | Action::Down => {
                 let delta = if action == Action::Up { -1 } else { 1 };
                 match step(d.focus, len, delta) {
@@ -560,8 +559,7 @@ impl Nav {
                 }
             }
             _ => vec![],
-        };
-        effects
+        }
     }
 
     fn handle_quick(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
@@ -646,8 +644,8 @@ impl Nav {
             _ => {}
         }
         let next = match action {
-            Action::Left if q == QS_AUDIO || (q > QS_POWER_OFF && q <= QS_SETTINGS) => Some(q - 1),
-            Action::Right if q == QS_NETWORK || (q >= QS_POWER_OFF && q < QS_SETTINGS) => Some(q + 1),
+            Action::Left if q == QS_AUDIO || (QS_POWER_OFF + 1..=QS_SETTINGS).contains(&q) => Some(q - 1),
+            Action::Right if q == QS_NETWORK || (QS_POWER_OFF..QS_SETTINGS).contains(&q) => Some(q + 1),
             Action::Up if q >= QS_POWER_OFF => Some(if q == QS_SETTINGS { QS_AUDIO } else { QS_NETWORK }),
             Action::Down if q == QS_NETWORK => Some(QS_POWER_OFF),
             Action::Down if q == QS_AUDIO => Some(QS_SETTINGS),
@@ -664,7 +662,7 @@ impl Nav {
             }
             Action::Ok => match q {
                 QS_NETWORK => {
-                    self.open_settings(CAT_NETWORK, c);
+                    self.open_settings(CAT_NETWORK);
                     vec![Effect::Moved]
                 }
                 QS_AUDIO => vec![Effect::QuickAudioOpen],
@@ -675,7 +673,7 @@ impl Nav {
                     vec![Effect::Sleep]
                 }
                 _ => {
-                    self.open_settings(CAT_DISPLAY, c);
+                    self.open_settings(CAT_DISPLAY);
                     vec![Effect::Moved]
                 }
             },
@@ -703,7 +701,7 @@ impl Nav {
             }
             (Top, Action::Ok) => {
                 match self.home_top {
-                    TOP_SETTINGS => self.open_settings(CAT_DISPLAY, c),
+                    TOP_SETTINGS => self.open_settings(CAT_DISPLAY),
                     _ => {
                         self.open_quick();
                     }
@@ -754,7 +752,7 @@ impl Nav {
                 return vec![Effect::Moved];
             }
             Action::Ok if i < c.all_apps => return vec![Effect::LaunchApp(i)],
-            Action::Left if i % ALL_APPS_COLUMNS > 0 => Some(i - 1),
+            Action::Left if !i.is_multiple_of(ALL_APPS_COLUMNS) => Some(i - 1),
             Action::Right if i % ALL_APPS_COLUMNS < ALL_APPS_COLUMNS - 1 && i + 1 < c.all_apps => Some(i + 1),
             Action::Up => i.checked_sub(ALL_APPS_COLUMNS),
             Action::Down if i + ALL_APPS_COLUMNS < c.all_apps => Some(i + ALL_APPS_COLUMNS),
@@ -786,7 +784,7 @@ impl Nav {
                         None => vec![],
                     }
                 }
-                Action::Right | Action::Ok if c.setting_rows[self.settings_cat] > 0 => {
+                Action::Right | Action::Ok if c.setting_rows > 0 => {
                     self.settings_in_detail = true;
                     self.settings_row = 0;
                     moved
@@ -801,7 +799,7 @@ impl Nav {
         match action {
             Action::Up | Action::Down => {
                 let d = if action == Action::Up { -1 } else { 1 };
-                match step(self.settings_row, c.setting_rows[self.settings_cat], d) {
+                match step(self.settings_row, c.setting_rows, d) {
                     Some(i) => {
                         self.settings_row = i;
                         moved
@@ -817,7 +815,7 @@ impl Nav {
                 self.settings_in_detail = false;
                 moved
             }
-            Action::Ok => vec![Effect::ActivateSetting { category: self.settings_cat, row: self.settings_row }],
+            Action::Ok => vec![Effect::ActivateSetting { row: self.settings_row }],
             _ => vec![],
         }
     }
@@ -866,7 +864,7 @@ mod tests {
         Counts {
             home_apps: 8,
             all_apps: 14,
-            setting_rows: [5, 8, 3, 0, 0, 0, 4, 6],
+            setting_rows: 5,
             files_volumes: 2,
             files_rows: 3,
             files_depth: 0,
@@ -1017,15 +1015,21 @@ mod tests {
 
     #[test]
     fn settings_category_without_rows_stays_in_nav() {
-        let c = counts();
+        let mut c = counts();
         let mut n = booted();
-        n.open_settings(CAT_NETWORK, &c);
+        n.open_settings(CAT_NETWORK);
         assert!(n.settings_in_detail);
         n.handle(Action::Left, &c);
         n.handle(Action::Down, &c); // Display
         n.handle(Action::Down, &c); // Sound
-        n.handle(Action::Down, &c); // Remotes (no rows)
+        n.handle(Action::Down, &c); // Bluetooth
+        c.setting_rows = 0; // counted for the category now in focus
         assert!(n.handle(Action::Right, &c).is_empty());
+        assert!(!n.settings_in_detail);
+        // Opened straight on a category without rows: clamp hands focus to
+        // the category list.
+        n.open_settings(CAT_PRIVACY);
+        n.clamp(&c);
         assert!(!n.settings_in_detail);
     }
 
@@ -1033,7 +1037,7 @@ mod tests {
     fn back_from_a_sub_page_returns_to_its_row() {
         let c = counts();
         let mut n = Nav::new();
-        n.open_settings(CAT_SOUND, &c);
+        n.open_settings(CAT_SOUND);
         n.handle(Action::Down, &c);
         n.handle(Action::Down, &c);
         n.open_sub_page();
@@ -1071,10 +1075,10 @@ mod tests {
     fn settings_ok_activates_row() {
         let c = counts();
         let mut n = booted();
-        n.open_settings(CAT_DISPLAY, &c);
+        n.open_settings(CAT_DISPLAY);
         n.handle(Action::Down, &c);
         n.handle(Action::Down, &c);
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::ActivateSetting { category: CAT_DISPLAY, row: 2 }]);
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::ActivateSetting { row: 2 }]);
     }
 
     #[test]
@@ -1093,7 +1097,7 @@ mod tests {
     fn home_key_resets_everything() {
         let c = counts();
         let mut n = booted();
-        n.open_settings(CAT_SYSTEM, &c);
+        n.open_settings(CAT_SYSTEM);
         n.open_power_dialog();
         n.handle(Action::Home, &c);
         assert_eq!(n.screen, Screen::Home);
@@ -1104,7 +1108,7 @@ mod tests {
     fn menu_opens_quick_settings_everywhere_but_player() {
         let c = counts();
         let mut n = booted();
-        n.open_settings(CAT_DISPLAY, &c);
+        n.open_settings(CAT_DISPLAY);
         n.handle(Action::Menu, &c);
         assert!(n.quick_open);
         n.handle(Action::Back, &c);
@@ -1172,7 +1176,7 @@ mod tests {
     fn choice_screen_skips_unavailable_options() {
         let c = counts(); // options: available, unavailable, available
         let mut n = booted();
-        n.open_settings(CAT_DISPLAY, &c);
+        n.open_settings(CAT_DISPLAY);
         n.open_choice(0);
         assert_eq!(n.screen, Screen::Choice);
         n.handle(Action::Down, &c);
@@ -1207,7 +1211,7 @@ mod tests {
     fn keyboard_screen() {
         let c = counts();
         let mut n = booted();
-        n.open_settings(CAT_NETWORK, &c);
+        n.open_settings(CAT_NETWORK);
         n.open_keyboard();
         assert_eq!(n.screen, Screen::Keyboard);
         assert_eq!(n.handle(Action::Ok, &c), vec![Effect::KeyPress(1, 0)], "starts on 'q'");
@@ -1222,9 +1226,9 @@ mod tests {
     fn clamp_after_rows_shrink() {
         let mut c = counts();
         let mut n = booted();
-        n.open_settings(CAT_NETWORK, &c);
+        n.open_settings(CAT_NETWORK);
         n.settings_row = 4;
-        c.setting_rows[CAT_NETWORK] = 2;
+        c.setting_rows = 2;
         n.clamp(&c);
         assert_eq!(n.settings_row, 1);
     }

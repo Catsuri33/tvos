@@ -9,5 +9,6 @@ license.workspace = true
 libc.workspace = true
 log.workspace = true
 tvos-ipc.workspace = true
-# BlueZ is only reachable over D-Bus.
+tvos-dbus.workspace = true
+# BlueZ is only reachable over D-Bus (zbus for its agent macros).
 zbus = "5"

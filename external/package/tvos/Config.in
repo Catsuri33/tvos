@@ -11,8 +11,8 @@ config BR2_PACKAGE_TVOS
 	select BR2_PACKAGE_DAV1D # AV1 in software
 	help
 	  The TV OS userspace: init (PID 1), shell (UI), player, netd,
-	  devd, audiod, cecd, plus the policy files that define what the
-	  box supports.
+	  btd, devd, audiod, cecd, plus the policy files that define what
+	  the box supports.
 
 comment "tvos needs a glibc toolchain and a Rust-capable architecture"
 	depends on !BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS || !BR2_TOOLCHAIN_USES_GLIBC

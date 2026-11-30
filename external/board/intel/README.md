@@ -54,18 +54,22 @@ unavailable with that reason.
 ## Firmware
 
 Built into the kernel, listed in `firmware.list`: DMC (display power
-states) for every generation, GuC for Alder Lake and newer. HuC/GSC (media)
-are left out until there is a decoder. Lunar Lake and newer need the `xe`
-driver, which this board doesn't include.
+states) for every generation, GuC for Alder Lake and newer, Intel Wi-Fi
+and Bluetooth. HuC/GSC are left out: VA-API decoding works without them.
+Lunar Lake and newer need the `xe` driver, which this board doesn't
+include. The image carries no `/lib/firmware`: what isn't built in can't
+load.
 
 ## Not covered
 
 - Wi-Fi cards other than Intel AX200, AX201, AX210 and AX211 (their firmware
   is built in; see firmware.list). Enterprise (802.1X) networks.
 - Laptop lid, battery and screen brightness controls.
-- HDMI-CEC: Intel GPUs have none; use the Pulse-Eight USB adapter.
-- Bluetooth controllers and remotes (USB ones work: any keyboard, Xbox,
-  PlayStation, Switch Pro or generic USB pad).
+- HDMI-CEC: Intel GPUs have none. The Pulse-Eight USB adapter's driver is
+  built in, but it only binds once userspace attaches it to its serial
+  port.
+- Bluetooth radios other than the Bluetooth half of those Intel cards
+  (their firmware isn't built in).
 - Audio on recent laptops that need Intel's SOF DSP firmware: only the
   classic HD-Audio path is built in (HDMI audio on most desktops and mini
   PCs).

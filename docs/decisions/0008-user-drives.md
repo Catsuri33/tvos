@@ -14,10 +14,11 @@ a volume list; the shell's Files app browses only those volumes.
   `nosuid,nodev,noexec,noatime`. Formats and their mount options are listed
   in `policy/storage.toml` (FAT32, exFAT, NTFS via ntfs3, ext4). Anything
   else is listed as unsupported, never guessed at.
-- **USB.** Mass storage is accepted by *interface* class (08), and only when
-  every interface of the device is on the list: a "stick" that also exposes
-  a keyboard stays unauthorized. The kernel reads the descriptors before
-  authorization, so the check happens before any driver binds.
+- **USB.** Every USB device is accepted (decision 0005): the kernel's
+  mass-storage driver binds to any interface of class 08, whatever else
+  the device has. devd only uses the interface classes to decide what to
+  announce: a device whose interfaces are all mass storage is announced by
+  its volumes once mounted, anything else as "<name> connected".
 - **Browsing.** Names come from `read_dir` below the mount point and
   symlinks are never followed, so Files can't reach anything off the drive.
   Hidden files and OS bookkeeping folders (`System Volume Information`,
@@ -27,12 +28,14 @@ a volume list; the shell's Files app browses only those volumes.
 
 Read-only because nothing on the box writes to drives yet, and a stick
 pulled out without ejecting then can't be corrupted; it also makes "eject"
-unnecessary. Excluding by "what the system mounted" works for both layouts
-we ship: the AMD box (EFI, root, data on one NVMe) and QEMU (root and data on
-separate virtio disks), without hard-coding device names.
+unnecessary. Excluding by "what the system mounted" works for every layout
+we ship: the PC boards' disk image (EFI, root and data partitions on one
+disk: the internal NVMe or SATA disk, or the USB stick the box boots from)
+and QEMU (root and data on separate virtio disks), without hard-coding
+device names.
 
 ## Not done
 
-Opening files: video and music need the decoder (decision 0003), photos a
-viewer. SD card readers (MMC, Realtek PCIe readers) aren't in the AMD kernel
+Opening photos: there is no viewer yet (videos and music play, decision
+0003). SD card readers (MMC, Realtek PCIe readers) aren't in the kernels
 yet.

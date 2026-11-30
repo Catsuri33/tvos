@@ -46,7 +46,7 @@ struct RawInfo {
 type tav = std::ffi::c_void;
 
 extern "C" {
-    fn tav_open(url: *const c_char, lavfi: c_int, hwaccel: c_int, err: *mut c_char, len: c_int) -> *mut tav;
+    fn tav_open(url: *const c_char, hwaccel: c_int, err: *mut c_char, len: c_int) -> *mut tav;
     fn tav_close(t: *mut tav);
     fn tav_info(t: *mut tav, i: *mut RawInfo);
     fn tav_set_video_output(t: *mut tav, w: c_int, h: c_int) -> c_int;
@@ -84,7 +84,7 @@ pub enum Transfer {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Info {
-    /// None for streams without an end (generated).
+    /// None for streams without a known end (live).
     pub duration_us: Option<i64>,
     /// (width, height) of the video; None for audio only.
     pub video: Option<(u32, u32)>,
@@ -153,12 +153,12 @@ pub struct Media {
 unsafe impl Send for Media {}
 
 impl Media {
-    /// Open `url` (a path, or with `lavfi` an FFmpeg filter graph). With
-    /// `hwaccel`, video decodes on the GPU (VA-API) when it can.
-    pub fn open(url: &str, lavfi: bool, hwaccel: bool) -> Result<Self, String> {
+    /// Open `url` (a path or anything FFmpeg opens). With `hwaccel`, video
+    /// decodes on the GPU (VA-API) when it can.
+    pub fn open(url: &str, hwaccel: bool) -> Result<Self, String> {
         let u = CString::new(url).map_err(|e| e.to_string())?;
         let mut err = [0 as c_char; 256];
-        let t = unsafe { tav_open(u.as_ptr(), lavfi as c_int, hwaccel as c_int, err.as_mut_ptr(), err.len() as c_int) };
+        let t = unsafe { tav_open(u.as_ptr(), hwaccel as c_int, err.as_mut_ptr(), err.len() as c_int) };
         if t.is_null() {
             return Err(cstr(&err));
         }
@@ -224,7 +224,8 @@ impl Media {
         Ok(r as u32)
     }
 
-    pub fn next(&mut self) -> Result<Frame, String> {
+    /// Decode until the next frame (or the end).
+    pub fn next_frame(&mut self) -> Result<Frame, String> {
         let mut pts = i64::MIN;
         let r = unsafe { tav_next(self.t, &mut pts) };
         let pts = (pts != i64::MIN).then_some(pts);
@@ -321,12 +322,36 @@ impl Drop for Pcm {
 mod tests {
     use super::*;
 
-    /// A generated stream: 2 s of 1280x720 at 24000/1001 with a stereo tone.
-    const GRAPH: &str = "testsrc2=size=1280x720:rate=24000/1001:duration=2[out0];sine=frequency=440:sample_rate=48000:duration=2,aformat=channel_layouts=stereo[out1]";
+    /// A clip made by the ffmpeg CLI from FFmpeg's test sources (`inputs`
+    /// are lavfi graphs), or None without the CLI.
+    fn clip(name: &str, inputs: &[&str], codecs: &[&str]) -> Option<std::path::PathBuf> {
+        let dir = std::env::temp_dir().join(format!("tvos-av-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let mut cmd = std::process::Command::new("ffmpeg");
+        cmd.args(["-v", "error", "-y"]);
+        for i in inputs {
+            cmd.args(["-f", "lavfi", "-i", i]);
+        }
+        let ok = cmd.args(codecs).arg(&path).status().is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("no ffmpeg CLI: skipped");
+        }
+        ok.then_some(path)
+    }
 
     #[test]
     fn decodes_video_and_audio_in_order() {
-        let mut m = Media::open(GRAPH, true, false).unwrap();
+        // 2 s of 1280x720 at 24000/1001 with a stereo tone, losslessly coded
+        // so every frame and sample comes back.
+        let Some(path) = clip(
+            "av.mkv",
+            &["testsrc2=size=1280x720:rate=24000/1001:duration=2", "sine=frequency=440:sample_rate=48000:duration=2"],
+            &["-c:v", "ffv1", "-c:a", "pcm_s16le", "-ac", "2"],
+        ) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
         let i = m.info();
         assert_eq!(i.video, Some((1280, 720)));
         assert_eq!(i.fps, (24000, 1001));
@@ -336,7 +361,7 @@ mod tests {
         let mut frame = vec![0u8; 1920 * 1080 * 4];
         let (mut videos, mut samples, mut last) = (0, 0, -1);
         loop {
-            match m.next().unwrap() {
+            match m.next_frame().unwrap() {
                 Frame::Video(pts) => {
                     let pts = pts.unwrap();
                     assert!(pts > last, "video in order");
@@ -357,10 +382,11 @@ mod tests {
 
     #[test]
     fn letterboxes_a_4_3_picture() {
-        let mut m = Media::open("testsrc2=size=640x480:rate=25:duration=1", true, false).unwrap();
+        let Some(path) = clip("4x3.mkv", &["testsrc2=size=640x480:rate=25:duration=1"], &["-c:v", "ffv1"]) else { return };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
         m.set_video_output(1920, 1080);
         let mut frame = vec![0u8; 1920 * 1080 * 4];
-        while m.next().unwrap() != Frame::End {
+        while m.next_frame().unwrap() != Frame::End {
             if m.video(&mut frame, 1920 * 4).is_ok() {
                 break;
             }
@@ -374,19 +400,8 @@ mod tests {
 
     #[test]
     fn seeks_in_a_file() {
-        let dir = std::env::temp_dir().join(format!("tvos-av-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("clip.mkv");
-        let ok = std::process::Command::new("ffmpeg")
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=6", "-g", "25"])
-            .arg(&path)
-            .status()
-            .is_ok_and(|s| s.success());
-        if !ok {
-            eprintln!("no ffmpeg CLI: skipped");
-            return;
-        }
-        let mut m = Media::open(path.to_str().unwrap(), false, false).unwrap();
+        let Some(path) = clip("seek.mkv", &["testsrc2=size=320x240:rate=25:duration=6"], &["-g", "25"]) else { return };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
         let i = m.info();
         assert!(i.duration_us.is_some_and(|d| (5_900_000..=6_100_000).contains(&d)));
         assert!(i.details.container.contains("Matroska"), "{:?}", i.details);
@@ -394,13 +409,12 @@ mod tests {
         assert!(i.details.decode_threads >= 1);
         m.seek(4_000_000).unwrap();
         let first = loop {
-            if let Frame::Video(p) = m.next().unwrap() {
+            if let Frame::Video(p) = m.next_frame().unwrap() {
                 break p.unwrap();
             }
         };
         // Lands on the keyframe at or before 4 s.
         assert!((3_000_000..=4_000_000).contains(&first), "{first}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -412,13 +426,20 @@ mod gpu {
     #[ignore]
     fn gpu_details() {
         let path = std::env::var("TAV_CLIP").unwrap();
-        let mut m = super::Media::open(&path, false, true).unwrap();
-        let mut videos = 0;
-        while videos < 5 {
-            if let super::Frame::Video(_) = m.next().unwrap() {
+        let mut m = super::Media::open(&path, true).unwrap();
+        let (w, h) = (1920, 1080);
+        m.set_video_output(w as u32, h as u32);
+        let mut frame = vec![0u8; w * h * 4];
+        let (mut videos, mut convert) = (0, std::time::Duration::ZERO);
+        while videos < 60 {
+            if let super::Frame::Video(_) = m.next_frame().unwrap() {
+                let t = std::time::Instant::now();
+                m.video(&mut frame, w * 4).unwrap();
+                convert += t.elapsed();
                 videos += 1;
             }
         }
         println!("{:#?}", m.info());
+        println!("to {w}x{h} BGRX: {:.1} ms a frame", convert.as_secs_f64() * 1000.0 / videos as f64);
     }
 }

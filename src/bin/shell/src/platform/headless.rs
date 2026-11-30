@@ -243,7 +243,7 @@ pub fn run(script: &str, connect: bool) {
             with_shell(|s| s.type_text(&text.replace('_', " ")));
             advance(300);
         } else if step == "info-demo" {
-            with_shell(|s| s.demo_player_info());
+            demo_player_info();
         } else if step == "audio-demo" {
             // An AV receiver on HDMI and a USB headset, the headset in use.
             use tvos_ipc::*;
@@ -411,4 +411,69 @@ pub fn run(script: &str, connect: bool) {
         }
     }
     drop(ui);
+}
+
+/// The player screen with its information panel, as for a 4K HDR10 film
+/// with DTS-HD on a receiver, decoded on the GPU.
+fn demo_player_info() {
+    use tvos_ipc::*;
+    let info = MediaInfo {
+        uri: "file:///run/media/sda1/batman.mkv".into(),
+        title: "Batman".into(),
+        duration_ms: 10_560_000,
+        width: 3840,
+        height: 2160,
+        frame_rate_num: 24000,
+        frame_rate_den: 1001,
+        dynamic_range: DynamicRange::Hdr10,
+        audio_tracks: vec![],
+        subtitle_tracks: vec![],
+        decoder: "hevc (GPU)".into(),
+    };
+    let stats = PlaybackStats {
+        container: "Matroska / WebM".into(),
+        bitrate_kbps: Some(58_200),
+        video: Some(VideoStats {
+            codec: "hevc".into(),
+            profile: "Main 10".into(),
+            width: 3840,
+            height: 2160,
+            frame_rate: 23.976,
+            pixel_format: "yuv420p10le".into(),
+            bit_depth: 10,
+            primaries: "bt2020".into(),
+            transfer: "smpte2084".into(),
+            range: "limited".into(),
+            bitrate_kbps: None,
+            gpu: true,
+            gpu_driver: "Intel iHD driver for Intel(R) Gen Graphics - 26.3.5 ()".into(),
+            kernel_driver: "i915".into(),
+            threads: 15,
+            frame_format: "p010le".into(),
+            output_width: 1920,
+            output_height: 1080,
+            frames_decoded: 18_080,
+            frames_queued: 9,
+        }),
+        audio: Some(AudioStats {
+            codec: "dts".into(),
+            profile: "DTS-HD MA".into(),
+            channels: 6,
+            layout: "5.1(side)".into(),
+            sample_rate: 48000,
+            bitrate_kbps: Some(3_018),
+            output_channels: 6,
+            output_rate: 48000,
+            output_format: "S16".into(),
+            device: Some("hw:0,3".into()),
+            device_delay_ms: 182,
+            lipsync_ms: 40,
+            queued_ms: 1_960,
+        }),
+        audio_tracks: 2,
+        subtitle_tracks: 3,
+        clock: "sound".into(),
+        position_ms: 754_000,
+    };
+    with_shell(|s| s.show_player_panel("Batman", "MOVIES", info, stats, "Switched to 23.976 Hz"));
 }

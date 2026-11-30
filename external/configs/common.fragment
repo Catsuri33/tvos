@@ -1,0 +1,48 @@
+# What every board shares. tools/configure.sh writes common.fragment, then
+# tvos_<board>_defconfig, then dev.fragment for a development variant, into
+# output/<board>/tvos.defconfig.
+
+BR2_x86_64=y
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN_X86_64_GLIBC_STABLE=y
+
+BR2_TARGET_GENERIC_HOSTNAME="tvos"
+BR2_TARGET_GENERIC_ISSUE=""
+# Our own PID 1 (tvos-init), no getty, devtmpfs only.
+BR2_INIT_NONE=y
+BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_DEVTMPFS=y
+# BR2_TARGET_GENERIC_GETTY is not set
+BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_TVOS_PATH)/board/common/post-build.sh"
+# The image leaves out /lib/firmware: the kernel builds in what it needs.
+BR2_ROOTFS_POST_FAKEROOT_SCRIPT="$(BR2_EXTERNAL_TVOS_PATH)/board/common/post-fakeroot.sh"
+
+# The kernel: the board's linux.config (tools/kernel-config.sh), no
+# modules, firmware built in from target/lib/firmware (external.mk).
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_LATEST_VERSION=y
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_BZIMAGE=y
+BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
+BR2_PACKAGE_LINUX_FIRMWARE=y
+
+# Read-only root, writable data partition made in post-image.
+BR2_TARGET_ROOTFS_SQUASHFS=y
+BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
+# BR2_TARGET_ROOTFS_TAR is not set
+BR2_PACKAGE_HOST_E2FSPROGS=y
+
+BR2_PACKAGE_TVOS=y
+
+# Wi-Fi: iwd (and the D-Bus system bus it needs).
+BR2_PACKAGE_IWD=y
+
+# Bluetooth: BlueZ pairs and connects (controllers and keyboards through
+# HID and HID over GATT), bluez-alsa plays to headphones (A2DP, SBC).
+# btd drives both; see docs/decisions/0011-bluetooth.md.
+BR2_PACKAGE_BLUEZ5_UTILS=y
+BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_AUDIO=y
+BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HID=y
+BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HOG=y
+# BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_NETWORK is not set
+BR2_PACKAGE_BLUEZ_ALSA=y

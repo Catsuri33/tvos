@@ -17,9 +17,10 @@ use crate::{manage_link, Shared};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use tvos_dbus::{managed_objects, prop, Objects, Props, SystemBus};
 use tvos_ipc::*;
 use zbus::blocking::Connection;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
+use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 
 const IWD: &str = "net.connman.iwd";
 const AGENT_PATH: &str = "/tvos/netd/agent";
@@ -28,7 +29,9 @@ const AGENT_PATH: &str = "/tvos/netd/agent";
 type Pending = Arc<Mutex<HashMap<String, String>>>;
 
 struct Ctl {
-    conn: Connection,
+    /// The system bus; reconnected (and the agent exported again) after a
+    /// D-Bus restart.
+    bus: SystemBus,
     pending: Pending,
     /// Failure counter for `WifiError::seq`.
     errors: Mutex<u32>,
@@ -78,23 +81,20 @@ impl Agent {
     }
 }
 
-type Objects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
-
 fn objects(conn: &Connection) -> zbus::Result<Objects> {
-    let reply = conn.call_method(Some(IWD), "/", Some("org.freedesktop.DBus.ObjectManager"), "GetManagedObjects", &())?;
-    reply.body().deserialize()
+    managed_objects(conn, IWD, "/")
 }
 
-fn prop_str(props: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
-    props.get(key).and_then(|v| String::try_from(v.try_clone().ok()?).ok())
+fn prop_str(props: &Props, key: &str) -> Option<String> {
+    prop(props, key)
 }
 
-fn prop_path(props: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
-    props.get(key).and_then(|v| OwnedObjectPath::try_from(v.try_clone().ok()?).ok()).map(|p| p.to_string())
+fn prop_path(props: &Props, key: &str) -> Option<String> {
+    prop::<OwnedObjectPath>(props, key).map(|p| p.to_string())
 }
 
-fn prop_bool(props: &HashMap<String, OwnedValue>, key: &str) -> Option<bool> {
-    props.get(key).and_then(|v| bool::try_from(&**v).ok())
+fn prop_bool(props: &Props, key: &str) -> Option<bool> {
+    prop(props, key)
 }
 
 /// The station: iwd's Device that has a Station interface (an access-point
@@ -119,7 +119,8 @@ fn security(kind: &str) -> WifiSecurity {
 }
 
 /// Build the shell's view from iwd's objects and the station's ordered list.
-fn status(conn: &Connection, objs: &Objects, last_error: Option<WifiError>) -> Option<WifiStatus> {
+/// The station's view; `last_error` is filled in by `State::set_wifi`.
+fn status(conn: &Connection, objs: &Objects) -> Option<WifiStatus> {
     let (dev, name) = station(objs)?;
     let st = objs.get(&OwnedObjectPath::try_from(dev.clone()).ok()?)?.get("net.connman.iwd.Station")?;
     let state = prop_str(st, "State").unwrap_or_default();
@@ -158,31 +159,22 @@ fn status(conn: &Connection, objs: &Objects, last_error: Option<WifiError>) -> O
             })
         })
         .collect();
-    Some(WifiStatus { device: name, state, scanning: prop_bool(st, "Scanning").unwrap_or(false), networks, last_error })
+    Some(WifiStatus { device: name, state, scanning: prop_bool(st, "Scanning").unwrap_or(false), networks, last_error: None })
 }
 
 /// Wi-Fi forever: wait for iwd, register the agent, then keep the status
 /// fresh and start DHCP on station interfaces as they appear.
 pub fn run(shared: Shared) {
     let pending: Pending = Arc::default();
-    let conn = loop {
-        match Connection::system() {
-            Ok(c) => break c,
-            Err(e) => {
-                log::debug!("wifi: no system bus yet ({e})");
-                std::thread::sleep(Duration::from_secs(1));
-            }
-        }
-    };
-    if let Err(e) = conn.object_server().at(AGENT_PATH, Agent { pending: pending.clone() }) {
-        return log::error!("wifi: cannot serve the agent: {e}");
-    }
-    let _ = CTL.set(Ctl { conn: conn.clone(), pending, errors: Mutex::new(0) });
+    let agent_pending = pending.clone();
+    let bus = SystemBus::new(move |b| b.object_server().at(AGENT_PATH, Agent { pending: agent_pending.clone() }).map(|_| ()));
+    let ctl = CTL.get_or_init(|| Ctl { bus, pending, errors: Mutex::new(0) });
     let mut agent_registered = false;
     let mut managed: HashSet<String> = HashSet::new();
     let mut announced = false;
     let mut in_range: Vec<String> = Vec::new();
     loop {
+        let conn = ctl.bus.wait();
         match objects(&conn) {
             Ok(objs) => {
                 if !agent_registered {
@@ -195,14 +187,15 @@ pub fn run(shared: Shared) {
                         Err(e) => log::warn!("wifi: cannot register the agent: {e}"),
                     }
                 }
-                let last_error = shared.lock().unwrap().status.wifi.as_ref().and_then(|w| w.last_error.clone());
-                let st = status(&conn, &objs, last_error);
+                let st = status(&conn, &objs);
                 if let Some(s) = &st {
                     if !announced {
                         log::info!("wifi: {} is a station; {} networks in range", s.device, s.networks.len());
                         announced = true;
                     }
-                    let names: Vec<String> = s.networks.iter().map(|n| n.ssid.clone()).collect();
+                    // By name: signal changes reorder the list all the time.
+                    let mut names: Vec<String> = s.networks.iter().map(|n| n.ssid.clone()).collect();
+                    names.sort();
                     if names != in_range {
                         log::info!("wifi: in range: {}", if names.is_empty() { "none".into() } else { names.join(", ") });
                         in_range = names;
@@ -215,7 +208,10 @@ pub fn run(shared: Shared) {
                 shared.lock().unwrap().set_wifi(st);
             }
             Err(e) => {
-                // iwd not running (yet, or restarting): no Wi-Fi to show.
+                // iwd not running (yet, or restarting), or the bus itself
+                // went away: no Wi-Fi to show. A new connection registers
+                // the agent again.
+                ctl.bus.check(&e);
                 if agent_registered {
                     log::warn!("wifi: lost iwd ({e})");
                 }
@@ -235,11 +231,7 @@ fn record_error(shared: &Shared, ssid: &str, message: String) {
         *n
     };
     log::warn!("wifi: {ssid}: {message}");
-    let mut st = shared.lock().unwrap();
-    if let Some(mut w) = st.status.wifi.clone() {
-        w.last_error = Some(WifiError { ssid: ssid.into(), message, seq });
-        st.set_wifi(Some(w));
-    }
+    shared.lock().unwrap().set_wifi_error(WifiError { ssid: ssid.into(), message, seq });
 }
 
 /// What a failed Network.Connect means for the user.
@@ -263,7 +255,8 @@ fn connect_error(e: &zbus::Error, had_password: bool) -> String {
 /// shows up in the status.
 pub fn command(shared: &Shared, req: NetRequest) -> Result<(), String> {
     let ctl = CTL.get().ok_or("Wi-Fi isn't available (iwd isn't running)")?;
-    let objs = objects(&ctl.conn).map_err(|e| format!("Wi-Fi isn't available: {e}"))?;
+    let conn = ctl.bus.get().ok_or("Wi-Fi isn't available (no system bus)")?;
+    let objs = objects(&conn).map_err(|e| format!("Wi-Fi isn't available: {e}"))?;
     let (dev, _) = station(&objs).ok_or("No Wi-Fi adapter")?;
     let network_path = |ssid: &str| -> Option<String> {
         objs.iter()
@@ -272,7 +265,7 @@ pub fn command(shared: &Shared, req: NetRequest) -> Result<(), String> {
             .map(|(p, _)| p.to_string())
     };
     let call = |path: &str, iface: &str, method: &str| -> Result<(), String> {
-        ctl.conn.call_method(Some(IWD), path, Some(iface), method, &()).map(|_| ()).map_err(|e| e.to_string())
+        conn.call_method(Some(IWD), path, Some(iface), method, &()).map(|_| ()).map_err(|e| e.to_string())
     };
     match req {
         NetRequest::WifiScan => match call(&dev, "net.connman.iwd.Station", "Scan") {
@@ -298,7 +291,7 @@ pub fn command(shared: &Shared, req: NetRequest) -> Result<(), String> {
                 ctl.pending.lock().unwrap().insert(path.clone(), p);
             }
             log::info!("wifi: connecting to {ssid}");
-            let (conn, pending, shared) = (ctl.conn.clone(), ctl.pending.clone(), shared.clone());
+            let (conn, pending, shared) = (conn.clone(), ctl.pending.clone(), shared.clone());
             // Connect blocks until associated or failed: in its own thread.
             std::thread::spawn(move || {
                 let r = conn.call_method(Some(IWD), path.as_str(), Some("net.connman.iwd.Network"), "Connect", &());

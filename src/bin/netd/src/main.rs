@@ -35,7 +35,10 @@ fn route_metric(kind: LinkKind) -> u16 {
 #[derive(Default)]
 pub struct State {
     pub status: NetStatus,
-    subscribers: Vec<Connection>,
+    publisher: Publisher,
+    /// The last failed Wi-Fi connection: kept here, not only in the polled
+    /// status, so a poll that started before the failure can't erase it.
+    wifi_error: Option<WifiError>,
     /// DNS servers per interface from its lease; the preferred link's go
     /// to /run/resolv.conf.
     dns: Vec<(String, LinkKind, Vec<Ipv4Addr>)>,
@@ -58,7 +61,10 @@ impl State {
         write_resolv(&preferred);
     }
 
-    pub fn set_wifi(&mut self, wifi: Option<WifiStatus>) {
+    pub fn set_wifi(&mut self, mut wifi: Option<WifiStatus>) {
+        if let Some(w) = &mut wifi {
+            w.last_error = self.wifi_error.clone();
+        }
         if self.status.wifi != wifi {
             self.status.wifi = wifi;
             self.notify();
@@ -77,9 +83,15 @@ impl State {
         self.notify();
     }
 
+    /// A Wi-Fi connection failed: shown with the next status.
+    pub fn set_wifi_error(&mut self, e: WifiError) {
+        self.wifi_error = Some(e);
+        let wifi = self.status.wifi.clone();
+        self.set_wifi(wifi);
+    }
+
     fn notify(&mut self) {
-        let msg = NetResponse::Status(self.status.clone());
-        self.subscribers.retain_mut(|c| c.send(&msg).is_ok());
+        self.publisher.publish(&NetResponse::Status(self.status.clone()));
     }
 }
 
@@ -274,7 +286,11 @@ fn exchange(sock: &UdpSocket, msg: &[u8], xid: u32, mac: [u8; 6], want: u8) -> O
 
 fn acquire(iface: &str, mac: [u8; 6]) -> Result<dhcp::Lease, String> {
     let sock = dhcp_socket(iface).map_err(|e| format!("socket: {e}"))?;
-    let xid = (Instant::now().elapsed().as_nanos() as u32) ^ u32::from_be_bytes([mac[2], mac[3], mac[4], mac[5]]) ^ std::process::id();
+    // A fresh random transaction id: a late reply to an earlier exchange
+    // must not match this one.
+    let mut b = [0u8; 4];
+    unsafe { libc::getrandom(b.as_mut_ptr().cast(), b.len(), 0) };
+    let xid = u32::from_ne_bytes(b) ^ u32::from_be_bytes([mac[2], mac[3], mac[4], mac[5]]);
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let host = host.trim();
     let offer = exchange(&sock, &dhcp::build(dhcp::DISCOVER, xid, mac, None, None, host), xid, mac, dhcp::OFFER)
@@ -493,18 +509,27 @@ fn main() {
             let _ = ctl.set_addr("lo", Ipv4Addr::LOCALHOST, Ipv4Addr::new(255, 0, 0, 0));
             let _ = ctl.set_up("lo");
         }
-        let found = interfaces();
-        if found.is_empty() {
+        if interfaces().is_empty() {
             log::warn!("no supported network interfaces");
         }
-        for (name, kind) in found {
-            // Wi-Fi interfaces are taken on when iwd reports them as
-            // stations (wifi.rs): an interface iwd runs as an access point
-            // must not get a DHCP client.
-            if kind == LinkKind::Ethernet {
-                let shared = shared.clone();
-                std::thread::spawn(move || manage_link(name, kind, shared));
-            }
+        // Ethernet links, including USB adapters plugged in later: looked
+        // for every 5 s. Wi-Fi interfaces are taken on when iwd reports them
+        // as stations (wifi.rs): an interface iwd runs as an access point
+        // must not get a DHCP client.
+        {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                let mut managed = std::collections::HashSet::new();
+                loop {
+                    for (name, kind) in interfaces() {
+                        if kind == LinkKind::Ethernet && managed.insert(name.clone()) {
+                            let shared = shared.clone();
+                            std::thread::spawn(move || manage_link(name, kind, shared));
+                        }
+                    }
+                    std::thread::sleep(Duration::from_secs(5));
+                }
+            });
         }
         let shared = shared.clone();
         std::thread::spawn(move || wifi::run(shared));
@@ -543,13 +568,8 @@ fn main() {
                     }
                 }
                 NetRequest::Subscribe => {
-                    let mut st = shared.lock().unwrap();
-                    let snapshot = NetResponse::Status(st.status.clone());
-                    if c.send(&snapshot).is_ok() {
-                        if let Ok(clone) = c.try_clone() {
-                            st.subscribers.push(clone);
-                        }
-                    }
+                    let st = shared.lock().unwrap();
+                    st.publisher.subscribe(&c, &NetResponse::Status(st.status.clone()));
                 }
             }
         }

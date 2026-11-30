@@ -198,7 +198,6 @@ export component AppWindow inherits Window {
                 progress: root.player-progress;
                 playing: root.player-playing;
                 controls: root.player-controls;
-                video: root.player-video;
                 info-open: root.player-info-open;
                 info-rows: root.player-info-rows;
                 info-scroll: root.player-info-scroll;
@@ -263,7 +262,7 @@ export component AppWindow inherits Window {
             date: root.date;
         }
 
-        // Dialog (power, refresh rate picker, keep-refresh-rate confirm)
+        // Dialog (power, keep-refresh-rate confirm)
         Rectangle {
             visible: root.dialog-open;
             background: #0B0D10B8;
@@ -300,7 +299,6 @@ export component AppWindow inherits Window {
                         for o[i] in root.dialog-options: DialogButton {
                             text: o.label;
                             danger: o.danger;
-                            selected: o.selected;
                             focused: root.dialog-focus == i;
                         }
                     }

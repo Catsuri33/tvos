@@ -1,7 +1,8 @@
 //! Minimal logger: `<service> <level> message` on stderr.
 //!
-//! On the box, init redirects each service's stderr to the serial console and
-//! to `/run/log/<service>.log`, so there is exactly one place logs go.
+//! On the box, init collects each service's stderr: it goes to the console
+//! and to `/run/log/<service>.log` (development builds: the boot's folder in
+//! `/data/log`), so there is exactly one place logs go.
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 

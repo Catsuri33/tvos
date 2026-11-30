@@ -10,7 +10,9 @@
 
 pub mod logger;
 pub mod proto;
+mod publisher;
 mod transport;
 
 pub use proto::*;
+pub use publisher::Publisher;
 pub use transport::{run_dir, socket_path, Connection, Server};

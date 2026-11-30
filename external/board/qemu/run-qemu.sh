@@ -7,6 +7,9 @@
 # id, e.g. 8087:0033 for Intel AX211) to the VM, to pair real controllers
 # and headphones. The host loses Bluetooth while the VM runs, and needs
 # write access to the device (/dev/bus/usb/BBB/DDD).
+#
+# DATA_DISK=path boots with another data partition image (the smoke test
+# uses its own, so it never wipes this one).
 set -eu
 DIR="$(cd "$(dirname "$0")" && pwd)"
 MODE="${1:-window}"
@@ -30,7 +33,7 @@ exec qemu-system-x86_64 \
     -kernel "$DIR/bzImage" \
     -append "root=/dev/vda ro rootfstype=squashfs console=ttyS0 quiet loglevel=3 init=/sbin/init drm.edid_firmware=Virtual-1:edid/tvos-tv.bin" \
     -drive file="$DIR/rootfs.squashfs",if=virtio,format=raw,readonly=on \
-    -drive file="$DIR/data.ext4",if=virtio,format=raw \
+    -drive file="${DATA_DISK:-$DIR/data.ext4}",if=virtio,format=raw \
     -vga none -device virtio-gpu-pci,xres=1920,yres=1080,edid=on \
     -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
     -device qemu-xhci \

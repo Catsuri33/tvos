@@ -1,0 +1,59 @@
+# Kernel options the PC boards share (Intel, AMD: UEFI firmware, disks,
+# HD-Audio codecs, Ethernet), on top of board/common/linux.fragment. See
+# tools/kernel-config.sh.
+
+CONFIG_NR_CPUS=32
+# The firmware boots the kernel directly (EFI stub, no bootloader, no menu);
+# its command line is built in. rootwait: a USB stick shows up after the
+# kernel is ready to mount root, so it must wait for it.
+CONFIG_EFI=y
+CONFIG_EFI_STUB=y
+CONFIG_CMDLINE_BOOL=y
+CONFIG_CMDLINE="root=PARTLABEL=rootfs ro rootwait rootfstype=squashfs console=ttyS0,115200 quiet loglevel=3 init=/sbin/init"
+CONFIG_EFI_PARTITION=y
+CONFIG_PARTITION_ADVANCED=y
+
+# --- power and thermal ---
+CONFIG_SUSPEND=y
+CONFIG_CPU_FREQ=y
+CONFIG_THERMAL=y
+
+# --- disks: NVMe, SATA ---
+CONFIG_BLK_DEV_NVME=y
+CONFIG_ATA=y
+CONFIG_SATA_AHCI=y
+
+# --- sound: analog codecs (headphone jack, built-in speakers, line out)
+# through the classic HD-Audio codec drivers. On Intel DSP platforms
+# (Meteor Lake and others) the legacy driver takes the controller because
+# SOF isn't built (no DSP firmware); the jack works, digital mics don't.
+# Laptop speakers behind smart amplifiers (Cirrus CS35L41, TI TAS2781)
+# are not covered. The HDMI codec driver exposes the ELD (what the TV or
+# receiver decodes); its vendor part is per board. ---
+CONFIG_SND_HDA_CODEC_REALTEK=y
+CONFIG_SND_HDA_CODEC_ALC260=y
+CONFIG_SND_HDA_CODEC_ALC262=y
+CONFIG_SND_HDA_CODEC_ALC268=y
+CONFIG_SND_HDA_CODEC_ALC269=y
+CONFIG_SND_HDA_CODEC_ALC662=y
+CONFIG_SND_HDA_CODEC_ALC680=y
+CONFIG_SND_HDA_CODEC_ALC861=y
+CONFIG_SND_HDA_CODEC_ALC861VD=y
+CONFIG_SND_HDA_CODEC_ALC880=y
+CONFIG_SND_HDA_CODEC_ALC882=y
+CONFIG_SND_HDA_CODEC_CONEXANT=y
+CONFIG_SND_HDA_CODEC_SIGMATEL=y
+CONFIG_SND_HDA_CODEC_VIA=y
+CONFIG_SND_HDA_CODEC_ANALOG=y
+CONFIG_SND_HDA_CODEC_SENARYTECH=y
+CONFIG_SND_HDA_CODEC_CMEDIA=y
+CONFIG_SND_HDA_CODEC_CIRRUS=y
+CONFIG_SND_HDA_CODEC_CS420X=y
+CONFIG_SND_HDA_CODEC_CS421X=y
+CONFIG_SND_HDA_CODEC_HDMI=y
+
+# --- Ethernet: Realtek (most mini PCs, 2.5G included) and Intel i225/i226 ---
+CONFIG_NET_VENDOR_REALTEK=y
+CONFIG_R8169=y
+CONFIG_NET_VENDOR_INTEL=y
+CONFIG_IGC=y

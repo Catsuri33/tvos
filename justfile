@@ -7,9 +7,12 @@ run_dir := env_var_or_default("XDG_RUNTIME_DIR", "/tmp") / "tvos"
 default:
     @just --list
 
-# Unit tests for the whole Rust workspace.
+# Unit tests for the whole Rust workspace, and the committed EDID of the
+# QEMU board's simulated TV still matches tools/make-edid.py.
 test:
     cd src && cargo test --workspace
+    mkdir -p {{run_dir}}
+    tools/make-edid.py {{run_dir}}/tvos-tv.bin && cmp {{run_dir}}/tvos-tv.bin external/board/qemu/firmware/edid/tvos-tv.bin
 
 # Build the userspace for this PC (desktop backend included).
 build:
@@ -28,7 +31,7 @@ screenshots: build
     TVOS_POLICY_DIR=policy TVOS_DATA_DIR=target-data TVOS_RUN_DIR={{run_dir}} \
     src/target/debug/tvos-shell --backend headless --script \
       "shot:shots/splash.png boot shot:shots/home.png menu shot:shots/quick.png back \
-       up up up right right ok shot:shots/settings.png"
+       up right ok shot:shots/settings.png"
 
 # Configure a board's Buildroot output directory: qemu, amd, intel, or a
 # development variant (amd-dev, intel-dev).
@@ -44,9 +47,16 @@ image board="qemu":
 image-userspace board="qemu":
     make -C output/{{board}} tvos-rebuild all
 
-# Regenerate a board's full kernel config from its fragment.
+# Regenerate a board's full kernel config from its fragments, with a clean
+# copy of the kernel Buildroot downloaded (its build trees aren't clean).
 kernel-config board="qemu":
-    tools/kernel-config.sh {{board}} $(ls -d output/*/build/linux-[0-9]* | head -1)
+    #!/bin/sh
+    set -eu
+    tarball=$(ls dl/linux/linux-[0-9]*.tar.xz buildroot/dl/linux/linux-[0-9]*.tar.xz 2>/dev/null | sort -V | tail -1)
+    [ -n "$tarball" ] || { echo "no kernel tarball: build an image first"; exit 1; }
+    src="output/kernel-src/$(basename "$tarball" .tar.xz)"
+    [ -d "$src" ] || { mkdir -p output/kernel-src; tar -xf "$tarball" -C output/kernel-src; }
+    tools/kernel-config.sh {{board}} "$src"
 
 # Boot the QEMU image in a window.
 run-qemu:

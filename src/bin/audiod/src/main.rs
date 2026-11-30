@@ -11,8 +11,7 @@
 //! Bluetooth headphones and speakers are outputs too, from bluez-alsa (see
 //! `bluetooth`).
 //!
-//! Not in this build: UI sound mixing. UI sound requests are refused, not
-//! silently dropped.
+//! Not in this build: UI sounds (there is no request for them yet).
 
 mod bluetooth;
 
@@ -20,7 +19,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tvos_alsa::{analog_outputs, enabled_passthrough, hdmi_pins, max_channels, passthrough_formats, unmute_analog, usb_outputs, SinkCaps};
+use tvos_alsa::{analog_outputs, enabled_passthrough, hdmi_pins, max_channels, passthrough_formats, unmute_analog, usb_outputs, AnalogOutput, SinkCaps};
 use tvos_ipc::*;
 use tvos_policy::AudioPolicy;
 use tvos_settings::Settings;
@@ -102,7 +101,7 @@ fn scan(
     arrivals: &mut Arrivals,
     unmuted: &mut Unmuted,
     proc_asound: &Path,
-    bus: Option<&zbus::blocking::Connection>,
+    bus: Option<(&zbus::blocking::Connection, &tvos_dbus::SystemBus)>,
 ) -> AudioStatus {
     let mut outputs: Vec<AudioOutput> = Vec::new();
     // Order of appearance decides Auto at boot (the last one wins): built-in
@@ -120,27 +119,30 @@ fn scan(
     }
     unmuted.retain(|id| analog.iter().any(|a| &a.card_id == id));
     let analog_caps: HashMap<u32, SinkCaps> = analog.iter().map(|a| (a.card, tvos_alsa::analog_caps(proc_asound, a.card))).collect();
-    for a in analog.iter().filter(|a| a.connected && a.jack != "Headphone" && !a.jack.starts_with("Headphone")) {
+    let headphone = |a: &AnalogOutput| a.jack.starts_with("Headphone");
+    for a in analog.iter().filter(|a| a.connected && !headphone(a)) {
         outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &analog_caps[&a.card], Some(format!("hw:{},0", a.card))));
     }
     // Each card's connected HDMI pins (in ELD order) play through its
     // connected HDMI PCM devices (in number order).
     let mut hdmi_used: HashMap<u32, usize> = HashMap::new();
+    let mut hdmi_pcms: HashMap<u32, Vec<u32>> = HashMap::new();
     for pin in hdmi_pins(proc_asound) {
         let name = if pin.caps.monitor_name.is_empty() { "HDMI".into() } else { pin.caps.monitor_name.clone() };
         let k = hdmi_used.entry(pin.card).or_default();
-        let pcm = tvos_alsa::connected_hdmi_pcms(pin.card).get(*k).map(|d| format!("hw:{},{d}", pin.card));
+        let pcms = hdmi_pcms.entry(pin.card).or_insert_with(|| tvos_alsa::connected_hdmi_pcms(pin.card));
+        let pcm = pcms.get(*k).map(|d| format!("hw:{},{d}", pin.card));
         *k += 1;
         outputs.push(output(policy, settings, pin.device_id(), name, OutputKind::Hdmi, &pin.caps, pcm));
     }
-    for a in analog.iter().filter(|a| a.connected && (a.jack == "Headphone" || a.jack.starts_with("Headphone"))) {
+    for a in analog.iter().filter(|a| a.connected && headphone(a)) {
         outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &analog_caps[&a.card], Some(format!("hw:{},0", a.card))));
     }
     for usb in usb_outputs(proc_asound) {
         outputs.push(output(policy, settings, usb.device_id(), usb.name.clone(), OutputKind::Usb, &usb.caps, Some(format!("hw:{},0", usb.card))));
     }
     // Bluetooth headphones and speakers, in the order they connected.
-    for bt in bus.map(bluetooth::outputs).unwrap_or_default() {
+    for bt in bus.map(|(c, b)| bluetooth::outputs(c, b)).unwrap_or_default() {
         outputs.push(output(policy, settings, bt.device_id(), bt.name.clone(), OutputKind::Bluetooth, &bt.caps, Some(bt.pcm.clone())));
     }
     // Two identical devices: the second gets a suffix so each has its own id.
@@ -183,14 +185,14 @@ fn main() {
             let mut last: Option<AudioStatus> = None;
             let mut arrivals = Arrivals::default();
             let mut unmuted = Unmuted::new();
+            // The system bus, for Bluetooth outputs (none without it); a
+            // new connection after a D-Bus restart.
+            let bus = tvos_dbus::SystemBus::new(|_| Ok(()));
+            // The shell writes the settings; re-read when the file changes.
+            let mut settings = tvos_settings::Reader::new();
             loop {
-                // The system bus, for Bluetooth outputs (none without it).
-                // Opened every scan: a connection kept from before a D-Bus
-                // restart would see nothing.
-                let bus = zbus::blocking::Connection::system().ok();
-                // The shell writes the settings; read them fresh every scan.
-                let settings = tvos_settings::Store::open().get().clone();
-                let s = scan(&policy, &settings, &mut arrivals, &mut unmuted, Path::new("/proc/asound"), bus.as_ref());
+                let conn = bus.get();
+                let s = scan(&policy, settings.get(), &mut arrivals, &mut unmuted, Path::new("/proc/asound"), conn.as_ref().map(|c| (c, &bus)));
                 if last.as_ref() != Some(&s) {
                     for o in &s.outputs {
                         log::info!(
@@ -227,9 +229,6 @@ fn main() {
         while let Ok(Some(req)) = c.recv::<AudioRequest>() {
             let resp = match req {
                 AudioRequest::Status => AudioResponse::Status(status.lock().unwrap().clone()),
-                AudioRequest::PlaySound { .. } => {
-                    AudioResponse::Error { message: "UI sounds aren't implemented in this build".into() }
-                }
             };
             if c.send(&resp).is_err() {
                 return;

@@ -17,7 +17,8 @@ TVOS_LICENSE = MIT
 TVOS_DEPENDENCIES = host-rustc ffmpeg alsa-lib
 TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude buildroot --exclude output --exclude 'output-*' \
-	--exclude src/target --exclude .git --exclude docs --exclude tests
+	--exclude src/target --exclude .git --exclude docs --exclude tests \
+	--exclude dl --exclude shots --exclude target-data --exclude tools
 
 TVOS_BINS = init shell player netd btd devd audiod cecd
 

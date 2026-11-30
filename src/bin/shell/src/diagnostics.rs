@@ -5,7 +5,7 @@
 use crate::app::DisplayState;
 use tvos_display::edid::{Edid, VrrSource};
 use tvos_display::Mode;
-use tvos_ipc::{AudioOutput, AudioStatus, OutputKind};
+use tvos_ipc::{AudioOutput, AudioStatus};
 
 /// One line of the page. `header` starts a section.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -316,27 +316,6 @@ fn signal_lines(e: &Edid, d: &DisplayState) -> Vec<Line> {
     out
 }
 
-fn kind_name(k: OutputKind) -> &'static str {
-    match k {
-        OutputKind::Hdmi => "HDMI",
-        OutputKind::Usb => "USB",
-        OutputKind::Analog => "Analog",
-        OutputKind::Bluetooth => "Bluetooth",
-    }
-}
-
-/// Passthrough formats by their usual names.
-fn passthrough_name(f: &str) -> &str {
-    match f {
-        "ac3" => "AC-3",
-        "eac3" => "E-AC-3",
-        "truehd" => "Dolby TrueHD",
-        "dts" => "DTS",
-        "dtshd-ma" => "DTS-HD MA",
-        other => other,
-    }
-}
-
 pub fn audio_lines(status: Option<&AudioStatus>) -> Vec<Line> {
     let Some(st) = status else {
         let mut l = line("Audio", "Service not running");
@@ -359,7 +338,7 @@ pub fn audio_lines(status: Option<&AudioStatus>) -> Vec<Line> {
 fn device_lines(o: &AudioOutput, active: bool) -> Vec<Line> {
     let d = &o.details;
     let mut out = Vec::new();
-    let connection = if d.connection.is_empty() { kind_name(o.kind).to_string() } else { d.connection.clone() };
+    let connection = if d.connection.is_empty() { crate::labels::output_kind(o.kind).to_string() } else { d.connection.clone() };
     let mut l = line("Connection", join(&[connection, o.pcm.clone().unwrap_or_default()]));
     l.header = format!("AUDIO · {}", o.name);
     l.description = join(&[d.card.clone(), d.chip.clone().unwrap_or_default()]);
@@ -386,10 +365,10 @@ fn device_lines(o: &AudioOutput, active: bool) -> Vec<Line> {
     if let Some(ms) = d.latency_ms {
         out.push(line("Reported latency", format!("{ms} ms")));
     }
-    let supported: Vec<&str> = o.supported_passthrough.iter().map(|f| passthrough_name(f)).collect();
+    let supported: Vec<&str> = o.supported_passthrough.iter().map(|f| crate::labels::passthrough_short(f)).collect();
     let mut l = line("Passthrough", if supported.is_empty() { "None".into() } else { supported.join(" · ") });
     if !supported.is_empty() {
-        let on: Vec<&str> = o.passthrough.iter().map(|f| passthrough_name(f)).collect();
+        let on: Vec<&str> = o.passthrough.iter().map(|f| crate::labels::passthrough_short(f)).collect();
         l.description = if on.is_empty() { "Off with this device's settings.".into() } else { format!("On with this device's settings: {}.", on.join(", ")) };
     }
     out.push(l);

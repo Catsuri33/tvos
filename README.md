@@ -16,13 +16,14 @@ only: the shell owns the display through KMS and reads input from evdev.
 buildroot/   Buildroot, pinned (2026.08.2), never edited
 external/    BR2_EXTERNAL: defconfigs, boards (kernel configs, images), tvos package
 src/         Rust workspace
-  bin/       init, shell, player, netd, devd, audiod, cecd   (btd: not started)
-  lib/       display, media, alsa, input, ipc, policy, settings
+  bin/       init, shell, player, netd, btd, devd, audiod, cecd
+  lib/       display, media, av, alsa, input, ipc, policy, settings
   ui/        .slint files: theme tokens, components, screens
 policy/      what the box supports, as data
 assets/      fonts (Inter, Space Grotesk; OFL)
 docs/        architecture.md, decisions/
-tools/       kernel-config.sh, qemu-smoke.py, flash.sh, dev configs
+tools/       configure.sh, kernel-config.sh, qemu-smoke.py, efi-boot-test.py,
+             make-edid.py, make-test-drive.sh, flash.sh, dev configs
 tests/       media.toml (clip expectations), hardware/ test plans
 justfile     build, test, run, image, smoke
 ```
@@ -52,28 +53,38 @@ M = Menu (quick settings), Space = play/pause, P = power.
 
 ## State
 
-Working: boot straight into the UI with nothing else drawn, Home / All apps
-/ Quick settings / Settings / player screens from the design system, D-pad
-navigation, settings persisted on the data partition, DHCP networking, any USB
-keyboard or game controller (no allowlist), audio outputs (HDMI by ELD, USB
-headsets/DACs) with settings per device (docs/decisions/0010-audio-per-device.md), CEC remote keys and
-One Touch Play, refresh-rate decision for content, supervised services,
-clean power off and reboot, notifications with a history in Quick settings
-(unread count on Home), Bluetooth: controllers, keyboards and remotes to
-navigate, headphones and speakers as audio outputs (docs/decisions/0011-bluetooth.md),
-Settings > Diagnostics with what the TV and audio
-devices report (EDID, ELD, USB and codec descriptors). Files app: browses USB drives
-(FAT32, exFAT, NTFS, ext4), mounted read-only by devd; the system's own
-partitions are never shown (see docs/decisions/0008-user-drives.md). Wi-Fi
-(WPA2/WPA3 Personal) through iwd: Settings > Network, with an on-screen
-keyboard for the password (docs/decisions/0009-wifi.md). Playback: one
-player for everything (videos and music from Files), FFmpeg with VA-API on Intel GPUs, sound on the active output, our
-own clock and A/V sync (docs/decisions/0003-player.md).
+Working:
+
+- boot straight into the UI with nothing else drawn; Home, All apps, Quick
+  settings, Settings and the player from the design system; D-pad
+  navigation; settings on the data partition; supervised services; clean
+  power off and reboot;
+- input: any USB keyboard, remote or game controller (no allowlist), and
+  Bluetooth controllers, keyboards and remotes paired from Settings
+  (docs/decisions/0005-usb-devices.md, 0011-bluetooth.md); CEC remote keys
+  and One Touch Play where the kernel exposes a CEC device;
+- display: the TV's modes, refresh-rate matching for content, VRR where the
+  GPU drives it (docs/decisions/0004-refresh-rate.md);
+- playback: one player for everything (videos and music from Files),
+  FFmpeg with VA-API on Intel GPUs, our own clock and A/V sync
+  (docs/decisions/0003-player.md);
+- audio outputs: HDMI (by ELD), analog, USB headsets and DACs, Bluetooth
+  headphones and speakers, each with its own settings
+  (docs/decisions/0010-audio-per-device.md);
+- network: Ethernet (DHCP) and Wi-Fi (WPA2/WPA3 Personal through iwd, with
+  an on-screen keyboard for the password; docs/decisions/0009-wifi.md);
+- Files: USB drives (FAT32, exFAT, NTFS, ext4) mounted read-only by devd;
+  the system's own partitions are never shown
+  (docs/decisions/0008-user-drives.md);
+- notifications with a history in Quick settings (unread count on Home);
+  Settings > Diagnostics with what the TV and audio devices report (EDID,
+  ELD, USB and codec descriptors).
 
 The only apps are Files and Settings. Not yet: a media library (no recently
-played or continue watching on Home), search, profiles, video on a KMS overlay
-plane (frames are copied by the CPU), HDR output and tone mapping, audio
-passthrough to receivers, subtitles and track selection, a photo viewer,
-Enterprise Wi-Fi, Bluetooth headset microphones and codecs beyond SBC, UI sounds, updates, Raspberry Pi 5.
+played or continue watching on Home), search, profiles, video on a KMS
+overlay plane (frames are copied by the CPU), HDR output and tone mapping,
+audio passthrough to receivers, subtitles and track selection, a photo
+viewer, Enterprise Wi-Fi, Bluetooth headset microphones and codecs beyond
+SBC, UI sounds, updates, Raspberry Pi 5.
 See [docs/architecture.md](docs/architecture.md) and
 [docs/decisions/](docs/decisions/).

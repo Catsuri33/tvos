@@ -3,8 +3,8 @@
 # The "TV" here is a window on the host, usually 1080p or smaller, and the
 # virtual GPU copies every frame to the host. A 4K UI would be rendered at
 # four times the cost and then scaled down by the viewer, which makes text
-# shimmer. So the VM runs the UI at its design size, 1080p. Only the `ui`
-# list differs from the shipped policy.
+# shimmer. So the VM runs the UI at its design size, 1080p. Only the
+# `outputs` and `ui` lists differ from the shipped policy.
 # The VM's only output is virtio-gpu's.
 outputs = ["Virtual"]
 

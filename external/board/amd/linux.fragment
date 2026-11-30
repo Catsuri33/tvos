@@ -1,127 +1,24 @@
-# TV OS kernel for an AMD Ryzen mini PC (RDNA2/RDNA3 integrated graphics),
-# on top of `make tinyconfig`. No modules.
-# `tools/kernel-config.sh amd <kernel-src>` regenerates linux.config.
+# TV OS kernel for an AMD Ryzen mini PC (RDNA2/RDNA3 integrated graphics).
+# On top of board/common/linux.fragment and board/common/efi/linux.fragment;
+# built-in firmware from firmware.list. `tools/kernel-config.sh amd
+# <kernel-src>` regenerates linux.config.
 
 # --- core ---
-CONFIG_64BIT=y
-CONFIG_SMP=y
-CONFIG_NR_CPUS=32
-CONFIG_PRINTK=y
-CONFIG_PRINTK_TIME=y
-CONFIG_BUG=y
-CONFIG_MULTIUSER=y
-CONFIG_FUTEX=y
-CONFIG_EPOLL=y
-CONFIG_SIGNALFD=y
-CONFIG_TIMERFD=y
-CONFIG_EVENTFD=y
-CONFIG_SHMEM=y
-CONFIG_INOTIFY_USER=y
-CONFIG_POSIX_TIMERS=y
-CONFIG_BINFMT_ELF=y
-CONFIG_KALLSYMS=y
 CONFIG_CPU_SUP_AMD=y
 CONFIG_X86_AMD_PLATFORM_DEVICE=y
-CONFIG_PCI=y
-CONFIG_PCI_MSI=y
-CONFIG_ACPI=y
-CONFIG_EFI=y
-CONFIG_EFI_STUB=y
-# The firmware boots the kernel directly (EFI stub, no bootloader, no menu);
-# its command line is built in. rootwait: a USB stick shows up after the
-# kernel is ready to mount root, so it must wait for it.
-CONFIG_CMDLINE_BOOL=y
-CONFIG_CMDLINE="root=PARTLABEL=rootfs ro rootwait rootfstype=squashfs console=ttyS0,115200 quiet loglevel=3 init=/sbin/init"
-CONFIG_EFI_PARTITION=y
-CONFIG_PARTITION_ADVANCED=y
-CONFIG_RTC_CLASS=y
-CONFIG_RTC_DRV_CMOS=y
-CONFIG_HW_RANDOM=y
 CONFIG_HW_RANDOM_AMD=y
-# CONFIG_MODULES is not set
 
-# Memory types: without MTRR and PAT the kernel can't map memory
-# write-combined, and GPU drivers fall back to uncached mappings for the
-# display buffers (i915: through the aperture). Measured on an i7-11850H:
-# over a second per 1080p frame. tinyconfig turns both off.
-CONFIG_MTRR=y
-CONFIG_X86_PAT=y
-
-# --- power, thermal, watchdog ---
-CONFIG_SUSPEND=y
-CONFIG_CPU_FREQ=y
+# --- power, watchdog ---
 CONFIG_X86_AMD_PSTATE=y
-CONFIG_THERMAL=y
-CONFIG_WATCHDOG=y
 CONFIG_SP5100_TCO=y
 
-# --- console: serial only, nothing drawn on the screen ---
-CONFIG_TTY=y
-CONFIG_SERIAL_8250=y
-CONFIG_SERIAL_8250_CONSOLE=y
-# CONFIG_VT is not set
-# CONFIG_FRAMEBUFFER_CONSOLE is not set
-# CONFIG_LOGO is not set
-
-# --- storage and filesystems ---
-CONFIG_BLOCK=y
-CONFIG_BLK_DEV=y
-CONFIG_BLK_DEV_NVME=y
-CONFIG_ATA=y
-CONFIG_SATA_AHCI=y
-CONFIG_MISC_FILESYSTEMS=y
-CONFIG_SQUASHFS=y
-CONFIG_SQUASHFS_ZSTD=y
-CONFIG_EXT4_FS=y
-CONFIG_VFAT_FS=y
-CONFIG_PROC_FS=y
-CONFIG_SYSFS=y
-CONFIG_TMPFS=y
-CONFIG_DEVTMPFS=y
-CONFIG_DEVTMPFS_MOUNT=y
-
-# --- display: amdgpu with Display Core (HDR metadata, planes) ---
-CONFIG_DRM=y
+# --- display: amdgpu with Display Core (HDR metadata, planes). It loads
+# before the root fs is mounted: its firmware is built in (firmware.list,
+# Phoenix / Radeon 780M; see the board README). ---
 CONFIG_DRM_AMDGPU=y
 CONFIG_DRM_AMD_DC=y
-CONFIG_DRM_PANIC=y
-# CONFIG_DRM_FBDEV_EMULATION is not set
-# amdgpu loads before the root fs is mounted: its firmware is built in.
-# List from firmware.list (Phoenix / Radeon 780M); see board README.
-CONFIG_EXTRA_FIRMWARE="amdgpu/psp_13_0_4_toc.bin amdgpu/psp_13_0_4_ta.bin amdgpu/gc_11_0_1_pfp.bin amdgpu/gc_11_0_1_me.bin amdgpu/gc_11_0_1_mec.bin amdgpu/gc_11_0_1_rlc.bin amdgpu/gc_11_0_1_imu.bin amdgpu/gc_11_0_1_mes_2.bin amdgpu/gc_11_0_1_mes1.bin amdgpu/sdma_6_0_1.bin amdgpu/dcn_3_1_4_dmcub.bin amdgpu/vcn_4_0_2.bin"
 
-# --- input: evdev, USB HID, IR receiver (ITE/Nuvoton CIR) ---
-CONFIG_INPUT=y
-CONFIG_INPUT_EVDEV=y
-CONFIG_USB_SUPPORT=y
-CONFIG_USB=y
-CONFIG_USB_PCI=y
-CONFIG_USB_XHCI_HCD=y
-CONFIG_HID_SUPPORT=y
-CONFIG_HID=y
-CONFIG_HID_GENERIC=y
-CONFIG_USB_HID=y
-# Any keyboard or game controller works when plugged in (decision 0005):
-# drivers for the common ones whose generic HID path falls short.
-# Keyboards and receivers with quirks:
-CONFIG_HID_APPLE=y
-CONFIG_HID_LOGITECH=y
-CONFIG_HIDRAW=y
-CONFIG_HID_LOGITECH_DJ=y
-CONFIG_HID_LOGITECH_HIDPP=y
-CONFIG_HID_MICROSOFT=y
-# Controllers: Xbox 360/One/Series and XInput pads (8BitDo, ...), PS3/PS4
-# (sony), PS5 (playstation), Switch Pro (nintendo). Others are generic HID.
-CONFIG_INPUT_JOYSTICK=y
-CONFIG_JOYSTICK_XPAD=y
-CONFIG_HID_SONY=y
-CONFIG_HID_PLAYSTATION=y
-CONFIG_HID_NINTENDO=y
-# ...which need LEDs (player lights) and battery reporting.
-CONFIG_NEW_LEDS=y
-CONFIG_LEDS_CLASS=y
-CONFIG_LEDS_CLASS_MULTICOLOR=y
-CONFIG_POWER_SUPPLY=y
+# --- input: IR receivers (ITE/Nuvoton CIR) ---
 CONFIG_RC_CORE=y
 CONFIG_RC_DECODERS=y
 CONFIG_IR_NEC_DECODER=y
@@ -130,120 +27,10 @@ CONFIG_RC_DEVICES=y
 CONFIG_IR_ITE_CIR=y
 CONFIG_IR_NUVOTON=y
 
-# --- HDMI audio ---
-CONFIG_SOUND=y
-CONFIG_SND=y
-CONFIG_SND_PCI=y
-CONFIG_SND_HDA_INTEL=y
-# Analog outputs: headphone jack, built-in speakers, line out, through the
-# classic HD-Audio codec drivers. On Meteor Lake and other DSP platforms
-# the legacy driver takes the controller because SOF isn't built (no DSP
-# firmware); the jack works, digital mics don't. Laptop speakers behind
-# smart amplifiers (Cirrus CS35L41, TI TAS2781) are not covered.
-CONFIG_SND_HDA_GENERIC=y
-CONFIG_SND_HDA_CODEC_REALTEK=y
-CONFIG_SND_HDA_CODEC_ALC260=y
-CONFIG_SND_HDA_CODEC_ALC262=y
-CONFIG_SND_HDA_CODEC_ALC268=y
-CONFIG_SND_HDA_CODEC_ALC269=y
-CONFIG_SND_HDA_CODEC_ALC662=y
-CONFIG_SND_HDA_CODEC_ALC680=y
-CONFIG_SND_HDA_CODEC_ALC861=y
-CONFIG_SND_HDA_CODEC_ALC861VD=y
-CONFIG_SND_HDA_CODEC_ALC880=y
-CONFIG_SND_HDA_CODEC_ALC882=y
-CONFIG_SND_HDA_CODEC_CONEXANT=y
-CONFIG_SND_HDA_CODEC_SIGMATEL=y
-CONFIG_SND_HDA_CODEC_VIA=y
-CONFIG_SND_HDA_CODEC_ANALOG=y
-CONFIG_SND_HDA_CODEC_SENARYTECH=y
-CONFIG_SND_HDA_CODEC_CMEDIA=y
-CONFIG_SND_HDA_CODEC_CIRRUS=y
-CONFIG_SND_HDA_CODEC_CS420X=y
-CONFIG_SND_HDA_CODEC_CS421X=y
-# USB audio: headsets, DACs, speakers (each keeps its own settings).
-CONFIG_SND_USB=y
-CONFIG_SND_USB_AUDIO=y
-# The HDMI codec driver exposes the ELD (what the TV/receiver decodes).
-CONFIG_SND_HDA_CODEC_HDMI=y
+# --- sound: AMD HDMI codec ---
 CONFIG_SND_HDA_CODEC_HDMI_ATI=y
 
-# --- HDMI-CEC through a Pulse-Eight USB adapter ---
-CONFIG_MEDIA_SUPPORT=y
-CONFIG_MEDIA_CEC_SUPPORT=y
-CONFIG_USB_PULSE8_CEC=y
-CONFIG_USB_ACM=y
-CONFIG_SERIO=y
-CONFIG_SERIO_SERPORT=y
-
-# --- network: IPv4, Ethernet (Realtek 2.5G is the common mini-PC NIC) ---
-CONFIG_NET=y
-CONFIG_INET=y
-CONFIG_UNIX=y
-CONFIG_PACKET=y
-CONFIG_NETDEVICES=y
-CONFIG_NET_CORE=y
-CONFIG_ETHERNET=y
-CONFIG_NET_VENDOR_REALTEK=y
-CONFIG_R8169=y
-CONFIG_NET_VENDOR_INTEL=y
-CONFIG_IGC=y
-# CONFIG_IPV6 is not set
-
-# --- user drives (Files app): USB mass storage, FAT32/exFAT/NTFS/ext4 ---
-# devd mounts them read-only per policy/storage.toml.
-CONFIG_SCSI=y
-CONFIG_BLK_DEV_SD=y
-CONFIG_USB_STORAGE=y
-CONFIG_USB_UAS=y
-CONFIG_FAT_DEFAULT_UTF8=y
-CONFIG_EXFAT_FS=y
-CONFIG_NTFS3_FS=y
-CONFIG_NLS_CODEPAGE_437=y
-CONFIG_NLS_ISO8859_1=y
-CONFIG_NLS_UTF8=y
-
-# --- Wi-Fi core: cfg80211/mac80211 for iwd, and the kernel crypto iwd uses
-# (AF_ALG hashes and ciphers, keyctl). The same set Buildroot's iwd package
-# would patch in silently; listed here so linux.config shows it.
-CONFIG_WIRELESS=y
-CONFIG_WLAN=y
-CONFIG_CFG80211=y
-CONFIG_MAC80211=y
-CONFIG_RFKILL=y
-CONFIG_CRYPTO_USER_API_HASH=y
-CONFIG_CRYPTO_USER_API_SKCIPHER=y
-CONFIG_CRYPTO_AES=y
-CONFIG_CRYPTO_CBC=y
-CONFIG_CRYPTO_CMAC=y
-CONFIG_CRYPTO_DES=y
-CONFIG_CRYPTO_ECB=y
-CONFIG_CRYPTO_HMAC=y
-CONFIG_CRYPTO_MD5=y
-CONFIG_CRYPTO_SHA1=y
-CONFIG_CRYPTO_SHA256=y
-CONFIG_CRYPTO_SHA512=y
-CONFIG_KEYS=y
-CONFIG_KEY_DH_OPERATIONS=y
-CONFIG_ASYMMETRIC_KEY_TYPE=y
-CONFIG_ASYMMETRIC_PUBLIC_KEY_SUBTYPE=y
-CONFIG_X509_CERTIFICATE_PARSER=y
-CONFIG_PKCS7_MESSAGE_PARSER=y
-CONFIG_PKCS8_PRIVATE_KEY_PARSER=y
-
 # No Wi-Fi driver for this board yet (common mini-PC cards: MediaTek
-# MT7921/MT7922, Intel AX200/AX210). Without the core above, iwd would fail
-# to start and be restarted forever.
-
-# --- Bluetooth: BlueZ drives it (management interface); controllers and
-# keyboards as HID through uhid, over Classic and LE; A2DP to headphones
-# needs only L2CAP. Every Intel, Realtek and MediaTek radio in a PC is a
-# USB device (btusb). See docs/decisions/0011-bluetooth.md. ---
-CONFIG_BT=y
-CONFIG_BT_BREDR=y
-CONFIG_BT_LE=y
-CONFIG_BT_HCIBTUSB=y
-CONFIG_UHID=y
-# AVRCP: headphone media buttons become key events (uinput).
-CONFIG_INPUT_MISC=y
-CONFIG_INPUT_UINPUT=y
+# MT7921/MT7922, Intel AX200/AX210). Without the Wi-Fi core (common
+# fragment), iwd would fail to start and be restarted forever. Bluetooth
+# has the driver but no firmware: Realtek and MediaTek radios need theirs.

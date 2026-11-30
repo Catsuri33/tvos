@@ -7,15 +7,9 @@
 //! delay. The device's name comes from BlueZ.
 
 use tvos_alsa::{FormatCaps, SinkCaps};
+use tvos_dbus::{get_prop, managed_objects, prop, SystemBus};
 use zbus::blocking::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
-
-type Props = std::collections::HashMap<String, OwnedValue>;
-type Objects = std::collections::HashMap<OwnedObjectPath, std::collections::HashMap<String, Props>>;
-
-fn prop<T: TryFrom<OwnedValue>>(props: &Props, key: &str) -> Option<T> {
-    props.get(key).and_then(|v| T::try_from(v.try_clone().ok()?).ok())
-}
+use zbus::zvariant::OwnedObjectPath;
 
 /// One connected Bluetooth audio device.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,14 +38,15 @@ fn format_bits(format: u16) -> u32 {
     (format & 0xff) as u32
 }
 
-pub fn outputs(bus: &Connection) -> Vec<BtOutput> {
-    let objs: Objects = match bus
-        .call_method(Some("org.bluealsa"), "/org/bluealsa", Some("org.freedesktop.DBus.ObjectManager"), "GetManagedObjects", &())
-        .and_then(|r| r.body().deserialize())
-    {
+/// `system` is told when the connection broke, to open a new one.
+pub fn outputs(bus: &Connection, system: &SystemBus) -> Vec<BtOutput> {
+    let objs = match managed_objects(bus, "org.bluealsa", "/org/bluealsa") {
         Ok(o) => o,
         // bluez-alsa not running (yet): no Bluetooth outputs.
-        Err(_) => return vec![],
+        Err(e) => {
+            system.check(&e);
+            return vec![];
+        }
     };
     let mut out: Vec<(u32, BtOutput)> = objs
         .values()
@@ -64,12 +59,8 @@ pub fn outputs(bus: &Connection) -> Vec<BtOutput> {
             }
             let device: OwnedObjectPath = prop(p, "Device")?;
             let address = address_of(device.as_str())?;
-            let name = bus
-                .call_method(Some("org.bluez"), device.as_str(), Some("org.freedesktop.DBus.Properties"), "Get", &("org.bluez.Device1", "Alias"))
-                .ok()
-                .and_then(|r| r.body().deserialize::<OwnedValue>().ok())
-                .and_then(|v| String::try_from(v).ok())
-                .unwrap_or_else(|| address.clone());
+            let name: String =
+                get_prop(bus, "org.bluez", device.as_str(), "org.bluez.Device1", "Alias").unwrap_or_else(|| address.clone());
             let channels: u8 = prop(p, "Channels").unwrap_or(2);
             let rate: u32 = prop(p, "Sampling").unwrap_or(48000);
             let codec: String = prop(p, "Codec").unwrap_or_else(|| "SBC".into());

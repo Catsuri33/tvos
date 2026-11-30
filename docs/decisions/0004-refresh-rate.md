@@ -66,7 +66,10 @@ Off and stays saved for when VRR is back. Every multi-value setting works
 this way (its own screen, each option explained, unavailable ones greyed
 with why): HDR Auto on an SDR TV, Always on a TV with a single rate. `[refresh_matching] vrr` in display-modes.toml can forbid it.
 
-Not done: pacing video frames at the content cadence is the player's job
-once the decoder and video plane exist; today only the decision and the
-VRR switch are real. virtio-gpu has no VRR, so in QEMU the "GPU can't"
-path is what runs; amdgpu reports `vrr_capable` on VRR TVs.
+Playback follows the decision: the mode switch (or VRR) happens when the
+player reports the stream, before it starts, and the shell shows each
+frame on the refresh where it is due (decision 0003). Not done: with VRR
+on, frames still go out at the display's refresh cadence; flipping at the
+content's own cadence needs the video plane. virtio-gpu has no VRR, so in
+QEMU the "GPU can't" path is what runs; amdgpu reports `vrr_capable` on
+VRR TVs.

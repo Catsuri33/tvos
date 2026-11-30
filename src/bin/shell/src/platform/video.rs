@@ -4,11 +4,12 @@
 //! `tvos_media::video`) are the bottom layer and the UI is drawn over them:
 //! Slint renders into a transparent overlay (it still only redraws what
 //! changed), and at each refresh the frame that is due by the media clock
-//! is copied out and the overlay blended over it, only on the rows where
-//! the UI paints something (the controls, a toast, a dialog). Nothing is
-//! composed when neither the frame nor the UI changed.
+//! is written into the scanout buffer in one pass, the overlay blended over
+//! it only on the rows where the UI paints something (the controls, a
+//! toast, a dialog). Those rows are blended in a cached row buffer: the
+//! scanout buffer is write-combined, never read back. Nothing is composed
+//! when neither the frame nor the UI changed.
 
-use crate::platform::Xrgb;
 use slint::platform::software_renderer::PremultipliedRgbaColor;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -25,6 +26,8 @@ pub struct VideoLayer {
     width: usize,
     height: usize,
     shown: Option<usize>,
+    /// One row being blended (cached memory).
+    row: Vec<u32>,
     /// The overlay must be drawn whole (just started).
     pub fresh: bool,
     stats: (u64, u64, Instant),
@@ -52,6 +55,7 @@ impl VideoLayer {
             width: w as usize,
             height: h as usize,
             shown: None,
+            row: vec![0; w as usize],
             fresh: true,
             stats: (0, 0, Instant::now()),
             totals: FrameTotals::default(),
@@ -98,44 +102,57 @@ impl VideoLayer {
         new
     }
 
-    /// The current frame with the UI over it, into `dst` (the screen).
-    pub fn compose(&self, dst: &mut [Xrgb]) {
+    /// The current frame with the UI over it, into `dst` (the screen,
+    /// `stride` pixels a row). Each pixel of `dst` is written once and
+    /// never read.
+    pub fn compose(&mut self, dst: &mut [u32], stride: usize) {
         let (vw, vh) = self.ring.size();
         let (vw, vh) = (vw as usize, vh as usize);
-        let stride = self.ring.stride();
+        let src_stride = self.ring.stride();
         let frame = self.shown.map(|i| self.ring.frame(i));
-        let w = self.width;
-        for y in 0..self.height {
-            let out = &mut dst[y * w..(y + 1) * w];
-            // The picture (black where there's none: before the first
-            // frame, or a ring of another size during a mode change).
-            match frame {
-                Some(f) if y < vh => {
-                    let n = vw.min(w);
-                    let src: &[u32] = unsafe { std::slice::from_raw_parts(f[y * stride..].as_ptr() as *const u32, n) };
-                    for (o, s) in out[..n].iter_mut().zip(src) {
-                        *o = Xrgb(*s);
-                    }
-                    out[n..].iter_mut().for_each(|o| *o = Xrgb(0));
-                }
-                _ => out.iter_mut().for_each(|o| *o = Xrgb(0)),
-            }
+        let w = self.width.min(stride);
+        let rows = self.height.min(dst.len() / stride.max(1));
+        let n = vw.min(w);
+        for y in 0..rows {
+            // The picture's row (none before the first frame, or below a
+            // ring of another size during a mode change).
+            let src: Option<&[u32]> = match frame {
+                Some(f) if y < vh => Some(unsafe { std::slice::from_raw_parts(f[y * src_stride..].as_ptr() as *const u32, n) }),
+                _ => None,
+            };
+            let out = &mut dst[y * stride..y * stride + w];
             if !self.rows[y] {
+                match src {
+                    Some(s) => {
+                        out[..n].copy_from_slice(s);
+                        out[n..].fill(0);
+                    }
+                    None => out.fill(0),
+                }
                 continue;
             }
-            let ov = &self.overlay[y * w..(y + 1) * w];
-            for (o, p) in out.iter_mut().zip(ov) {
+            let row = &mut self.row[..w];
+            match src {
+                Some(s) => {
+                    row[..n].copy_from_slice(s);
+                    row[n..].fill(0);
+                }
+                None => row.fill(0),
+            }
+            let ov = &self.overlay[y * self.width..y * self.width + w];
+            for (o, p) in row.iter_mut().zip(ov) {
                 match p.alpha {
                     0 => {}
-                    255 => o.0 = (p.red as u32) << 16 | (p.green as u32) << 8 | p.blue as u32,
+                    255 => *o = (p.red as u32) << 16 | (p.green as u32) << 8 | p.blue as u32,
                     a => {
                         let k = 255 - a as u32;
-                        let v = o.0;
+                        let v = *o;
                         let mix = |ov: u8, shift: u32| (ov as u32 + (((v >> shift) & 0xff) * k + 127) / 255).min(255) << shift;
-                        o.0 = mix(p.red, 16) | mix(p.green, 8) | mix(p.blue, 0);
+                        *o = mix(p.red, 16) | mix(p.green, 8) | mix(p.blue, 0);
                     }
                 }
             }
+            out.copy_from_slice(row);
         }
     }
 }
@@ -163,10 +180,12 @@ mod tests {
         // Row 1, pixel 0: half-transparent white (premultiplied 128).
         v.overlay[4] = PremultipliedRgbaColor { red: 128, green: 128, blue: 128, alpha: 128 };
         v.ui_rendered(&[(0, 0, 4, 2)]);
-        let mut dst = vec![Xrgb(0); 8];
-        v.compose(&mut dst);
-        assert_eq!(dst[0].0, 0xC08040, "untouched picture");
-        assert_eq!(dst[4].0, (128 + (0xC0 * 127 + 127) / 255) << 16 | (128 + (0x80 * 127 + 127) / 255) << 8 | (128 + (0x40 * 127 + 127) / 255));
-        assert_eq!(dst[5].0, 0xC08040);
+        // A wider scanout buffer (pitch > width), like real ones.
+        let mut dst = vec![0xDEAD_BEEFu32; 6 * 2];
+        v.compose(&mut dst, 6);
+        assert_eq!(dst[0], 0xC08040, "untouched picture");
+        assert_eq!(dst[6], (128 + (0xC0 * 127 + 127) / 255) << 16 | (128 + (0x80 * 127 + 127) / 255) << 8 | (128 + (0x40 * 127 + 127) / 255));
+        assert_eq!(dst[7], 0xC08040);
+        assert_eq!(dst[4], 0xDEAD_BEEF, "padding past the width is left alone");
     }
 }

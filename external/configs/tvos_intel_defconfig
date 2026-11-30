@@ -1,68 +1,30 @@
 # TV OS for PCs with Intel integrated graphics (mini PCs, desktops, laptops),
-# booted straight from UEFI from the internal disk or a USB stick.
-
-BR2_x86_64=y
-
-BR2_TOOLCHAIN_EXTERNAL=y
-BR2_TOOLCHAIN_EXTERNAL_BOOTLIN=y
-BR2_TOOLCHAIN_EXTERNAL_BOOTLIN_X86_64_GLIBC_STABLE=y
-
-BR2_TARGET_GENERIC_HOSTNAME="tvos"
-BR2_TARGET_GENERIC_ISSUE=""
-# Our own PID 1 (tvos-init), no shell, no getty, devtmpfs only.
-BR2_INIT_NONE=y
-BR2_SYSTEM_BIN_SH_NONE=y
-BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_DEVTMPFS=y
-# BR2_TARGET_GENERIC_GETTY is not set
-# BR2_PACKAGE_BUSYBOX is not set
-BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_TVOS_PATH)/board/common/rootfs-overlay"
-BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_TVOS_PATH)/board/common/post-build.sh"
-BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_TVOS_PATH)/board/common/efi/post-image.sh"
-
-BR2_LINUX_KERNEL=y
-BR2_LINUX_KERNEL_LATEST_VERSION=y
-BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
-BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_TVOS_PATH)/board/intel/linux.config"
-BR2_LINUX_KERNEL_BZIMAGE=y
-BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
-
-# Read-only root, writable data partition made in post-image.
-BR2_TARGET_ROOTFS_SQUASHFS=y
-BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
-# BR2_TARGET_ROOTFS_TAR is not set
-BR2_PACKAGE_HOST_E2FSPROGS=y
-
-BR2_PACKAGE_TVOS=y
-# Video decoding on the GPU (VA-API): Intel's media driver (iHD), Broadwell
-# and newer, Meteor Lake included. FFmpeg uses it through libva.
-BR2_PACKAGE_INTEL_MEDIADRIVER=y
+# booted straight from UEFI from the internal disk or a USB stick. On top of
+# common.fragment (tools/configure.sh).
 
 # x86-64-v2, not v3: Intel N-series (Jasper Lake) mini PCs lack AVX2.
 BR2_x86_x86_64_v2=y
-BR2_PACKAGE_LINUX_FIRMWARE=y
-BR2_PACKAGE_LINUX_FIRMWARE_I915=y
+
+# No shell in release images (development builds add busybox).
+BR2_SYSTEM_BIN_SH_NONE=y
+# BR2_PACKAGE_BUSYBOX is not set
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_TVOS_PATH)/board/common/rootfs-overlay"
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_TVOS_PATH)/board/common/efi/post-image.sh"
 BR2_PACKAGE_HOST_GENIMAGE=y
 BR2_PACKAGE_HOST_DOSFSTOOLS=y
 BR2_PACKAGE_HOST_MTOOLS=y
 
-# Wi-Fi: iwd (and the D-Bus system bus it needs).
-BR2_PACKAGE_IWD=y
-# Firmware for Intel Wi-Fi 6/6E (AX200, AX201, AX210, AX211) and the
-# regulatory database; built into the kernel (see board/intel/linux.fragment).
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_TVOS_PATH)/board/intel/linux.config"
+# Firmware built into the kernel (board/intel/firmware.list): i915, Intel
+# Wi-Fi 6/6E (AX200, AX201, AX210, AX211) with the regulatory database,
+# and the Bluetooth half of those cards.
+BR2_PACKAGE_LINUX_FIRMWARE_I915=y
 BR2_PACKAGE_LINUX_FIRMWARE_IWLWIFI_22000=y
 BR2_PACKAGE_LINUX_FIRMWARE_IWLWIFI_22260=y
 BR2_PACKAGE_LINUX_FIRMWARE_IWLWIFI_6E=y
 BR2_PACKAGE_WIRELESS_REGDB=y
-
-# Bluetooth: BlueZ pairs and connects (controllers and keyboards through
-# HID and HID over GATT), bluez-alsa plays to headphones (A2DP, SBC).
-# btd drives both; see docs/decisions/0011-bluetooth.md.
-BR2_PACKAGE_BLUEZ5_UTILS=y
-BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_AUDIO=y
-BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HID=y
-BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HOG=y
-# BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_NETWORK is not set
-BR2_PACKAGE_BLUEZ_ALSA=y
-# Firmware for Intel Bluetooth (the AX200-AX211 radios above); built into
-# the kernel too (see board/intel/firmware.list).
 BR2_PACKAGE_LINUX_FIRMWARE_IBT=y
+
+# Video decoding on the GPU (VA-API): Intel's media driver (iHD), Broadwell
+# and newer, Meteor Lake included. FFmpeg uses it through libva.
+BR2_PACKAGE_INTEL_MEDIADRIVER=y

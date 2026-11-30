@@ -10,30 +10,37 @@ settings we control; own the code wherever policy lives.
 | Layer | What | Who decides |
 |---|---|---|
 | Firmware / boot | UEFI boots the kernel's EFI stub directly (no menu); QEMU boots `-kernel` | board config |
-| Kernel | tinyconfig + one fragment per board, no modules | `external/board/*/linux.fragment` |
+| Kernel | tinyconfig + shared and per-board fragments, no modules; firmware built in | `external/board/{common,*}/linux.fragment`, `firmware.list` |
 | PID 1 | `tvos-init`: mounts, ordered start, supervision, shutdown | `/etc/tvos/services.toml` |
 | Policy | display modes, audio formats, storage, keymaps | `policy/*.toml` |
-| Services | `shell`, `netd`, `devd`, `player`, `audiod`, `cecd` | our code |
+| Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd` | our code |
+| Third-party daemons | `dbus-daemon`, `iwd` (Wi-Fi), `bluetoothd` (BlueZ), `bluealsa` (A2DP) | started and supervised by init; driven by netd, btd and audiod |
 | UI | Slint, used only as a renderer; we own KMS and evdev | `src/ui/*.slint` |
 
 ## Processes
 
 ```
-                 tvos-init (PID 1)
-   ┌──────────┬─────────┼──────────┬──────────┬──────────┐
- shell      netd      devd      player     audiod     cecd
- KMS+evdev  DHCPv4    netlink   clock,     ELD,       /dev/cec*
- Slint UI   links     USB plug  position   passthru   remote keys
-   ▲  ▲        │         │         │          │          │
-   │  └────────┴─────────┴─────────┴──────────┴──────────┘
+                          tvos-init (PID 1)
+   ┌─────────┬─────────┬─────────┼─────────┬─────────┬─────────┐
+ shell     player    netd      btd       devd     audiod     cecd
+ KMS+evdev FFmpeg,   DHCPv4,   pairing,  netlink, outputs,  /dev/cec*
+ Slint UI  clock,    Wi-Fi     agent     USB,     ELD,      remote
+ present   ALSA      (iwd)     (BlueZ)   drives   bluealsa  keys
+   ▲  ▲       │         │         │         │        │         │
+   │  └───────┴─────────┴─────────┴─────────┴────────┴─────────┘
    │        JSON lines over Unix sockets in /run/tvos
-   └── evdev (/dev/input) for remotes, keyboards and controllers
+   ├── evdev (/dev/input) for remotes, keyboards and controllers
+   └── video frames from the player (memory-mapped frame ring)
+
+ netd, btd and audiod talk D-Bus to iwd, bluetoothd and bluealsa.
 ```
 
 * Every process owns one socket, `/run/tvos/<name>.sock`. Messages are the
   enums in `src/lib/ipc/src/proto.rs`, one JSON document per line.
-* The shell owns the display (decision 0002). The player sends position and
-  stream info; the shell decides display mode changes.
+* The shell owns the display (decision 0002). The player decodes into a
+  shared frame ring and sends position and stream info; the shell shows
+  each frame when it is due and decides display mode changes (decisions
+  0003, 0004, 0007).
 * A service that exits is restarted by init with backoff (100 ms doubling
   to 10 s). The shell is started first so the splash is on screen within a
   second of the kernel handing over.
@@ -63,10 +70,12 @@ D-pad behaviour unit-tested and the views dumb.
 
 Backends (`src/bin/shell/src/platform/`):
 
-* `kms`: the device. Opens `/dev/dri/card*`, picks the mode, double-buffers
-  dumb buffers with page flips, reads `/dev/input/event*` directly with key
-  repeat at the design system's 8 steps/s.
-* `desktop`: a winit window on a development PC; keyboard = remote.
+* `kms`: the device. Opens `/dev/dri/card*`, picks the mode, presents dumb
+  buffers (page flips on real GPUs, damage copies on virtual ones; decision
+  0007), reads `/dev/input/event*` directly with key repeat at the design
+  system's 8 steps/s. `video.rs` puts the player's frames under the UI.
+* desktop (in `main.rs`): a Slint window on a development PC; keyboard =
+  remote.
 * `headless`: renders PNGs from a scripted key sequence with simulated
   time; used for screenshots and UI regression checks.
 
@@ -74,10 +83,12 @@ Backends (`src/bin/shell/src/platform/`):
 
 Stated plainly so nothing pretends otherwise:
 
-* **Video decoding.** The player has the real clock, state machine, IPC and
-  display-mode matching, but plays a simulated stream (decision 0003).
-* **UI sounds.** audiod refuses `PlaySound` instead of dropping it silently.
-* **Apps.** The launcher's app list is fixed; apps without an implementation
-  say so when opened.
+* **Video planes and HDR.** Frames are converted and copied by the CPU
+  under the UI; no KMS overlay plane, no HDR output or tone mapping
+  (decision 0003).
+* **Audio passthrough** to receivers: sound is always decoded to PCM.
+* **Subtitles, track selection, a media library, search, profiles, a
+  photo viewer.** The only apps are Files and Settings.
+* **UI sounds.**
 * **Updates** (A/B with RAUC or SWUpdate).
 * **Raspberry Pi 5 target.** Only the board notes exist.

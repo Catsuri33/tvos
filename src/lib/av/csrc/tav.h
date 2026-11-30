@@ -8,7 +8,7 @@ typedef struct tav_pcm tav_pcm;
 enum { TAV_EOF = 0, TAV_VIDEO = 1, TAV_AUDIO = 2 };
 
 struct tav_info {
-    int64_t duration_us; /* 0 if unknown (live, generated) */
+    int64_t duration_us; /* 0 if unknown (live streams) */
     int width, height;   /* 0 without video */
     int fps_num, fps_den;
     int transfer; /* 0 SDR, 1 PQ (HDR10), 2 HLG */
@@ -33,8 +33,8 @@ struct tav_info {
     int64_t frames_decoded, gpu_frames;
 };
 
-/* `lavfi`: `url` is an FFmpeg filter graph (generated streams). */
-tav *tav_open(const char *url, int lavfi, int hwaccel, char *err, int errlen);
+/* `hwaccel`: decode video on the GPU (VA-API) when it can. */
+tav *tav_open(const char *url, int hwaccel, char *err, int errlen);
 void tav_close(tav *t);
 void tav_info(tav *t, struct tav_info *info);
 /* Video frames are scaled to fit w x h (BGRX), with black bars. */

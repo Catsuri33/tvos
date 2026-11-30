@@ -9,27 +9,18 @@
 use crate::{udp_on, Ctl};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
+use tvos_dbus::{managed_objects, prop};
 use zbus::blocking::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::zvariant::Value;
 
 pub const SSID: &str = "TVOS-Test";
 pub const PASSPHRASE: &str = "tvostest1234";
 const AP_ADDR: Ipv4Addr = Ipv4Addr::new(192, 168, 77, 1);
 const LEASE_ADDR: Ipv4Addr = Ipv4Addr::new(192, 168, 77, 10);
 
-type Objects = std::collections::HashMap<OwnedObjectPath, std::collections::HashMap<String, std::collections::HashMap<String, OwnedValue>>>;
-
 fn device_path(conn: &Connection, iface: &str) -> Option<String> {
-    let objs: Objects = conn
-        .call_method(Some("net.connman.iwd"), "/", Some("org.freedesktop.DBus.ObjectManager"), "GetManagedObjects", &())
-        .ok()?
-        .body()
-        .deserialize()
-        .ok()?;
-    objs.iter().find_map(|(p, ifs)| {
-        let name = ifs.get("net.connman.iwd.Device")?.get("Name")?;
-        (String::try_from(name.try_clone().ok()?).ok()? == iface).then(|| p.to_string())
-    })
+    let objs = managed_objects(conn, "net.connman.iwd", "/").ok()?;
+    objs.iter().find_map(|(p, ifs)| (prop::<String>(ifs.get("net.connman.iwd.Device")?, "Name")? == iface).then(|| p.to_string()))
 }
 
 pub fn run(iface: &str) -> ! {

@@ -246,6 +246,48 @@ impl Store {
     }
 }
 
+/// The settings as another process sees them (audiod): re-read only when
+/// the file changes, and never touched. The shell owns the file; a file it
+/// can't parse is the shell's to set aside.
+pub struct Reader {
+    path: PathBuf,
+    /// Modification time and size of the copy in memory.
+    stamp: Option<(std::time::SystemTime, u64)>,
+    settings: Settings,
+}
+
+impl Default for Reader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Reader {
+    pub fn new() -> Self {
+        Self::at(data_dir().join("settings.toml"))
+    }
+
+    pub fn at(path: PathBuf) -> Self {
+        Self { path, stamp: None, settings: Settings::default() }
+    }
+
+    /// The current settings, re-read if the file changed since last time.
+    pub fn get(&mut self) -> &Settings {
+        let stamp = std::fs::metadata(&self.path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+        if stamp != self.stamp {
+            self.stamp = stamp;
+            self.settings = match std::fs::read_to_string(&self.path) {
+                Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
+                    log::warn!("{}: {e}; using defaults", self.path.display());
+                    Settings::default()
+                }),
+                Err(_) => Settings::default(),
+            };
+        }
+        &self.settings
+    }
+}
+
 fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -273,6 +315,18 @@ mod tests {
         let d = std::env::temp_dir().join(format!("tvos-settings-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d.join("settings.toml")
+    }
+
+    #[test]
+    fn reader_follows_the_file_and_never_touches_it() {
+        let path = tmp("reader");
+        let mut r = Reader::at(path.clone());
+        assert_eq!(r.get(), &Settings::default());
+        Store::open_at(path.clone()).update(|s| s.screen_saver_minutes = 30).unwrap();
+        assert_eq!(r.get().screen_saver_minutes, 30);
+        std::fs::write(&path, "not = [toml").unwrap();
+        assert_eq!(r.get(), &Settings::default());
+        assert!(path.exists(), "a reader leaves a bad file to its owner");
     }
 
     #[test]
