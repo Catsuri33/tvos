@@ -1227,6 +1227,9 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
     }
     pf->full_range = f->color_range == AVCOL_RANGE_JPEG;
     t->last_sw_format = ((AVHWFramesContext *)f->hw_frames_ctx->data)->sw_format;
+    /* As it is: no tone mapping (the frames before may have had some,
+     * converted while the TV was still in SDR). */
+    t->tone_desc[0] = 0;
     return 1;
 #endif
 }

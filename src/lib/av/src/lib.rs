@@ -1206,6 +1206,16 @@ mod gpu {
         };
         let mut m = Media::open(path.to_str().unwrap(), true).unwrap();
         m.set_video_output(1920, 1080);
+        // The first frames are converted while the TV is still in SDR:
+        // tone-mapped, and the information panel says so.
+        let mut frame = vec![0u8; 1920 * 1080 * 4];
+        loop {
+            if let Frame::Video(_) = m.next_frame().unwrap() {
+                m.video(&mut frame, 1920 * 4).unwrap();
+                break;
+            }
+        }
+        assert!(!m.info().details.tone_map.is_empty(), "tone-mapped for SDR");
         m.set_hdr_output(Transfer::Pq);
         let mut first = None;
         for _ in 0..200 {
@@ -1222,6 +1232,7 @@ mod gpu {
             }
         }
         let pf = first.expect("a video frame");
+        assert_eq!(m.info().details.tone_map, "", "on the plane as it is: not tone-mapped any more");
         assert_eq!(pf.src, [0, 0, 3840, 1608]);
         assert_eq!(pf.dst, (0, 138, 1920, 804), "2.39:1 letterboxed in 1080p");
         assert_eq!((pf.encoding, pf.full_range), (YcbcrEncoding::Bt2020, false));
