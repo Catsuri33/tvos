@@ -490,7 +490,41 @@ impl Shell {
     }
 
     /// One remote action, from any source.
+    /// Where the user is, in words, for development logs: "Home", "Player
+    /// + Quick settings", "Settings + dialog PowerMenu".
+    fn place(&self) -> String {
+        let mut p = format!("{:?}", self.nav.screen);
+        if self.nav.quick_open {
+            p.push_str(" + Quick settings");
+        }
+        if let Some(d) = self.nav.dialog {
+            p.push_str(&format!(" + dialog {:?}", d.kind));
+        }
+        p
+    }
+
     pub fn action(&mut self, action: Action) {
+        // Development builds log what the user does, to follow a session on
+        // real hardware afterwards. Never on the keyboard screen: the keys
+        // pressed there spell what is typed (a Wi-Fi password).
+        let dev = tvos_ipc::logger::development();
+        let before = dev.then(|| self.place());
+        if dev && self.nav.screen != Screen::Keyboard {
+            log::info!("input: {} on {}", action.name(), before.as_deref().unwrap_or_default());
+        }
+        self.action_inner(action);
+        if let Some(before) = before {
+            let after = self.place();
+            if after != before {
+                log::info!("screen: {before} -> {after}");
+                if self.nav.screen == Screen::Keyboard {
+                    log::info!("input: typing on the keyboard screen (keys not logged)");
+                }
+            }
+        }
+    }
+
+    fn action_inner(&mut self, action: Action) {
         self.last_input = Instant::now();
         if self.asleep {
             // The first key only wakes the screen.

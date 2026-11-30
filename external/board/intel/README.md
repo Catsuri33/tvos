@@ -32,7 +32,15 @@ sudo umount /mnt
 ```
 
 `kernel.log` is the whole kernel log from the first line, `init.log` and
-`<service>.log` the rest. A kernel panic stays on screen.
+`<service>.log` the rest, every line with the time since boot so they line
+up. A kernel panic stays on screen. Or, from the repository, `just hw-logs`
+copies them all into `shots/hw-logs/` (no root needed).
+
+On these builds the logs also follow a session: every remote key and the
+screen it was pressed on (not on the on-screen keyboard: those keys would
+spell what was typed), screen changes, and, while something plays, what
+the information panel shows every 10 s (how frames reach the screen, the
+sound's path, late frames).
 
 Boot the PC from the USB stick (firmware boot menu, often F12, F10 or Esc).
 Secure Boot must be off: the kernel isn't signed. The stick holds an EFI

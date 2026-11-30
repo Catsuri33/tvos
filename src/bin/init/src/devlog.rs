@@ -8,7 +8,11 @@
 //!   /data/log/boot-<n>/<service>.log
 //!
 //! The last `KEEP` boots are kept. The data filesystem is synced every
-//! second, so pulling the power loses at most about a second of log.
+//! second, so pulling the power loses at most about a second of log. Each
+//! line of init.log and the services' logs starts with the time since boot,
+//! as the kernel's do, so all of them line up.
+//!
+//! `just hw-logs` copies them from the stick plugged into a PC.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
@@ -26,21 +30,33 @@ pub fn is_dev_cmdline(cmdline: &str) -> bool {
     cmdline.split_whitespace().any(|w| w == "tvos.dev")
 }
 
+/// Lines written to log files carry the time since boot (development
+/// builds: set by `start`).
+static STAMP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// A log file written line by line (made durable by the syncer thread that
 /// `start` runs on development builds).
 pub struct SyncedFile {
     file: File,
+    stamp: bool,
 }
 
 impl SyncedFile {
     pub fn create(path: &Path) -> Option<Self> {
         let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
-        Some(Self { file })
+        Some(Self { file, stamp: STAMP.load(std::sync::atomic::Ordering::Relaxed) })
     }
 
     pub fn line(&mut self, line: &str) {
-        let _ = writeln!(self.file, "{line}");
+        let _ = if self.stamp { writeln!(self.file, "{} {line}", uptime_stamp()) } else { writeln!(self.file, "{line}") };
     }
+}
+
+/// "[   12.345678]": the time since boot, as the kernel log shows it.
+fn uptime_stamp() -> String {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    format!("[{:5}.{:06}]", ts.tv_sec, ts.tv_nsec / 1000)
 }
 
 /// Boot directory numbers already under `root`.
@@ -79,8 +95,11 @@ pub fn start(root: &Path) -> Option<PathBuf> {
         });
     }
 
-    // Kernel log: /dev/kmsg replays the whole buffer from boot, then follows.
-    if let (Ok(kmsg), Some(mut out)) = (File::open("/dev/kmsg"), SyncedFile::create(&dir.join("kernel.log"))) {
+    // Kernel log: /dev/kmsg replays the whole buffer from boot, then follows
+    // (its records carry their own time). Everything else is stamped.
+    let kernel_log = SyncedFile::create(&dir.join("kernel.log"));
+    STAMP.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let (Ok(kmsg), Some(mut out)) = (File::open("/dev/kmsg"), kernel_log) {
         std::thread::spawn(move || {
             for rec in BufReader::new(kmsg).lines() {
                 match rec {
@@ -124,6 +143,14 @@ pub fn format_kmsg(rec: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uptime_stamps_look_like_the_kernel_logs() {
+        let s = uptime_stamp();
+        assert!(s.starts_with('[') && s.ends_with(']'), "{s}");
+        let (secs, frac) = s[1..s.len() - 1].trim().split_once('.').unwrap();
+        assert!(secs.parse::<u64>().is_ok() && frac.len() == 6, "{s}");
+    }
 
     #[test]
     fn dev_flag_is_a_whole_word() {

@@ -547,6 +547,50 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
     }
 }
 
+/// One line of what the information panel shows: position, clock, how the
+/// picture gets to the screen, how the sound leaves.
+pub fn summary(s: &PlaybackStats) -> String {
+    let t = s.position_ms / 1000;
+    let mut parts = vec![format!("at {}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60), format!("clock {}", s.clock)];
+    if let Some(v) = &s.video {
+        parts.push(format!(
+            "{} {} {}x{} {:.3} fps, {}",
+            v.codec,
+            v.profile,
+            v.width,
+            v.height,
+            v.frame_rate,
+            if v.gpu { "GPU decode" } else { "software decode" }
+        ));
+        parts.push(if v.plane {
+            format!("{} on a display plane", v.frame_format)
+        } else if v.plane_note.is_empty() {
+            format!("{} converted by the CPU to {}x{}", v.frame_format, v.output_width, v.output_height)
+        } else {
+            format!("{} converted by the CPU to {}x{} ({})", v.frame_format, v.output_width, v.output_height, v.plane_note)
+        });
+        parts.push(format!("{} decoded, {} queued, {} skipped late", v.frames_decoded, v.frames_queued, v.frames_skipped));
+        if !v.tone_mapping.is_empty() {
+            parts.push(format!("tone mapping {}", v.tone_mapping));
+        }
+    }
+    if let Some(a) = &s.audio {
+        parts.push(format!(
+            "{} {}ch -> {} {}ch {} Hz on {} ({} ms queued, {} ms in the device, lip sync {} ms)",
+            a.codec,
+            a.channels,
+            a.output_format,
+            a.output_channels,
+            a.output_rate,
+            a.device.as_deref().unwrap_or("no device"),
+            a.queued_ms,
+            a.device_delay_ms,
+            a.lipsync_ms
+        ));
+    }
+    parts.join(" · ")
+}
+
 // ----------------------------------------------------------------- sound --
 
 fn audio_loop(sh: Arc<Shared>) {
@@ -1305,6 +1349,11 @@ fn handle(conn: Connection) {
                         log::info!("video: tone mapping now {:?}", tone_mapping_from(t));
                     }
                     let stats = s.stats();
+                    // Development builds: what the information panel shows,
+                    // every 10 s of playback, for reading back afterwards.
+                    if tvos_ipc::logger::development() && tick.is_multiple_of(40) && s.sh.playing.load(Ordering::Relaxed) {
+                        log::info!("playback: {}", summary(&stats));
+                    }
                     send(PlayerEvent::Stats { stats });
                 }
                 if s.check_ended() {
@@ -1434,7 +1483,32 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{hw_device, output_bits, output_rate, passthrough_mode, scale};
+    use super::{hw_device, output_bits, output_rate, passthrough_mode, scale, summary};
+    use tvos_ipc::{PlaybackStats, VideoStats};
+
+    #[test]
+    fn playback_summary_says_how_frames_get_to_the_screen() {
+        let v = VideoStats {
+            codec: "hevc".into(),
+            profile: "Main 10".into(),
+            width: 3840,
+            height: 2160,
+            frame_rate: 23.976,
+            gpu: true,
+            frame_format: "p010le".into(),
+            output_width: 3840,
+            output_height: 2160,
+            frames_decoded: 240,
+            frames_queued: 3,
+            plane_note: "subtitles are drawn into the picture".into(),
+            ..Default::default()
+        };
+        let s = PlaybackStats { position_ms: 3_725_000, clock: "sound".into(), video: Some(v), ..Default::default() };
+        assert_eq!(
+            summary(&s),
+            "at 1:02:05 · clock sound · hevc Main 10 3840x2160 23.976 fps, GPU decode · p010le converted by the CPU to 3840x2160 (subtitles are drawn into the picture) · 240 decoded, 3 queued, 0 skipped late"
+        );
+    }
 
     #[test]
     fn volume_ramps_across_a_chunk() {

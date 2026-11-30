@@ -68,6 +68,26 @@ run-qemu:
 libvirt:
     tools/libvirt-install.sh
 
+# Copy a development stick's logs (plugged into this PC) into shots/hw-logs/.
+hw-logs:
+    #!/bin/sh
+    set -eu
+    dev=/dev/disk/by-label/data
+    [ -e "$dev" ] || { echo "no partition labelled 'data': plug the TV OS stick in"; exit 1; }
+    mnt=$(findmnt -n -o TARGET --source "$dev" | head -n1 || true)
+    mounted_here=no
+    if [ -z "$mnt" ]; then
+        udisksctl mount -b "$dev" -o ro >/dev/null
+        mounted_here=yes
+        mnt=$(findmnt -n -o TARGET --source "$dev" | head -n1)
+    fi
+    [ -d "$mnt/log" ] || { echo "$mnt has no log/: not a development stick (tvos.dev)?"; [ $mounted_here = no ] || udisksctl unmount -b "$dev" >/dev/null; exit 1; }
+    out=shots/hw-logs/$(date +%Y%m%d-%H%M%S)
+    mkdir -p "$out"
+    cp -r "$mnt/log/." "$out/"
+    [ $mounted_here = no ] || udisksctl unmount -b "$dev" >/dev/null
+    echo "logs in $out, latest boot: $(cat "$out/latest" 2>/dev/null || echo '?')"
+
 # Boot headless, drive it with remote keys, check it, keep screenshots.
 smoke:
     tools/qemu-smoke.py output/qemu/images shots/qemu
