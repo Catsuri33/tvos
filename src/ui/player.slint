@@ -29,7 +29,7 @@ export component PlayerScreen {
 
     Rectangle {
         opacity: root.controls ? 1 : 0;
-        animate opacity { duration: 240ms; }
+        animate opacity { duration: root.controls ? Theme.panel-in : Theme.panel-out; easing: Theme.ease; }
         // Scrim behind the controls.
         Rectangle {
             y: parent.height - 420px;

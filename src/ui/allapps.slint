@@ -12,7 +12,7 @@ export component AllAppsScreen {
     property <length> row-h: self.tile-h + 16px + 32px + 40px;
     // Scroll so the focused row stays on screen.
     property <length> grid-y: max(0px, (floor(max(0, root.focus-index) / 6) - 2) * root.row-h);
-    animate grid-y { duration: Theme.row-scroll; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate grid-y { duration: Theme.row-scroll; easing: Theme.ease; }
     width: 1920px;
     height: 1080px;
 

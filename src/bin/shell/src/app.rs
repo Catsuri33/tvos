@@ -2118,12 +2118,14 @@ impl Shell {
                     }
                     r.kind = 1;
                     r.on = dev.surround == SurroundMode::Auto && !dev.passthrough_off.contains(f);
-                    r.description = if dev.surround == SurroundMode::Auto {
-                        "On: sent untouched for the device to decode. Off: decoded here.".to_string()
+                    // What on/off means is said once, by the section's first row.
+                    r.description = if dev.surround != SurroundMode::Auto {
+                        format!("Off while Surround sound is {}.", dev.surround.label()).into()
+                    } else if i == 0 {
+                        "On: sent untouched for the device to decode. Off: decoded here.".into()
                     } else {
-                        format!("Off while Surround sound is {}.", dev.surround.label())
-                    }
-                    .into();
+                        "".into()
+                    };
                     rows.push(r);
                     ids.push(RowId::DevicePassthrough(f.clone()));
                 }
@@ -2435,7 +2437,6 @@ impl Shell {
         ui.set_settings_row(n.settings_row as i32);
         ui.set_detail_title(title.into());
         ui.set_detail_empty(empty.into());
-        ui.set_detail_scroll(detail_scroll(&rows, n.settings_row, n.settings_in_detail));
         update_model(&self.m_rows, rows);
         self.rows = ids;
 
@@ -2649,24 +2650,3 @@ impl Shell {
     }
 }
 
-/// Scroll the settings detail pane so the focused row stays visible.
-fn detail_scroll(rows: &[SettingRow], focus: usize, in_detail: bool) -> f32 {
-    const VIEWPORT: f32 = 1080.0 - 54.0 - 34.0 - 80.0 - 16.0;
-    let mut y = 0.0;
-    let mut bottom = 0.0;
-    for (i, r) in rows.iter().enumerate() {
-        if !r.header.is_empty() {
-            y += 52.0 + 8.0;
-        }
-        let focused = in_detail && i == focus;
-        let h = if r.kind == 4 { 104.0 } else if focused && !r.description.is_empty() { 112.0 } else { 88.0 };
-        if i == focus {
-            bottom = y + h;
-        }
-        y += h + 8.0;
-    }
-    if !in_detail {
-        return 0.0;
-    }
-    (bottom + 48.0 - VIEWPORT).max(0.0)
-}

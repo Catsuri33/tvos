@@ -15,12 +15,12 @@ export component QuickSettingsPanel {
     // Dim the screen underneath.
     Rectangle {
         background: root.open ? #0B0D10B8 : #0B0D1000;
-        animate background { duration: root.open ? Theme.panel-in : 180ms; }
+        animate background { duration: root.open ? Theme.panel-in : Theme.panel-out; }
     }
 
     Rectangle {
         x: root.open ? root.width - 640px : root.width + 40px;
-        animate x { duration: root.open ? Theme.panel-in : 180ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+        animate x { duration: root.open ? Theme.panel-in : Theme.panel-out; easing: root.open ? Theme.ease : Theme.ease-exit; }
         width: 640px;
         background: Theme.surface-1;
         border-top-left-radius: Theme.radius-panel;
@@ -74,7 +74,6 @@ export component QuickSettingsPanel {
                 Rectangle {
                     border-radius: Theme.radius-tile;
                     background: parent.f ? Theme.focus : Theme.surface-2;
-                    animate background { duration: Theme.focus-move; }
                 }
                 HorizontalLayout {
                     padding-left: 24px;

@@ -30,12 +30,12 @@ export component HomeScreen {
 
     // Vertical page scroll: reveal the continue-watching row when it has focus.
     property <length> page-y: root.zone == 3 ? -354px : 0px;
-    animate page-y { duration: Theme.row-scroll; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate page-y { duration: Theme.row-scroll; easing: Theme.ease; }
     // Horizontal row scroll: keep the focused tile inside the safe area.
     property <length> apps-x: max(0px, (root.app-focus - 5) * 240px);
-    animate apps-x { duration: Theme.row-scroll; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate apps-x { duration: Theme.row-scroll; easing: Theme.ease; }
     property <length> cont-x: max(0px, (root.continue-focus - 2) * 432px);
-    animate cont-x { duration: Theme.row-scroll; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate cont-x { duration: Theme.row-scroll; easing: Theme.ease; }
 
     width: 1920px;
     height: 1080px;
@@ -65,7 +65,7 @@ export component HomeScreen {
                     height: parent.height + parent.grow;
                     border-radius: self.height / 2;
                     background: search.f ? Theme.focus : Theme.surface-2;
-                    animate x, y, width, height, background { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+                    animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
                 }
                 HorizontalLayout {
                     padding-left: 24px;
@@ -97,7 +97,6 @@ export component HomeScreen {
                     Rectangle {
                         border-radius: 32px;
                         background: quick.f ? Theme.focus : transparent;
-                        animate background { duration: Theme.focus-move; }
                     }
                     ql := HorizontalLayout {
                         padding-left: 24px;
@@ -321,7 +320,7 @@ export component HomeScreen {
             for item[i] in root.continue-items: Rectangle {
                 property <bool> f: root.f-cont && root.continue-focus == i;
                 property <float> s: self.f ? 1.06 : 1.0;
-                animate s { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+                animate s { duration: Theme.focus-move; easing: Theme.ease; }
                 x: i * 432px - root.cont-x;
                 y: 56px;
                 width: 400px;

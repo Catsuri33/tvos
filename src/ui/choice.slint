@@ -76,7 +76,7 @@ export component ChoiceScreen {
             padding-right: 16px;
             padding-bottom: 48px;
             spacing: 8px;
-            animate y { duration: Theme.row-scroll; easing: cubic-bezier(0.2, 0, 0, 1); }
+            animate y { duration: Theme.row-scroll; easing: Theme.ease; }
             for o[i] in root.options: OptionRow {
                 label: o.label;
                 description: o.description;

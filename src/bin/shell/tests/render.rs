@@ -50,8 +50,9 @@ fn home_has_ground_and_focus_ring_on_first_app() {
 #[test]
 fn settings_focused_row_is_white() {
     let p = render("settings", "boot up up up right right ok down down");
-    // "Match content frame rate" row, focused: white fill.
-    assert_eq!(pixel(&p, 1200, 440), FOCUS);
+    // Third row (HDR), focused: white fill. Rows show their descriptions
+    // whether focused or not, so the rows above it are taller.
+    assert_eq!(pixel(&p, 1200, 520), FOCUS);
     // Idle rows keep surface-2.
     assert_eq!(pixel(&p, 1200, 288), [0x1E, 0x22, 0x28]);
 }

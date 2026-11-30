@@ -108,7 +108,7 @@ export component FilesScreen {
             height: parent.height - 150px;
             clip: true;
             property <length> scroll-y: root.scroll;
-            animate scroll-y { duration: Theme.row-scroll; easing: cubic-bezier(0.2, 0, 0, 1); }
+            animate scroll-y { duration: Theme.row-scroll; easing: Theme.ease; }
             for r[i] in root.rows: ListRow {
                 x: 16px;
                 y: 16px + (root.first + i) * 96px - parent.scroll-y;

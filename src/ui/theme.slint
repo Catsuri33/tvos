@@ -37,13 +37,30 @@ export global Theme {
     out property <length> margin-x: 96px;
     out property <length> margin-y: 54px;
 
-    // Motion (cubic-bezier(0.2, 0, 0, 1) everywhere)
+    // Motion. Everything moves on one curve that starts at full speed, so
+    // the screen answers a key press in the very first frame, and settles
+    // without a tail: no slow start, no overshoot, no crawl at the end.
+    // Durations are short enough that a held key (8 steps a second) never
+    // stacks animations. Colours never fade: a focused fill and its text
+    // change together in one frame, and only geometry moves.
     in property <bool> reduce-motion: false;
-    out property <duration> focus-move: reduce-motion ? 0ms : 160ms;
-    out property <duration> row-scroll: reduce-motion ? 0ms : 220ms;
-    out property <duration> panel-in: reduce-motion ? 120ms : 240ms;
-    out property <duration> screen-change: 280ms;
-    out property <length> screen-shift: reduce-motion ? 0px : 24px;
+    out property <easing> ease: cubic-bezier(0.2, 0.9, 0.3, 1);
+    // Leaving the screen: accelerates away.
+    out property <easing> ease-exit: cubic-bezier(0.5, 0, 0.9, 0.5);
+    // Focus feedback: scale, grow, the focus ring.
+    out property <duration> focus-move: reduce-motion ? 0ms : 110ms;
+    // A highlight sliding from one key to the next (on-screen keyboard).
+    out property <duration> highlight-slide: reduce-motion ? 0ms : 90ms;
+    // Lists and rows scrolling to keep the focus in view.
+    out property <duration> row-scroll: reduce-motion ? 0ms : 180ms;
+    out property <duration> panel-in: reduce-motion ? 0ms : 180ms;
+    out property <duration> panel-out: reduce-motion ? 0ms : 120ms;
+    // A new screen fades in and rises a little; the old one fades out
+    // faster, so the two never blend into a muddy mix.
+    out property <duration> screen-in: reduce-motion ? 100ms : 160ms;
+    out property <duration> screen-out: reduce-motion ? 60ms : 80ms;
+    out property <length> screen-shift: reduce-motion ? 0px : 12px;
+    out property <duration> toast: reduce-motion ? 0ms : 160ms;
 }
 
 // Icon outlines on a 24x24 grid (stroke icons unless noted).

@@ -13,16 +13,17 @@ import { FilesScreen } from "files.slint";
 import { ChoiceScreen } from "choice.slint";
 import { KeyboardScreen } from "keyboard.slint";
 
-export { AppEntry, ContinueItem, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Theme, Icons }
+export { AppEntry, ContinueItem, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
 
-// A screen layer: fades and slides 24px when it becomes current.
+// A screen layer. The new screen fades in and rises 12px; the old one
+// fades out in half the time and doesn't move, so the two barely overlap.
 component Layer {
     in property <bool> shown;
     opacity: self.shown ? 1 : 0;
     visible: self.opacity > 0;
-    animate opacity { duration: Theme.screen-change; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate opacity { duration: self.shown ? Theme.screen-in : Theme.screen-out; easing: Theme.ease; }
     property <length> shift: self.shown ? 0px : Theme.screen-shift;
-    animate shift { duration: Theme.screen-change; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate shift { duration: self.shown ? Theme.screen-in : 0ms; easing: Theme.ease; }
     Rectangle {
         y: root.shift;
         @children
@@ -82,7 +83,6 @@ export component AppWindow inherits Window {
     in property <string> detail-title;
     in property <[SettingRow]> detail-rows;
     in property <string> detail-empty;
-    in property <length> detail-scroll;
     in property <string> version;
 
     in property <string> player-title;
@@ -197,7 +197,6 @@ export component AppWindow inherits Window {
                 rows: root.detail-rows;
                 empty-text: root.detail-empty;
                 version: root.version;
-                detail-scroll: root.detail-scroll;
             }
         }
         Layer {
@@ -323,7 +322,7 @@ export component AppWindow inherits Window {
             width: self.w;
             height: toast.preferred-height;
             opacity: root.toast-visible ? 1 : 0;
-            animate opacity, y { duration: 240ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+            animate opacity, y { duration: Theme.toast; easing: Theme.ease; }
             border-radius: Theme.radius-tile;
             background: Theme.surface-3;
             drop-shadow-offset-y: 16px;
@@ -341,7 +340,7 @@ export component AppWindow inherits Window {
             background: Theme.ground;
             opacity: root.screen == 0 ? 1 : 0;
             visible: self.opacity > 0;
-            animate opacity { duration: Theme.screen-change; easing: cubic-bezier(0.2, 0, 0, 1); }
+            animate opacity { duration: Theme.screen-in; easing: Theme.ease; }
             HorizontalLayout {
                 alignment: center;
                 spacing: 6px;

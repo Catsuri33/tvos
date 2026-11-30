@@ -31,7 +31,7 @@ component KeyButton {
         drop-shadow-offset-y: root.focused ? 8px : 0px;
         drop-shadow-blur: root.focused ? 24px : 0px;
         drop-shadow-color: root.focused ? #00000080 : transparent;
-        animate x, y, width, height, background { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+        animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
     }
     if root.cap.kind != 3: Text {
         text: root.cap.label;

@@ -50,7 +50,7 @@ export component PillButton {
         drop-shadow-offset-y: root.focused ? 12px : 0px;
         drop-shadow-blur: root.focused ? 32px : 0px;
         drop-shadow-color: root.focused ? #00000080 : transparent;
-        animate x, y, width, height, background { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+        animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
     }
 
     HorizontalLayout {
@@ -96,7 +96,7 @@ export component IconButton {
         drop-shadow-offset-y: root.focused ? 12px : 0px;
         drop-shadow-blur: root.focused ? 32px : 0px;
         drop-shadow-color: root.focused ? #00000080 : transparent;
-        animate x, y, width, background { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+        animate x, y, width { duration: Theme.focus-move; easing: Theme.ease; }
     }
     Icon {
         x: (root.width - self.width) / 2;
@@ -118,7 +118,7 @@ export component FocusRing {
         border-radius: root.radius + 8px;
         border-width: 4px;
         border-color: root.focused ? Theme.focus : transparent;
-        animate x, y, width, height, border-color { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+        animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
     }
 }
 
@@ -133,7 +133,7 @@ export component AppTile {
     in property <float> grow-factor: 1.1;
     in property <bool> outline: false; // "All apps" style tile
     property <float> s: root.focused ? root.grow-factor : 1.0;
-    animate s { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate s { duration: Theme.focus-move; easing: Theme.ease; }
 
     tile := Rectangle {
         width: root.width * root.s;
@@ -201,7 +201,6 @@ export component Switch {
     Rectangle {
         border-radius: 18px;
         background: root.on-white ? (root.on ? Theme.ground : Theme.switch-off) : (root.on ? Theme.accent : Theme.switch-off);
-        animate background { duration: Theme.focus-move; }
         Rectangle {
             x: root.on ? parent.width - self.width - 4px : 4px;
             y: 4px;
@@ -209,7 +208,7 @@ export component Switch {
             height: 28px;
             border-radius: 14px;
             background: root.on-white ? (root.on ? Theme.accent : Theme.text-2) : (root.on ? Theme.ground : Theme.text-2);
-            animate x { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+            animate x { duration: Theme.focus-move; easing: Theme.ease; }
         }
     }
 }
@@ -236,9 +235,9 @@ export component ListRow {
     property <bool> card: root.kind == 4;
     property <color> tone-color: root.tone == 1 ? Theme.success : root.tone == 2 ? Theme.warning : root.tone == 3 ? Theme.danger : Theme.text-2;
     property <length> grow: root.focused ? root.width * 0.0075 : 0px;
-    min-height: root.card ? 104px : (root.focused && root.description != "") ? 112px : 88px;
+    // Same height focused or not: focusing a row never moves the others.
+    min-height: max(root.card ? 104px : 88px, row.preferred-height);
     max-height: self.min-height;
-    animate min-height { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
 
     Rectangle {
         x: -root.grow;
@@ -252,12 +251,14 @@ export component ListRow {
         drop-shadow-offset-y: root.focused ? 12px : 0px;
         drop-shadow-blur: root.focused ? 32px : 0px;
         drop-shadow-color: root.focused ? #00000080 : transparent;
-        animate x, y, width, height, background { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+        animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
     }
 
-    HorizontalLayout {
+    row := HorizontalLayout {
         padding-left: 28px;
         padding-right: 28px;
+        padding-top: 18px;
+        padding-bottom: 18px;
         spacing: 24px;
         if root.icon != "" && root.card: Rectangle {
             y: (parent.height - self.height) / 2;
@@ -289,7 +290,7 @@ export component ListRow {
                 font-size: root.card ? 26px : 24px;
                 font-weight: root.focused || root.card ? 600 : 500;
             }
-            if root.card || (root.focused && root.description != ""): Text {
+            if root.card || root.description != "": Text {
                 text: root.card ? root.value : root.description;
                 color: root.focused ? Theme.on-focus-2 : root.tone-color;
                 font-family: Theme.ui-font;
@@ -335,7 +336,6 @@ export component OptionRow {
         background: root.focused ? Theme.focus : root.available ? Theme.surface-2 : transparent;
         border-width: root.available ? 0px : 2px;
         border-color: Theme.line;
-        animate background { duration: Theme.focus-move; }
     }
     HorizontalLayout {
         padding-left: 28px;
@@ -390,7 +390,6 @@ export component NavItem {
     Rectangle {
         border-radius: Theme.radius-tile;
         background: root.focused ? Theme.focus : root.current ? Theme.surface-2 : transparent;
-        animate background { duration: Theme.focus-move; }
     }
     HorizontalLayout {
         padding-left: 24px;
@@ -433,7 +432,7 @@ export component QuickTile {
         drop-shadow-offset-y: root.focused ? 12px : 0px;
         drop-shadow-blur: root.focused ? 32px : 0px;
         drop-shadow-color: root.focused ? #00000080 : transparent;
-        animate x, y, width, height, background { duration: Theme.focus-move; easing: cubic-bezier(0.2, 0, 0, 1); }
+        animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
     }
     VerticalLayout {
         padding: 20px;
@@ -542,7 +541,6 @@ export component DialogButton {
     Rectangle {
         border-radius: 32px;
         background: root.focused ? Theme.focus : Theme.surface-3;
-        animate background { duration: Theme.focus-move; }
     }
     if root.selected: Icon {
         x: parent.width - self.width - 28px;
