@@ -3,6 +3,12 @@ config BR2_PACKAGE_TVOS
 	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
 	depends on BR2_TOOLCHAIN_USES_GLIBC
 	select BR2_PACKAGE_HOST_RUSTC
+	# The player: FFmpeg decodes (VA-API too where the board adds libva
+	# and a driver), alsa-lib plays the sound.
+	select BR2_PACKAGE_FFMPEG
+	select BR2_PACKAGE_FFMPEG_SWSCALE
+	select BR2_PACKAGE_ALSA_LIB
+	select BR2_PACKAGE_DAV1D # AV1 in software
 	help
 	  The TV OS userspace: init (PID 1), shell (UI), player, netd,
 	  devd, audiod, cecd, plus the policy files that define what the

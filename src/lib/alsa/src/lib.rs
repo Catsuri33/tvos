@@ -374,6 +374,24 @@ pub fn unmute_analog(card: u32, percent: u32) -> std::io::Result<Vec<String>> {
     Ok(set)
 }
 
+/// PCM devices of `card` whose HDMI/DP jack reports a screen, from the
+/// "HDMI/DP,pcm=N Jack" controls, in order.
+pub fn connected_hdmi_pcms(card: u32) -> Vec<u32> {
+    let Ok(c) = ctl::Ctl::open(card) else { return vec![] };
+    let Ok(elems) = c.list() else { return vec![] };
+    let mut out: Vec<u32> = elems
+        .iter()
+        .filter(|e| e.iface == ctl::IFACE_CARD)
+        .filter_map(|e| {
+            let n = e.name.strip_prefix("HDMI/DP,pcm=")?.strip_suffix(" Jack")?.parse().ok()?;
+            let on = c.read(e.numid, 1).ok()?.first().copied()? != 0;
+            on.then_some(n)
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
 /// Find every HDMI pin with a monitor attached.
 pub fn hdmi_pins(proc_asound: &Path) -> Vec<HdmiPin> {
     let mut pins = Vec::new();

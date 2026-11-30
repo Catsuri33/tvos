@@ -112,6 +112,9 @@ pub enum PlayerCommand {
     /// Open media and stay paused on the first frame. Playback starts on
     /// `Play`, so the shell can switch display modes in between.
     Open { uri: String },
+    /// The screen's size: video frames are scaled to it (letterboxed). Sent
+    /// by the shell before `Play` and whenever the output mode changes.
+    Output { width: u32, height: u32 },
     Play,
     Pause,
     Seek { position_ms: u64 },
@@ -159,6 +162,10 @@ pub struct MediaInfo {
     pub dynamic_range: DynamicRange,
     pub audio_tracks: Vec<Track>,
     pub subtitle_tracks: Vec<Track>,
+    /// How the video is decoded, e.g. "h264 (GPU)" or "hevc (software)";
+    /// empty without video.
+    #[serde(default)]
+    pub decoder: String,
 }
 
 impl MediaInfo {
@@ -171,6 +178,11 @@ impl MediaInfo {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum PlayerEvent {
     Opened { info: MediaInfo },
+    /// Video frames are in the ring at `path` (tvos_media::video), at the
+    /// size given by `Output`.
+    Video { path: String, width: u32, height: u32 },
+    /// Something the user should know that doesn't stop playback.
+    Notice { message: String },
     State { state: PlaybackState },
     Position { position_ms: u64 },
     Error { message: String },
@@ -381,6 +393,9 @@ pub struct AudioOutput {
     pub device_max_channels: u32,
     /// Lip-sync delay from the device's settings, in milliseconds.
     pub delay_ms: i32,
+    /// The ALSA device that plays to it, e.g. "hw:0,3".
+    #[serde(default)]
+    pub pcm: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

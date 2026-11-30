@@ -11,14 +11,16 @@ export component PlayerScreen {
     in property <bool> playing;
     in property <bool> controls;
     in property <string> note;
+    // The video is on screen under this one: draw only the controls.
+    in property <bool> video;
     in property <int> art;
     in property <color> base;
     in property <color> accent;
     width: 1920px;
     height: 1080px;
 
-    // Video plane stand-in.
-    KeyArt {
+    // Audio only, or before the first frame: the title's art.
+    if !root.video: KeyArt {
         width: parent.width;
         height: parent.height;
         kind: root.art;

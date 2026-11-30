@@ -18,7 +18,13 @@ truncate -s $((327680 * 512)) "$TMP/p1"
 mkfs.vfat -F 32 -n MOVIES "$TMP/p1" >/dev/null
 export MTOOLS_SKIP_CHECK=1
 mmd -i "$TMP/p1" ::Movies "::Movies/Copper Coast" "::TV Shows" "::TV Shows/Night Shift" "::TV Shows/Night Shift/Season 2" ::Photos "::System Volume Information"
-for f in "Movies/Arrival at Dawn.mkv" "Movies/Copper Coast/Copper Coast.mp4" "Movies/Copper Coast/Copper Coast.en.srt" "Photos/IMG_2001.jpg" "README.txt"; do
+# A real clip for the player: 4 s, 1280x720 at 30000/1001, H.264 + AAC.
+# The other "videos" are random bytes: the player must refuse them.
+ffmpeg -v error -f lavfi -i "testsrc2=size=1280x720:rate=30000/1001:duration=4" \
+    -f lavfi -i "sine=frequency=330:beep_factor=2:duration=4" \
+    -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -ac 2 -shortest "$TMP/clip.mkv"
+mcopy -i "$TMP/p1" "$TMP/clip.mkv" "::Movies/Arrival at Dawn.mkv"
+for f in "Movies/Copper Coast/Copper Coast.mp4" "Movies/Copper Coast/Copper Coast.en.srt" "Photos/IMG_2001.jpg" "README.txt"; do
     head -c 4096 /dev/urandom > "$TMP/f"
     mcopy -i "$TMP/p1" "$TMP/f" "::$f"
 done

@@ -28,6 +28,9 @@ pub trait Host {
     fn set_ui_mode(&self, mode: Mode) -> Result<(), String>;
     /// Variable refresh rate on or off (seamless frame rate matching).
     fn set_vrr(&self, on: bool) -> Result<(), String>;
+    /// Show the player's video frames (the ring at `path`) under the UI, or
+    /// stop (None). Backends without a display of their own ignore it.
+    fn video(&self, _path: Option<&str>) {}
 }
 
 #[derive(Debug, Clone)]
@@ -242,9 +245,25 @@ struct FilesView {
     scroll: f32,
 }
 
+/// What the player screen says about what plays.
+#[derive(Debug, Clone)]
+struct NowPlaying {
+    title: String,
+    subtitle: String,
+    art: i32,
+    base: u32,
+    accent: u32,
+    /// A demo title: a generated test stream, not real media.
+    demo: bool,
+}
+
 #[derive(Debug, Default)]
 struct PlayerView {
+    /// The catalogue item playing, if it is one (its position is kept).
     item: Option<usize>,
+    now: Option<NowPlaying>,
+    /// Video frames are on screen (the player sent its frame ring).
+    video: bool,
     info: Option<MediaInfo>,
     state: Option<PlaybackState>,
     position_ms: u64,
@@ -1227,7 +1246,24 @@ impl Shell {
                 self.files_load();
             }
             files::Kind::Video | files::Kind::Audio => {
-                self.toast("Playing files needs the video decoder, which isn't in this build", 1)
+                let Some(Volume { state: VolumeState::Mounted { path, .. }, .. }) = self.files_volume().cloned() else { return };
+                let mut file = std::path::PathBuf::from(path);
+                file.extend(&self.files.path);
+                file.push(&e.name);
+                let drive = self.files_volume().map(files::volume_name).unwrap_or_default();
+                let folder = self.files.path.last().cloned();
+                let now = NowPlaying {
+                    title: std::path::Path::new(&e.name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(e.name.clone()),
+                    subtitle: match folder {
+                        Some(f) => format!("{drive} · {f}"),
+                        None => drive,
+                    },
+                    art: if e.kind == files::Kind::Audio { 3 } else { 0 },
+                    base: 0x16263A,
+                    accent: 0x2A5072,
+                    demo: false,
+                };
+                self.start_playback(format!("file://{}", file.display()), now, None, 0);
             }
             files::Kind::Image => self.toast("Viewing photos isn't in this build", 1),
             files::Kind::Subtitle | files::Kind::Other => self.toast("TV OS can't open this kind of file", 1),
@@ -1379,19 +1415,40 @@ impl Shell {
         self.player.controls_until = Some(Instant::now() + Duration::from_secs(4));
     }
 
+    /// Play catalogue item `item` from where it was left.
     fn play(&mut self, item: usize) {
+        let m = &LIBRARY[item];
+        let uri = format!("{}?fps={}/{}&duration_ms={}", m.uri, m.fps_num, m.fps_den, m.duration_ms);
+        let now = NowPlaying {
+            title: m.title.into(),
+            subtitle: m.episode.into(),
+            art: m.art_kind,
+            base: m.color,
+            accent: m.art,
+            demo: m.uri.starts_with("demo://"),
+        };
+        self.start_playback(uri, now, Some(item), self.positions[item]);
+    }
+
+    /// Everything that plays goes through here: one player, one screen.
+    fn start_playback(&mut self, uri: String, now: NowPlaying, item: Option<usize>, from_ms: u64) {
         if !self.player.connected && !self.try_player() {
             self.toast("The player service isn't running", 2);
             return;
         }
-        let m = &LIBRARY[item];
-        self.player.item = Some(item);
+        self.player.item = item;
+        self.player.now = Some(now);
         self.player.info = None;
         self.player.state = Some(PlaybackState::Opening);
-        self.player.position_ms = self.positions[item];
-        let uri = format!("{}?fps={}/{}&duration_ms={}", m.uri, m.fps_num, m.fps_den, m.duration_ms);
+        self.player.position_ms = from_ms;
+        // Frames are made at the screen's size.
+        if let Some(d) = self.host.display() {
+            self.services.player(PlayerCommand::Output { width: d.mode.width, height: d.mode.height });
+        }
         self.services.player(PlayerCommand::Open { uri });
-        self.services.player(PlayerCommand::Seek { position_ms: self.positions[item] });
+        if from_ms > 0 {
+            self.services.player(PlayerCommand::Seek { position_ms: from_ms });
+        }
         self.revert_mode_at = None;
         self.nav.open_player();
         self.show_controls();
@@ -1407,6 +1464,8 @@ impl Shell {
             self.positions[i] = self.player.position_ms;
         }
         self.services.player(PlayerCommand::Stop);
+        self.host.video(None);
+        self.player.video = false;
         self.player.state = None;
         self.player.info = None;
         self.nav.leave_player();
@@ -1643,8 +1702,17 @@ impl Shell {
 
     fn player_event(&mut self, ev: PlayerEvent) {
         match ev {
+            PlayerEvent::Video { path, .. } => {
+                if self.nav.screen == Screen::Player {
+                    self.host.video(Some(&path));
+                    self.player.video = true;
+                }
+            }
+            PlayerEvent::Notice { message } => self.toast(message, 1),
             PlayerEvent::Opened { info } => {
-                self.choose_playback_mode(&info);
+                if info.width > 0 {
+                    self.choose_playback_mode(&info);
+                }
                 self.player.info = Some(info);
                 // Start only after the mode switch: TVs blank while they resync.
                 self.services.player(PlayerCommand::Play);
@@ -2485,24 +2553,30 @@ impl Shell {
 
         // Player
         let p = &self.player;
-        if let Some(i) = p.item {
-            let m = &LIBRARY[i];
-            let dur = p.info.as_ref().map(|i| i.duration_ms).unwrap_or(m.duration_ms).max(1);
-            ui.set_player_title(m.title.into());
-            let fps = p.info.as_ref().map(|i| format!(" · {:.3} fps", i.frame_rate()).replace(".000", "")).unwrap_or_default();
-            ui.set_player_subtitle(format!("{}{fps}", m.episode).into());
+        if let Some(now) = &p.now {
+            let catalogue = p.item.map(|i| LIBRARY[i].duration_ms).unwrap_or(0);
+            let dur = p.info.as_ref().map(|i| i.duration_ms).filter(|&d| d > 0).unwrap_or(catalogue).max(1);
+            ui.set_player_title(now.title.as_str().into());
+            let fps = p
+                .info
+                .as_ref()
+                .filter(|i| i.width > 0)
+                .map(|i| format!(" · {:.3} fps", i.frame_rate()).replace(".000", ""))
+                .unwrap_or_default();
+            ui.set_player_subtitle(format!("{}{fps}", now.subtitle).into());
             ui.set_player_elapsed(data::fmt_duration(p.position_ms).into());
             ui.set_player_remaining(format!("-{}", data::fmt_duration(dur.saturating_sub(p.position_ms))).into());
             ui.set_player_progress((p.position_ms as f32 / dur as f32).clamp(0.0, 1.0));
-            ui.set_player_art(m.art_kind);
-            ui.set_player_base(data::rgb(m.color));
-            ui.set_player_accent(data::rgb(m.art));
+            ui.set_player_art(now.art);
+            ui.set_player_base(data::rgb(now.base));
+            ui.set_player_accent(data::rgb(now.accent));
+            ui.set_player_note(if now.demo { "Demo title · generated test stream".into() } else { "".into() });
         }
+        ui.set_player_video(p.video && self.nav.screen == Screen::Player);
         ui.set_player_playing(p.state == Some(PlaybackState::Playing));
         ui.set_player_controls(
             p.state != Some(PlaybackState::Playing) || p.controls_until.is_some_and(|t| Instant::now() < t),
         );
-        ui.set_player_note("Simulated stream · video decoding isn't in this build".into());
 
         // Toast
         match &self.toast {

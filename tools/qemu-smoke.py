@@ -198,6 +198,10 @@ try:
     q.key("esc", "esc")
     q.key("home")
     q.key("up", "ret")
+    # The demo title plays for real: a generated stream decoded by FFmpeg,
+    # frames under the UI, sound on the analog output.
+    check(wait_for("shell info: video: showing frames", 10), "the shell shows the player's video frames")
+    check(wait_for("player info: sound: plughw:", 5), "the player opened the sound output")
     time.sleep(2.0)
     q.shot("08-player")
     q.key("right")
@@ -229,7 +233,7 @@ try:
     r = q.cmd("device_add", driver="usb-audio", id="audio0", audiodev="snd0")
     check("error" not in r, "USB audio device attached")
     check(wait_for("audiod info: output usb:", 15), "audiod found the USB audio device")
-    check(wait_for("QEMU USB Audio) [active]", 5), "the USB audio device is in use (plugged in last)")
+    check(wait_for("QEMU USB Audio, hw:1,0) [active]", 5), "the USB audio device is in use (plugged in last)")
     time.sleep(2.5)  # the shell's next audiod poll
     q.key("compose", "down", "right", "ret")  # Quick settings > Sound tile
     time.sleep(0.6)
@@ -241,11 +245,11 @@ try:
     time.sleep(0.4)
     q.shot("09e-sound-device-stereo")
     q.cmd("device_del", id="audio0")
-    n = serial_text().count("(Analog, Line out) [active]")
+    n = serial_text().count("(Analog, Line out, hw:0,0) [active]")
     end = time.time() + 10
-    while time.time() < end and serial_text().count("(Analog, Line out) [active]") == n:
+    while time.time() < end and serial_text().count("(Analog, Line out, hw:0,0) [active]") == n:
         time.sleep(0.2)
-    check(serial_text().count("(Analog, Line out) [active]") > n, "USB audio unplugged: sound back on the analog output")
+    check(serial_text().count("(Analog, Line out, hw:0,0) [active]") > n, "USB audio unplugged: sound back on the analog output")
     q.key("home")
 
     # Files: hot-plug a USB stick (FAT32 "MOVIES" + exFAT "TRIP").
@@ -278,6 +282,22 @@ try:
     q.key("left", "down")
     time.sleep(0.8)
     q.shot("15-files-empty-exfat")
+    # Play a video from the stick: MOVIES > Movies > Arrival at Dawn.mkv
+    # (4 s, H.264 + AAC). It plays to the end and Files comes back.
+    q.key("up", "right", "ret")  # MOVIES, its first folder (Movies)
+    time.sleep(0.8)
+    q.key("down", "ret")  # Copper Coast (folder), [Arrival at Dawn.mkv]
+    check(wait_for("player info: opened Arrival at Dawn", 10), "the player opened the video file")
+    time.sleep(2.0)
+    q.shot("17-files-video-playing")
+    check(wait_for("decoded to the end", 10), "the file decoded to its end")
+    time.sleep(2.0)
+    q.shot("18-files-after-video")
+    # A file that isn't media: refused, Files stays.
+    q.key("up", "ret", "down", "ret")  # Copper Coast > Copper Coast.mp4 (random bytes)
+    check(wait_for("cannot open", 10), "a broken file is refused")
+    time.sleep(1)
+    q.shot("19-files-broken-file")
     q.cmd("device_del", id="stick0")
     check(wait_for("storage: sda1 removed", 10), "unplugged stick was unmounted")
     time.sleep(1)
@@ -290,7 +310,13 @@ try:
     # "Seamless only" was unavailable and Off keeps video at the user's 50 Hz.
     check("staying at 1080p 50 Hz for 23.976 fps content (setting: Off)" in log,
           "Seamless only unavailable without GPU VRR; Off keeps the chosen refresh rate")
-    check("panicked" not in log and "exited with status" not in log, "no service crashed")
+    shown = sum(int(m.group(1)) for m in re.finditer(r"video: (\d+) frames shown", log))
+    late = sum(int(m.group(1)) for m in re.finditer(r"frames shown, (\d+) dropped", log))
+    check(shown >= 100, f"video frames reached the screen ({shown} shown, {late} dropped late)")
+    m = re.search(r"Arrival at Dawn.*?decoded to the end: (\d+) video frames", log, re.S)
+    check(m is not None and int(m.group(1)) >= 115, f"the whole clip was decoded ({m.group(1) if m else 0} of 120 frames)")
+    check("panicked" not in log and "exited with status" not in log and "killed by signal" not in log,
+          "no service crashed")
 
     # Power off through Quick settings -> Power -> "Power off".
     q.key("compose")

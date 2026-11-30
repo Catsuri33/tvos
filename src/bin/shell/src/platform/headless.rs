@@ -248,6 +248,7 @@ pub fn run(script: &str, connect: bool) {
                 max_pcm_channels: ch,
                 device_max_channels: ch,
                 delay_ms: 0,
+                pcm: None,
             };
             let status = AudioStatus {
                 outputs: vec![

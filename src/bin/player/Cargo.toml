@@ -1,6 +1,6 @@
 [package]
 name = "tvos-player"
-description = "Playback process: owns the media clock and reports position to the shell"
+description = "The media player of the OS: decoding, sound, the clock and A/V sync"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,3 +9,5 @@ license.workspace = true
 log.workspace = true
 tvos-ipc.workspace = true
 tvos-media.workspace = true
+tvos-av.workspace = true
+tvos-policy.workspace = true

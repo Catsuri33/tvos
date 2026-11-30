@@ -1,0 +1,153 @@
+//! Video under the UI.
+//!
+//! While something plays, the player's frames (the ring of
+//! `tvos_media::video`) are the bottom layer and the UI is drawn over them:
+//! Slint renders into a transparent overlay (it still only redraws what
+//! changed), and at each refresh the frame that is due by the media clock
+//! is copied out and the overlay blended over it, only on the rows where
+//! the UI paints something (the controls, a toast, a dialog). Nothing is
+//! composed when neither the frame nor the UI changed.
+
+use crate::platform::Xrgb;
+use slint::platform::software_renderer::PremultipliedRgbaColor;
+use std::path::Path;
+use std::time::{Duration, Instant};
+use tvos_media::video::{mono_ns, Pick, Ring};
+
+const CLEAR: PremultipliedRgbaColor = PremultipliedRgbaColor { red: 0, green: 0, blue: 0, alpha: 0 };
+
+pub struct VideoLayer {
+    ring: Ring,
+    /// The UI, premultiplied RGBA, at the screen's size.
+    pub overlay: Vec<PremultipliedRgbaColor>,
+    /// Rows where the overlay has something.
+    rows: Vec<bool>,
+    width: usize,
+    height: usize,
+    shown: Option<usize>,
+    /// The overlay must be drawn whole (just started).
+    pub fresh: bool,
+    stats: (u64, u64, Instant),
+}
+
+impl VideoLayer {
+    pub fn open(path: &Path, (w, h): (u32, u32)) -> std::io::Result<Self> {
+        let ring = Ring::open(path)?;
+        log::info!("video: showing frames from {} ({:?}, screen {w}x{h})", path.display(), ring.size());
+        Ok(Self {
+            ring,
+            overlay: vec![CLEAR; w as usize * h as usize],
+            rows: vec![false; h as usize],
+            width: w as usize,
+            height: h as usize,
+            shown: None,
+            fresh: true,
+            stats: (0, 0, Instant::now()),
+        })
+    }
+
+    /// Slint redrew these rectangles (x, y, w, h) of the overlay.
+    pub fn ui_rendered(&mut self, region: &[(i32, i32, u32, u32)]) {
+        for &(_, y, _, h) in region {
+            let y0 = y.max(0) as usize;
+            let y1 = (y.max(0) as usize + h as usize).min(self.height);
+            for row in y0..y1 {
+                let px = &self.overlay[row * self.width..(row + 1) * self.width];
+                self.rows[row] = px.iter().any(|p| p.alpha != 0);
+            }
+        }
+    }
+
+    /// Take the frame due at the coming refresh (`lead` from now). True if
+    /// it's a new one.
+    pub fn tick(&mut self, lead: Duration) -> bool {
+        let clock = self.ring.clock();
+        let now = clock.at(mono_ns() + lead.as_nanos() as i64);
+        let new = match self.ring.pick(now, clock.rate == 0) {
+            Pick::Show { slot, dropped } => {
+                self.shown = Some(slot);
+                self.stats.0 += 1;
+                self.stats.1 += dropped as u64;
+                true
+            }
+            Pick::Keep => false,
+        };
+        if self.stats.2.elapsed() > Duration::from_secs(10) {
+            log::info!("video: {} frames shown, {} dropped (late) in the last 10 s", self.stats.0, self.stats.1);
+            self.stats = (0, 0, Instant::now());
+        }
+        new
+    }
+
+    /// The current frame with the UI over it, into `dst` (the screen).
+    pub fn compose(&self, dst: &mut [Xrgb]) {
+        let (vw, vh) = self.ring.size();
+        let (vw, vh) = (vw as usize, vh as usize);
+        let stride = self.ring.stride();
+        let frame = self.shown.map(|i| self.ring.frame(i));
+        let w = self.width;
+        for y in 0..self.height {
+            let out = &mut dst[y * w..(y + 1) * w];
+            // The picture (black where there's none: before the first
+            // frame, or a ring of another size during a mode change).
+            match frame {
+                Some(f) if y < vh => {
+                    let n = vw.min(w);
+                    let src: &[u32] = unsafe { std::slice::from_raw_parts(f[y * stride..].as_ptr() as *const u32, n) };
+                    for (o, s) in out[..n].iter_mut().zip(src) {
+                        *o = Xrgb(*s);
+                    }
+                    out[n..].iter_mut().for_each(|o| *o = Xrgb(0));
+                }
+                _ => out.iter_mut().for_each(|o| *o = Xrgb(0)),
+            }
+            if !self.rows[y] {
+                continue;
+            }
+            let ov = &self.overlay[y * w..(y + 1) * w];
+            for (o, p) in out.iter_mut().zip(ov) {
+                match p.alpha {
+                    0 => {}
+                    255 => o.0 = (p.red as u32) << 16 | (p.green as u32) << 8 | p.blue as u32,
+                    a => {
+                        let k = 255 - a as u32;
+                        let v = o.0;
+                        let mix = |ov: u8, shift: u32| (ov as u32 + (((v >> shift) & 0xff) * k + 127) / 255).min(255) << shift;
+                        o.0 = mix(p.red, 16) | mix(p.green, 8) | mix(p.blue, 0);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Drop for VideoLayer {
+    fn drop(&mut self) {
+        log::info!("video: {} frames shown, {} dropped (late) since the last report; stopped", self.stats.0, self.stats.1);
+        self.ring.release_shown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_blends_over_the_picture_only_where_it_paints() {
+        let ring = Ring::create(4, 2, 2).unwrap();
+        let path = ring.path().to_path_buf();
+        let i = ring.acquire().unwrap();
+        ring.frame_mut(i).chunks_mut(4).for_each(|p| p.copy_from_slice(&[0x40, 0x80, 0xC0, 0])); // B G R X
+        ring.publish(i, 0, 0);
+        let mut v = VideoLayer::open(&path, (4, 2)).unwrap();
+        assert!(v.tick(Duration::ZERO));
+        // Row 1, pixel 0: half-transparent white (premultiplied 128).
+        v.overlay[4] = PremultipliedRgbaColor { red: 128, green: 128, blue: 128, alpha: 128 };
+        v.ui_rendered(&[(0, 0, 4, 2)]);
+        let mut dst = vec![Xrgb(0); 8];
+        v.compose(&mut dst);
+        assert_eq!(dst[0].0, 0xC08040, "untouched picture");
+        assert_eq!(dst[4].0, (128 + (0xC0 * 127 + 127) / 255) << 16 | (128 + (0x80 * 127 + 127) / 255) << 8 | (128 + (0x40 * 127 + 127) / 255));
+        assert_eq!(dst[5].0, 0xC08040);
+    }
+}

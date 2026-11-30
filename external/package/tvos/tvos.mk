@@ -14,7 +14,7 @@ TVOS_VERSION = 0.1.0
 TVOS_SITE = $(BR2_EXTERNAL_TVOS_PATH)/..
 TVOS_SITE_METHOD = local
 TVOS_LICENSE = MIT
-TVOS_DEPENDENCIES = host-rustc
+TVOS_DEPENDENCIES = host-rustc ffmpeg alsa-lib
 TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude buildroot --exclude output --exclude 'output-*' \
 	--exclude src/target --exclude .git --exclude docs --exclude tests

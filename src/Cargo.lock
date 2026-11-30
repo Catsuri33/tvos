@@ -4300,6 +4300,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-av"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libc",
+]
+
+[[package]]
 name = "tvos-cecd"
 version = "0.1.0"
 dependencies = [
@@ -4363,8 +4371,8 @@ dependencies = [
 name = "tvos-media"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "log",
- "serde_json",
  "tvos-ipc",
 ]
 
@@ -4383,8 +4391,10 @@ name = "tvos-player"
 version = "0.1.0"
 dependencies = [
  "log",
+ "tvos-av",
  "tvos-ipc",
  "tvos-media",
+ "tvos-policy",
 ]
 
 [[package]]
@@ -4420,6 +4430,7 @@ dependencies = [
  "tvos-display",
  "tvos-input",
  "tvos-ipc",
+ "tvos-media",
  "tvos-policy",
  "tvos-settings",
 ]

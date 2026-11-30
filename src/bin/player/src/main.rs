@@ -1,118 +1,578 @@
-//! tvos-player: the playback process.
+//! tvos-player: the one media player of the OS.
 //!
-//! Runs separately from the shell so a crash on a bad file never takes the
-//! launcher down. It owns the media clock and reports position.
+//! Everything that plays (Home, Continue watching, the Files app's videos
+//! and music) goes through this process and the shell's single player
+//! screen. It runs apart from the shell so a bad file can never take the
+//! launcher down.
 //!
-//! This build has no decoder yet: `demo://` URIs (and local files, probed
-//! with ffprobe in desktop builds) play as a *simulated* stream: the clock,
-//! state machine and IPC are real, no frames are decoded. The FFmpeg/VA-API
-//! decoder plugs in behind the same commands (docs/decisions/0003-player.md).
+//! Decoding is FFmpeg behind `tvos-av` (VA-API on the GPU when it can).
+//! The player owns the clock and the A/V sync:
+//!
+//! - the decode thread fills the video frame ring (`tvos_media::video`,
+//!   frames scaled to the screen, each with its time) and an audio queue;
+//! - the audio thread writes to the active output's ALSA device and is the
+//!   master clock: the media time heard now is what was written minus what
+//!   the device still holds, shifted by the device's lip-sync delay;
+//! - the shell shows, at each refresh, the frame due by that clock.
+//!
+//! Without sound (no audio stream, no output) the clock is the system's.
+//! Pause and resume go through a seek to the exact position, so audio and
+//! video restart together.
 
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+mod source;
+
+use source::Source;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use tvos_av::{Frame, Media, Pcm, Transfer};
 use tvos_ipc::*;
-use tvos_media::Clock;
+use tvos_media::video::{mono_ns, ClockPoint, Ring};
+
+/// Video frames buffered ahead, in memory: frames at the screen's size.
+const RING_BUDGET_BYTES: usize = 160 << 20;
+/// Audio decoded ahead of the device.
+const AUDIO_AHEAD_US: i64 = 2_000_000;
+
+type Emit = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
+
+struct AudioQueue {
+    chunks: VecDeque<(u64, i64, Vec<i16>)>,
+    /// Microseconds queued.
+    queued_us: i64,
+}
+
+/// Where sound goes: the ALSA device and its lip-sync delay.
+#[derive(Debug, Clone, PartialEq)]
+struct Sink {
+    pcm: String,
+    delay_ms: i32,
+}
+
+struct Shared {
+    send: Emit,
+    ring: Mutex<Option<Arc<Ring>>>,
+    /// Screen size asked for by the shell.
+    out_size: Mutex<Option<(u32, u32)>>,
+    clock: Mutex<ClockPoint>,
+    playing: AtomicBool,
+    generation: AtomicU64,
+    seek_to: Mutex<Option<i64>>,
+    stop: AtomicBool,
+    eof: AtomicBool,
+    audio_done: AtomicBool,
+    /// The audio thread drives the clock (sound is playing).
+    audio_clock: AtomicBool,
+    last_video_pts: AtomicI64,
+    audio: Mutex<AudioQueue>,
+    audio_cv: Condvar,
+    sink: Mutex<Option<Sink>>,
+    /// Audio format the decoder converts to (rate, channels); 0 = no audio.
+    audio_format: (u32, u32),
+    has_video: bool,
+}
+
+impl Shared {
+    fn now_us(&self) -> i64 {
+        self.clock.lock().unwrap().at(mono_ns()) / 1000
+    }
+
+    fn set_clock(&self, c: ClockPoint) {
+        *self.clock.lock().unwrap() = c;
+        if let Some(r) = self.ring.lock().unwrap().as_ref() {
+            r.set_clock(c);
+        }
+    }
+
+    fn interrupted(&self) -> bool {
+        self.stop.load(Ordering::Relaxed) || self.seek_to.lock().unwrap().is_some()
+    }
+}
+
+// ------------------------------------------------------------- decoding --
+
+fn decode_loop(sh: Arc<Shared>, mut source: Source, mut media: Media) {
+    let mut out_size: Option<(u32, u32)> = None;
+    let mut preroll_us = i64::MIN;
+    let mut gen = sh.generation.load(Ordering::Relaxed);
+    let fps = media.info().fps;
+    let frame_us = if fps.0 > 0 { fps.1 as i64 * 1_000_000 / fps.0 as i64 } else { 40_000 };
+    let mut stats = (0u64, 0u64); // video frames, audio chunks
+    loop {
+        if sh.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(to) = sh.seek_to.lock().unwrap().take() {
+            match source.seek(&mut media, to) {
+                Ok(()) => {
+                    // A demo seek opens the stream anew: same outputs again.
+                    if let Some((w, h)) = out_size {
+                        media.set_video_output(w, h);
+                    }
+                    if sh.audio_format.1 > 0 && !media.has_audio_output() {
+                        if let Err(e) = media.set_audio_output(sh.audio_format.0, sh.audio_format.1) {
+                            log::warn!("sound: {e}");
+                        }
+                    }
+                }
+                Err(e) => {
+                    log::warn!("seek to {} ms failed: {e}", to / 1000);
+                    (sh.send)(PlayerEvent::Notice { message: format!("Can't seek here: {e}") });
+                }
+            }
+            gen = match sh.ring.lock().unwrap().as_ref() {
+                Some(r) => r.flush(),
+                None => sh.generation.load(Ordering::Relaxed) + 1,
+            };
+            sh.generation.store(gen, Ordering::Release);
+            {
+                let mut q = sh.audio.lock().unwrap();
+                q.chunks.clear();
+                q.queued_us = 0;
+            }
+            sh.audio_cv.notify_all();
+            preroll_us = to;
+            sh.eof.store(false, Ordering::Relaxed);
+            sh.audio_done.store(false, Ordering::Relaxed);
+            sh.last_video_pts.store(to, Ordering::Relaxed);
+            // The clock holds at the new position until sound (or, without
+            // sound, Play) moves it.
+            let rate = (sh.playing.load(Ordering::Relaxed) && !sh.audio_clock.load(Ordering::Relaxed)) as i64;
+            sh.set_clock(ClockPoint { media_ns: to * 1000, mono_ns: mono_ns(), rate });
+        }
+        // The shell's screen size: (re)make the ring.
+        let want = *sh.out_size.lock().unwrap();
+        if sh.has_video && want.is_some() && want != out_size {
+            let (w, h) = want.unwrap();
+            let slots = (RING_BUDGET_BYTES / (w as usize * h as usize * 4)).clamp(3, 12);
+            *sh.ring.lock().unwrap() = None;
+            match Ring::create(w, h, slots) {
+                Ok(r) => {
+                    let path = r.path().to_path_buf();
+                    let r = Arc::new(r);
+                    // Keep the generation and clock across a resize.
+                    while r.generation() < gen {
+                        r.flush();
+                    }
+                    r.set_clock(*sh.clock.lock().unwrap());
+                    *sh.ring.lock().unwrap() = Some(r);
+                    media.set_video_output(w, h);
+                    log::info!("video: {w}x{h}, {slots} frames ahead");
+                    (sh.send)(PlayerEvent::Video { path: path.to_string_lossy().into(), width: w, height: h });
+                }
+                Err(e) => log::error!("video: can't make the frame ring: {e}"),
+            }
+            out_size = want;
+        }
+        if sh.eof.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        // Don't run further ahead of the sound than the queue allows.
+        if sh.audio_format.1 > 0 && sh.audio.lock().unwrap().queued_us > AUDIO_AHEAD_US {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        match media.next() {
+            Ok(Frame::Video(pts)) => {
+                let pts = source.media_us(pts.unwrap_or(preroll_us.max(0)));
+                if pts + frame_us / 2 < preroll_us {
+                    continue; // before the seek target: decoded only to get there
+                }
+                let Some(ring) = sh.ring.lock().unwrap().clone() else { continue };
+                // Wait for a free slot: the shell frees them as it shows frames.
+                let slot = loop {
+                    if let Some(i) = ring.acquire() {
+                        break Some(i);
+                    }
+                    if sh.interrupted() || sh.ring.lock().unwrap().as_ref().is_none_or(|r| !Arc::ptr_eq(r, &ring)) {
+                        break None;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                };
+                let Some(slot) = slot else { continue };
+                let stride = ring.stride();
+                match media.video(ring.frame_mut(slot), stride) {
+                    Ok(()) => {
+                        ring.publish(slot, pts * 1000, gen);
+                        sh.last_video_pts.store(pts, Ordering::Relaxed);
+                        stats.0 += 1;
+                    }
+                    Err(e) => {
+                        ring.release(slot);
+                        log::warn!("video: {e}");
+                    }
+                }
+            }
+            Ok(Frame::Audio(pts)) => {
+                let (rate, ch) = sh.audio_format;
+                let Ok(samples) = media.audio() else { continue };
+                if ch == 0 || samples.is_empty() {
+                    continue;
+                }
+                let mut pts = source.media_us(pts.unwrap_or(preroll_us.max(0)));
+                let mut samples = samples.to_vec();
+                // Trim what comes before the seek target.
+                if pts < preroll_us {
+                    let skip = ((preroll_us - pts) * rate as i64 / 1_000_000) as usize * ch as usize;
+                    if skip >= samples.len() {
+                        continue;
+                    }
+                    samples.drain(..skip);
+                    pts = preroll_us;
+                }
+                let dur = samples.len() as i64 / ch as i64 * 1_000_000 / rate as i64;
+                let mut q = sh.audio.lock().unwrap();
+                q.chunks.push_back((gen, pts, samples));
+                q.queued_us += dur;
+                drop(q);
+                sh.audio_cv.notify_all();
+                stats.1 += 1;
+            }
+            Ok(Frame::End) => {
+                log::info!("decoded to the end: {} video frames, {} audio chunks", stats.0, stats.1);
+                sh.eof.store(true, Ordering::Relaxed);
+                sh.audio_cv.notify_all();
+            }
+            Err(e) => {
+                log::error!("decode error: {e}");
+                (sh.send)(PlayerEvent::Error { message: format!("Can't play this: {e}") });
+                sh.eof.store(true, Ordering::Relaxed);
+                sh.stop.store(true, Ordering::Relaxed);
+                return;
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------- sound --
+
+fn audio_loop(sh: Arc<Shared>) {
+    let (rate, ch) = sh.audio_format;
+    let mut pcm: Option<(Sink, Pcm)> = None;
+    let mut failed: Option<Sink> = None;
+    let mut gen = sh.generation.load(Ordering::Relaxed);
+    loop {
+        if sh.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        // Follow the active output (headphones plugged in, ...).
+        let want = sh.sink.lock().unwrap().clone();
+        if pcm.as_ref().map(|p| &p.0) != want.as_ref() && failed != want {
+            pcm = None;
+            sh.audio_clock.store(false, Ordering::Relaxed);
+            if let Some(s) = &want {
+                // plughw: the device converts rate and format if it must.
+                let dev = s.pcm.replacen("hw:", "plughw:", 1);
+                match Pcm::open(&dev, rate, ch) {
+                    Ok(p) => {
+                        log::info!("sound: {dev}, {rate} Hz, {ch} channels, lip-sync delay {} ms", s.delay_ms);
+                        pcm = Some((s.clone(), p));
+                        failed = None;
+                    }
+                    Err(e) => {
+                        log::warn!("sound: can't open {dev}: {e}");
+                        (sh.send)(PlayerEvent::Notice { message: format!("No sound: {e}") });
+                        failed = want.clone();
+                    }
+                }
+            }
+            if pcm.is_none() && sh.playing.load(Ordering::Relaxed) {
+                // The system clock takes over from where sound was.
+                let now = sh.now_us();
+                sh.set_clock(ClockPoint { media_ns: now * 1000, mono_ns: mono_ns(), rate: 1 });
+            }
+        }
+        let g = sh.generation.load(Ordering::Acquire);
+        if g != gen {
+            gen = g;
+            if let Some((_, p)) = &mut pcm {
+                p.drop_buffered();
+            }
+        }
+        if !sh.playing.load(Ordering::Relaxed) {
+            if let Some((_, p)) = &mut pcm {
+                p.drop_buffered();
+            }
+            let q = sh.audio.lock().unwrap();
+            let _ = sh.audio_cv.wait_timeout(q, Duration::from_millis(20));
+            continue;
+        }
+        let chunk = {
+            let mut q = sh.audio.lock().unwrap();
+            match q.chunks.pop_front() {
+                Some(c) => {
+                    q.queued_us -= c.2.len() as i64 / ch as i64 * 1_000_000 / rate as i64;
+                    Some(c)
+                }
+                None => {
+                    if sh.eof.load(Ordering::Relaxed) && !sh.audio_done.load(Ordering::Relaxed) {
+                        drop(q);
+                        if let Some((_, p)) = &mut pcm {
+                            p.drain();
+                        }
+                        sh.audio_done.store(true, Ordering::Relaxed);
+                        continue;
+                    }
+                    let _ = sh.audio_cv.wait_timeout(q, Duration::from_millis(20));
+                    None
+                }
+            }
+        };
+        let Some((cgen, pts, samples)) = chunk else { continue };
+        if cgen != gen {
+            continue;
+        }
+        let Some((sink, p)) = &mut pcm else {
+            continue; // no device: the system clock runs, samples are dropped
+        };
+        if let Err(e) = p.write(&samples) {
+            log::warn!("sound: {e}");
+            pcm = None;
+            continue;
+        }
+        let end = pts + samples.len() as i64 / ch as i64 * 1_000_000 / rate as i64;
+        let heard = end - p.delay_us() + sink.delay_ms as i64 * 1000;
+        if sh.generation.load(Ordering::Acquire) == gen && sh.playing.load(Ordering::Relaxed) {
+            sh.audio_clock.store(true, Ordering::Relaxed);
+            sh.set_clock(ClockPoint { media_ns: heard * 1000, mono_ns: mono_ns(), rate: 1 });
+        }
+    }
+}
+
+/// The active output from audiod, if any.
+fn active_sink() -> Result<Option<(Sink, u32)>, String> {
+    let mut c = Connection::connect("audiod").map_err(|e| e.to_string())?;
+    c.set_read_timeout(Some(Duration::from_secs(1))).ok();
+    match c.call::<_, AudioResponse>(&AudioRequest::Status).map_err(|e| e.to_string())? {
+        AudioResponse::Status(s) => Ok(s.active.and_then(|id| s.outputs.into_iter().find(|o| o.id == id)).and_then(|o| {
+            Some((Sink { pcm: o.pcm?, delay_ms: o.delay_ms }, o.max_pcm_channels))
+        })),
+        _ => Ok(None),
+    }
+}
+
+// --------------------------------------------------------------- session --
 
 struct Session {
-    info: Option<MediaInfo>,
-    clock: Clock,
-    state: PlaybackState,
+    sh: Arc<Shared>,
+    threads: Vec<JoinHandle<()>>,
+    info: MediaInfo,
+    duration_us: Option<i64>,
+    ended: bool,
 }
 
 impl Session {
-    fn new() -> Self {
-        Self {
-            info: None,
-            clock: Clock::new(),
-            state: PlaybackState::Idle,
-        }
-    }
-}
-
-/// `demo://name?fps=24000/1001&duration_ms=5040000`
-fn demo_info(uri: &str) -> Result<MediaInfo, String> {
-    let rest = uri.strip_prefix("demo://").ok_or("not a demo uri")?;
-    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let mut fps = (24000, 1001);
-    let mut duration_ms = 30 * 60_000;
-    for kv in query.split('&').filter(|s| !s.is_empty()) {
-        match kv.split_once('=') {
-            Some(("fps", v)) => {
-                let (n, d) = v.split_once('/').unwrap_or((v, "1"));
-                fps = (
-                    n.parse().map_err(|_| "bad fps")?,
-                    d.parse().map_err(|_| "bad fps")?,
-                );
+    fn open(uri: &str, send: Emit) -> Result<Self, String> {
+        let source = Source::parse(uri)?;
+        let mut media = source.open_at(0)?;
+        let i = media.info();
+        // Sound: as many channels as the output takes (Stereo setting: 2),
+        // at the content's rate if audio-formats.toml allows it.
+        let policy = tvos_policy::AudioPolicy::load().ok();
+        let sink = match active_sink() {
+            Ok(s) => s,
+            Err(e) => {
+                log::warn!("sound: audiod unavailable ({e})");
+                None
             }
-            Some(("duration_ms", v)) => duration_ms = v.parse().map_err(|_| "bad duration")?,
-            _ => return Err(format!("unknown parameter `{kv}`")),
+        };
+        let mut audio_format = (0, 0);
+        if let Some((_, ch, src_rate, _)) = &i.audio {
+            let max_ch = sink.as_ref().map(|s| s.1).unwrap_or(2);
+            let rate = match &policy {
+                Some(p) if p.pcm_rates.contains(src_rate) => *src_rate,
+                _ => 48000,
+            };
+            let used = media.set_audio_output(rate, (*ch).min(max_ch))?;
+            audio_format = (rate, used);
+            if sink.is_none() {
+                send(PlayerEvent::Notice { message: "No audio output: playing without sound".into() });
+            }
+        }
+        let duration_us = source.duration_us().or(i.duration_us);
+        let title = source.title().or(i.title.clone()).or(source.file_stem()).unwrap_or_else(|| "Untitled".into());
+        let (fps_num, fps_den) = source.fps().unwrap_or(i.fps);
+        let decoder = if i.video.is_some() {
+            format!("{} ({})", i.video_codec, if i.hw { "GPU" } else { "software" })
+        } else {
+            String::new()
+        };
+        let info = MediaInfo {
+            uri: uri.into(),
+            title,
+            duration_ms: duration_us.map(|d| d as u64 / 1000).unwrap_or(0),
+            width: i.video.map(|v| v.0).unwrap_or(0),
+            height: i.video.map(|v| v.1).unwrap_or(0),
+            frame_rate_num: fps_num,
+            frame_rate_den: fps_den.max(1),
+            dynamic_range: match i.transfer {
+                Transfer::Pq => DynamicRange::Hdr10,
+                Transfer::Hlg => DynamicRange::Hlg,
+                Transfer::Sdr => DynamicRange::Sdr,
+            },
+            audio_tracks: i
+                .audio
+                .iter()
+                .map(|(codec, channels, _, lang)| Track {
+                    index: 0,
+                    codec: codec.clone(),
+                    language: lang.clone(),
+                    channels: Some(*channels),
+                })
+                .collect(),
+            subtitle_tracks: vec![],
+            decoder,
+        };
+        let sh = Arc::new(Shared {
+            send,
+            ring: Mutex::new(None),
+            out_size: Mutex::new(None),
+            clock: Mutex::new(ClockPoint { media_ns: 0, mono_ns: mono_ns(), rate: 0 }),
+            playing: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
+            seek_to: Mutex::new(None),
+            stop: AtomicBool::new(false),
+            eof: AtomicBool::new(false),
+            audio_done: AtomicBool::new(false),
+            audio_clock: AtomicBool::new(false),
+            last_video_pts: AtomicI64::new(0),
+            audio: Mutex::new(AudioQueue { chunks: VecDeque::new(), queued_us: 0 }),
+            audio_cv: Condvar::new(),
+            sink: Mutex::new(sink.map(|s| s.0)),
+            audio_format,
+            has_video: i.video.is_some(),
+        });
+        let mut threads = Vec::new();
+        {
+            let sh = sh.clone();
+            threads.push(std::thread::Builder::new().name("decode".into()).spawn(move || decode_loop(sh, source, media)).unwrap());
+        }
+        if audio_format.1 > 0 {
+            let sh = sh.clone();
+            threads.push(std::thread::Builder::new().name("sound".into()).spawn(move || audio_loop(sh)).unwrap());
+        }
+        Ok(Self { sh, threads, info, duration_us, ended: false })
+    }
+
+    fn position_ms(&self) -> u64 {
+        let p = self.sh.now_us().max(0) as u64 / 1000;
+        match self.duration_us {
+            Some(d) => p.min(d as u64 / 1000),
+            None => p,
         }
     }
-    Ok(MediaInfo {
-        uri: uri.into(),
-        title: path.split('/').next().unwrap_or(path).replace('-', " "),
-        duration_ms,
-        width: 3840,
-        height: 2160,
-        frame_rate_num: fps.0,
-        frame_rate_den: fps.1,
-        dynamic_range: DynamicRange::Sdr,
-        audio_tracks: vec![Track {
-            index: 0,
-            codec: "eac3".into(),
-            language: Some("eng".into()),
-            channels: Some(6),
-        }],
-        subtitle_tracks: vec![],
-    })
-}
 
-fn open(uri: &str) -> Result<MediaInfo, String> {
-    if uri.starts_with("demo://") {
-        demo_info(uri)
-    } else {
-        tvos_media::probe::probe(uri.strip_prefix("file://").unwrap_or(uri))
+    fn play(&mut self) {
+        if self.sh.playing.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let pos = self.sh.now_us();
+        if self.ended {
+            return;
+        }
+        if self.sh.audio_format.1 > 0 && self.sh.sink.lock().unwrap().is_some() {
+            // Restart sound and picture together from the exact position.
+            *self.sh.seek_to.lock().unwrap() = Some(pos);
+            self.sh.audio_clock.store(false, Ordering::Relaxed);
+        } else {
+            self.sh.set_clock(ClockPoint { media_ns: pos * 1000, mono_ns: mono_ns(), rate: 1 });
+        }
+        self.sh.audio_cv.notify_all();
+    }
+
+    fn pause(&mut self) {
+        self.sh.playing.store(false, Ordering::Relaxed);
+        let pos = self.sh.now_us();
+        self.sh.audio_clock.store(false, Ordering::Relaxed);
+        self.sh.set_clock(ClockPoint { media_ns: pos * 1000, mono_ns: mono_ns(), rate: 0 });
+    }
+
+    fn seek(&mut self, ms: u64) {
+        let to = match self.duration_us {
+            Some(d) => (ms as i64 * 1000).min(d),
+            None => ms as i64 * 1000,
+        };
+        self.ended = false;
+        self.sh.audio_clock.store(false, Ordering::Relaxed);
+        *self.sh.seek_to.lock().unwrap() = Some(to);
+        let rate = self.sh.playing.load(Ordering::Relaxed) as i64;
+        self.sh.set_clock(ClockPoint { media_ns: to * 1000, mono_ns: mono_ns(), rate: if self.sh.audio_format.1 > 0 { 0 } else { rate } });
+    }
+
+    /// Ended: everything decoded, heard and shown.
+    fn check_ended(&mut self) -> bool {
+        if self.ended || !self.sh.eof.load(Ordering::Relaxed) || !self.sh.playing.load(Ordering::Relaxed) {
+            return false;
+        }
+        let audio_ok = self.sh.audio_format.1 == 0 || self.sh.audio_done.load(Ordering::Relaxed) || self.sh.sink.lock().unwrap().is_none();
+        let video_ok = !self.sh.has_video || self.sh.now_us() >= self.sh.last_video_pts.load(Ordering::Relaxed);
+        if audio_ok && video_ok {
+            self.ended = true;
+            self.pause();
+            return true;
+        }
+        false
     }
 }
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.sh.stop.store(true, Ordering::Relaxed);
+        self.sh.audio_cv.notify_all();
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+// ------------------------------------------------------------ connection --
 
 fn handle(conn: Connection) {
-    let session = Arc::new(Mutex::new(Session::new()));
     let writer = Arc::new(Mutex::new(match conn.try_clone() {
         Ok(w) => w,
         Err(e) => return log::error!("{e}"),
     }));
-    let send = {
+    let send: Emit = {
         let writer = writer.clone();
-        move |ev: PlayerEvent| {
+        Arc::new(move |ev: PlayerEvent| {
             let _ = writer.lock().unwrap().send(&ev);
-        }
+        })
     };
+    let session: Arc<Mutex<Option<Session>>> = Arc::new(Mutex::new(None));
+    let out_size: Arc<Mutex<Option<(u32, u32)>>> = Arc::new(Mutex::new(None));
 
-    // Position reporter: 4 Hz while playing, and end-of-stream detection.
-    let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    // Position reports (4 Hz while playing), end detection, and following
+    // the active audio output (every 2 s).
+    let alive = Arc::new(AtomicBool::new(true));
     {
         let (session, send, alive) = (session.clone(), send.clone(), alive.clone());
         std::thread::spawn(move || {
-            while alive.load(std::sync::atomic::Ordering::Relaxed) {
+            let mut tick = 0u32;
+            while alive.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(250));
-                let mut s = session.lock().unwrap();
-                if s.state != PlaybackState::Playing {
-                    continue;
+                tick += 1;
+                let sink = if tick % 8 == 0 { Some(active_sink().ok().flatten().map(|s| s.0)) } else { None };
+                let mut g = session.lock().unwrap();
+                let Some(s) = g.as_mut() else { continue };
+                if let Some(sink) = sink {
+                    let mut cur = s.sh.sink.lock().unwrap();
+                    if *cur != sink {
+                        log::info!("sound: output now {:?}", sink.as_ref().map(|s| &s.pcm));
+                        *cur = sink;
+                    }
                 }
-                let now = Instant::now();
-                let pos = s.clock.now(now).as_millis() as u64;
-                let dur = s.info.as_ref().map(|i| i.duration_ms).unwrap_or(0);
-                if dur > 0 && pos >= dur {
-                    s.clock.pause(now);
-                    s.state = PlaybackState::Ended;
-                    drop(s);
-                    send(PlayerEvent::Position { position_ms: dur });
-                    send(PlayerEvent::State {
-                        state: PlaybackState::Ended,
-                    });
-                } else {
-                    drop(s);
-                    send(PlayerEvent::Position { position_ms: pos });
+                if s.check_ended() {
+                    let p = s.position_ms();
+                    drop(g);
+                    send(PlayerEvent::Position { position_ms: p });
+                    send(PlayerEvent::State { state: PlaybackState::Ended });
+                } else if s.sh.playing.load(Ordering::Relaxed) {
+                    let p = s.position_ms();
+                    drop(g);
+                    send(PlayerEvent::Position { position_ms: p });
                 }
             }
         });
@@ -120,84 +580,82 @@ fn handle(conn: Connection) {
 
     let mut conn = conn;
     while let Ok(Some(cmd)) = conn.recv::<PlayerCommand>() {
-        let now = Instant::now();
-        let mut s = session.lock().unwrap();
         log::debug!("{cmd:?}");
         match cmd {
             PlayerCommand::Open { uri } => {
-                s.state = PlaybackState::Opening;
-                match open(&uri) {
-                    Ok(info) => {
+                *session.lock().unwrap() = None; // stops the previous title
+                send(PlayerEvent::State { state: PlaybackState::Opening });
+                match Session::open(&uri, send.clone()) {
+                    Ok(s) => {
+                        let i = &s.info;
                         log::info!(
-                            "opened {} ({}x{}, {:.3} fps, {} ms, {:?})",
-                            info.title,
-                            info.width,
-                            info.height,
-                            info.frame_rate(),
-                            info.duration_ms,
-                            info.dynamic_range
+                            "opened {} ({}x{}, {:.3} fps, {} ms, {:?}, video {}, audio {:?})",
+                            i.title,
+                            i.width,
+                            i.height,
+                            i.frame_rate(),
+                            i.duration_ms,
+                            i.dynamic_range,
+                            if i.decoder.is_empty() { "none" } else { &i.decoder },
+                            i.audio_tracks.first().map(|t| (&t.codec, t.channels))
                         );
-                        s.clock = Clock::new();
-                        s.info = Some(info.clone());
-                        s.state = PlaybackState::Paused;
-                        drop(s);
+                        *s.sh.out_size.lock().unwrap() = *out_size.lock().unwrap();
+                        let info = s.info.clone();
+                        *session.lock().unwrap() = Some(s);
                         send(PlayerEvent::Opened { info });
-                        send(PlayerEvent::State {
-                            state: PlaybackState::Paused,
-                        });
+                        send(PlayerEvent::State { state: PlaybackState::Paused });
                     }
                     Err(message) => {
-                        s.state = PlaybackState::Idle;
-                        drop(s);
                         log::warn!("cannot open {uri}: {message}");
-                        send(PlayerEvent::Error {
-                            message: format!("Can't play this: {message}"),
-                        });
+                        send(PlayerEvent::State { state: PlaybackState::Idle });
+                        send(PlayerEvent::Error { message: format!("Can't play this: {message}") });
                     }
                 }
             }
-            PlayerCommand::Play if s.info.is_some() && s.state != PlaybackState::Playing => {
-                s.clock.play(now);
-                s.state = PlaybackState::Playing;
-                drop(s);
-                send(PlayerEvent::State {
-                    state: PlaybackState::Playing,
-                });
+            PlayerCommand::Output { width, height } => {
+                *out_size.lock().unwrap() = Some((width, height));
+                if let Some(s) = session.lock().unwrap().as_ref() {
+                    *s.sh.out_size.lock().unwrap() = Some((width, height));
+                }
             }
-            PlayerCommand::Pause if s.state == PlaybackState::Playing => {
-                s.clock.pause(now);
-                s.state = PlaybackState::Paused;
-                let pos = s.clock.now(now).as_millis() as u64;
-                drop(s);
-                send(PlayerEvent::State {
-                    state: PlaybackState::Paused,
-                });
-                send(PlayerEvent::Position { position_ms: pos });
+            PlayerCommand::Play => {
+                let mut g = session.lock().unwrap();
+                if let Some(s) = g.as_mut() {
+                    s.play();
+                    drop(g);
+                    send(PlayerEvent::State { state: PlaybackState::Playing });
+                }
+            }
+            PlayerCommand::Pause => {
+                let mut g = session.lock().unwrap();
+                if let Some(s) = g.as_mut() {
+                    s.pause();
+                    let p = s.position_ms();
+                    drop(g);
+                    send(PlayerEvent::State { state: PlaybackState::Paused });
+                    send(PlayerEvent::Position { position_ms: p });
+                }
             }
             PlayerCommand::Seek { position_ms } => {
-                let dur = s.info.as_ref().map(|i| i.duration_ms).unwrap_or(0);
-                let to = position_ms.min(dur);
-                s.clock.seek(Duration::from_millis(to), now);
-                drop(s);
-                send(PlayerEvent::Position { position_ms: to });
+                let mut g = session.lock().unwrap();
+                if let Some(s) = g.as_mut() {
+                    s.seek(position_ms);
+                    let p = s.position_ms();
+                    drop(g);
+                    send(PlayerEvent::Position { position_ms: p });
+                }
             }
             PlayerCommand::Stop => {
-                *s = Session::new();
-                drop(s);
-                send(PlayerEvent::State {
-                    state: PlaybackState::Idle,
-                });
+                *session.lock().unwrap() = None;
+                send(PlayerEvent::State { state: PlaybackState::Idle });
             }
             PlayerCommand::SelectAudio { .. } | PlayerCommand::SelectSubtitle { .. } => {
-                drop(s);
-                send(PlayerEvent::Error {
-                    message: "Track selection isn't available in this build".into(),
-                });
+                send(PlayerEvent::Notice { message: "Track selection isn't available in this build".into() });
             }
-            _ => {}
         }
     }
-    alive.store(false, std::sync::atomic::Ordering::Relaxed);
+    alive.store(false, Ordering::Relaxed);
+    *session.lock().unwrap() = None;
     log::info!("client disconnected");
 }
 
@@ -212,21 +670,4 @@ fn main() {
     };
     log::info!("listening on {}", server.path().display());
     server.serve(handle);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn demo_uri() {
-        let i =
-            demo_info("demo://the-long-field/s01e05?fps=24000/1001&duration_ms=5040000").unwrap();
-        assert_eq!(
-            (i.frame_rate_num, i.frame_rate_den, i.duration_ms),
-            (24000, 1001, 5_040_000)
-        );
-        assert_eq!(i.title, "the long field");
-        assert!(demo_info("demo://x?bogus=1").is_err());
-    }
 }

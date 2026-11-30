@@ -8,6 +8,7 @@ members = [
     "lib/display",
     "lib/media",
     "lib/alsa",
+    "lib/av",
     "bin/init",
     "bin/shell",
     "bin/player",
@@ -31,6 +32,7 @@ tvos-input = { path = "lib/input" }
 tvos-display = { path = "lib/display" }
 tvos-media = { path = "lib/media" }
 tvos-alsa = { path = "lib/alsa" }
+tvos-av = { path = "lib/av" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

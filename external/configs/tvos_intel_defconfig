@@ -33,6 +33,9 @@ BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
 BR2_PACKAGE_HOST_E2FSPROGS=y
 
 BR2_PACKAGE_TVOS=y
+# Video decoding on the GPU (VA-API): Intel's media driver (iHD), Broadwell
+# and newer, Meteor Lake included. FFmpeg uses it through libva.
+BR2_PACKAGE_INTEL_MEDIADRIVER=y
 
 # x86-64-v2, not v3: Intel N-series (Jasper Lake) mini PCs lack AVX2.
 BR2_x86_x86_64_v2=y

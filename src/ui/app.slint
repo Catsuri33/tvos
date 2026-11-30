@@ -37,7 +37,9 @@ export component AppWindow inherits Window {
     // centred, with black bars like a letterboxed film.
     preferred-width: 1920px;
     preferred-height: 1080px;
-    background: black;
+    // While video plays, the shell draws the frames under the UI: every
+    // pixel the UI doesn't paint shows the picture.
+    background: root.player-video ? transparent : black;
     default-font-family: Theme.ui-font;
 
     // Remote input from the desktop backend (winit keyboard). Device
@@ -93,6 +95,7 @@ export component AppWindow inherits Window {
     in property <bool> player-playing;
     in property <bool> player-controls: true;
     in property <string> player-note;
+    in property <bool> player-video;
     in property <int> player-art;
     in property <color> player-base: #16263A;
     in property <color> player-accent: #2A5072;
@@ -151,7 +154,7 @@ export component AppWindow inherits Window {
             return reject;
         }
 
-        Rectangle { background: Theme.ground; }
+        Rectangle { background: root.player-video ? transparent : Theme.ground; }
 
         Layer {
             shown: root.screen == 1;
@@ -210,6 +213,7 @@ export component AppWindow inherits Window {
                 playing: root.player-playing;
                 controls: root.player-controls;
                 note: root.player-note;
+                video: root.player-video;
                 art: root.player-art;
                 base: root.player-base;
                 accent: root.player-accent;

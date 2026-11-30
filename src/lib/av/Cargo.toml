@@ -1,0 +1,13 @@
+[package]
+name = "tvos-av"
+description = "Decoding (FFmpeg, VA-API) and sound output (ALSA) for the player, behind a small C layer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+links = "tav"
+
+[dependencies]
+libc.workspace = true
+
+[build-dependencies]
+cc = "1"

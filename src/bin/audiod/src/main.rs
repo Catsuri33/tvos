@@ -45,7 +45,15 @@ impl Arrivals {
     }
 }
 
-fn output(policy: &AudioPolicy, settings: &Settings, id: String, name: String, kind: OutputKind, caps: &SinkCaps) -> AudioOutput {
+fn output(
+    policy: &AudioPolicy,
+    settings: &Settings,
+    id: String,
+    name: String,
+    kind: OutputKind,
+    caps: &SinkCaps,
+    pcm: Option<String>,
+) -> AudioOutput {
     let dev = settings.audio_device(&id);
     AudioOutput {
         supported_passthrough: passthrough_formats(policy, caps),
@@ -57,6 +65,7 @@ fn output(policy: &AudioPolicy, settings: &Settings, id: String, name: String, k
         name,
         kind,
         connected: true,
+        pcm,
     }
 }
 
@@ -81,17 +90,23 @@ fn scan(policy: &AudioPolicy, settings: &Settings, arrivals: &mut Arrivals, unmu
     unmuted.retain(|id| analog.iter().any(|a| &a.card_id == id));
     let stereo = SinkCaps { monitor_present: true, pcm_max_channels: 2, ..Default::default() };
     for a in analog.iter().filter(|a| a.connected && a.jack != "Headphone" && !a.jack.starts_with("Headphone")) {
-        outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &stereo));
+        outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &stereo, Some(format!("hw:{},0", a.card))));
     }
+    // Each card's connected HDMI pins (in ELD order) play through its
+    // connected HDMI PCM devices (in number order).
+    let mut hdmi_used: HashMap<u32, usize> = HashMap::new();
     for pin in hdmi_pins(proc_asound) {
         let name = if pin.caps.monitor_name.is_empty() { "HDMI".into() } else { pin.caps.monitor_name.clone() };
-        outputs.push(output(policy, settings, pin.device_id(), name, OutputKind::Hdmi, &pin.caps));
+        let k = hdmi_used.entry(pin.card).or_default();
+        let pcm = tvos_alsa::connected_hdmi_pcms(pin.card).get(*k).map(|d| format!("hw:{},{d}", pin.card));
+        *k += 1;
+        outputs.push(output(policy, settings, pin.device_id(), name, OutputKind::Hdmi, &pin.caps, pcm));
     }
     for a in analog.iter().filter(|a| a.connected && (a.jack == "Headphone" || a.jack.starts_with("Headphone"))) {
-        outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &stereo));
+        outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &stereo, Some(format!("hw:{},0", a.card))));
     }
     for usb in usb_outputs(proc_asound) {
-        outputs.push(output(policy, settings, usb.device_id(), usb.name.clone(), OutputKind::Usb, &usb.caps));
+        outputs.push(output(policy, settings, usb.device_id(), usb.name.clone(), OutputKind::Usb, &usb.caps, Some(format!("hw:{},0", usb.card))));
     }
     // Two identical devices: the second gets a suffix so each has its own id.
     let mut seen: HashMap<String, u32> = HashMap::new();
@@ -140,10 +155,11 @@ fn main() {
                 if last.as_ref() != Some(&s) {
                     for o in &s.outputs {
                         log::info!(
-                            "output {} ({:?}, {}){}: passthrough {:?} of {:?}, up to {} channels, delay {} ms",
+                            "output {} ({:?}, {}, {}){}: passthrough {:?} of {:?}, up to {} channels, delay {} ms",
                             o.id,
                             o.kind,
                             o.name,
+                            o.pcm.as_deref().unwrap_or("no PCM"),
                             if s.active.as_ref() == Some(&o.id) { " [active]" } else { "" },
                             o.passthrough,
                             o.supported_passthrough,

@@ -3,6 +3,7 @@
 //! scanout buffers and we decide when to flip them.
 
 use crate::app::{DisplayState, Host};
+use crate::platform::video::VideoLayer;
 use crate::platform::Xrgb;
 use crate::{services, with_shell, AppWindow};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -44,6 +45,10 @@ struct Kms {
     /// Size of `shadow` (the display's, until a resolution change).
     size: Cell<(u32, u32)>,
     blanked: Rc<RefCell<bool>>,
+    /// Video playing under the UI, see `platform::video`.
+    video: Rc<RefCell<Option<VideoLayer>>>,
+    /// The UI must be drawn whole into the shadow (video just stopped).
+    redraw_all: Rc<Cell<bool>>,
     start: Instant,
     tx: Sender<Event>,
     rx: RefCell<Option<Receiver<Event>>>,
@@ -78,11 +83,38 @@ impl Platform for Kms {
                 fit_window(&self.window, size);
             }
 
-            if !*self.blanked.borrow() {
+            let playing_video = self.video.borrow().is_some();
+            if playing_video && !*self.blanked.borrow() {
+                let width = self.size.get().0 as usize;
+                let mut v = self.video.borrow_mut();
+                let v = v.as_mut().unwrap();
+                let ui = self.window.draw_if_needed(|renderer| {
+                    if resized || v.fresh {
+                        renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+                        renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+                        v.fresh = false;
+                    }
+                    let region = renderer.render(&mut v.overlay, width);
+                    let rects: Vec<(i32, i32, u32, u32)> = region.iter().map(|(p, s)| (p.x, p.y, s.width, s.height)).collect();
+                    v.ui_rendered(&rects);
+                });
+                // The frame for the coming refresh: half a refresh ahead.
+                let lead = Duration::from_secs_f64(0.5 / self.display.borrow().info.mode.refresh.max(1.0));
+                if v.tick(lead) || ui {
+                    let mut shadow = self.shadow.borrow_mut();
+                    v.compose(&mut shadow);
+                    let (w, h) = self.size.get();
+                    let px: &[u32] = unsafe { std::slice::from_raw_parts(shadow.as_ptr() as *const u32, shadow.len()) };
+                    if let Err(e) = self.display.borrow_mut().present_shadow(px, w as usize, &[(0, 0, w, h)]) {
+                        log::error!("present failed: {e}");
+                    }
+                }
+            } else if !*self.blanked.borrow() {
                 let width = self.size.get().0 as usize;
                 let mut disp = self.display.borrow_mut();
+                let redraw_all = self.redraw_all.replace(false);
                 let drawn = self.window.draw_if_needed(|renderer| {
-                    if resized {
+                    if resized || redraw_all {
                         // Nothing of the old frame is reusable: draw it all.
                         renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
                         renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
@@ -131,6 +163,10 @@ impl Platform for Kms {
 
             let timeout = if self.window.has_active_animations() && !*self.blanked.borrow() {
                 Duration::ZERO
+            } else if playing_video {
+                // Frames are due every few milliseconds; presenting waits
+                // for the refresh.
+                Duration::from_millis(3)
             } else {
                 slint::platform::duration_until_next_timer_update()
                     .unwrap_or(Duration::from_secs(1))
@@ -156,6 +192,8 @@ impl Platform for Kms {
 
 struct KmsHost {
     display: Rc<RefCell<KmsDisplay>>,
+    video: Rc<RefCell<Option<VideoLayer>>>,
+    redraw_all: Rc<Cell<bool>>,
     blanked: Rc<RefCell<bool>>,
     window: Rc<MinimalSoftwareWindow>,
 }
@@ -205,6 +243,23 @@ impl Host for KmsHost {
         self.display.borrow_mut().set_vrr(on).map_err(|e| e.to_string())
     }
 
+    fn video(&self, path: Option<&str>) {
+        let size = self.display.borrow().size();
+        let layer = path.and_then(|p| match VideoLayer::open(std::path::Path::new(p), size) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                log::error!("video: can't show {p}: {e}");
+                None
+            }
+        });
+        let stopped = layer.is_none() && self.video.borrow().is_some();
+        *self.video.borrow_mut() = layer;
+        if stopped {
+            self.redraw_all.set(true);
+        }
+        self.window.request_redraw();
+    }
+
     fn set_ui_mode(&self, mode: Mode) -> Result<(), String> {
         let r = self.display.borrow_mut().set_ui_mode(mode).map_err(|e| e.to_string());
         self.window.request_redraw();
@@ -238,12 +293,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
     let (tx, rx) = mpsc::channel();
     let blanked = Rc::new(RefCell::new(false));
+    let video: Rc<RefCell<Option<VideoLayer>>> = Rc::new(RefCell::new(None));
+    let redraw_all = Rc::new(Cell::new(false));
     slint::platform::set_platform(Box::new(Kms {
         window: window.clone(),
         display: display.clone(),
         shadow: RefCell::new(vec![Xrgb(0); (w * h) as usize]),
         size: Cell::new((w, h)),
         blanked: blanked.clone(),
+        video: video.clone(),
+        redraw_all: redraw_all.clone(),
         start: Instant::now(),
         tx: tx.clone(),
         rx: RefCell::new(Some(rx)),
@@ -272,7 +331,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let ui = AppWindow::new()?;
     ui.show()?;
-    let host = Rc::new(KmsHost { display, blanked, window: window.clone() });
+    let host = Rc::new(KmsHost { display, video, redraw_all, blanked, window: window.clone() });
     crate::start(&ui, services::Services::start(crate::service_sink()), host, Some(Duration::from_millis(1200)));
     ui.run()?;
     Ok(())

@@ -177,8 +177,29 @@ fn spawn_player(sink: Sink, rx: Receiver<PlayerCommand>) {
                 }
                 if let Some(c) = &mut conn {
                     if c.send(&cmd).is_err() {
-                        conn = None;
-                        sink(Update::PlayerConnected(false));
+                        // The player restarted: say it once on a new
+                        // connection rather than lose the command.
+                        conn = Connection::connect_retry("player", Duration::from_millis(500))
+                            .ok()
+                            .and_then(|mut c| c.send(&cmd).is_ok().then_some(c));
+                        match &mut conn {
+                            Some(c) => {
+                                if let Ok(mut reader) = c.try_clone() {
+                                    let sink = sink.clone();
+                                    std::thread::spawn(move || {
+                                        while let Ok(Some(ev)) = reader.recv::<PlayerEvent>() {
+                                            sink(Update::Player(ev));
+                                        }
+                                        sink(Update::PlayerConnected(false));
+                                    });
+                                }
+                                sink(Update::PlayerConnected(true));
+                            }
+                            _ => {
+                                conn = None;
+                                sink(Update::PlayerConnected(false));
+                            }
+                        }
                     }
                 }
             }
