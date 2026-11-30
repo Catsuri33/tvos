@@ -240,6 +240,10 @@ pub fn run(script: &str, connect: bool) {
     let svc = if connect { services::Services::start(crate::service_sink()) } else { services::Services::disconnected() };
     crate::start(&ui, svc, Rc::new(app::NoHost), None);
     with_shell(|s| s.files_sync = true);
+    // Home's pictures, before the first frame.
+    if let Some(t) = with_shell(|s| s.featured_loading()).flatten() {
+        let _ = t.join();
+    }
     let mut volumes: Vec<tvos_ipc::Volume> = Vec::new();
     let mut buf = vec![Xrgb(0); (W * H) as usize];
     advance(50);
@@ -249,6 +253,9 @@ pub fn run(script: &str, connect: bool) {
             // Underscores stand for spaces (steps are split on whitespace).
             with_shell(|s| s.type_text(&text.replace('_', " ")));
             advance(300);
+        } else if step == "featured-next" {
+            with_shell(|s| s.featured_next());
+            advance(1000);
         } else if step == "info-demo" {
             demo_player_info();
         } else if step == "tracks" {

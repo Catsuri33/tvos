@@ -80,6 +80,9 @@ Working:
 - Files: USB drives (FAT32, exFAT, NTFS, ext4) mounted read-only by devd;
   the system's own partitions are never shown
   (docs/decisions/0008-user-drives.md);
+- Home: featured films and series full screen, taking turns, with the
+  apps along the bottom (docs/decisions/0016-home-featured.md; a fixed
+  stand-in list for now);
 - notifications with a history in Quick settings (unread count on Home);
   Settings > Diagnostics with what the TV and audio devices report (EDID,
   ELD, USB and codec descriptors).

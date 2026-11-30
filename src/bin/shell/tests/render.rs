@@ -19,6 +19,8 @@ fn render(name: &str, script: &str) -> PathBuf {
         .env("TVOS_POLICY_DIR", repo.join("policy"))
         .env("TVOS_DATA_DIR", dir.join(format!("data-{name}")))
         .env("TVOS_RUN_DIR", dir.join("run"))
+        // No featured titles: Home on the plain ground.
+        .env("TVOS_FEATURED_DIR", dir.join("no-featured"))
         .status()
         .expect("run tvos-shell");
     assert!(status.success());
@@ -39,12 +41,12 @@ fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
 fn home_has_ground_and_focus_ring_on_first_app() {
     let p = render("home", "boot");
     assert_eq!(pixel(&p, 10, 10), GROUND);
-    // Focused tile: 208x117 at (96, 208) grown 10%, ring 4px at 4px outside.
-    assert_eq!(pixel(&p, 81, 266), FOCUS, "focus ring left edge");
+    // Focused tile: 208x117 at (96, 861) grown 10%, ring 4px at 4px outside.
+    assert_eq!(pixel(&p, 81, 919), FOCUS, "focus ring left edge");
     // Second tile is idle: no ring around it (the gap only holds the
     // focused tile's shadow).
-    assert_ne!(pixel(&p, 330, 266), FOCUS);
-    assert_eq!(pixel(&p, 440, 240), [0x3A, 0x40, 0x4A], "Settings tile colour");
+    assert_ne!(pixel(&p, 330, 919), FOCUS);
+    assert_eq!(pixel(&p, 440, 893), [0x3A, 0x40, 0x4A], "Settings tile colour");
 }
 
 #[test]

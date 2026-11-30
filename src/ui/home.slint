@@ -1,7 +1,10 @@
 import { Theme, Icons } from "theme.slint";
-import { AppEntry } from "types.slint";
+import { AppEntry, FeaturedItem } from "types.slint";
 import { Icon, IconButton, AppTile } from "components.slint";
 
+// Home: a featured film or series full screen (they take turns, see
+// featured_view.rs), its title and a few lines about it, and the apps along
+// the bottom, where the focus starts.
 export component HomeScreen {
     in property <int> zone;      // 0 top, 1 apps
     in property <int> top-focus;
@@ -13,6 +16,8 @@ export component HomeScreen {
     // Where the quick settings button starts, for the toast beside it.
     out property <length> quick-left: Theme.margin-x + quick.x;
     in property <string> network-icon;
+    in property <[FeaturedItem]> featured;
+    in property <int> featured-index;
 
     property <bool> f-top: root.active && root.zone == 0;
     property <bool> f-apps: root.active && root.zone == 1;
@@ -23,6 +28,109 @@ export component HomeScreen {
 
     width: 1920px;
     height: 1080px;
+
+    // Featured titles, stacked: the one shown is opaque, the one before it
+    // fades out over it.
+    for f[i] in root.featured: Image {
+        width: root.width;
+        height: root.height;
+        source: f.backdrop;
+        image-fit: cover;
+        opacity: i == root.featured-index ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Theme.featured-fade; easing: ease-in-out; }
+    }
+    // Shade where the text and the apps sit, so they read on any picture;
+    // the top bar gets a lighter one.
+    if root.featured.length > 0: Rectangle {
+        background: @linear-gradient(90deg, #0B0D10E6 0%, #0B0D10A6 30%, #0B0D1000 62%);
+    }
+    if root.featured.length > 0: Rectangle {
+        background: @linear-gradient(0deg, #0B0D10 0%, #0B0D10E0 22%, #0B0D1000 52%);
+    }
+    if root.featured.length > 0: Rectangle {
+        height: 200px;
+        y: 0;
+        background: @linear-gradient(180deg, #0B0D1099 0%, #0B0D1000 100%);
+    }
+
+    // The featured title's name and details, bottom-left above the apps.
+    for f[i] in root.featured: Rectangle {
+        x: Theme.margin-x;
+        y: 160px;
+        width: 900px;
+        height: 560px;
+        opacity: i == root.featured-index ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Theme.featured-fade; easing: ease-in-out; }
+        VerticalLayout {
+            alignment: end;
+            spacing: 16px;
+            // The title's logo, at its own size (at most 540x240, sized
+            // when loaded), from the left; else the title in text.
+            if f.has-logo: HorizontalLayout {
+                alignment: start;
+                // A logo has no line spacing of its own.
+                padding-bottom: 12px;
+                Image {
+                    source: f.logo;
+                    width: self.source.width * 1px;
+                    height: self.source.height * 1px;
+                }
+            }
+            // As wide as a logo at most, wrapping onto more lines.
+            if !f.has-logo: HorizontalLayout {
+                alignment: start;
+                Text {
+                    width: 540px;
+                    text: f.title;
+                    wrap: word-wrap;
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-size: 64px;
+                    font-weight: 600;
+                }
+            }
+            Text {
+                text: f.details;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 22px;
+                font-weight: 500;
+            }
+            // Three lines at most; the rest is elided.
+            Rectangle {
+                height: min(overview.preferred-height, 3 * 34px);
+                clip: true;
+                overview := Text {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    vertical-alignment: top;
+                    text: f.overview;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    color: Theme.text;
+                    font-family: Theme.ui-font;
+                    font-size: 24px;
+                }
+            }
+        }
+    }
+    // Which title of how many: the current one is the long mark.
+    if root.featured.length > 1: HorizontalLayout {
+        x: Theme.margin-x;
+        y: 748px;
+        height: 6px;
+        spacing: 8px;
+        for f[i] in root.featured: Rectangle {
+            width: i == root.featured-index ? 32px : 12px;
+            border-radius: 3px;
+            background: i == root.featured-index ? Theme.text : #F3F5F859;
+            animate width { duration: Theme.focus-move; easing: Theme.ease; }
+        }
+    }
 
     // Top bar
     Rectangle {
@@ -82,10 +190,11 @@ export component HomeScreen {
         }
     }
 
-    // Apps row (bleeds past the right edge to show it scrolls)
+    // Apps row along the bottom (bleeds past the right edge to show it
+    // scrolls)
     Rectangle {
         x: Theme.margin-x;
-        y: 152px;
+        y: 805px;
         width: root.width - Theme.margin-x;
         height: 200px;
         Text {

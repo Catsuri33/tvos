@@ -23,12 +23,14 @@ run-desktop: build
     mkdir -p {{run_dir}} target-data
     TVOS_RUN_DIR={{run_dir}} TVOS_DATA_DIR={{justfile_directory()}}/target-data \
     TVOS_POLICY_DIR={{justfile_directory()}}/policy \
+    TVOS_FEATURED_DIR={{justfile_directory()}}/assets/featured \
         src/target/debug/tvos-init --config tools/dev-services.toml
 
 # Render UI screenshots headlessly (no services) into shots/.
 screenshots: build
     mkdir -p shots
     TVOS_POLICY_DIR=policy TVOS_DATA_DIR=target-data TVOS_RUN_DIR={{run_dir}} \
+    TVOS_FEATURED_DIR=assets/featured \
     src/target/debug/tvos-shell --backend headless --script \
       "shot:shots/splash.png boot shot:shots/home.png menu shot:shots/quick.png back \
        up right ok shot:shots/settings.png"

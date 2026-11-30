@@ -60,6 +60,9 @@ export global Theme {
     out property <duration> screen-out: reduce-motion ? 60ms : 80ms;
     out property <length> screen-shift: reduce-motion ? 0px : 12px;
     out property <duration> toast: reduce-motion ? 0ms : 160ms;
+    // Home's featured titles: one picture dissolves into the next. The one
+    // fade in the system: a picture has no single colour to switch.
+    out property <duration> featured-fade: reduce-motion ? 0ms : 900ms;
 }
 
 // Icon outlines on a 24x24 grid (stroke icons unless noted).

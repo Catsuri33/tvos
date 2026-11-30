@@ -1,5 +1,6 @@
 # Desktop development: the same services, observe-only, from the cargo build.
-# Run with `just run-desktop` (sets TVOS_RUN_DIR, TVOS_DATA_DIR, TVOS_POLICY_DIR).
+# Run with `just run-desktop` (sets TVOS_RUN_DIR, TVOS_DATA_DIR, TVOS_POLICY_DIR,
+# TVOS_FEATURED_DIR).
 
 [[service]]
 name = "shell"

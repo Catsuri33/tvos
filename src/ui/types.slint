@@ -1,3 +1,15 @@
+// A featured film or series, full screen on Home.
+export struct FeaturedItem {
+    title: string,
+    // The title as a picture, shown instead of the text when there is one.
+    has-logo: bool,
+    logo: image,
+    // "2026 · Film · Adventure, Action · 2h 52m · 12"
+    details: string,
+    overview: string,
+    backdrop: image,
+}
+
 export struct AppEntry {
     name: string,
     color: color,

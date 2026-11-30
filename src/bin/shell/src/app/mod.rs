@@ -4,7 +4,8 @@
 //! Split by area: `choice` (the Choice screen and display modes), `rows`
 //! (Settings rows), `net` (Wi-Fi and Bluetooth), `player` (playback and its
 //! information panel), `files_view` (Files), `keyboard_view` (the on-screen
-//! keyboard), `volume` (the volume of outputs that get PCM only).
+//! keyboard), `volume` (the volume of outputs that get PCM only),
+//! `featured_view` (Home's featured titles).
 
 use crate::data::{self, Builtin};
 use crate::files;
@@ -22,6 +23,7 @@ use tvos_settings::{FrameRateMatching, HdrMode, Store, SurroundMode, ToneMapping
 
 
 mod choice;
+mod featured_view;
 mod files_view;
 mod keyboard_view;
 mod net;
@@ -31,6 +33,7 @@ mod tracks;
 mod volume;
 
 use choice::*;
+use featured_view::*;
 use files_view::*;
 use keyboard_view::*;
 use net::*;
@@ -174,6 +177,8 @@ pub struct Shell {
     /// Audio device whose settings page is open (Settings > Sound > device).
     audio_page: Option<String>,
     volume: VolumeView,
+    featured: FeaturedView,
+    m_featured: Rc<VecModel<crate::FeaturedItem>>,
     init_services: Option<Vec<ServiceStatus>>,
     cec: Option<CecStatus>,
 
@@ -328,6 +333,8 @@ impl Shell {
                 },
                 ..Default::default()
             },
+            featured: FeaturedView::default(),
+            m_featured: Rc::new(VecModel::default()),
             init_services: None,
             cec: None,
             player: PlayerView::default(),
@@ -390,6 +397,9 @@ impl Shell {
             CATEGORIES.iter().map(|(l, i)| NavEntry { label: (*l).into(), icon: icon(i, ui) }).collect();
         ui.set_categories(ModelRc::new(VecModel::from(cats)));
         ui.set_version(format!("TV OS {} · development build", env!("CARGO_PKG_VERSION")).into());
+        ui.set_featured(ModelRc::from(s.m_featured.clone()));
+        let mut s = s;
+        s.load_featured();
         s
     }
 
@@ -766,6 +776,7 @@ impl Shell {
             self.toast = None;
             changed = true;
         }
+        self.featured_tick(now);
         if self.volume.osd_until.is_some_and(|t| now >= t) {
             self.volume.osd_until = None;
             changed = true;

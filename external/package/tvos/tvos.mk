@@ -42,6 +42,13 @@ define TVOS_INSTALL_TARGET_CMDS
 	mkdir -p $(TARGET_DIR)/etc/tvos/policy/keymaps
 	$(INSTALL) -m 0644 $(@D)/policy/*.toml $(TARGET_DIR)/etc/tvos/policy/
 	$(INSTALL) -m 0644 $(@D)/policy/keymaps/*.toml $(TARGET_DIR)/etc/tvos/policy/keymaps/
+	# Home's featured titles (stand-ins until the online catalogue): the
+	# list and whichever of its pictures are in the tree (not in git).
+	mkdir -p $(TARGET_DIR)/usr/share/tvos/featured
+	$(INSTALL) -m 0644 $(@D)/assets/featured/featured.toml $(TARGET_DIR)/usr/share/tvos/featured/
+	for f in $(@D)/assets/featured/*.webp; do \
+		[ -e "$$f" ] && $(INSTALL) -m 0644 "$$f" $(TARGET_DIR)/usr/share/tvos/featured/ || true; \
+	done
 endef
 
 $(eval $(generic-package))

@@ -1,0 +1,45 @@
+# Titles shown full screen on Home, in this order, each for a few seconds.
+# A stand-in until they come from an online catalogue (TMDB): the same
+# fields, and the backdrop image next to this file. Overviews are short
+# summaries written for this file.
+#
+# kind: "movie" or "series". runtime_min for a movie, seasons for a series.
+# rating: the age rating to show, as given (it differs by country).
+# logo: optional, the title as a picture with a transparent background,
+# shown in place of the text title; without it (or if it doesn't load) the
+# title is shown in text.
+
+[[item]]
+title = "The Odyssey"
+kind = "movie"
+year = 2026
+genres = ["Adventure", "Action", "Fantasy"]
+runtime_min = 172
+rating = "12"
+overview = "After the Trojan War, Odysseus, king of Ithaca, begins the long voyage home. Crossing the Mediterranean with his men, he faces the elements, deadly trials and mythical creatures."
+backdrop = "theodyssey.webp"
+logo = "theodyssey-logo.webp"
+tmdb = "movie/1368337"
+
+[[item]]
+title = "Spider-Man: Brand New Day"
+kind = "movie"
+year = 2026
+genres = ["Science fiction", "Action", "Adventure"]
+runtime_min = 150
+overview = "Four years after erasing himself from the memories of everyone he loves, Peter Parker is Spider-Man full time in a New York that no longer knows him. A change in his body and a strange new wave of crime put everything at risk."
+backdrop = "spiderman.webp"
+logo = "spiderman-logo.webp"
+tmdb = "movie/969681"
+
+[[item]]
+title = "Blade Runner 2099"
+kind = "series"
+year = 2026
+genres = ["Sci-fi & Fantasy", "Drama"]
+seasons = 1
+rating = "TV-14"
+overview = "Cora, a fugitive turned Blade Runner, teams up with Olwen, a dying replicant, to hunt down a fugitive in a Los Angeles brought back to life. Together they uncover a truth that could destroy their fragile city."
+backdrop = "bladerunner2099.webp"
+logo = "bladerunner2099-logo.webp"
+tmdb = "tv/171802"

@@ -1,0 +1,226 @@
+//! Featured titles: the films and series shown full screen on Home, one
+//! after the other.
+//!
+//! They come from a folder holding `featured.toml` and the backdrop images
+//! it names (`$TVOS_FEATURED_DIR`, else `/usr/share/tvos/featured`). For
+//! now it is a fixed stand-in shipped with the system; an online catalogue
+//! (TMDB) will fill a folder of the same shape later.
+//!
+//! Pictures are decoded once, off the UI thread: backdrops scaled to fill
+//! the 1920x1080 stage, logos trimmed of their transparent margins and
+//! scaled to fit where the title goes. Drawing them is then a copy.
+
+use serde::Deserialize;
+use slint::{Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
+use std::path::{Path, PathBuf};
+
+/// The stage the UI is drawn on (the platform scales it to the screen).
+const STAGE: (u32, u32) = (1920, 1080);
+/// The most room a logo takes, in place of the title: every title about
+/// as wide, a tall logo (Blade Runner 2099's) limited by the height.
+const LOGO_BOX: (u32, u32) = (540, 240);
+/// Memory one picture may take while decoding: a huge file is refused (a
+/// logo then falls back to the text title) rather than starve the box.
+const MAX_DECODE_BYTES: u64 = 96 << 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    Movie,
+    Series,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    pub title: String,
+    pub kind: Kind,
+    pub year: u32,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    /// Films only.
+    pub runtime_min: Option<u32>,
+    /// Series only.
+    pub seasons: Option<u32>,
+    /// Age rating, as given ("12", "TV-14").
+    pub rating: Option<String>,
+    pub overview: String,
+    /// Image file, next to featured.toml.
+    pub backdrop: String,
+    /// The title as a picture (transparent around it), shown in place of
+    /// the text title when it loads. Optional: the text title otherwise.
+    pub logo: Option<String>,
+    /// Where it comes from ("movie/1368337"), for later.
+    pub tmdb: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    #[serde(default)]
+    item: Vec<Item>,
+}
+
+/// A title ready to show: its details and its backdrop at stage size.
+pub struct Featured {
+    pub item: Item,
+    pub backdrop: SharedPixelBuffer<Rgb8Pixel>,
+    /// At its size on the stage, at most `LOGO_BOX`.
+    pub logo: Option<SharedPixelBuffer<Rgba8Pixel>>,
+}
+
+pub fn dir() -> PathBuf {
+    std::env::var_os("TVOS_FEATURED_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/usr/share/tvos/featured"))
+}
+
+/// Every title in `dir` whose backdrop loads, in the file's order. No
+/// folder or no file: none (Home shows its apps alone).
+pub fn load(dir: &Path) -> Vec<Featured> {
+    let path = dir.join("featured.toml");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => {
+            log::info!("featured: {}: {e}; none shown", path.display());
+            return vec![];
+        }
+    };
+    let file: File = match toml::from_str(&text) {
+        Ok(f) => f,
+        Err(e) => {
+            log::warn!("featured: {}: {e}", path.display());
+            return vec![];
+        }
+    };
+    file.item
+        .into_iter()
+        .filter_map(|item| {
+            let backdrop = match backdrop(&dir.join(&item.backdrop)) {
+                Ok(b) => b,
+                Err(e) => {
+                    log::warn!("featured: {}: {}: {e}", item.title, item.backdrop);
+                    return None;
+                }
+            };
+            let logo = item.logo.as_ref().and_then(|l| match logo(&dir.join(l)) {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    log::warn!("featured: {}: {l}: {e}; the text title instead", item.title);
+                    None
+                }
+            });
+            Some(Featured { item, backdrop, logo })
+        })
+        .collect()
+}
+
+fn decode(path: &Path) -> Result<image::DynamicImage, String> {
+    let mut reader = image::ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    reader.limits(limits);
+    reader.decode().map_err(|e| e.to_string())
+}
+
+/// Decode a logo, cut its transparent margins and scale it down to fit
+/// `LOGO_BOX` (never up).
+fn logo(path: &Path) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
+    let img = decode(path)?.into_rgba8();
+    let (w, h) = img.dimensions();
+    // The smallest rectangle holding every pixel that isn't (almost) clear.
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for (x, y, p) in img.enumerate_pixels() {
+        if p[3] > 8 {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        }
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return Err("fully transparent".into());
+    }
+    let img = image::imageops::crop_imm(&img, x0, y0, x1 - x0, y1 - y0).to_image();
+    let (w, h) = img.dimensions();
+    let scale = (LOGO_BOX.0 as f64 / w as f64).min(LOGO_BOX.1 as f64 / h as f64).min(1.0);
+    let (tw, th) = (((w as f64 * scale).round() as u32).max(1), ((h as f64 * scale).round() as u32).max(1));
+    let img = if (tw, th) == (w, h) { img } else { image::imageops::resize(&img, tw, th, image::imageops::FilterType::Triangle) };
+    Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), tw, th))
+}
+
+/// Decode an image and scale it to fill the stage, cropped in the middle.
+fn backdrop(path: &Path) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
+    let img = decode(path)?.into_rgb8();
+    let (w, h) = img.dimensions();
+    let (sw, sh) = STAGE;
+    // Scale so it covers the stage, then cut the overflow off both sides.
+    let scale = (sw as f64 / w as f64).max(sh as f64 / h as f64);
+    let (tw, th) = (((w as f64 * scale).round() as u32).max(sw), ((h as f64 * scale).round() as u32).max(sh));
+    let scaled = if (tw, th) == (w, h) { img } else { image::imageops::thumbnail(&img, tw, th) };
+    let cropped = image::imageops::crop_imm(&scaled, (tw - sw) / 2, (th - sh) / 2, sw, sh).to_image();
+    Ok(SharedPixelBuffer::clone_from_slice(cropped.as_raw(), sw, sh))
+}
+
+/// The line under the title: "2026 · Film · Adventure, Action · 2h 52m · 12".
+pub fn details(i: &Item) -> String {
+    let mut parts = vec![i.year.to_string()];
+    parts.push(match i.kind {
+        Kind::Movie => "Film".into(),
+        Kind::Series => "Series".into(),
+    });
+    if !i.genres.is_empty() {
+        parts.push(i.genres.join(", "));
+    }
+    match (i.kind, i.runtime_min, i.seasons) {
+        (Kind::Movie, Some(m), _) if m >= 60 => parts.push(format!("{}h {:02}m", m / 60, m % 60)),
+        (Kind::Movie, Some(m), _) => parts.push(format!("{m}m")),
+        (Kind::Series, _, Some(1)) => parts.push("1 season".into()),
+        (Kind::Series, _, Some(n)) => parts.push(format!("{n} seasons")),
+        _ => {}
+    }
+    if let Some(r) = &i.rating {
+        parts.push(r.clone());
+    }
+    parts.join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shipped() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/featured")
+    }
+
+    #[test]
+    fn shipped_list_parses() {
+        let f: File = toml::from_str(&std::fs::read_to_string(shipped().join("featured.toml")).unwrap()).unwrap();
+        assert_eq!(f.item.len(), 3);
+        assert_eq!(details(&f.item[0]), "2026 · Film · Adventure, Action, Fantasy · 2h 52m · 12");
+        assert_eq!(details(&f.item[2]), "2026 · Series · Sci-fi & Fantasy, Drama · 1 season · TV-14");
+    }
+
+    #[test]
+    fn logos_are_trimmed_and_fit_the_box() {
+        let dir = std::env::temp_dir().join(format!("tvos-logo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 2000x1000, transparent but for a 1600x400 block at (100, 50).
+        let mut img = image::RgbaImage::new(2000, 1000);
+        for y in 50..450 {
+            for x in 100..1700 {
+                img.put_pixel(x, y, image::Rgba([255, 0, 0, 255]));
+            }
+        }
+        let path = dir.join("logo.png");
+        img.save(&path).unwrap();
+        let l = logo(&path).unwrap();
+        assert_eq!((l.width(), l.height()), (540, 135), "trimmed to 1600x400, then fit 540 wide");
+        let clear = dir.join("clear.png");
+        image::RgbaImage::new(10, 10).save(&clear).unwrap();
+        assert!(logo(&clear).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn missing_folder_means_none() {
+        assert!(load(Path::new("/nonexistent/featured")).is_empty());
+    }
+}

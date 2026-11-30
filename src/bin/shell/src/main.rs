@@ -8,6 +8,7 @@
 mod app;
 mod data;
 mod diagnostics;
+mod featured;
 mod files;
 mod keyboard;
 mod keys;

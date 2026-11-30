@@ -3,3 +3,6 @@
 /shots/
 /target-data/
 /src/target/
+
+# Promotional art for the Home stand-in titles: not ours to publish.
+/assets/featured/*.webp

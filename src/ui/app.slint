@@ -2,7 +2,7 @@
 // this file only renders it.
 
 import { Theme, Icons } from "theme.slint";
-import { AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
+import { FeaturedItem, AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
 import { Icon, Toast, DialogButton, VolumeBar } from "components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
@@ -13,7 +13,7 @@ import { FilesScreen } from "files.slint";
 import { ChoiceScreen } from "choice.slint";
 import { KeyboardScreen } from "keyboard.slint";
 
-export { AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
+export { FeaturedItem, AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
@@ -63,6 +63,8 @@ export component AppWindow inherits Window {
     in property <int> home-top;
     in property <int> home-app;
     in property <[AppEntry]> home-apps;
+    in property <[FeaturedItem]> featured;
+    in property <int> featured-index;
 
     in property <[AppEntry]> all-apps;
     in property <int> all-apps-focus;
@@ -168,6 +170,8 @@ export component AppWindow inherits Window {
                 top-focus: root.home-top;
                 app-focus: root.home-app;
                 apps: root.home-apps;
+                featured: root.featured;
+                featured-index: root.featured-index;
                 clock: root.clock;
                 unread: root.unread-notifications;
                 network-icon: root.network-icon;
