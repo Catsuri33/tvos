@@ -527,6 +527,7 @@ fn demo_player_info() {
             output_height: 1080,
             frames_decoded: 18_080,
             frames_queued: 9,
+            tone_mapping: "Natural · PQ peak 1000 nits".into(),
         }),
         audio: Some(AudioStats {
             codec: "dts".into(),

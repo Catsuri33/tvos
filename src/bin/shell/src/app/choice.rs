@@ -4,6 +4,7 @@ use super::*;
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ChoiceKind {
     Hdr,
+    ToneMapping,
     FrameRate,
     /// The open audio device's settings.
     Surround,
@@ -25,6 +26,7 @@ pub(super) enum ChoiceKind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ChoiceValue {
     Hdr(HdrMode),
+    ToneMapping(ToneMapping),
     FrameRate(FrameRateMatching),
     Surround(SurroundMode),
     AudioDelay(i32),
@@ -282,6 +284,14 @@ impl Shell {
                     opt("Off", "Never switches the TV to HDR. HDR video is tone-mapped to SDR.".into(), None, ChoiceValue::Hdr(HdrMode::Off)),
                 ],
             ),
+            ChoiceKind::ToneMapping => (
+                "Tone mapping",
+                "How HDR video is shown while the TV isn't in HDR: its brightness, up to the peak it was mastered for, is brought into the TV's SDR range. Changes show at once, even while a video plays.",
+                ToneMapping::ALL
+                    .into_iter()
+                    .map(|t| opt(t.label(), tone_mapping_description(t).into(), None, ChoiceValue::ToneMapping(t)))
+                    .collect(),
+            ),
             ChoiceKind::FrameRate => (
                 "Match content frame rate",
                 "How the output follows the frame rate of the video you watch.",
@@ -410,6 +420,7 @@ impl Shell {
         };
         let current_value = match kind {
             ChoiceKind::Hdr => Some(ChoiceValue::Hdr(self.effective_hdr())),
+            ChoiceKind::ToneMapping => Some(ChoiceValue::ToneMapping(s.tone_mapping)),
             ChoiceKind::FrameRate => Some(ChoiceValue::FrameRate(self.effective_frame_rate_matching())),
             ChoiceKind::Surround => self.audio_page.as_ref().map(|id| ChoiceValue::Surround(s.audio_device(id).surround)),
             ChoiceKind::AudioDelay => self.audio_page.as_ref().map(|id| ChoiceValue::AudioDelay(s.audio_device(id).delay_ms)),
@@ -463,6 +474,7 @@ impl Shell {
         }
         let res = match o.value {
             ChoiceValue::Hdr(v) => self.store.update(|s| s.hdr = v),
+            ChoiceValue::ToneMapping(v) => self.store.update(|s| s.tone_mapping = v),
             ChoiceValue::FrameRate(v) => self.store.update(|s| s.match_frame_rate = v),
             ChoiceValue::Surround(v) => self.update_audio_device(|d| d.surround = v),
             ChoiceValue::AudioDelay(v) => self.update_audio_device(|d| d.delay_ms = v),

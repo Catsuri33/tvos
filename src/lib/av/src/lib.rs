@@ -40,6 +40,7 @@ struct RawInfo {
     frame_sw_format: [c_char; 32],
     frames_decoded: i64,
     gpu_frames: i64,
+    tone_map: [c_char; 64],
 }
 
 #[repr(C)]
@@ -65,6 +66,7 @@ extern "C" {
     fn tav_close(t: *mut tav);
     fn tav_info(t: *mut tav, i: *mut RawInfo);
     fn tav_set_video_output(t: *mut tav, w: c_int, h: c_int) -> c_int;
+    fn tav_set_tone_mapping(t: *mut tav, profile: c_int);
     fn tav_set_audio_output(t: *mut tav, rate: c_int, channels: c_int, bits: c_int) -> c_int;
     fn tav_next(t: *mut tav, pts_us: *mut i64) -> c_int;
     fn tav_video(t: *mut tav, dst: *mut u8, stride: c_int) -> c_int;
@@ -158,6 +160,18 @@ pub struct Details {
     pub frame_sw_format: String,
     pub frames_decoded: u64,
     pub gpu_frames: u64,
+    /// How HDR frames are tone-mapped ("Natural · PQ peak 1000 nits"),
+    /// once one was shown; empty for SDR.
+    pub tone_map: String,
+}
+
+/// Tone mapping curves for HDR video on an SDR screen (csrc/tonemap.c).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToneMapping {
+    Natural = 0,
+    Bright = 1,
+    Filmic = 2,
+    Reference = 3,
 }
 
 /// What `next` decoded.
@@ -254,8 +268,14 @@ impl Media {
                 frame_sw_format: cstr(&r.frame_sw_format),
                 frames_decoded: r.frames_decoded.max(0) as u64,
                 gpu_frames: r.gpu_frames.max(0) as u64,
+                tone_map: cstr(&r.tone_map),
             },
         }
+    }
+
+    /// How HDR frames are brought to SDR, from the next one on.
+    pub fn set_tone_mapping(&mut self, profile: ToneMapping) {
+        unsafe { tav_set_tone_mapping(self.t, profile as c_int) };
     }
 
     pub fn set_video_output(&mut self, w: u32, h: u32) {
@@ -556,6 +576,79 @@ mod tests {
             };
             p.write(&vec![0u8; 480 * 6 * bytes]).unwrap();
         }
+    }
+
+    extern "C" {
+        fn tone_curve(profile: c_int, nits: f64, peak: f64) -> f64;
+    }
+
+    #[test]
+    fn tone_curves() {
+        let c = |p: ToneMapping, nits: f64, peak: f64| unsafe { tone_curve(p as c_int, nits, peak) };
+        for p in [ToneMapping::Natural, ToneMapping::Bright, ToneMapping::Filmic, ToneMapping::Reference] {
+            // Black stays black, the content's peak reaches the screen's
+            // white, and brighter is never darker.
+            assert_eq!(c(p, 0.0, 1000.0), 0.0);
+            assert!((c(p, 1000.0, 1000.0) - 1.0).abs() < 1e-6, "{p:?} peak");
+            let v: Vec<f64> = (0..=100).map(|i| c(p, i as f64 * 10.0, 1000.0)).collect();
+            assert!(v.windows(2).all(|w| w[1] >= w[0]), "{p:?} monotonic");
+        }
+        // Natural is exact in the shadows and mid-tones (below the knee)...
+        assert!((c(ToneMapping::Natural, 50.0, 1000.0) - 50.0 / 203.0).abs() < 1e-3);
+        // ...and rolls diffuse white off to keep room for highlights.
+        let white = c(ToneMapping::Natural, 203.0, 1000.0);
+        assert!((0.5..0.8).contains(&white), "{white}");
+        // Bright lifts it; Reference keeps it at the screen's white and
+        // clips above; Filmic is darker.
+        assert!(c(ToneMapping::Bright, 203.0, 1000.0) > white);
+        assert_eq!(c(ToneMapping::Reference, 203.0, 1000.0), 1.0);
+        assert_eq!(c(ToneMapping::Reference, 600.0, 1000.0), 1.0);
+        assert!(c(ToneMapping::Filmic, 50.0, 1000.0) < c(ToneMapping::Natural, 50.0, 1000.0));
+        // Content no brighter than SDR is not compressed.
+        assert!((c(ToneMapping::Natural, 100.0, 203.0) - 100.0 / 203.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn tone_maps_hdr_frames() {
+        // Grey at PQ 0.58 (diffuse white, 203 nits) in BT.2020, 10-bit.
+        let Some(pq) = clip(
+            "pq.mkv",
+            &["color=c=0x949494:size=320x180:rate=25:duration=0.2"],
+            &[
+                "-vf",
+                "format=yuv420p10le,setparams=color_trc=smpte2084:color_primaries=bt2020:colorspace=bt2020nc",
+                "-c:v",
+                "ffv1",
+            ],
+        ) else {
+            return;
+        };
+        let grey = |m: &mut Media| {
+            m.set_video_output(320, 180);
+            let mut frame = vec![0u8; 320 * 180 * 4];
+            while m.next_frame().unwrap() != Frame::Video(Some(0)) {}
+            m.video(&mut frame, 320 * 4).unwrap();
+            frame[(90 * 320 + 160) * 4]
+        };
+        let mut m = Media::open(pq.to_str().unwrap(), false).unwrap();
+        let mut level = |p| {
+            m.set_tone_mapping(p);
+            m.seek(0).unwrap();
+            grey(&mut m)
+        };
+        let (natural, reference, filmic) = (level(ToneMapping::Natural), level(ToneMapping::Reference), level(ToneMapping::Filmic));
+        // Reference: diffuse white is the screen's white. Natural rolls it
+        // off a little, Filmic more.
+        assert!(reference >= 250, "{reference}");
+        assert!((190..250).contains(&natural), "{natural}");
+        assert!(filmic < natural, "{filmic} < {natural}");
+        assert!(m.info().details.tone_map.starts_with("Filmic · PQ"), "{}", m.info().details.tone_map);
+
+        // The same picture tagged SDR is shown as coded, not tone-mapped.
+        let Some(sdr) = clip("sdr.mkv", &["color=c=0x949494:size=320x180:rate=25:duration=0.2"], &["-c:v", "ffv1"]) else { return };
+        let mut m = Media::open(sdr.to_str().unwrap(), false).unwrap();
+        assert!((146..=150).contains(&grey(&mut m)));
+        assert_eq!(m.info().details.tone_map, "");
     }
 
     #[test]

@@ -11,6 +11,7 @@
  * shown, A/V sync) is made in Rust.
  */
 #include "tav.h"
+#include "tonemap.h"
 
 #include <alsa/asoundlib.h>
 #include <ass/ass.h>
@@ -19,6 +20,7 @@
 #include <libavutil/channel_layout.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/mastering_display_metadata.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
@@ -62,8 +64,18 @@ struct tav {
     int eof_sent;
     /* video output */
     struct SwsContext *sws;
-    /* What `sws` was made for: source size, format, colours; output size. */
-    int sws_key[7];
+    /* What `sws` was made for: source size, format, colours; output size;
+     * HDR (to RGB48 for tone mapping) or not. */
+    int sws_key[8];
+    /* HDR frames: scaled into `hdr_buf` (RGB48), then tone-mapped into the
+     * output with `tone_profile`. The content's peak brightness comes from
+     * its metadata, as soon as some is seen. */
+    struct tone_map *tm;
+    uint16_t *hdr_buf;
+    size_t hdr_size;
+    int tone_profile;
+    double hdr_peak;
+    char tone_desc[64];
     int out_w, out_h;
     /* Last decoded video frame: on the GPU (VAAPI) or in system memory.
      * A GPU frame is copied out only when it is shown (tav_video), into
@@ -257,6 +269,8 @@ void tav_close(tav *t) {
     av_frame_free(&t->sw);
     av_frame_free(&t->vlast);
     sws_freeContext(t->sws);
+    tone_free(t->tm);
+    av_free(t->hdr_buf);
     swr_free(&t->swr);
     av_free(t->abuf);
     free(t);
@@ -319,6 +333,7 @@ void tav_info(tav *t, struct tav_info *i) {
         n = t->last_sw_format != AV_PIX_FMT_NONE ? av_get_pix_fmt_name(t->last_sw_format) : NULL;
         snprintf(i->frame_sw_format, sizeof i->frame_sw_format, "%s", n ? n : "");
         i->frames_decoded = t->frames_decoded;
+        snprintf(i->tone_map, sizeof i->tone_map, "%s", t->tone_desc);
         i->gpu_frames = t->gpu_frames;
     }
     if (t->ai >= 0) {
@@ -538,9 +553,9 @@ static int sws_matrix(const AVFrame *f) {
 
 /* The scaler for this frame and output size: made again only when one of
  * them changes; its slices run on every core. */
-static struct SwsContext *scaler(tav *t, const AVFrame *f, int w, int h) {
+static struct SwsContext *scaler(tav *t, const AVFrame *f, int w, int h, int hdr) {
     int full = f->color_range == AVCOL_RANGE_JPEG;
-    int key[7] = {f->width, f->height, f->format, sws_matrix(f), full, w, h};
+    int key[8] = {f->width, f->height, f->format, sws_matrix(f), full, w, h, hdr};
     if (t->sws && !memcmp(key, t->sws_key, sizeof key))
         return t->sws;
     sws_freeContext(t->sws);
@@ -552,7 +567,7 @@ static struct SwsContext *scaler(tav *t, const AVFrame *f, int w, int h) {
     av_opt_set_int(c, "src_format", f->format, 0);
     av_opt_set_int(c, "dstw", w, 0);
     av_opt_set_int(c, "dsth", h, 0);
-    av_opt_set_int(c, "dst_format", AV_PIX_FMT_BGR0, 0);
+    av_opt_set_int(c, "dst_format", hdr ? AV_PIX_FMT_RGB48LE : AV_PIX_FMT_BGR0, 0);
     av_opt_set_int(c, "sws_flags", SWS_BILINEAR, 0);
     av_opt_set_int(c, "threads", 0, 0); /* as many as there are cores */
     if (sws_init_context(c, NULL, NULL) < 0) {
@@ -669,6 +684,41 @@ static int draw_bitmaps(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0
     return drew;
 }
 
+/* A frame's transfer as tav_info.transfer: 1 PQ, 2 HLG, 0 SDR. */
+static int frame_transfer(tav *t, const AVFrame *f) {
+    enum AVColorTransferCharacteristic trc = f->color_trc;
+    if (trc == AVCOL_TRC_UNSPECIFIED && t->vi >= 0)
+        trc = t->fmt->streams[t->vi]->codecpar->color_trc;
+    return trc == AVCOL_TRC_SMPTE2084 ? TONE_PQ : trc == AVCOL_TRC_ARIB_STD_B67 ? TONE_HLG : 0;
+}
+
+/* The content's peak brightness in nits: MaxCLL, else the mastering
+ * display's peak, from the frame (HEVC SEI) or the stream (Matroska, MP4);
+ * the last seen is kept (SEI often comes with keyframes only), 1000 until
+ * then. */
+static double content_peak(tav *t, const AVFrame *f) {
+    const AVFrameSideData *sd = av_frame_get_side_data(f, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
+    if (sd && ((const AVContentLightMetadata *)sd->data)->MaxCLL)
+        return t->hdr_peak = ((const AVContentLightMetadata *)sd->data)->MaxCLL;
+    sd = av_frame_get_side_data(f, AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
+    if (sd && ((const AVMasteringDisplayMetadata *)sd->data)->has_luminance)
+        return t->hdr_peak = av_q2d(((const AVMasteringDisplayMetadata *)sd->data)->max_luminance);
+    if (t->hdr_peak > 0)
+        return t->hdr_peak;
+    const AVCodecParameters *p = t->fmt->streams[t->vi]->codecpar;
+    const AVPacketSideData *psd = av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_CONTENT_LIGHT_LEVEL);
+    if (psd && ((const AVContentLightMetadata *)psd->data)->MaxCLL)
+        return t->hdr_peak = ((const AVContentLightMetadata *)psd->data)->MaxCLL;
+    psd = av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_MASTERING_DISPLAY_METADATA);
+    if (psd && ((const AVMasteringDisplayMetadata *)psd->data)->has_luminance)
+        return t->hdr_peak = av_q2d(((const AVMasteringDisplayMetadata *)psd->data)->max_luminance);
+    return t->hdr_peak = 1000;
+}
+
+void tav_set_tone_mapping(tav *t, int profile) {
+    t->tone_profile = profile;
+}
+
 static void no_free(void *opaque, uint8_t *data) {
     (void)opaque;
     (void)data;
@@ -692,7 +742,8 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     w &= ~1;
     h &= ~1;
     int x0 = (t->out_w - w) / 2, y0 = (t->out_h - h) / 2;
-    struct SwsContext *sws = scaler(t, f, w, h);
+    int transfer = frame_transfer(t, f);
+    struct SwsContext *sws = scaler(t, f, w, h, transfer != 0);
     if (!sws)
         return -1;
     /* Black bars (top/bottom, left/right), once per output buffer while
@@ -723,16 +774,48 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     AVFrame *out = av_frame_alloc();
     if (!out)
         return -1;
+    uint8_t *pic = dst + (size_t)y0 * stride + (size_t)x0 * 4;
     out->width = w;
     out->height = h;
-    out->format = AV_PIX_FMT_BGR0;
-    out->data[0] = dst + (size_t)y0 * stride + (size_t)x0 * 4;
-    out->linesize[0] = stride;
-    out->buf[0] = av_buffer_create(out->data[0], (size_t)stride * h, no_free, NULL, 0);
+    if (transfer) {
+        /* HDR: RGB48 first, tone-mapped into `dst` below. */
+        size_t need = (size_t)w * h * 6;
+        if (need > t->hdr_size) {
+            av_free(t->hdr_buf);
+            t->hdr_buf = av_malloc(need);
+            t->hdr_size = t->hdr_buf ? need : 0;
+        }
+        if (!t->tm)
+            t->tm = tone_new();
+        if (!t->hdr_buf || !t->tm) {
+            av_frame_free(&out);
+            return AVERROR(ENOMEM);
+        }
+        out->format = AV_PIX_FMT_RGB48LE;
+        out->data[0] = (uint8_t *)t->hdr_buf;
+        out->linesize[0] = w * 6;
+    } else {
+        out->format = AV_PIX_FMT_BGR0;
+        out->data[0] = pic;
+        out->linesize[0] = stride;
+    }
+    out->buf[0] = av_buffer_create(out->data[0], (size_t)out->linesize[0] * h, no_free, NULL, 0);
     int r = out->buf[0] ? sws_scale_frame(sws, out, f) : AVERROR(ENOMEM);
     av_frame_free(&out);
     if (r < 0)
         return r;
+    if (transfer) {
+        static const char *names[] = {"Natural", "Bright", "Filmic", "Reference"};
+        int profile = t->tone_profile >= 0 && t->tone_profile <= 3 ? t->tone_profile : 0;
+        double peak = transfer == TONE_HLG ? 1000 : content_peak(t, f);
+        int bt2020 = f->color_primaries == AVCOL_PRI_BT2020 ||
+                     (f->color_primaries == AVCOL_PRI_UNSPECIFIED && t->fmt->streams[t->vi]->codecpar->color_primaries != AVCOL_PRI_BT709);
+        tone_setup(t->tm, profile, transfer, peak, bt2020);
+        tone_apply(t->tm, t->hdr_buf, w * 3, pic, stride, w, h);
+        snprintf(t->tone_desc, sizeof t->tone_desc, "%s · %s peak %.0f nits", names[profile], transfer == TONE_HLG ? "HLG" : "PQ", peak);
+    } else {
+        t->tone_desc[0] = 0;
+    }
     /* Subtitles over the picture. Where they were drawn (the bars too),
      * this buffer must be cleaned next time it is used. */
     int drew = 0;

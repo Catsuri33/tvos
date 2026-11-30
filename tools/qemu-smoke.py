@@ -176,14 +176,14 @@ try:
     # Change a setting on its own screen: Match content frame rate -> Off.
     # virtio-gpu has no VRR, so "Seamless only" is listed greyed out with
     # the reason, and Down skips it.
-    q.key("down", "down", "down", "ret")
+    q.key("down", "down", "down", "down", "ret")  # Resolution, Refresh rate, HDR, Tone mapping, [Match]
     time.sleep(0.4)
     q.shot("05a-choice-frame-rate")
     q.key("down", "ret")
     q.shot("05b-setting-changed")
     # Refresh rate, on its own screen: the simulated TV offers 1080p at
     # 23.976 ... 120 Hz.
-    q.key("up", "up", "ret")
+    q.key("up", "up", "up", "ret")
     time.sleep(0.4)
     q.shot("05c-choice-refresh-rate")
     at = mark()

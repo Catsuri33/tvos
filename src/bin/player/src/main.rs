@@ -21,7 +21,7 @@
 
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -106,6 +106,9 @@ struct Shared {
     pcm_delay_us: AtomicI64,
     /// A sound device is open: after a seek, it starts the clock.
     pcm_open: AtomicBool,
+    /// How HDR frames are tone-mapped (Settings > Display), as a
+    /// `tvos_av::ToneMapping`: followed while playing.
+    tone_mapping: AtomicU8,
     /// Track changes for the decode thread (it owns the media), applied
     /// just before the seek that follows them.
     track_req: Mutex<Vec<TrackReq>>,
@@ -150,6 +153,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
     let fps = media.info().fps;
     let frame_us = if fps.0 > 0 { fps.1 as i64 * 1_000_000 / fps.0 as i64 } else { 40_000 };
     let mut stats = (0u64, 0u64); // video frames, audio chunks
+    let mut tone = u8::MAX; // set before the first frame
     let slot_wait = Duration::from_micros((frame_us / 4).clamp(2_000, 10_000) as u64);
     *sh.details.lock().unwrap() = Some(media.info());
     let mut details_at = std::time::Instant::now();
@@ -268,6 +272,11 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                 };
                 let Some(slot) = slot else { continue };
                 let stride = ring.stride();
+                let t = sh.tone_mapping.load(Ordering::Relaxed);
+                if t != tone {
+                    tone = t;
+                    media.set_tone_mapping(tone_mapping_from(t));
+                }
                 match media.video(ring.frame_mut(slot), stride) {
                     Ok(()) => {
                         ring.publish(slot, pts * 1000, gen);
@@ -510,6 +519,21 @@ pub fn output_rate(content: u32, policy_rates: Option<&[u32]>, device_rates: &[u
     rate
 }
 
+fn tone_mapping(t: tvos_settings::ToneMapping) -> tvos_av::ToneMapping {
+    use tvos_settings::ToneMapping as S;
+    match t {
+        S::Natural => tvos_av::ToneMapping::Natural,
+        S::Bright => tvos_av::ToneMapping::Bright,
+        S::Filmic => tvos_av::ToneMapping::Filmic,
+        S::Reference => tvos_av::ToneMapping::Reference,
+    }
+}
+
+fn tone_mapping_from(v: u8) -> tvos_av::ToneMapping {
+    use tvos_av::ToneMapping as T;
+    [T::Natural, T::Bright, T::Filmic, T::Reference].into_iter().find(|t| *t as u8 == v).unwrap_or(T::Natural)
+}
+
 /// The sample size to send: the device's Bit depth setting, else (Auto)
 /// 24 bits for content finer than 16 (24-bit lossless, and the float that
 /// lossy decoders give) where the device takes it, else 16.
@@ -693,6 +717,7 @@ impl Session {
             details: Mutex::new(None),
             pcm_delay_us: AtomicI64::new(0),
             pcm_open: AtomicBool::new(false),
+            tone_mapping: AtomicU8::new(tone_mapping(tvos_settings::Reader::new().get().tone_mapping) as u8),
             track_req: Mutex::new(Vec::new()),
         });
         let mut threads = Vec::new();
@@ -793,6 +818,7 @@ impl Session {
                 output_height: out.map(|o| o.1).unwrap_or(0),
                 frames_decoded: d.frames_decoded,
                 frames_queued: queued,
+                tone_mapping: d.tone_map.clone(),
             }),
             audio: i.audio.as_ref().map(|(codec, channels, rate, _)| AudioStats {
                 codec: codec.clone(),
@@ -873,6 +899,8 @@ fn handle(conn: Connection) {
         let (session, send, alive) = (session.clone(), send.clone(), alive.clone());
         std::thread::spawn(move || {
             let mut tick = 0u32;
+            // Settings > Display > Tone mapping, re-read when the file changes.
+            let mut settings = tvos_settings::Reader::new();
             while alive.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(250));
                 tick += 1;
@@ -887,6 +915,10 @@ fn handle(conn: Connection) {
                     }
                 }
                 if tick.is_multiple_of(4) {
+                    let t = tone_mapping(settings.get().tone_mapping) as u8;
+                    if s.sh.tone_mapping.swap(t, Ordering::Relaxed) != t {
+                        log::info!("video: tone mapping now {:?}", tone_mapping_from(t));
+                    }
                     let stats = s.stats();
                     send(PlayerEvent::Stats { stats });
                 }

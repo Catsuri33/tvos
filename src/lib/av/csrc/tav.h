@@ -44,6 +44,7 @@ struct tav_info {
     char frame_format[32];   /* what the decoder hands out: "vaapi", "yuv420p" */
     char frame_sw_format[32];/* frames copied from the GPU are in this format */
     int64_t frames_decoded, gpu_frames;
+    char tone_map[64];       /* how HDR is tone-mapped: "Natural · PQ peak 1000 nits"; "" for SDR */
 };
 
 /* `hwaccel`: decode video on the GPU (VA-API) when it can. */
@@ -63,6 +64,9 @@ int tav_video(tav *t, uint8_t *dst, int stride);
 /* The last audio frame, converted; returns frames (valid until the next call). */
 int tav_audio(tav *t, const void **data);
 int tav_seek(tav *t, int64_t us);
+/* How HDR frames are brought to SDR from the next one on: TONE_NATURAL,
+ * TONE_BRIGHT, TONE_FILMIC or TONE_REFERENCE (tonemap.h). */
+void tav_set_tone_mapping(tav *t, int profile);
 
 /* Audio and subtitle tracks, up to `max`; returns how many. */
 int tav_tracks(tav *t, struct tav_track *out, int max);

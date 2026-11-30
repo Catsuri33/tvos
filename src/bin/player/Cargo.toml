@@ -11,3 +11,4 @@ tvos-ipc.workspace = true
 tvos-media.workspace = true
 tvos-av.workspace = true
 tvos-policy.workspace = true
+tvos-settings.workspace = true

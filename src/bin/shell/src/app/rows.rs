@@ -47,6 +47,15 @@ pub(super) fn surround_description(m: SurroundMode) -> &'static str {
     }
 }
 
+pub(super) fn tone_mapping_description(t: ToneMapping) -> &'static str {
+    match t {
+        ToneMapping::Natural => "HDR video as mastered in the shadows and mid-tones, highlights rolled off smoothly (BT.2390).",
+        ToneMapping::Bright => "Lifts the whole HDR picture, for a bright room. Highlights are compressed more.",
+        ToneMapping::Filmic => "A film-like curve for HDR video: deeper shadows, soft highlights.",
+        ToneMapping::Reference => "HDR video exactly as mastered up to diffuse white; brighter highlights are clipped.",
+    }
+}
+
 /// A PCM setting as it applies to a device: the saved value if the device
 /// takes it, else Auto (0).
 pub(super) fn pcm_effective(saved: u32, choices: &[u32]) -> u32 {
@@ -499,6 +508,8 @@ impl Shell {
             HdrMode::Off => "Never switch the TV to HDR; HDR video is tone-mapped.",
         }
         .into();
+        let tone = self.store.get().tone_mapping;
+        rows.push(RowId::Choice(ChoiceKind::ToneMapping), "Tone mapping", tone.label()).description = tone_mapping_description(tone).into();
 
         let matching = self.effective_frame_rate_matching();
         let at = disp.as_ref().map(|d| d.ui_mode.rate_label()).unwrap_or_else(|| "the refresh rate above".into());

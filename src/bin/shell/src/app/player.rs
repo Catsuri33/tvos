@@ -298,8 +298,8 @@ impl Shell {
                 };
                 line("VIDEO", "Decoder", decoder, false);
                 line("VIDEO", "Conversion", format!("{} → BGRX {} × {} (CPU)", v.frame_format, v.output_width, v.output_height), false);
-                if !transfer.is_empty() && transfer != "bt709" {
-                    line("VIDEO", "HDR", "Shown as SDR, no tone mapping".into(), true);
+                if !v.tone_mapping.is_empty() {
+                    line("VIDEO", "HDR", format!("Tone-mapped to SDR · {}", v.tone_mapping), false);
                 }
                 match self.host.video_totals() {
                     Some(t) => {

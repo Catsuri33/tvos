@@ -4419,6 +4419,7 @@ dependencies = [
  "tvos-ipc",
  "tvos-media",
  "tvos-policy",
+ "tvos-settings",
 ]
 
 [[package]]

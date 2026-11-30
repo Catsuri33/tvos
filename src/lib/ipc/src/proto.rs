@@ -254,6 +254,10 @@ pub struct VideoStats {
     pub frames_decoded: u64,
     /// Frames decoded and waiting for their time.
     pub frames_queued: u32,
+    /// How HDR frames are tone-mapped for the SDR screen ("Natural · PQ
+    /// peak 1000 nits"); empty for SDR video.
+    #[serde(default)]
+    pub tone_mapping: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -69,6 +69,35 @@ impl HdrMode {
     }
 }
 
+/// How HDR video is brought into SDR when the TV isn't in HDR: the curve
+/// that maps its brightness (up to its mastering peak) onto the TV's range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ToneMapping {
+    /// ITU-R BT.2390: as mastered up to diffuse white, highlights rolled
+    /// off smoothly.
+    Natural,
+    /// Natural with the whole picture lifted, for a bright room.
+    Bright,
+    /// A film-like S-curve (Hable): deeper shadows, soft highlights.
+    Filmic,
+    /// As mastered up to diffuse white; brighter highlights are clipped.
+    Reference,
+}
+
+impl ToneMapping {
+    pub const ALL: [Self; 4] = [Self::Natural, Self::Bright, Self::Filmic, Self::Reference];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Natural => "Natural",
+            Self::Bright => "Bright",
+            Self::Filmic => "Filmic",
+            Self::Reference => "Reference",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SurroundMode {
@@ -150,6 +179,8 @@ pub const AUDIO_DELAY_STEP_MS: i32 = 10;
 pub struct Settings {
     pub match_frame_rate: FrameRateMatching,
     pub hdr: HdrMode,
+    /// How HDR video is shown while the TV isn't in HDR.
+    pub tone_mapping: ToneMapping,
     /// Minutes of inactivity before the screen saver; 0 = never.
     pub screen_saver_minutes: u32,
     /// Audio settings per output device, see [`AudioDevice`].
@@ -190,6 +221,7 @@ impl Default for Settings {
         Self {
             match_frame_rate: FrameRateMatching::Always,
             hdr: HdrMode::Auto,
+            tone_mapping: ToneMapping::Natural,
             screen_saver_minutes: 10,
             audio_devices: Default::default(),
             audio_output: None,
