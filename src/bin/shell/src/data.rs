@@ -23,7 +23,7 @@ pub enum Icon {
 }
 
 pub const APPS: &[App] = &[
-    App { name: "Files", color: 0x4A5361, mono: "Fi", icon: Icon::Folder, builtin: Builtin::Files },
+    App { name: "Files", color: 0x1E7A50, mono: "Fi", icon: Icon::Folder, builtin: Builtin::Files },
     App { name: "Settings", color: 0x3A404A, mono: "Se", icon: Icon::Gear, builtin: Builtin::Settings },
 ];
 
