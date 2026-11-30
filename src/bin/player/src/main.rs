@@ -30,7 +30,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tvos_av::{Frame, Media, Pcm, Transfer};
 use tvos_ipc::*;
-use tvos_media::video::{mono_ns, ClockPoint, Encoding, Kind, PlaneFrame as RingPlaneFrame, Ring, Surface as RingSurface};
+use tvos_media::video::{mono_ns, ClockPoint, Encoding, Kind, PlaneFrame as RingPlaneFrame, Ring, SubtitleLayer, Surface as RingSurface};
 
 /// Video frames buffered ahead, in memory: frames at the screen's size.
 const RING_BUDGET_BYTES: usize = 160 << 20;
@@ -268,6 +268,10 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
     let mut bank = 0usize;
     let mut stale_bank: Option<usize> = None;
     let mut used = [false; 16];
+    // Plane rings: the subtitles last drawn (their layout's value and where
+    // they are), and the rows drawn in each subtitle buffer (to clear).
+    let mut subs: Option<(i64, Option<SubtitleLayer>)> = None;
+    let mut sub_rows: Vec<(u32, u32)> = Vec::new();
     // Why frames can't go on a plane although the shell takes them (a
     // surface the driver can't export): for the whole title.
     let mut export_failed: Option<String> = None;
@@ -365,6 +369,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
             kind = Kind::Pixels;
             make_ring(&sh, &mut media, kind, out, gen, frame_us);
             used = [false; 16];
+            (subs, sub_rows) = (None, vec![(0, 0); 16]);
             out_size = want;
         }
         if sh.eof.load(Ordering::Relaxed) {
@@ -412,6 +417,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                         }
                         make_ring(&sh, &mut media, kind, out, gen, frame_us);
                         used = [false; 16];
+                        (subs, sub_rows) = (None, vec![(0, 0); 16]);
                     }
                 }
                 let Some(ring) = sh.ring.lock().unwrap().clone() else { continue };
@@ -460,6 +466,30 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                                 })
                                 .collect();
                             ring.set_surfaces(table_gen, &table);
+                            // Subtitles: a layer of their own, drawn again
+                            // only when they change, into a buffer no frame
+                            // names; else the frames before carry on.
+                            let sig = media.subtitle_sig();
+                            let subtitles = match subs {
+                                _ if sig == 0 => None,
+                                Some((s, layer)) if s == sig => layer,
+                                _ => match ring.free_subtitle_buffer(None) {
+                                    Some(b) => {
+                                        let buf = ring.subtitle_buffer_mut(b as usize);
+                                        let stride = ring.stride();
+                                        let (y0, y1) = sub_rows[b as usize];
+                                        buf[y0 as usize * stride..y1 as usize * stride].fill(0);
+                                        let layer = media.draw_subtitles(buf, stride).map(|rows| SubtitleLayer { buffer: b, rows });
+                                        sub_rows[b as usize] = layer.map_or((0, 0), |l| l.rows);
+                                        subs = Some((sig, layer));
+                                        layer
+                                    }
+                                    None => subs.and_then(|s| s.1),
+                                },
+                            };
+                            if sig == 0 {
+                                subs = None;
+                            }
                             let f = RingPlaneFrame {
                                 surface: pf.surface as u32,
                                 src: pf.src,
@@ -470,6 +500,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                                     tvos_av::YcbcrEncoding::Bt2020 => Encoding::Bt2020,
                                 },
                                 full_range: pf.full_range,
+                                subtitles,
                             };
                             ring.publish_plane(slot, &f, pts * 1000, gen);
                             sh.last_video_pts.store(pts, Ordering::Relaxed);

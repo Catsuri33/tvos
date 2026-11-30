@@ -95,6 +95,8 @@ extern "C" {
     fn tav_video_plane(t: *mut tav, hold: c_int, pf: *mut RawPlaneFrame, why: *mut c_char, len: c_int) -> c_int;
     fn tav_plane_surfaces(t: *mut tav, list: *mut *const RawSurface, generation: *mut u64) -> c_int;
     fn tav_plane_release(t: *mut tav);
+    fn tav_subtitle_sig(t: *mut tav) -> i64;
+    fn tav_subtitle_draw(t: *mut tav, dst: *mut u8, stride: c_int, y0: *mut c_int, y1: *mut c_int) -> c_int;
     fn tav_plane_release_one(t: *mut tav, hold: c_int);
     fn tav_plane_blocker(t: *mut tav, why: *mut c_char, len: c_int) -> c_int;
     fn tav_open(url: *const c_char, hwaccel: c_int, err: *mut c_char, len: c_int) -> *mut tav;
@@ -491,6 +493,22 @@ impl Media {
     /// Let go of every frame held for a plane.
     pub fn plane_release(&mut self) {
         unsafe { tav_plane_release(self.t) }
+    }
+
+    /// The subtitles showing on the last video frame, laid out, as a value
+    /// that changes when they do; 0 when none shows. For frames on a plane,
+    /// whose subtitles are a layer of their own ([`Media::draw_subtitles`]).
+    pub fn subtitle_sig(&mut self) -> i64 {
+        unsafe { tav_subtitle_sig(self.t) }
+    }
+
+    /// Draw those subtitles onto `dst` (the output's size, premultiplied
+    /// ARGB8888, clear), in the HDR signal when frames are in one: the rows
+    /// drawn, if any.
+    pub fn draw_subtitles(&mut self, dst: &mut [u8], stride: usize) -> Option<(u32, u32)> {
+        let (mut y0, mut y1) = (0, 0);
+        let r = unsafe { tav_subtitle_draw(self.t, dst.as_mut_ptr(), stride as c_int, &mut y0, &mut y1) };
+        (r > 0 && y1 > y0).then_some((y0 as u32, y1 as u32))
     }
 
     /// Let go of the frame held in `hold`.
@@ -975,6 +993,52 @@ mod tests {
         }
         m.video(&mut frame, w * 4).unwrap();
         frame[w * 4 * (h * 2 / 3)..].chunks(4).filter(|p| p[0] > 200 && p[1] > 200 && p[2] > 200).count()
+    }
+
+    /// Subtitles as a layer of their own (frames on a display plane): laid
+    /// out once while they don't change, drawn premultiplied on clear
+    /// pixels, only on their rows, gone after their end.
+    #[test]
+    fn subtitles_as_a_layer() {
+        let Some(path) = clip("layer.mkv", &["color=black:size=320x240:rate=25:duration=3"], &["-c:v", "ffv1"]) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        m.set_subtitle_font(FONT);
+        let sub = srt("layer.srt");
+        let id = m.add_subtitle_file(sub.to_str().unwrap(), None, None).unwrap();
+        m.select_subtitle(Some(id)).unwrap();
+        let (w, h) = (640usize, 360usize);
+        m.set_video_output(w as u32, h as u32);
+        m.seek(0).unwrap();
+        let mut sigs = Vec::new();
+        let mut layer = vec![0u8; w * h * 4];
+        let mut rows = None;
+        loop {
+            match m.next_frame().unwrap() {
+                Frame::Video(Some(p)) => {
+                    let sig = m.subtitle_sig();
+                    sigs.push((p, sig));
+                    if p >= 1_000_000 && rows.is_none() {
+                        assert_ne!(sig, 0, "showing at {p}");
+                        rows = m.draw_subtitles(&mut layer, w * 4);
+                    }
+                }
+                Frame::End => break,
+                _ => {}
+            }
+        }
+        assert!(sigs.iter().filter(|(p, _)| *p < 500_000 || *p >= 2_500_000).all(|(_, s)| *s == 0), "none outside 0.5-2.5 s");
+        let shown: std::collections::BTreeSet<i64> = sigs.iter().filter(|(p, _)| (600_000..2_400_000).contains(p)).map(|(_, s)| *s).collect();
+        assert_eq!(shown.len(), 1, "the same while the text doesn't change: {shown:?}");
+        let (y0, y1) = rows.expect("drawn");
+        assert!(y0 > h as u32 / 2 && y1 <= h as u32, "near the bottom: {y0}..{y1}");
+        let px: Vec<&[u8]> = layer.chunks(4).collect();
+        assert!(px[..y0 as usize * w].iter().all(|p| p == &[0, 0, 0, 0]), "clear above");
+        let opaque = px.iter().filter(|p| p[3] == 255).count();
+        assert!(opaque > 50, "text drawn ({opaque} px)");
+        // Premultiplied: no colour brighter than its alpha.
+        assert!(px.iter().all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
     }
 
     #[test]

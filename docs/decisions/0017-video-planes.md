@@ -35,6 +35,12 @@ frames, 0.4 s on planes.
   overlay: premultiplied ARGB8888, in the TV's HDR signal while in HDR,
   redrawn only on the rows that changed, the plane off when the UI shows
   nothing. A frame stays the screen's until the flip past it.
+- *Subtitles.* A plane frame can't be drawn into, so its subtitles are a
+  layer of their own: the player lays them out for each frame, and when
+  they change draws them (premultiplied ARGB8888, in the TV's HDR signal)
+  into one of the ring's subtitle buffers that no frame names; each frame
+  names its buffer and the rows it covers. The shell puts them on the UI
+  plane under the UI, redrawing only those rows when they change.
 - *Safety.* Each new kind of picture (format, size, place) is tried with a
   test-only commit first. If the display refuses it (a scaler limit, a
   format), or anything else fails, the shell says so and the player makes
@@ -42,12 +48,20 @@ frames, 0.4 s on planes.
   before.
 
 **Which path.** Planes when the shell offers them (a real GPU, the atomic
-API, the two planes) and the frame was decoded on the GPU, no subtitles
-are drawn into it, and it needs no tone mapping (SDR video, or HDR video in
-the TV's own HDR signal). Otherwise the CPU, and the information panel
-says why ("subtitles are drawn into the picture", "HDR tone-mapped for an
-SDR screen", "decoded in software", or what the display refused).
+API, the two planes) and the frame was decoded on the GPU and needs no
+tone mapping (SDR video, or HDR video in the TV's own HDR signal).
+Otherwise the CPU, and the information panel says why ("HDR tone-mapped
+for an SDR screen", "decoded in software", or what the display refused).
+On the CPU path, the UI is converted into the HDR signal once when it is
+drawn, not on every frame: a 4K HDR frame under a large panel went from
+70 ms of blending to 14 ms for the whole frame.
 
-**Not done yet.** Subtitles over plane frames (they belong on the UI
-plane, drawn by the shell). HDR tone mapping for SDR TVs on the GPU. The
-QEMU board has neither VA-API nor planes and stays on the CPU path.
+**On a real TV.** The first test, a UHD disc whose forced subtitles kept
+it on the CPU path, played smoothly until the UI showed (the shell blended
+it into every frame and dropped half of them). That is what moved
+subtitles onto the UI plane and the UI conversion out of the frame loop.
+
+**Not done yet.** HDR tone mapping for SDR TVs on the GPU. The UI is
+drawn at the screen's size (4K) by the CPU, which an animation over video
+still feels. The QEMU board has neither VA-API nor planes and stays on the
+CPU path.

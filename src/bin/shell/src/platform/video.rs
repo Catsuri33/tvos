@@ -11,14 +11,16 @@
 //! when neither the frame nor the UI changed.
 //!
 //! While the TV is in HDR the frames are 10-bit (XRGB2101010) in its
-//! signal, and the UI, which is SDR, is converted into it as it is
-//! blended (`tvos_display::hdr::SdrInHdr`).
+//! signal, and the UI, which is SDR, is converted into it
+//! (`tvos_display::hdr::SdrInHdr`) when Slint redraws it, not for every
+//! frame: blending is then integer arithmetic.
 //!
 //! A ring of plane frames (decision 0017) holds no pixels: each frame is a
 //! decoder surface of the player, a DMA-BUF taken from it with
 //! `pidfd_getfd` and made a framebuffer once, put on the video plane as it
 //! is. The UI goes on the plane above, converted into that plane's buffer
-//! only on the rows that changed. If the display refuses a frame there,
+//! only on the rows that changed, over the frame's subtitles (a layer the
+//! player draws into the ring when they change). If the display refuses a frame there,
 //! the layer says so ([`PlaneOutcome::Refused`]) and composes black and the
 //! UI until the player sends pixels again.
 
@@ -28,7 +30,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use tvos_display::hdr::{Eotf, SdrInHdr};
 use tvos_display::kms::{Dmabuf, KmsDisplay, Placement, UiPlane, VideoFb};
-use tvos_media::video::{mono_ns, Encoding, Kind, Pick, Ring};
+use tvos_media::video::{mono_ns, Encoding, Kind, Pick, Ring, SubtitleLayer};
 
 const CLEAR: PremultipliedRgbaColor = PremultipliedRgbaColor { red: 0, green: 0, blue: 0, alpha: 0 };
 
@@ -51,6 +53,11 @@ pub struct VideoLayer {
     pub totals: FrameTotals,
     /// The TV's HDR signal: frames are 10-bit in it, the UI is converted.
     hdr: Option<SdrInHdr>,
+    /// In HDR: the UI converted into the signal, premultiplied 10-bit
+    /// (XRGB2101010; alpha is the overlay's), kept up to date as Slint
+    /// redraws, and the colours converted so far (a UI has few).
+    ui_hdr: Vec<u32>,
+    colours: ColourCache,
     /// Plane rings: the player's process, the surfaces made framebuffers
     /// (for table generation `table_gen`), the placements the display took.
     pidfd: Option<OwnedFd>,
@@ -63,6 +70,8 @@ pub struct VideoLayer {
     ui_parity: usize,
     /// The video plane is in use (frames went up that way).
     on_plane: bool,
+    /// The subtitles in the UI plane's buffers (under the UI).
+    subtitles: Option<SubtitleLayer>,
     /// The display refused this ring's frames: compose without them.
     refused: bool,
 }
@@ -120,6 +129,8 @@ impl VideoLayer {
             fresh: true,
             stats: (0, 0, Instant::now()),
             totals: FrameTotals::default(),
+            ui_hdr: if hdr.is_some() { vec![0; w as usize * h as usize] } else { Vec::new() },
+            colours: ColourCache::new(),
             hdr: hdr.map(SdrInHdr::new),
             pidfd,
             table_gen: u64::MAX,
@@ -128,6 +139,7 @@ impl VideoLayer {
             ui_dirty: vec![0b11; h as usize],
             ui_parity: 0,
             on_plane: false,
+            subtitles: None,
             refused: false,
         })
     }
@@ -231,7 +243,18 @@ impl VideoLayer {
             self.ui_dirty.fill(0b11);
             self.ui_parity = 0;
         }
-        let visible = self.rows.iter().any(|&r| r);
+        // Other subtitles: their rows and the old ones' change.
+        let subtitles = self.ring.plane_frame(slot).subtitles;
+        if subtitles != self.subtitles {
+            for l in [self.subtitles, subtitles].into_iter().flatten() {
+                let end = (l.rows.1 as usize).min(self.height);
+                for d in &mut self.ui_dirty[(l.rows.0 as usize).min(end)..end] {
+                    *d = 0b11;
+                }
+            }
+            self.subtitles = subtitles;
+        }
+        let visible = self.subtitles.is_some() || self.rows.iter().any(|&r| r);
         let ui_plane = if !visible {
             UiPlane::Off
         } else if ui || !self.on_plane || self.ui_dirty.iter().any(|d| d & (1 << self.ui_parity) != 0) {
@@ -253,25 +276,44 @@ impl VideoLayer {
         PlaneOutcome::Shown
     }
 
-    /// The rows of the UI that changed since this buffer was last drawn,
-    /// into the UI plane's back buffer (ARGB8888, premultiplied).
+    /// The rows of the UI (over the subtitles) that changed since this
+    /// buffer was last drawn, into the UI plane's back buffer (ARGB8888,
+    /// premultiplied).
     fn draw_ui_plane(&mut self, disp: &mut KmsDisplay) -> std::io::Result<()> {
         let bit = 1u8 << self.ui_parity;
         let (px, stride) = disp.ui_plane_buffer()?;
         let w = self.width.min(stride);
+        let sub_stride = self.ring.stride() / 4;
+        let subs = self.subtitles.map(|l| {
+            let b = self.ring.subtitle_buffer(l.buffer as usize);
+            (l.rows, unsafe { std::slice::from_raw_parts(b.as_ptr() as *const u32, b.len() / 4) })
+        });
         for y in 0..self.height.min(px.len() / stride.max(1)) {
             if self.ui_dirty[y] & bit == 0 {
                 continue;
             }
             self.ui_dirty[y] &= !bit;
             let out = &mut px[y * stride..y * stride + w];
-            if !self.rows[y] {
-                out.fill(0);
-                continue;
-            }
-            let ov = &self.overlay[y * self.width..y * self.width + w];
-            for (o, p) in out.iter_mut().zip(ov) {
-                *o = argb(p, self.hdr.as_ref());
+            let sub = subs
+                .filter(|(rows, _)| (rows.0 as usize..rows.1 as usize).contains(&y))
+                .map(|(_, b)| &b[y * sub_stride..y * sub_stride + w.min(sub_stride)]);
+            match (self.rows[y], sub) {
+                (false, None) => out.fill(0),
+                (false, Some(s)) => out[..s.len()].copy_from_slice(s),
+                (true, sub) => {
+                    let ov = &self.overlay[y * self.width..y * self.width + w];
+                    let hdr = self.hdr.is_some().then(|| &self.ui_hdr[y * self.width..y * self.width + w]);
+                    for (x, (o, p)) in out.iter_mut().zip(ov).enumerate() {
+                        let ui = match hdr {
+                            Some(h) => argb_from10(h[x], p.alpha),
+                            None => argb(p),
+                        };
+                        *o = match sub.and_then(|s| s.get(x)) {
+                            Some(&s) if s != 0 => over(ui, s),
+                            _ => ui,
+                        };
+                    }
+                }
             }
         }
         Ok(())
@@ -303,6 +345,12 @@ impl VideoLayer {
                 let px = &self.overlay[row * self.width..(row + 1) * self.width];
                 self.rows[row] = px.iter().any(|p| p.alpha != 0);
                 self.ui_dirty[row] = 0b11;
+                if let Some(conv) = &self.hdr {
+                    let out = &mut self.ui_hdr[row * self.width..(row + 1) * self.width];
+                    for (o, p) in out.iter_mut().zip(px) {
+                        *o = if p.alpha == 0 { 0 } else { self.colours.premultiplied10(conv, p) };
+                    }
+                }
             }
         }
     }
@@ -379,9 +427,20 @@ impl VideoLayer {
                 None => row.fill(0),
             }
             let ov = &self.overlay[y * self.width..y * self.width + w];
-            if let Some(conv) = &self.hdr {
-                for (o, p) in row.iter_mut().zip(ov) {
-                    *o = conv.blend((p.red, p.green, p.blue, p.alpha), *o);
+            if self.hdr.is_some() {
+                // The UI already in the signal: an integer mix.
+                let ui = &self.ui_hdr[y * self.width..y * self.width + w];
+                for ((o, p), &c) in row.iter_mut().zip(ov).zip(ui) {
+                    *o = match p.alpha {
+                        0 => *o,
+                        255 => c,
+                        a => {
+                            let k = 255 - a as u32;
+                            let v = *o;
+                            let mix = |shift: u32| (((c >> shift) & 0x3ff) + (((v >> shift) & 0x3ff) * k + 127) / 255).min(1023) << shift;
+                            mix(20) | mix(10) | mix(0)
+                        }
+                    };
                 }
                 out.copy_from_slice(row);
                 continue;
@@ -403,21 +462,58 @@ impl VideoLayer {
     }
 }
 
-/// A premultiplied UI pixel for the UI plane: ARGB8888, colours converted
-/// into the HDR signal when the TV is in one (8 bits of it: the UI is SDR
-/// content, banding-free at that depth).
-fn argb(p: &PremultipliedRgbaColor, hdr: Option<&SdrInHdr>) -> u32 {
-    let a = p.alpha as u32;
-    match (a, hdr) {
-        (0, _) => 0,
-        (_, None) => a << 24 | (p.red as u32) << 16 | (p.green as u32) << 8 | p.blue as u32,
-        (_, Some(conv)) => {
-            let un = |c: u8| ((c as u32 * 255 + a / 2) / a).min(255) as u8;
-            let [r, g, b] = conv.components(un(p.red), un(p.green), un(p.blue));
-            let pre = |c: u16| ((c as u32 >> 2) * a + 127) / 255;
-            a << 24 | pre(r) << 16 | pre(g) << 8 | pre(b)
-        }
+/// A premultiplied SDR UI pixel for the UI plane: ARGB8888.
+fn argb(p: &PremultipliedRgbaColor) -> u32 {
+    (p.alpha as u32) << 24 | (p.red as u32) << 16 | (p.green as u32) << 8 | p.blue as u32
+}
+
+/// A UI pixel already in the HDR signal (premultiplied XRGB2101010) for
+/// the UI plane: ARGB8888, the signal's top 8 bits (the UI is SDR content,
+/// banding-free at that depth).
+fn argb_from10(c: u32, a: u8) -> u32 {
+    (a as u32) << 24 | ((c >> 22) & 0xff) << 16 | ((c >> 12) & 0xff) << 8 | ((c >> 2) & 0xff)
+}
+
+/// SDR colours converted into the HDR signal, remembered: the conversion
+/// (a matrix and three square roots) is too slow for every pixel of a 4K
+/// UI, and a UI has few colours.
+struct ColourCache {
+    /// Direct-mapped: key rgb + 1 (0: empty), value 10-bit components.
+    keys: Vec<u32>,
+    values: Vec<[u16; 3]>,
+}
+
+impl ColourCache {
+    const SIZE: usize = 8192;
+
+    fn new() -> Self {
+        Self { keys: vec![0; Self::SIZE], values: vec![[0; 3]; Self::SIZE] }
     }
+
+    /// A premultiplied UI pixel in the signal, premultiplied XRGB2101010.
+    fn premultiplied10(&mut self, conv: &SdrInHdr, p: &PremultipliedRgbaColor) -> u32 {
+        let a = p.alpha as u32;
+        let un = |c: u8| ((c as u32 * 255 + a / 2) / a).min(255);
+        let rgb = un(p.red) << 16 | un(p.green) << 8 | un(p.blue);
+        let i = ((rgb ^ (rgb >> 13)).wrapping_mul(0x9E37_79B1) >> 19) as usize % Self::SIZE;
+        if self.keys[i] != rgb + 1 {
+            self.keys[i] = rgb + 1;
+            self.values[i] = conv.components((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+        }
+        let pre = |c: u16| (c as u32 * a + 127) / 255;
+        let [r, g, b] = self.values[i];
+        tvos_display::hdr::pack10(pre(r) as u16, pre(g) as u16, pre(b) as u16)
+    }
+}
+
+/// `top` over `under`, both premultiplied ARGB8888.
+fn over(top: u32, under: u32) -> u32 {
+    let k = 255 - (top >> 24);
+    if k == 0 {
+        return top;
+    }
+    let ch = |shift: u32| (((top >> shift) & 0xff) + (((under >> shift) & 0xff) * k + 127) / 255).min(255) << shift;
+    ch(24) | ch(16) | ch(8) | ch(0)
 }
 
 /// "P010", "NV12": a DRM format's name.
@@ -460,16 +556,96 @@ mod tests {
     #[test]
     fn ui_plane_pixels_are_premultiplied_argb() {
         let half_white = PremultipliedRgbaColor { red: 128, green: 128, blue: 128, alpha: 128 };
-        assert_eq!(argb(&half_white, None), 0x8080_8080);
-        assert_eq!(argb(&CLEAR, None), 0);
+        assert_eq!(argb(&half_white), 0x8080_8080);
+        assert_eq!(argb(&CLEAR), 0);
         // In PQ, SDR white is 203 nits: about 58% of the signal, premultiplied.
         let conv = SdrInHdr::new(Eotf::Pq);
-        let white = argb(&PremultipliedRgbaColor { red: 255, green: 255, blue: 255, alpha: 255 }, Some(&conv));
-        assert_eq!(white >> 24, 255);
-        let r = (white >> 16) & 0xff;
+        let mut cache = ColourCache::new();
+        let white = PremultipliedRgbaColor { red: 255, green: 255, blue: 255, alpha: 255 };
+        let w10 = cache.premultiplied10(&conv, &white);
+        assert_eq!(w10, tvos_display::hdr::pack10(conv.components(255, 255, 255)[0], conv.components(255, 255, 255)[1], conv.components(255, 255, 255)[2]));
+        let w = argb_from10(w10, 255);
+        assert_eq!(w >> 24, 255);
+        let r = (w >> 16) & 0xff;
         assert!((145..=150).contains(&r), "{r}");
-        let half = argb(&half_white, Some(&conv));
-        assert_eq!(half >> 24, 128);
+        // Half white: half the signal's white, premultiplied; the cache
+        // gives the same as converting again.
+        let h10 = cache.premultiplied10(&conv, &half_white);
+        assert_eq!(h10, cache.premultiplied10(&conv, &half_white));
+        assert_eq!(argb_from10(h10, 128) >> 24, 128);
+        assert!(((h10 >> 20) as i32 - (w10 >> 20) as i32 / 2).abs() <= 2);
+    }
+
+    /// `cargo test --release -p tvos-shell -- --ignored compose_4k_hdr --nocapture`
+    #[test]
+    #[ignore]
+    fn compose_4k_hdr_with_a_panel() {
+        let (w, h) = (3840u32, 2160u32);
+        let ring = Ring::create(w, h, 2).unwrap();
+        let path = ring.path().to_path_buf();
+        let i = ring.acquire().unwrap();
+        ring.frame_mut(i).fill(0x40);
+        ring.publish(i, 0, 0);
+        let mut v = VideoLayer::open(&path, (w, h), Some(Eotf::Pq)).unwrap();
+        v.tick(Duration::ZERO);
+        // A panel over the right third: varied colours, partly transparent.
+        for y in 0..h as usize {
+            for x in (w as usize * 2 / 3)..w as usize {
+                let a = if x % 7 == 0 { 200 } else { 255 };
+                let c = ((x * 3 + y) % 256) as u8;
+                v.overlay[y * w as usize + x] = PremultipliedRgbaColor { red: (c as u32 * a / 255) as u8, green: (c as u32 * a / 255) as u8, blue: 40, alpha: a as u8 };
+            }
+        }
+        let t = Instant::now();
+        v.ui_rendered(&[(0, 0, w, h)]);
+        let convert = t.elapsed();
+        let mut dst = vec![0u32; (w * h) as usize];
+        let t = Instant::now();
+        for _ in 0..10 {
+            v.compose(&mut dst, w as usize);
+        }
+        let per_frame = t.elapsed() / 10;
+        // The way it was: every UI pixel converted on every frame.
+        let conv = SdrInHdr::new(Eotf::Pq);
+        let t = Instant::now();
+        let mut acc = 0u32;
+        for p in &v.overlay {
+            acc ^= conv.blend((p.red, p.green, p.blue, p.alpha), 0x1004_0100);
+        }
+        let old = t.elapsed();
+        println!("UI converted once: {convert:?}; compose per frame: {per_frame:?}; old per-frame blend alone: {old:?} ({acc})");
+    }
+
+    #[test]
+    fn hdr_ui_blends_as_converted_once() {
+        // HDR: the UI's colour, converted when it was drawn, over the frame.
+        let ring = Ring::create(2, 1, 2).unwrap();
+        let path = ring.path().to_path_buf();
+        let i = ring.acquire().unwrap();
+        ring.frame_mut(i).fill(0);
+        ring.publish(i, 0, 0);
+        let mut v = VideoLayer::open(&path, (2, 1), Some(Eotf::Pq)).unwrap();
+        assert!(v.tick(Duration::ZERO));
+        v.overlay[0] = PremultipliedRgbaColor { red: 255, green: 255, blue: 255, alpha: 255 };
+        v.overlay[1] = PremultipliedRgbaColor { red: 128, green: 128, blue: 128, alpha: 128 };
+        v.ui_rendered(&[(0, 0, 2, 1)]);
+        let mut dst = vec![0u32; 2];
+        v.compose(&mut dst, 2);
+        let conv = SdrInHdr::new(Eotf::Pq);
+        assert_eq!(dst[0], conv.blend((255, 255, 255, 255), 0));
+        // Over black, a premultiplied half white is the converted colour
+        // scaled by its alpha (the old per-frame blend rounds the same way).
+        let old = conv.blend((128, 128, 128, 128), 0);
+        assert!(((dst[1] >> 20) as i32 - (old >> 20) as i32).abs() <= 1, "{:x} vs {:x}", dst[1], old);
+    }
+
+    #[test]
+    fn the_ui_goes_over_the_subtitles() {
+        let opaque_red = 0xFFFF_0000;
+        assert_eq!(over(opaque_red, 0xFF00_FF00), opaque_red);
+        assert_eq!(over(0, 0x8040_4040), 0x8040_4040, "clear UI shows the subtitle");
+        // Half-transparent white over opaque black text outline.
+        assert_eq!(over(0x8080_8080, 0xFF00_0000), 0xFF80_8080);
     }
 
     #[test]
@@ -479,7 +655,14 @@ mod tests {
         let i = ring.acquire().unwrap();
         ring.publish_plane(
             i,
-            &tvos_media::video::PlaneFrame { surface: 0, src: [0, 0, 4, 2], dst: (0, 0, 4, 2), encoding: Encoding::Bt709, full_range: false },
+            &tvos_media::video::PlaneFrame {
+                surface: 0,
+                src: [0, 0, 4, 2],
+                dst: (0, 0, 4, 2),
+                encoding: Encoding::Bt709,
+                full_range: false,
+                subtitles: None,
+            },
             0,
             0,
         );

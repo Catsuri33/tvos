@@ -138,6 +138,10 @@ struct tav {
     ASS_Library *ass;
     ASS_Renderer *assr;
     ASS_Track *asst;
+    /* Subtitles as a layer: libass's images of the last tav_subtitle_sig,
+     * and a count bumped whenever they change. */
+    ASS_Image *ass_imgs;
+    int64_t ass_sig;
     int ass_key[6]; /* geometry the renderer is set up for */
     char font[512];
     struct ext_sub *ext;
@@ -313,6 +317,8 @@ static void sub_off(tav *t) {
     if (t->asst)
         ass_free_track(t->asst);
     t->asst = NULL;
+    t->ass_imgs = NULL;
+    t->ass_sig++;
     t->si = -1;
     t->sbitmap = 0;
 }
@@ -876,15 +882,18 @@ static struct SwsContext *scaler(tav *t, const AVFrame *f, int w, int h, enum AV
  * signal) 10-bit codes of that signal. */
 struct subcol {
     int c[3];
-    int deep; /* XRGB2101010 */
+    int deep;  /* XRGB2101010 */
+    int layer; /* a layer of its own: premultiplied ARGB8888 */
 };
 
-static struct subcol sub_colour(int transfer, int r, int g, int b) {
-    struct subcol s = {{r, g, b}, transfer != 0};
+static struct subcol sub_colour(int transfer, int layer, int r, int g, int b) {
+    struct subcol s = {{r, g, b}, transfer != 0 && !layer, layer};
     if (transfer) {
         uint16_t o[3];
         tone_sdr_in_hdr(transfer, (uint8_t)r, (uint8_t)g, (uint8_t)b, o);
-        s.c[0] = o[0], s.c[1] = o[1], s.c[2] = o[2];
+        /* A layer is 8 bits a colour: the signal's top 8. */
+        int sh = layer ? 2 : 0;
+        s.c[0] = o[0] >> sh, s.c[1] = o[1] >> sh, s.c[2] = o[2] >> sh;
     }
     return s;
 }
@@ -892,6 +901,14 @@ static struct subcol sub_colour(int transfer, int r, int g, int b) {
 /* `c` at opacity `a` (0..255) over pixel `p`. */
 static inline uint32_t blend_px(uint32_t p, const struct subcol *c, int a) {
     int k = 255 - a;
+    if (c->layer) {
+        /* Over what is drawn already, alpha included (premultiplied). */
+        uint32_t pa = (uint32_t)a + ((p >> 24) * k + 127) / 255;
+        uint32_t r = ((uint32_t)c->c[0] * a + ((p >> 16) & 255) * k + 127) / 255;
+        uint32_t g = ((uint32_t)c->c[1] * a + ((p >> 8) & 255) * k + 127) / 255;
+        uint32_t b = ((uint32_t)c->c[2] * a + (p & 255) * k + 127) / 255;
+        return pa << 24 | r << 16 | g << 8 | b;
+    }
     if (c->deep) {
         uint32_t r = ((uint32_t)c->c[0] * a + ((p >> 20) & 1023) * k + 127) / 255;
         uint32_t g = ((uint32_t)c->c[1] * a + ((p >> 10) & 1023) * k + 127) / 255;
@@ -904,12 +921,23 @@ static inline uint32_t blend_px(uint32_t p, const struct subcol *c, int a) {
     return r << 16 | g << 8 | b;
 }
 
-static void blend_ass(uint8_t *dst, int stride, int ow, int oh, const ASS_Image *im, int transfer) {
+/* Rows drawn by the last blend_ass / draw_bitmaps calls (a layer's). */
+static int drawn_y0, drawn_y1;
+
+static void drawn_rows(int y0, int y1) {
+    if (y0 < drawn_y0)
+        drawn_y0 = y0;
+    if (y1 > drawn_y1)
+        drawn_y1 = y1;
+}
+
+static void blend_ass(uint8_t *dst, int stride, int ow, int oh, const ASS_Image *im, int transfer, int layer) {
     uint32_t c = im->color;
     int opacity = 255 - (int)(c & 0xff);
     if (!opacity)
         return;
-    struct subcol col = sub_colour(transfer, (int)(c >> 24), (int)(c >> 16) & 255, (int)(c >> 8) & 255);
+    struct subcol col = sub_colour(transfer, layer, (int)(c >> 24), (int)(c >> 16) & 255, (int)(c >> 8) & 255);
+    drawn_rows(im->dst_y < 0 ? 0 : im->dst_y, im->dst_y + im->h > oh ? oh : im->dst_y + im->h);
     for (int y = 0; y < im->h; y++) {
         int dy = im->dst_y + y;
         if (dy < 0 || dy >= oh)
@@ -940,7 +968,7 @@ static int draw_ass(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, in
     }
     int drew = 0;
     for (ASS_Image *im = ass_render_frame(t->assr, t->asst, pts_us / 1000, NULL); im; im = im->next) {
-        blend_ass(dst, stride, t->out_w, t->out_h, im, transfer);
+        blend_ass(dst, stride, t->out_w, t->out_h, im, transfer, 0);
         drew = 1;
     }
     return drew;
@@ -948,8 +976,14 @@ static int draw_ass(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, in
 
 /* Picture subtitles showing at `pts_us`, scaled from their canvas (the
  * disc's frame, usually the video's size) onto the picture. */
+static int draw_bitmaps_to(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, int y0, int w, int h, int transfer, int layer);
+
 static int draw_bitmaps(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, int y0, int w, int h, int transfer) {
-    /* Gone for good: before the shown frame. */
+    return draw_bitmaps_to(t, dst, stride, pts_us, x0, y0, w, h, transfer, 0);
+}
+
+/* Picture subtitles no longer shown at `pts_us` go. */
+static void bsubs_expire(tav *t, int64_t pts_us) {
     int keep = 0;
     for (int i = 0; i < t->nbsubs; i++) {
         if (t->bsubs[i].end_us <= pts_us)
@@ -958,6 +992,11 @@ static int draw_bitmaps(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0
             t->bsubs[keep++] = t->bsubs[i];
     }
     t->nbsubs = keep;
+}
+
+static int draw_bitmaps_to(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, int y0, int w, int h, int transfer, int layer) {
+    /* Gone for good: before the shown frame. */
+    bsubs_expire(t, pts_us);
     int cw = t->sdec->width > 0 ? t->sdec->width : t->vlast->width;
     int ch = t->sdec->height > 0 ? t->sdec->height : t->vlast->height;
     if (cw <= 0 || ch <= 0)
@@ -976,9 +1015,10 @@ static int draw_bitmaps(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0
             struct subcol cols[256];
             int ncol = r->nb_colors > 0 && r->nb_colors <= 256 ? r->nb_colors : 256;
             for (int i = 0; i < ncol; i++)
-                cols[i] = sub_colour(transfer, (int)(pal[i] >> 16) & 255, (int)(pal[i] >> 8) & 255, (int)pal[i] & 255);
+                cols[i] = sub_colour(transfer, layer, (int)(pal[i] >> 16) & 255, (int)(pal[i] >> 8) & 255, (int)pal[i] & 255);
             int dx0 = x0 + (int)((int64_t)r->x * w / cw), dy0 = y0 + (int)((int64_t)r->y * h / ch);
             int dw = (int)((int64_t)r->w * w / cw), dh = (int)((int64_t)r->h * h / ch);
+            drawn_rows(dy0 < 0 ? 0 : dy0, dy0 + dh > t->out_h ? t->out_h : dy0 + dh);
             for (int y = 0; y < dh; y++) {
                 int oy = dy0 + y;
                 if (oy < 0 || oy >= t->out_h)
@@ -1125,10 +1165,6 @@ int tav_plane_blocker(tav *t, char *why, int whylen) {
         snprintf(why, whylen, "decoded in software");
         return 1;
     }
-    if (t->si >= 0) {
-        snprintf(why, whylen, "subtitles are drawn into the picture");
-        return 1;
-    }
     int transfer = frame_transfer(t, f);
     if (transfer && transfer != t->out_transfer) {
         snprintf(why, whylen, "HDR tone-mapped for an SDR screen");
@@ -1193,6 +1229,69 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
     t->last_sw_format = ((AVHWFramesContext *)f->hw_frames_ctx->data)->sw_format;
     return 1;
 #endif
+}
+
+/* ------------------------------------------- subtitles as a layer ---- */
+
+int64_t tav_subtitle_sig(tav *t) {
+    if (t->si < 0 || t->vpts_us == AV_NOPTS_VALUE || !t->vlast->width || !t->out_w)
+        return 0;
+    int64_t pts = t->vpts_us;
+    if (t->sbitmap && t->sdec) {
+        bsubs_expire(t, pts);
+        /* What shows: the subtitles started by now (each has its start). */
+        uint64_t h = 1469598103934665603ull;
+        int any = 0;
+        for (int i = 0; i < t->nbsubs; i++) {
+            if (t->bsubs[i].start_us > pts || !t->bsubs[i].sub.num_rects)
+                continue;
+            h = (h ^ (uint64_t)t->bsubs[i].start_us) * 1099511628211ull;
+            h = (h ^ t->bsubs[i].sub.num_rects) * 1099511628211ull;
+            any = 1;
+        }
+        return any ? (int64_t)(h | 1) : 0;
+    }
+    if (t->asst && t->assr) {
+        int x0, y0, w, h;
+        fit_picture(t, t->vlast, &x0, &y0, &w, &h);
+        const AVFrame *f = t->vlast;
+        int key[6] = {t->out_w, t->out_h, x0, y0, f->width, f->height};
+        if (memcmp(key, t->ass_key, sizeof key)) {
+            memcpy(t->ass_key, key, sizeof key);
+            ass_set_frame_size(t->assr, t->out_w, t->out_h);
+            ass_set_storage_size(t->assr, f->width, f->height);
+            ass_set_margins(t->assr, y0, t->out_h - y0 - h, x0, t->out_w - x0 - w);
+            ass_set_use_margins(t->assr, 1);
+            t->ass_sig++;
+        }
+        int change = 0;
+        t->ass_imgs = ass_render_frame(t->assr, t->asst, pts / 1000, &change);
+        if (change)
+            t->ass_sig++;
+        return t->ass_imgs ? t->ass_sig : 0;
+    }
+    return 0;
+}
+
+int tav_subtitle_draw(tav *t, uint8_t *dst, int stride, int *y0, int *y1) {
+    drawn_y0 = t->out_h;
+    drawn_y1 = 0;
+    int transfer = frame_transfer(t, t->vlast);
+    int drew = 0;
+    if (t->sbitmap && t->sdec) {
+        int x0, py0, w, h;
+        fit_picture(t, t->vlast, &x0, &py0, &w, &h);
+        drew = draw_bitmaps_to(t, dst, stride, t->vpts_us, x0, py0, w, h, transfer, 1);
+    } else if (t->asst && t->assr) {
+        /* The images tav_subtitle_sig had libass lay out. */
+        for (ASS_Image *im = t->ass_imgs; im; im = im->next) {
+            blend_ass(dst, stride, t->out_w, t->out_h, im, transfer, 1);
+            drew = 1;
+        }
+    }
+    *y0 = drew && drawn_y1 > drawn_y0 ? drawn_y0 : 0;
+    *y1 = drew && drawn_y1 > drawn_y0 ? drawn_y1 : 0;
+    return drew;
 }
 
 int tav_plane_surfaces(tav *t, const tav_surface **list, uint64_t *generation) {

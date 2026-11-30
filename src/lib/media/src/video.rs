@@ -20,7 +20,10 @@
 //! the shell with `pidfd_getfd`) and where each picture goes on the screen.
 //! Nothing is copied then; a plane frame stays SHOWN until the screen has
 //! flipped past it ([`Ring::release_shown_except`]), as the GPU reads it
-//! until then.
+//! until then. Its subtitles, which can't be drawn into it, are a layer of
+//! their own: one of the ring's subtitle buffers (screen-sized, premultiplied
+//! ARGB8888), named by the frame with the rows they cover. A buffer is only
+//! drawn into while no frame names it.
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -66,7 +69,8 @@ pub enum Encoding {
 }
 
 /// A frame on a display plane: the picture (x, y, w, h) in surface
-/// `surface` of the table, onto `dst` (x, y, w, h) of the screen.
+/// `surface` of the table, onto `dst` (x, y, w, h) of the screen, and its
+/// subtitles: subtitle buffer `buffer`, on rows `rows` (start, end).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlaneFrame {
     pub surface: u32,
@@ -74,6 +78,14 @@ pub struct PlaneFrame {
     pub dst: (i32, i32, u32, u32),
     pub encoding: Encoding,
     pub full_range: bool,
+    pub subtitles: Option<SubtitleLayer>,
+}
+
+/// Subtitles shown with a plane frame: which subtitle buffer, which rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubtitleLayer {
+    pub buffer: u32,
+    pub rows: (u32, u32),
 }
 
 const FREE: u32 = 0;
@@ -94,6 +106,9 @@ struct Slot {
     dst: [i32; 4],
     encoding: u32,
     full_range: u32,
+    /// Subtitle buffer + 1 (0: none) and the rows it covers.
+    sub: u32,
+    sub_rows: [u32; 2],
     _pad3: u32,
 }
 
@@ -122,6 +137,10 @@ struct Header {
     table_len: AtomicU32,
     _pad3: u32,
     table: [Surface; MAX_SURFACES],
+    /// Plane rings: subtitle buffers (after the header, `frame_size` 0).
+    subs: u32,
+    _pad4: u32,
+    sub_size: u64,
 }
 
 /// CLOCK_MONOTONIC in nanoseconds: the time base both processes share.
@@ -198,8 +217,11 @@ impl Ring {
         let slots = slots.clamp(2, MAX_SLOTS);
         let stride = width as usize * 4;
         let frame_size = if kind == Kind::Pixels { stride * height as usize } else { 0 };
+        // One subtitle buffer more than frames can name: one is always free.
+        // Pages are only used where something is drawn.
+        let (subs, sub_size) = if kind == Kind::Planes { (slots + 1, (stride * height as usize).next_multiple_of(4096)) } else { (0, 0) };
         let data_offset = std::mem::size_of::<Header>().next_multiple_of(4096);
-        let len = data_offset + frame_size * slots;
+        let len = data_offset + frame_size * slots + sub_size * subs;
         let fd = unsafe { libc::memfd_create(c"tvos-video".as_ptr(), libc::MFD_CLOEXEC) };
         if fd < 0 {
             return Err(io::Error::last_os_error());
@@ -216,6 +238,8 @@ impl Ring {
             h.data_offset = data_offset as u64;
             h.frame_size = frame_size as u64;
             h.kind = (kind == Kind::Planes) as u32;
+            h.subs = subs as u32;
+            h.sub_size = sub_size as u64;
             std::sync::atomic::fence(Ordering::Release);
             h.magic = MAGIC;
         }
@@ -238,7 +262,8 @@ impl Ring {
         let ptr = Self::map(&file, len)?;
         let r = Self { _file: file, path: path.into(), ptr, len };
         let h = r.header();
-        if h.magic != MAGIC || h.data_offset as usize + h.frame_size as usize * h.slots as usize > len {
+        let data = h.frame_size as usize * h.slots as usize + h.sub_size as usize * h.subs as usize;
+        if h.magic != MAGIC || h.data_offset as usize + data > len {
             return Err(io::Error::other("not a video ring"));
         }
         Ok(r)
@@ -265,6 +290,34 @@ impl Ring {
         self.path.to_str()?.strip_prefix("/proc/")?.split('/').next()?.parse().ok()
     }
 
+    /// Subtitle buffer `i` (plane rings), screen-sized ARGB8888.
+    pub fn subtitle_buffer(&self, i: usize) -> &[u8] {
+        let h = self.header();
+        assert!(i < h.subs as usize);
+        let off = h.data_offset as usize + i * h.sub_size as usize;
+        unsafe { std::slice::from_raw_parts(self.ptr.add(off), h.sub_size as usize) }
+    }
+
+    /// Subtitle buffer `i`, for the player while no frame names it.
+    #[allow(clippy::mut_from_ref)]
+    pub fn subtitle_buffer_mut(&self, i: usize) -> &mut [u8] {
+        let h = self.header();
+        assert!(i < h.subs as usize);
+        let off = h.data_offset as usize + i * h.sub_size as usize;
+        unsafe { std::slice::from_raw_parts_mut(self.ptr.add(off), h.sub_size as usize) }
+    }
+
+    /// A subtitle buffer no frame names (waiting or shown), other than
+    /// `not` (the one about to be named again).
+    pub fn free_subtitle_buffer(&self, not: Option<u32>) -> Option<u32> {
+        let n = self.header().subs;
+        let named: Vec<u32> = (0..self.slots())
+            .filter(|&i| self.slot(i).state.load(Ordering::Acquire) != FREE)
+            .filter_map(|i| self.slot(i).sub.checked_sub(1))
+            .collect();
+        (0..n).find(|b| Some(*b) != not && !named.contains(b))
+    }
+
     /// Slot `i`'s plane frame (plane rings, while the slot is the shell's).
     pub fn plane_frame(&self, i: usize) -> PlaneFrame {
         let s = self.slot(i);
@@ -278,6 +331,7 @@ impl Ring {
                 _ => Encoding::Bt601,
             },
             full_range: s.full_range != 0,
+            subtitles: s.sub.checked_sub(1).map(|buffer| SubtitleLayer { buffer, rows: (s.sub_rows[0], s.sub_rows[1]) }),
         }
     }
 
@@ -366,6 +420,8 @@ impl Ring {
                 Encoding::Bt2020 => 2,
             };
             (*s).full_range = f.full_range as u32;
+            (*s).sub = f.subtitles.map_or(0, |l| l.buffer + 1);
+            (*s).sub_rows = f.subtitles.map_or([0, 0], |l| [l.rows.0, l.rows.1]);
         }
         self.publish(i, pts_ns, generation);
     }
@@ -585,7 +641,14 @@ mod tests {
         w.set_surfaces(1, &[s]);
         w.set_surfaces(1, &[s, Surface { fd: 8, ..s }]);
         assert_eq!(r.surfaces(), (1, vec![s, Surface { fd: 8, ..s }]));
-        let f = PlaneFrame { surface: 1, src: [0, 0, 3840, 2160], dst: (0, 0, 1920, 1080), encoding: Encoding::Bt2020, full_range: false };
+        let f = PlaneFrame {
+            surface: 1,
+            src: [0, 0, 3840, 2160],
+            dst: (0, 0, 1920, 1080),
+            encoding: Encoding::Bt2020,
+            full_range: false,
+            subtitles: None,
+        };
         for ms in [0, 40] {
             let i = w.acquire().unwrap();
             w.publish_plane(i, &PlaneFrame { surface: ms as u32 / 40, ..f }, ms * 1_000_000, 0);
@@ -601,6 +664,27 @@ mod tests {
         // A new decoder: a new table.
         w.set_surfaces(2, &[Surface { fd: 9, ..s }]);
         assert_eq!(r.surfaces(), (2, vec![Surface { fd: 9, ..s }]));
+    }
+
+    #[test]
+    fn subtitle_buffers_are_only_drawn_into_while_no_frame_names_them() {
+        let w = Ring::create_planes(64, 32, 3).unwrap();
+        let r = Ring::open(w.path()).unwrap();
+        let f = PlaneFrame { surface: 0, src: [0; 4], dst: (0, 0, 64, 32), encoding: Encoding::Bt709, full_range: false, subtitles: None };
+        // Four buffers for three frames: one is always free.
+        let b = w.free_subtitle_buffer(None).unwrap();
+        w.subtitle_buffer_mut(b as usize)[64 * 4 * 20] = 0xAB;
+        let with = PlaneFrame { subtitles: Some(SubtitleLayer { buffer: b, rows: (20, 30) }), ..f };
+        for ms in [0, 40, 80] {
+            let i = w.acquire().unwrap();
+            w.publish_plane(i, &with, ms * 1_000_000, 0);
+        }
+        assert_ne!(w.free_subtitle_buffer(None), Some(b), "named by waiting frames");
+        assert!(w.free_subtitle_buffer(None).is_some());
+        let Pick::Show { slot, .. } = r.pick(0, false) else { panic!() };
+        assert_eq!(r.plane_frame(slot).subtitles, Some(SubtitleLayer { buffer: b, rows: (20, 30) }));
+        assert_eq!(r.subtitle_buffer(b as usize)[64 * 4 * 20], 0xAB);
+        assert_eq!(r.subtitle_buffer(b as usize).len() % 4096, 0);
     }
 
     #[test]

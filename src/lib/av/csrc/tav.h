@@ -96,6 +96,16 @@ void tav_plane_release_one(tav *t, int hold);
  * it can, as far as can be known without exporting it. */
 int tav_plane_blocker(tav *t, char *why, int whylen);
 
+/* Subtitles of the last video frame as a layer of their own (for frames on
+ * a plane, which can't be drawn into): 0 if none shows, else a value that
+ * changes whenever what shows does. Lays them out; call before
+ * tav_subtitle_draw. */
+int64_t tav_subtitle_sig(tav *t);
+/* Draw them onto `dst` (out_w x out_h premultiplied ARGB8888, clear where
+ * nothing was drawn; colours in the HDR signal while frames are in it):
+ * 1 if anything was, its rows in [*y0, *y1). */
+int tav_subtitle_draw(tav *t, uint8_t *dst, int stride, int *y0, int *y1);
+
 /* `hwaccel`: decode video on the GPU (VA-API) when it can. */
 tav *tav_open(const char *url, int hwaccel, char *err, int errlen);
 void tav_close(tav *t);

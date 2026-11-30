@@ -88,8 +88,7 @@ Working:
   ELD, USB and codec descriptors).
 
 The only apps are Files and Settings. Not yet: a media library (no recently
-played or continue watching on Home), search, profiles, subtitles over
-video on a display plane (they send it back to the CPU path), HDR output
+played or continue watching on Home), search, profiles, HDR output
 and tone mapping, audio passthrough to receivers, picture subtitle files
 (.sup), a photo viewer, Enterprise Wi-Fi, Bluetooth headset microphones and codecs beyond
 SBC, UI sounds, updates, Raspberry Pi 5.
