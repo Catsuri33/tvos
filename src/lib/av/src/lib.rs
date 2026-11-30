@@ -65,10 +65,10 @@ extern "C" {
     fn tav_close(t: *mut tav);
     fn tav_info(t: *mut tav, i: *mut RawInfo);
     fn tav_set_video_output(t: *mut tav, w: c_int, h: c_int) -> c_int;
-    fn tav_set_audio_output(t: *mut tav, rate: c_int, channels: c_int) -> c_int;
+    fn tav_set_audio_output(t: *mut tav, rate: c_int, channels: c_int, bits: c_int) -> c_int;
     fn tav_next(t: *mut tav, pts_us: *mut i64) -> c_int;
     fn tav_video(t: *mut tav, dst: *mut u8, stride: c_int) -> c_int;
-    fn tav_audio(t: *mut tav, data: *mut *const i16) -> c_int;
+    fn tav_audio(t: *mut tav, data: *mut *const u8) -> c_int;
     fn tav_seek(t: *mut tav, us: i64) -> c_int;
     fn tav_tracks(t: *mut tav, out: *mut RawTrack, max: c_int) -> c_int;
     fn tav_selected(t: *mut tav, audio: *mut c_int, subtitle: *mut c_int);
@@ -84,8 +84,8 @@ extern "C" {
     ) -> c_int;
     fn tav_set_subtitle_font(t: *mut tav, path: *const c_char);
     fn tav_strerror(e: c_int, buf: *mut c_char, len: c_int);
-    fn tav_pcm_open(dev: *const c_char, rate: c_int, ch: c_int, err: *mut c_char, len: c_int) -> *mut tav;
-    fn tav_pcm_write(p: *mut tav, data: *const i16, frames: c_int) -> c_int;
+    fn tav_pcm_open(dev: *const c_char, rate: c_int, ch: c_int, bits: c_int, err: *mut c_char, len: c_int) -> *mut tav;
+    fn tav_pcm_write(p: *mut tav, data: *const u8, frames: c_int) -> c_int;
     fn tav_pcm_delay_us(p: *mut tav) -> i64;
     fn tav_pcm_drop(p: *mut tav);
     fn tav_pcm_drain(p: *mut tav);
@@ -192,8 +192,9 @@ pub struct Track {
 
 pub struct Media {
     t: *mut tav,
-    /// Audio output channels (set_audio_output).
+    /// Audio output channels and bytes per sample (set_audio_output).
     channels: usize,
+    sample_bytes: usize,
 }
 
 // The C side has no thread affinity; one owner at a time.
@@ -209,7 +210,7 @@ impl Media {
         if t.is_null() {
             return Err(cstr(&err));
         }
-        Ok(Self { t, channels: 0 })
+        Ok(Self { t, channels: 0, sample_bytes: 2 })
     }
 
     pub fn info(&self) -> Info {
@@ -261,13 +262,15 @@ impl Media {
         unsafe { tav_set_video_output(self.t, w as c_int, h as c_int) };
     }
 
-    /// Returns the channel count used (2, 6 or 8).
-    pub fn set_audio_output(&mut self, rate: u32, channels: u32) -> Result<u32, String> {
-        let r = unsafe { tav_set_audio_output(self.t, rate as c_int, channels as c_int) };
+    /// Samples of `bits` 16 come as S16, 24 and 32 as S32 (little
+    /// endian, interleaved). Returns the channel count used (2, 6 or 8).
+    pub fn set_audio_output(&mut self, rate: u32, channels: u32, bits: u32) -> Result<u32, String> {
+        let r = unsafe { tav_set_audio_output(self.t, rate as c_int, channels as c_int, bits as c_int) };
         if r < 0 {
             return Err(av_error(r));
         }
         self.channels = r as usize;
+        self.sample_bytes = sample_bytes(bits);
         Ok(r as u32)
     }
 
@@ -290,14 +293,15 @@ impl Media {
         if r < 0 { Err("can't convert the video frame".into()) } else { Ok(()) }
     }
 
-    /// The last audio frame, interleaved.
-    pub fn audio(&mut self) -> Result<&[i16], String> {
-        let mut p: *const i16 = std::ptr::null();
+    /// The last audio frame, interleaved, in the format set_audio_output
+    /// chose (as bytes).
+    pub fn audio(&mut self) -> Result<&[u8], String> {
+        let mut p: *const u8 = std::ptr::null();
         let n = unsafe { tav_audio(self.t, &mut p) };
         if n < 0 {
             return Err(av_error(n));
         }
-        Ok(unsafe { std::slice::from_raw_parts(p, n as usize * self.channels) })
+        Ok(unsafe { std::slice::from_raw_parts(p, n as usize * self.channels * self.sample_bytes) })
     }
 
     /// Has an audio stream (set_audio_output was accepted).
@@ -387,28 +391,37 @@ impl Drop for Media {
     }
 }
 
+/// Bytes of one sample of `bits` (24 travels in 32).
+pub fn sample_bytes(bits: u32) -> usize {
+    if bits > 16 { 4 } else { 2 }
+}
+
 /// An ALSA playback device.
 pub struct Pcm {
     p: *mut tav,
-    channels: u32,
+    frame_bytes: usize,
 }
 
 unsafe impl Send for Pcm {}
 
 impl Pcm {
-    pub fn open(dev: &str, rate: u32, channels: u32) -> Result<Self, String> {
+    /// `bits` as Media::set_audio_output: 16 is S16_LE, 24 and 32 S32_LE.
+    pub fn open(dev: &str, rate: u32, channels: u32, bits: u32) -> Result<Self, String> {
         let d = CString::new(dev).map_err(|e| e.to_string())?;
         let mut err = [0 as c_char; 256];
-        let p = unsafe { tav_pcm_open(d.as_ptr(), rate as c_int, channels as c_int, err.as_mut_ptr(), err.len() as c_int) };
+        let p = unsafe {
+            tav_pcm_open(d.as_ptr(), rate as c_int, channels as c_int, bits as c_int, err.as_mut_ptr(), err.len() as c_int)
+        };
         if p.is_null() {
             return Err(cstr(&err));
         }
-        Ok(Self { p, channels })
+        Ok(Self { p, frame_bytes: channels as usize * sample_bytes(bits) })
     }
 
-    /// Write interleaved samples; blocks while the device's buffer is full.
-    pub fn write(&mut self, samples: &[i16]) -> Result<(), String> {
-        let frames = samples.len() / self.channels as usize;
+    /// Write interleaved samples (as from Media::audio); blocks while the
+    /// device's buffer is full.
+    pub fn write(&mut self, samples: &[u8]) -> Result<(), String> {
+        let frames = samples.len() / self.frame_bytes;
         let r = unsafe { tav_pcm_write(self.p, samples.as_ptr(), frames as c_int) };
         if r < 0 { Err(format!("ALSA write failed ({r})")) } else { Ok(()) }
     }
@@ -474,7 +487,7 @@ mod tests {
         assert_eq!(i.fps, (24000, 1001));
         assert_eq!(i.audio.as_ref().map(|a| a.1), Some(2));
         m.set_video_output(1920, 1080);
-        assert_eq!(m.set_audio_output(48000, 2).unwrap(), 2);
+        assert_eq!(m.set_audio_output(48000, 2, 16).unwrap(), 2);
         let mut frame = vec![0u8; 1920 * 1080 * 4];
         let (mut videos, mut samples, mut last) = (0, 0, -1);
         loop {
@@ -486,7 +499,7 @@ mod tests {
                     m.video(&mut frame, 1920 * 4).unwrap();
                     videos += 1;
                 }
-                Frame::Audio(_) => samples += m.audio().unwrap().len() / 2,
+                Frame::Audio(_) => samples += m.audio().unwrap().len() / 4, // S16 stereo
                 Frame::End => break,
             }
         }
@@ -495,6 +508,54 @@ mod tests {
         // 16:9 into 16:9: no bars, picture everywhere.
         let px = |x: usize, y: usize| &frame[(y * 1920 + x) * 4..][..3];
         assert_ne!(px(960, 540), [0, 0, 0]);
+    }
+
+    #[test]
+    fn decodes_24_bit_sound_to_s32() {
+        // 24-bit 5.1: comes out as S32 with the bits under 16 kept, in
+        // ALSA's channel order.
+        let Some(path) = clip(
+            "s24.mkv",
+            &["aevalsrc=0.5*sin(2*PI*440*t):s=96000:d=1"],
+            &["-af", "pan=5.1|FL=c0|FR=0*c0|FC=0*c0|LFE=0*c0|BL=0*c0|BR=0*c0", "-c:a", "pcm_s24le"],
+        ) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        assert_eq!(m.set_audio_output(96000, 6, 24).unwrap(), 6);
+        let (mut frames, mut fine) = (0, false);
+        while let Ok(f) = m.next_frame() {
+            match f {
+                Frame::Audio(_) => {
+                    let a = m.audio().unwrap();
+                    assert_eq!(a.len() % (6 * 4), 0);
+                    for frame in a.chunks(24) {
+                        let s = |c: usize| i32::from_le_bytes(frame[c * 4..c * 4 + 4].try_into().unwrap());
+                        // Only front left carries the tone.
+                        assert!((1..6).all(|c| s(c) == 0), "silent channels");
+                        fine |= s(0) & 0xff00 != 0;
+                    }
+                    frames += a.len() / 24;
+                }
+                Frame::End => break,
+                Frame::Video(_) => {}
+            }
+        }
+        assert!((95_000..=96_100).contains(&frames), "{frames} frames");
+        assert!(fine, "24-bit precision kept");
+    }
+
+    #[test]
+    fn plays_16_and_24_bit_samples() {
+        // ALSA's null device takes any format; frames are counted in the
+        // right size (a wrong stride would read past the buffer).
+        for (bits, bytes) in [(16, 2), (24, 4)] {
+            let Ok(mut p) = Pcm::open("null", 48000, 6, bits) else {
+                eprintln!("no ALSA null device: skipped");
+                return;
+            };
+            p.write(&vec![0u8; 480 * 6 * bytes]).unwrap();
+        }
     }
 
     #[test]
@@ -586,7 +647,7 @@ mod tests {
         assert_eq!((a, s), (Some(tracks[0].id), None));
 
         // Another audio track, same output.
-        assert_eq!(m.set_audio_output(48000, 2).unwrap(), 2);
+        assert_eq!(m.set_audio_output(48000, 2, 16).unwrap(), 2);
         m.select_audio(tracks[1].id).unwrap();
         assert_eq!(m.selected().0, Some(tracks[1].id));
         m.seek(0).unwrap();

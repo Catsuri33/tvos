@@ -605,7 +605,8 @@ pub struct AudioOutput {
     /// Of those, the ones passed through with the device's settings
     /// (Surround sound Auto, format not turned off).
     pub passthrough: Vec<String>,
-    /// PCM channels the device gets with its settings (2 for Stereo).
+    /// PCM channels the device gets with its settings (2 for Stereo, or
+    /// its Channels setting).
     pub max_pcm_channels: u32,
     /// What the device itself takes.
     pub device_max_channels: u32,
@@ -614,6 +615,19 @@ pub struct AudioOutput {
     /// The ALSA device that plays to it, e.g. "hw:0,3".
     #[serde(default)]
     pub pcm: Option<String>,
+    /// PCM settings it can be given: sample rates (Hz), sample sizes
+    /// (bits) and channel counts it takes that audio-formats.toml allows.
+    #[serde(default)]
+    pub pcm_rates: Vec<u32>,
+    #[serde(default)]
+    pub pcm_bits: Vec<u32>,
+    #[serde(default)]
+    pub pcm_channels: Vec<u32>,
+    /// The sample rate and size its settings fix; None: Auto.
+    #[serde(default)]
+    pub pcm_rate: Option<u32>,
+    #[serde(default)]
+    pub pcm_sample_bits: Option<u32>,
     /// What the device reports about itself, for Settings > Diagnostics.
     #[serde(default)]
     pub details: AudioDetails,

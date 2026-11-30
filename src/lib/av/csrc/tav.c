@@ -75,9 +75,9 @@ struct tav {
     int nbarred, bar_key[3];
     /* audio output */
     SwrContext *swr;
-    int out_rate, out_ch;
+    int out_rate, out_ch, out_bits;
     uint8_t *abuf;
-    int abuf_frames;
+    size_t abuf_size;
     int perm[8];
     int req_ch; /* channels asked for: kept when the audio track changes */
     int64_t vpts_us, apts_us;
@@ -338,7 +338,7 @@ int tav_set_video_output(tav *t, int w, int h) {
     return 0;
 }
 
-int tav_set_audio_output(tav *t, int rate, int channels) {
+int tav_set_audio_output(tav *t, int rate, int channels, int bits) {
     if (t->ai < 0)
         return 0;
     AVChannelLayout out;
@@ -351,11 +351,19 @@ int tav_set_audio_output(tav *t, int rate, int channels) {
         out = (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;
     swr_free(&t->swr);
     t->req_ch = channels;
-    int r = swr_alloc_set_opts2(&t->swr, &out, AV_SAMPLE_FMT_S16, rate, &t->adec->ch_layout, t->adec->sample_fmt,
+    /* 24 and 32 bits both travel as S32 (24 in the top bits). */
+    enum AVSampleFormat fmt = bits > 16 ? AV_SAMPLE_FMT_S32 : AV_SAMPLE_FMT_S16;
+    int r = swr_alloc_set_opts2(&t->swr, &out, fmt, rate, &t->adec->ch_layout, t->adec->sample_fmt,
                                 t->adec->sample_rate, 0, NULL);
-    if (r < 0 || (r = swr_init(t->swr)) < 0)
+    if (r < 0)
+        return r;
+    /* Going down to 16 bits: dither instead of truncating. */
+    if (fmt == AV_SAMPLE_FMT_S16)
+        av_opt_set_int(t->swr, "dither_method", SWR_DITHER_TRIANGULAR, 0);
+    if ((r = swr_init(t->swr)) < 0)
         return r;
     t->out_rate = rate;
+    t->out_bits = bits > 16 ? 32 : 16;
     t->out_ch = out.nb_channels;
     /* FFmpeg: FL FR FC LFE BL BR [SL SR]. ALSA (HDA/HDMI): FL FR RL RR FC LFE [SL SR]. */
     static const int p6[8] = {0, 1, 4, 5, 2, 3, 6, 7};
@@ -742,14 +750,15 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     return 0;
 }
 
-int tav_audio(tav *t, const int16_t **data) {
+int tav_audio(tav *t, const void **data) {
     if (!t->swr)
         return -1;
     int max = swr_get_out_samples(t->swr, t->frame->nb_samples);
-    if (max > t->abuf_frames) {
+    size_t bytes = t->out_bits / 8, need = (size_t)max * t->out_ch * bytes;
+    if (need > t->abuf_size) {
         av_free(t->abuf);
-        t->abuf = av_malloc((size_t)max * t->out_ch * 2);
-        t->abuf_frames = t->abuf ? max : 0;
+        t->abuf = av_malloc(need);
+        t->abuf_size = t->abuf ? need : 0;
         if (!t->abuf)
             return AVERROR(ENOMEM);
     }
@@ -758,15 +767,22 @@ int tav_audio(tav *t, const int16_t **data) {
     av_frame_unref(t->frame);
     if (n < 0)
         return n;
-    if (t->out_ch >= 6) {
+    if (t->out_ch >= 6 && bytes == 2) {
         int16_t *s = (int16_t *)t->abuf, tmp[8];
         for (int i = 0; i < n; i++, s += t->out_ch) {
             for (int c = 0; c < t->out_ch; c++)
                 tmp[c] = s[t->perm[c]];
             memcpy(s, tmp, (size_t)t->out_ch * 2);
         }
+    } else if (t->out_ch >= 6) {
+        int32_t *s = (int32_t *)t->abuf, tmp[8];
+        for (int i = 0; i < n; i++, s += t->out_ch) {
+            for (int c = 0; c < t->out_ch; c++)
+                tmp[c] = s[t->perm[c]];
+            memcpy(s, tmp, (size_t)t->out_ch * 4);
+        }
     }
-    *data = (const int16_t *)t->abuf;
+    *data = t->abuf;
     return n;
 }
 
@@ -893,7 +909,7 @@ int tav_select_audio(tav *t, int id) {
     t->fmt->streams[id]->discard = AVDISCARD_DEFAULT;
     t->ai = id;
     /* Same output as before (the device is open for it). */
-    if (t->swr && (r = tav_set_audio_output(t, t->out_rate, t->req_ch)) < 0)
+    if (t->swr && (r = tav_set_audio_output(t, t->out_rate, t->req_ch, t->out_bits)) < 0)
         return r;
     return 0;
 }
@@ -1041,10 +1057,10 @@ done:
 
 struct tav_pcm {
     snd_pcm_t *pcm;
-    int rate, channels;
+    int rate, channels, bytes;
 };
 
-tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, char *err, int errlen) {
+tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, int bits, char *err, int errlen) {
     snd_pcm_t *pcm;
     int r = snd_pcm_open(&pcm, dev, SND_PCM_STREAM_PLAYBACK, 0);
     if (r < 0) {
@@ -1053,7 +1069,8 @@ tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, char *err, int er
     }
     /* 200 ms of buffer: enough to ride over a slow decode, short enough
      * that pause and seek answer at once. */
-    r = snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, channels, rate, 1, 200000);
+    r = snd_pcm_set_params(pcm, bits > 16 ? SND_PCM_FORMAT_S32_LE : SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
+                           channels, rate, 1, 200000);
     if (r < 0) {
         snprintf(err, errlen, "%s", snd_strerror(r));
         snd_pcm_close(pcm);
@@ -1068,10 +1085,12 @@ tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, char *err, int er
     p->pcm = pcm;
     p->rate = rate;
     p->channels = channels;
+    p->bytes = bits > 16 ? 4 : 2;
     return p;
 }
 
-int tav_pcm_write(tav_pcm *p, const int16_t *data, int frames) {
+int tav_pcm_write(tav_pcm *p, const void *samples, int frames) {
+    const uint8_t *data = samples;
     while (frames > 0) {
         snd_pcm_sframes_t n = snd_pcm_writei(p->pcm, data, frames);
         if (n < 0) {
@@ -1080,7 +1099,7 @@ int tav_pcm_write(tav_pcm *p, const int16_t *data, int frames) {
                 return (int)n;
             continue;
         }
-        data += n * p->channels;
+        data += (size_t)n * p->channels * p->bytes;
         frames -= (int)n;
     }
     return 0;

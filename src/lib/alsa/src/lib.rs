@@ -179,13 +179,57 @@ pub fn enabled_passthrough(policy: &AudioPolicy, caps: &SinkCaps, dev: &AudioDev
     passthrough_formats(policy, caps).into_iter().filter(|f| !dev.passthrough_off.contains(f)).collect()
 }
 
-/// Most PCM channels this device gets.
+/// Most PCM channels this device gets: what it and the policy take, 2 for
+/// Stereo, else its Channels setting if it takes that many.
 pub fn max_channels(policy: &AudioPolicy, caps: &SinkCaps, dev: &AudioDevice) -> u32 {
+    let max = policy.max_pcm_channels.min(caps.pcm_max_channels.max(2));
     if dev.surround == SurroundMode::Stereo {
         2
+    } else if pcm_channel_choices(policy, caps).contains(&dev.pcm_channels) {
+        dev.pcm_channels
     } else {
-        policy.max_pcm_channels.min(caps.pcm_max_channels.max(2))
+        max
     }
+}
+
+/// The device's PCM format: its LPCM entry (Bluetooth lists its codec).
+fn pcm_format(caps: &SinkCaps) -> Option<&FormatCaps> {
+    caps.formats.iter().find(|f| f.name == "LPCM").or(caps.formats.first())
+}
+
+/// Sample rates the device can be set to: the ones it takes that the
+/// policy allows (all the policy's when it doesn't say).
+pub fn pcm_rate_choices(policy: &AudioPolicy, caps: &SinkCaps) -> Vec<u32> {
+    let takes = pcm_format(caps).map(|f| f.rates.as_slice()).filter(|r| !r.is_empty()).unwrap_or(&caps.pcm_rates);
+    policy.pcm_rates.iter().copied().filter(|r| takes.is_empty() || takes.contains(r)).collect()
+}
+
+/// Sample sizes the device can be set to: 16, 24 and 32 bits where it
+/// takes them; 16 and 24 when it doesn't say (24 is converted for a
+/// device that turns out not to take it).
+pub fn pcm_bit_choices(caps: &SinkCaps) -> Vec<u32> {
+    let takes = pcm_format(caps).map(|f| f.bits.as_slice()).unwrap_or(&[]);
+    if takes.is_empty() {
+        return vec![16, 24];
+    }
+    [16, 24, 32].into_iter().filter(|b| takes.contains(b)).collect()
+}
+
+/// Channel counts the device can be set to: stereo, 5.1 and 7.1 as far as
+/// it and the policy go.
+pub fn pcm_channel_choices(policy: &AudioPolicy, caps: &SinkCaps) -> Vec<u32> {
+    let max = policy.max_pcm_channels.min(caps.pcm_max_channels.max(2));
+    [2, 6, 8].into_iter().filter(|&c| c <= max).collect()
+}
+
+/// The sample rate the device's settings fix, if it takes it.
+pub fn fixed_rate(policy: &AudioPolicy, caps: &SinkCaps, dev: &AudioDevice) -> Option<u32> {
+    (dev.pcm_rate != 0 && pcm_rate_choices(policy, caps).contains(&dev.pcm_rate)).then_some(dev.pcm_rate)
+}
+
+/// The sample size the device's settings fix, if it takes it.
+pub fn fixed_bits(caps: &SinkCaps, dev: &AudioDevice) -> Option<u32> {
+    (dev.pcm_bits != 0 && pcm_bit_choices(caps).contains(&dev.pcm_bits)).then_some(dev.pcm_bits)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -217,7 +261,8 @@ pub fn decide(policy: &AudioPolicy, caps: &SinkCaps, dev: &AudioDevice, codec: &
     }
     let max = max_channels(policy, caps, dev);
     let rate_ok = policy.pcm_rates.contains(&rate) && (caps.pcm_rates.is_empty() || caps.pcm_rates.contains(&rate));
-    AudioPath::Pcm { channels: channels.clamp(1, max), rate: if rate_ok { rate } else { 48000 } }
+    let rate = fixed_rate(policy, caps, dev).unwrap_or(if rate_ok { rate } else { 48000 });
+    AudioPath::Pcm { channels: channels.clamp(1, max), rate }
 }
 
 /// One HDMI audio pin with its ELD.
@@ -663,6 +708,31 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
         assert_eq!(decide(&p, &c, &stereo, "ac3", 6, 48000), AudioPath::Pcm { channels: 2, rate: 48000 });
         // Unlisted rate resampled to 48k.
         assert_eq!(decide(&p, &c, &auto, "aac", 2, 32000), AudioPath::Pcm { channels: 2, rate: 48000 });
+    }
+
+    #[test]
+    fn pcm_settings_follow_what_the_device_takes() {
+        let c = parse_eld(ELD);
+        let p = policy();
+        // Rates it takes that the policy allows; 16 and 24 bits (no 20 or
+        // 32 setting); up to 7.1.
+        assert_eq!(pcm_rate_choices(&p, &c), vec![44100, 48000, 88200, 96000]);
+        assert_eq!(pcm_bit_choices(&c), vec![16, 24]);
+        assert_eq!(pcm_channel_choices(&p, &c), vec![2, 6, 8]);
+        // A fixed rate and 5.1, whatever the content.
+        let fixed = AudioDevice { surround: SurroundMode::Pcm, pcm_rate: 96000, pcm_bits: 24, pcm_channels: 6, ..Default::default() };
+        assert_eq!(decide(&p, &c, &fixed, "flac", 8, 44100), AudioPath::Pcm { channels: 6, rate: 96000 });
+        assert_eq!(fixed_bits(&c, &fixed), Some(24));
+        // Values the device doesn't take count as Auto.
+        let odd = AudioDevice { pcm_rate: 192000, pcm_bits: 32, pcm_channels: 4, ..Default::default() };
+        assert_eq!(fixed_rate(&p, &c, &odd), None);
+        assert_eq!(fixed_bits(&c, &odd), None);
+        assert_eq!(max_channels(&p, &c, &odd), 8);
+        // Stereo wins over the Channels setting.
+        let stereo = AudioDevice { surround: SurroundMode::Stereo, pcm_channels: 8, ..Default::default() };
+        assert_eq!(max_channels(&p, &c, &stereo), 2);
+        // A device that says nothing about sample sizes.
+        assert_eq!(pcm_bit_choices(&SinkCaps::default()), vec![16, 24]);
     }
 
     #[test]

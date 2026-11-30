@@ -8,6 +8,9 @@ pub(super) enum ChoiceKind {
     /// The open audio device's settings.
     Surround,
     AudioDelay,
+    PcmRate,
+    PcmBits,
+    PcmChannels,
     /// Which device sound goes to.
     AudioOutput,
     ScreenSaver,
@@ -25,6 +28,10 @@ pub(super) enum ChoiceValue {
     FrameRate(FrameRateMatching),
     Surround(SurroundMode),
     AudioDelay(i32),
+    /// PCM settings; 0 = Auto.
+    PcmRate(u32),
+    PcmBits(u32),
+    PcmChannels(u32),
     /// None = Auto; else an index in `audio_device_list()`.
     AudioOutput(Option<usize>),
     ScreenSaver(u32),
@@ -262,6 +269,8 @@ impl Shell {
             unavailable,
             value,
         };
+        // The open device page's output, for its PCM choices.
+        let pcm = self.audio_page.as_ref().and_then(|id| self.audio.as_ref()?.outputs.iter().find(|o| &o.id == id));
         // Listed once: the options and the current one both need it.
         let audio_list = if kind == ChoiceKind::AudioOutput { self.audio_device_list() } else { vec![] };
         let (title, intro, options) = match kind {
@@ -314,6 +323,41 @@ impl Shell {
                     })
                     .collect(),
             ),
+            ChoiceKind::PcmRate => (
+                "Sample rate",
+                "The rate this device gets when sound is decoded here. Applies from the next video.",
+                std::iter::once(0)
+                    .chain(pcm.map(|o| o.pcm_rates.clone()).unwrap_or_default())
+                    .map(|r| opt(&pcm_rate_label(r), pcm_rate_description(r), None, ChoiceValue::PcmRate(r)))
+                    .collect(),
+            ),
+            ChoiceKind::PcmBits => (
+                "Bit depth",
+                "The sample size this device gets when sound is decoded here. Applies from the next video.",
+                std::iter::once(0)
+                    .chain(pcm.map(|o| o.pcm_bits.clone()).unwrap_or_default())
+                    .map(|b| opt(&pcm_bits_label(b), pcm_bits_description(b), None, ChoiceValue::PcmBits(b)))
+                    .collect(),
+            ),
+            ChoiceKind::PcmChannels => {
+                let choices = pcm.map(|o| o.pcm_channels.clone()).unwrap_or_default();
+                let max = crate::labels::channels(choices.last().copied().unwrap_or(2));
+                (
+                    "Channels",
+                    "The most channels this device gets when sound is decoded here. Applies from the next video.",
+                    std::iter::once(0)
+                        .chain(choices)
+                        .map(|c| {
+                            let d = match c {
+                                0 => format!("As many as the content has, up to {max}."),
+                                2 => "Surround is mixed down to two channels.".into(),
+                                c => format!("Up to {}: content with more channels is mixed down.", crate::labels::channels(c)),
+                            };
+                            opt(&pcm_channels_label(c), d, None, ChoiceValue::PcmChannels(c))
+                        })
+                        .collect(),
+                )
+            }
             ChoiceKind::AudioOutput => {
                 let list = &audio_list;
                 let latest = self.audio.as_ref().and_then(|a| {
@@ -369,6 +413,11 @@ impl Shell {
             ChoiceKind::FrameRate => Some(ChoiceValue::FrameRate(self.effective_frame_rate_matching())),
             ChoiceKind::Surround => self.audio_page.as_ref().map(|id| ChoiceValue::Surround(s.audio_device(id).surround)),
             ChoiceKind::AudioDelay => self.audio_page.as_ref().map(|id| ChoiceValue::AudioDelay(s.audio_device(id).delay_ms)),
+            ChoiceKind::PcmRate => self.audio_page.as_ref().zip(pcm).map(|(id, o)| ChoiceValue::PcmRate(pcm_effective(s.audio_device(id).pcm_rate, &o.pcm_rates))),
+            ChoiceKind::PcmBits => self.audio_page.as_ref().zip(pcm).map(|(id, o)| ChoiceValue::PcmBits(pcm_effective(s.audio_device(id).pcm_bits, &o.pcm_bits))),
+            ChoiceKind::PcmChannels => {
+                self.audio_page.as_ref().zip(pcm).map(|(id, o)| ChoiceValue::PcmChannels(pcm_effective(s.audio_device(id).pcm_channels, &o.pcm_channels)))
+            }
             ChoiceKind::AudioOutput => Some(ChoiceValue::AudioOutput(
                 s.audio_output.as_ref().and_then(|p| audio_list.iter().position(|d| &d.0 == p)),
             )),
@@ -417,6 +466,9 @@ impl Shell {
             ChoiceValue::FrameRate(v) => self.store.update(|s| s.match_frame_rate = v),
             ChoiceValue::Surround(v) => self.update_audio_device(|d| d.surround = v),
             ChoiceValue::AudioDelay(v) => self.update_audio_device(|d| d.delay_ms = v),
+            ChoiceValue::PcmRate(v) => self.update_audio_device(|d| d.pcm_rate = v),
+            ChoiceValue::PcmBits(v) => self.update_audio_device(|d| d.pcm_bits = v),
+            ChoiceValue::PcmChannels(v) => self.update_audio_device(|d| d.pcm_channels = v),
             ChoiceValue::AudioOutput(dev) => self.set_audio_output(dev),
             ChoiceValue::ScreenSaver(v) => self.store.update(|s| s.screen_saver_minutes = v),
             ChoiceValue::UiMode { size, hz, mode } => {

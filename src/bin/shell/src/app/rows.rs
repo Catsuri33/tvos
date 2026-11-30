@@ -47,6 +47,39 @@ pub(super) fn surround_description(m: SurroundMode) -> &'static str {
     }
 }
 
+/// A PCM setting as it applies to a device: the saved value if the device
+/// takes it, else Auto (0).
+pub(super) fn pcm_effective(saved: u32, choices: &[u32]) -> u32 {
+    if choices.contains(&saved) { saved } else { 0 }
+}
+
+pub(super) fn pcm_rate_label(r: u32) -> String {
+    if r == 0 { "Auto".into() } else { crate::labels::rate(r) }
+}
+
+pub(super) fn pcm_bits_label(b: u32) -> String {
+    if b == 0 { "Auto".into() } else { format!("{b}-bit") }
+}
+
+pub(super) fn pcm_channels_label(c: u32) -> String {
+    if c == 0 { "Auto".into() } else { crate::labels::channels(c) }
+}
+
+pub(super) fn pcm_rate_description(r: u32) -> String {
+    match r {
+        0 => "The content's own rate where the device takes it, else 48 kHz.".into(),
+        r => format!("Everything is resampled to {}.", crate::labels::rate(r)),
+    }
+}
+
+pub(super) fn pcm_bits_description(b: u32) -> String {
+    match b {
+        0 => "24-bit for high-resolution and decoded surround sound, 16-bit for 16-bit content.".into(),
+        16 => "Finer sound is dithered down to 16 bits.".into(),
+        b => format!("Sent with {b} bits. 16-bit content is padded, without loss."),
+    }
+}
+
 pub(super) fn delay_label(ms: i32) -> String {
     match ms {
         0 => "0 ms".into(),
@@ -620,6 +653,15 @@ impl Shell {
                     summary.push(format!("passes through {}", on.join(", ")));
                 }
             }
+            if dev.pcm_rate != 0 {
+                summary.push(crate::labels::rate(dev.pcm_rate));
+            }
+            if dev.pcm_bits != 0 {
+                summary.push(pcm_bits_label(dev.pcm_bits));
+            }
+            if dev.pcm_channels != 0 && dev.surround != SurroundMode::Stereo {
+                summary.push(format!("up to {}", crate::labels::channels(dev.pcm_channels)));
+            }
             if dev.delay_ms != 0 {
                 summary.push(format!("delay {}", delay_label(dev.delay_ms)));
             }
@@ -666,6 +708,15 @@ impl Shell {
         rows.push(RowId::Choice(ChoiceKind::AudioDelay), "Audio delay", delay_label(dev.delay_ms)).description =
             "Lip sync for this device: sound later (+) or earlier (−) than the picture.".into();
 
+        // PCM, for a device that gets decoded sound only: what it gets.
+        // From the saved settings, so a change shows at once.
+        if let Some(o) = out {
+            let passes = dev.surround == SurroundMode::Auto && o.supported_passthrough.iter().any(|f| !dev.passthrough_off.contains(f));
+            if !passes {
+                Self::pcm_rows(&mut rows, &dev, o);
+            }
+        }
+
         match out {
             Some(o) if !o.supported_passthrough.is_empty() => {
                 for (i, f) in o.supported_passthrough.iter().enumerate() {
@@ -703,6 +754,51 @@ impl Shell {
         r.tone = tone::DANGER;
         r.description = "Removes its settings. It starts with the defaults when it's plugged in again.".into();
         rows.finish()
+    }
+
+    /// Sample rate, bit depth and channels of a device's PCM. A setting the
+    /// device offers one value for is shown, not offered.
+    fn pcm_rows(rows: &mut Rows, dev: &tvos_settings::AudioDevice, o: &AudioOutput) {
+        let only = |v: &[u32]| (v.len() <= 1).then(|| v.first().copied()).flatten();
+        let only_one = "The only one this device takes.";
+
+        let rate = pcm_effective(dev.pcm_rate, &o.pcm_rates);
+        let r = match only(&o.pcm_rates) {
+            Some(r) => {
+                let row = rows.info("Sample rate", crate::labels::rate(r));
+                row.description = only_one.into();
+                row
+            }
+            None => {
+                let row = rows.push(RowId::Choice(ChoiceKind::PcmRate), "Sample rate", pcm_rate_label(rate));
+                row.description = pcm_rate_description(rate).into();
+                row
+            }
+        };
+        r.header = "PCM".into();
+
+        let bits = pcm_effective(dev.pcm_bits, &o.pcm_bits);
+        match only(&o.pcm_bits) {
+            Some(b) => rows.info("Bit depth", pcm_bits_label(b)).description = only_one.into(),
+            None => {
+                rows.push(RowId::Choice(ChoiceKind::PcmBits), "Bit depth", pcm_bits_label(bits)).description =
+                    pcm_bits_description(bits).into()
+            }
+        }
+
+        let channels = pcm_effective(dev.pcm_channels, &o.pcm_channels);
+        let max = o.pcm_channels.last().copied().unwrap_or(2);
+        if dev.surround == SurroundMode::Stereo {
+            rows.info("Channels", "Stereo").description = "Set by Surround sound.".into();
+        } else if o.pcm_channels.len() <= 1 {
+            rows.info("Channels", crate::labels::channels(max)).description = only_one.into();
+        } else {
+            rows.push(RowId::Choice(ChoiceKind::PcmChannels), "Channels", pcm_channels_label(channels)).description = match channels {
+                0 => format!("As many as the content has, up to {}.", crate::labels::channels(max)),
+                c => format!("Up to {}: content with more channels is mixed down.", crate::labels::channels(c)),
+            }
+            .into();
+        }
     }
 
     pub(super) fn system_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {

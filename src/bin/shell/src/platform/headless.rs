@@ -263,6 +263,11 @@ pub fn run(script: &str, connect: bool) {
                 device_max_channels: ch,
                 delay_ms: 0,
                 pcm: Some(pcm.into()),
+                pcm_rates: vec![44100, 48000],
+                pcm_bits: vec![16],
+                pcm_channels: vec![2],
+                pcm_rate: None,
+                pcm_sample_bits: None,
                 details: AudioDetails::default(),
             };
             let f = |name: &str, channels, rates: &[u32], bits: &[u32], max_kbps| AudioFormatCaps {
@@ -300,6 +305,9 @@ pub fn run(script: &str, connect: bool) {
                 outputs: vec![
                     AudioOutput {
                         details: avr,
+                        pcm_rates: vec![44100, 48000, 88200, 96000],
+                        pcm_bits: vec![16, 24],
+                        pcm_channels: vec![2, 6, 8],
                         ..out("hdmi:110c2f00:AVR-X2800H", "AVR-X2800H", OutputKind::Hdmi, &["ac3", "eac3", "truehd", "dtshd-ma"], 8, "hw:0,3")
                     },
                     AudioOutput {

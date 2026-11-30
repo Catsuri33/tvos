@@ -19,7 +19,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tvos_alsa::{analog_outputs, enabled_passthrough, hdmi_pins, max_channels, passthrough_formats, unmute_analog, usb_outputs, AnalogOutput, SinkCaps};
+use tvos_alsa::{
+    analog_outputs, enabled_passthrough, fixed_bits, fixed_rate, hdmi_pins, max_channels, passthrough_formats, pcm_bit_choices, pcm_channel_choices,
+    pcm_rate_choices, unmute_analog, usb_outputs, AnalogOutput, SinkCaps,
+};
 use tvos_ipc::*;
 use tvos_policy::AudioPolicy;
 use tvos_settings::Settings;
@@ -70,6 +73,11 @@ fn output(
         kind,
         connected: true,
         pcm,
+        pcm_rates: pcm_rate_choices(policy, caps),
+        pcm_bits: pcm_bit_choices(caps),
+        pcm_channels: pcm_channel_choices(policy, caps),
+        pcm_rate: fixed_rate(policy, caps, &dev),
+        pcm_sample_bits: fixed_bits(caps, &dev),
         details: AudioDetails {
             connection: caps.connection.clone(),
             card: caps.card.clone(),
@@ -196,7 +204,7 @@ fn main() {
                 if last.as_ref() != Some(&s) {
                     for o in &s.outputs {
                         log::info!(
-                            "output {} ({:?}, {}, {}){}: passthrough {:?} of {:?}, up to {} channels, delay {} ms",
+                            "output {} ({:?}, {}, {}){}: passthrough {:?} of {:?}, up to {} channels, PCM {} Hz {} bits, delay {} ms",
                             o.id,
                             o.kind,
                             o.name,
@@ -205,6 +213,8 @@ fn main() {
                             o.passthrough,
                             o.supported_passthrough,
                             o.max_pcm_channels,
+                            o.pcm_rate.map_or("auto".into(), |r| r.to_string()),
+                            o.pcm_sample_bits.map_or("auto".into(), |b| b.to_string()),
                             o.delay_ms
                         );
                     }

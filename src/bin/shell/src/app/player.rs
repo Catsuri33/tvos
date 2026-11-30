@@ -80,10 +80,6 @@ pub(super) fn passthrough_format(codec: &str, profile: &str) -> Option<&'static 
     }
 }
 
-pub(super) fn rate_text(r: u32) -> String {
-    if r.is_multiple_of(1000) { format!("{} kHz", r / 1000) } else { format!("{:.1} kHz", r as f64 / 1000.0) }
-}
-
 pub(super) fn kbps_text(k: u32) -> String {
     if k >= 1000 { format!("{:.1} Mb/s", k as f64 / 1000.0) } else { format!("{k} kb/s") }
 }
@@ -356,7 +352,7 @@ impl Shell {
                     t.push(a.profile.clone());
                 }
                 t.push(if a.layout.is_empty() { format!("{} ch", a.channels) } else { a.layout.clone() });
-                t.push(rate_text(a.sample_rate));
+                t.push(crate::labels::rate(a.sample_rate));
                 if let Some(k) = a.bitrate_kbps {
                     t.push(kbps_text(k));
                 }
@@ -370,7 +366,7 @@ impl Shell {
                     (Some(dev), None) => line("AUDIO", "Device", dev.clone(), false),
                     (None, _) => line("AUDIO", "Device", "None".into(), true),
                 }
-                let mut dec = format!("Software → PCM {} · {} ch · {}", a.output_format, a.output_channels, rate_text(a.output_rate));
+                let mut dec = format!("Software → PCM {} · {} ch · {}", a.output_format, a.output_channels, crate::labels::rate(a.output_rate));
                 if a.output_channels < a.channels {
                     dec.push_str(&format!(" · downmix from {} ch", a.channels));
                 }

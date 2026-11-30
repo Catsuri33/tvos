@@ -52,15 +52,16 @@ void tav_close(tav *t);
 void tav_info(tav *t, struct tav_info *info);
 /* Video frames are scaled to fit w x h (BGRX), with black bars. */
 int tav_set_video_output(tav *t, int w, int h);
-/* Audio as interleaved S16 at `rate`, 2, 6 or 8 channels in ALSA order.
- * Returns the channel count used. */
-int tav_set_audio_output(tav *t, int rate, int channels);
+/* Audio as interleaved samples at `rate`, 2, 6 or 8 channels in ALSA
+ * order: S16 for `bits` 16, S32 for 24 or 32. Returns the channel count
+ * used. */
+int tav_set_audio_output(tav *t, int rate, int channels, int bits);
 /* Decode until the next frame: TAV_VIDEO, TAV_AUDIO (pts in *pts_us), TAV_EOF, <0 error. */
 int tav_next(tav *t, int64_t *pts_us);
 /* The last video frame, converted into dst (out_w x out_h, `stride` bytes per row). */
 int tav_video(tav *t, uint8_t *dst, int stride);
 /* The last audio frame, converted; returns frames (valid until the next call). */
-int tav_audio(tav *t, const int16_t **data);
+int tav_audio(tav *t, const void **data);
 int tav_seek(tav *t, int64_t us);
 
 /* Audio and subtitle tracks, up to `max`; returns how many. */
@@ -79,8 +80,9 @@ int tav_add_subtitle_file(tav *t, const char *path, const char *lang, const char
 /* Font for text subtitles that name none the file carries. */
 void tav_set_subtitle_font(tav *t, const char *path);
 
-tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, char *err, int errlen);
-int tav_pcm_write(tav_pcm *p, const int16_t *data, int frames);
+/* `bits`: 16 (S16_LE) or 24/32 (S32_LE), as tav_set_audio_output. */
+tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, int bits, char *err, int errlen);
+int tav_pcm_write(tav_pcm *p, const void *data, int frames);
 int64_t tav_pcm_delay_us(tav_pcm *p);
 void tav_pcm_drop(tav_pcm *p);
 void tav_pcm_drain(tav_pcm *p);

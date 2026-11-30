@@ -109,11 +109,34 @@ pub struct AudioDevice {
     pub passthrough_off: Vec<String>,
     /// Audio delay (lip sync) in milliseconds; positive plays sound later.
     pub delay_ms: i32,
+    /// PCM sent when sound is decoded here: sample rate (Hz), sample size
+    /// (bits) and channels. 0 = Auto: the content's rate where the device
+    /// takes it, 24 bits for anything finer than 16, as many channels as
+    /// the content and the device have. A value the device doesn't take
+    /// (it changed, another one has its identity) counts as Auto.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pcm_rate: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pcm_bits: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pcm_channels: u32,
+}
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
 }
 
 impl Default for AudioDevice {
     fn default() -> Self {
-        Self { name: String::new(), surround: SurroundMode::Auto, passthrough_off: Vec::new(), delay_ms: 0 }
+        Self {
+            name: String::new(),
+            surround: SurroundMode::Auto,
+            passthrough_off: Vec::new(),
+            delay_ms: 0,
+            pcm_rate: 0,
+            pcm_bits: 0,
+            pcm_channels: 0,
+        }
     }
 }
 

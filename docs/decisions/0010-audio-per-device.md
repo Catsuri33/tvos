@@ -8,7 +8,24 @@ headset, DAC or speaker. Each device keeps its own
   the rest), Decode to PCM (multichannel PCM, never a bitstream), Stereo;
 - **passthrough formats**: each format the device advertises (and
   `policy/audio-formats.toml` allows) can be turned off for that device;
-- **audio delay** (lip sync), -100 to +300 ms.
+- **audio delay** (lip sync), -100 to +300 ms;
+- **PCM** (shown while no format passes through to it: Surround sound is
+  Decode to PCM or Stereo, every format is off, or it decodes none):
+  - *Sample rate*: Auto (the content's rate where the device takes it and
+    `pcm_rates` allows it, else 48 kHz) or one fixed rate, everything
+    resampled to it;
+  - *Bit depth*: Auto (24 bits for content finer than 16: high-resolution
+    lossless, and the float that lossy decoders give; 16 bits for 16-bit
+    content) or 16, 24 or 32 bits. Down to 16 bits is dithered. 24 and 32
+    travel as S32_LE; `plughw` converts for a device that wants S24_3LE;
+  - *Channels*: Auto (the content's, up to what the device takes), or at
+    most Stereo, 5.1 or 7.1, mixing down content with more. Surround sound
+    Stereo still means two.
+
+  Only values the device lists (its ELD, USB descriptors, codec, or the
+  Bluetooth stream) and `audio-formats.toml` allows are offered; a saved
+  value the device doesn't take counts as Auto and stays saved. The
+  format is chosen when a video starts: a change applies from the next.
 
 Plug the headset in and its settings apply; unplug it and the TV's are
 back. Devices are remembered while unplugged (listed as "Not connected",
@@ -28,7 +45,9 @@ specific device, used whenever it is connected. The shell says "Sound on
 **Who applies it.** audiod reads the settings file on each scan (every 2 s)
 and reports per output what will actually happen: `passthrough` (formats
 sent as bitstreams with this device's settings), `max_pcm_channels`,
-`delay_ms`, next to what the device supports. The player asks audiod and
+`pcm_rate` and `pcm_sample_bits` (None: Auto), `delay_ms`, next to what
+the device supports (`pcm_rates`, `pcm_bits`, `pcm_channels`: what
+Settings offers). The player asks audiod and
 follows it; `tvos_alsa::decide` makes the per-stream choice from the same
 settings (tested). The shell only edits settings and remembers devices.
 

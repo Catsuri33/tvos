@@ -37,9 +37,38 @@ const AUDIO_AHEAD_US: i64 = 2_000_000;
 type Emit = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
 
 struct AudioQueue {
-    chunks: VecDeque<(u64, i64, Vec<i16>)>,
+    /// (generation, pts in µs, samples in the output format as bytes).
+    chunks: VecDeque<(u64, i64, Vec<u8>)>,
     /// Microseconds queued.
     queued_us: i64,
+}
+
+/// What sound is decoded to and sent as.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct AudioFormat {
+    rate: u32,
+    channels: u32,
+    /// 16, 24 or 32 (24 travels as S32).
+    bits: u32,
+}
+
+impl AudioFormat {
+    fn frame_bytes(&self) -> usize {
+        self.channels as usize * tvos_av::sample_bytes(self.bits)
+    }
+
+    /// How long `bytes` of samples play, in µs.
+    fn us(&self, bytes: usize) -> i64 {
+        (bytes / self.frame_bytes().max(1)) as i64 * 1_000_000 / self.rate.max(1) as i64
+    }
+
+    /// What the information panel shows: "S16", "S32 (24-bit)".
+    fn label(&self) -> String {
+        match self.bits {
+            16 => "S16".into(),
+            b => format!("S32 ({b}-bit)"),
+        }
+    }
 }
 
 /// Where sound goes: the ALSA device and its lip-sync delay.
@@ -67,8 +96,8 @@ struct Shared {
     audio: Mutex<AudioQueue>,
     audio_cv: Condvar,
     sink: Mutex<Option<Sink>>,
-    /// Audio format the decoder converts to (rate, channels); 0 = no audio.
-    audio_format: (u32, u32),
+    /// Audio format the decoder converts to; channels 0 = no audio.
+    audio_format: AudioFormat,
     has_video: bool,
     /// The decoder's latest description (refreshed as it decodes: GPU or
     /// not is only known once frames come out).
@@ -215,7 +244,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
             continue;
         }
         // Don't run further ahead of the sound than the queue allows.
-        if sh.audio_format.1 > 0 && sh.audio.lock().unwrap().queued_us > AUDIO_AHEAD_US {
+        if sh.audio_format.channels > 0 && sh.audio.lock().unwrap().queued_us > AUDIO_AHEAD_US {
             std::thread::sleep(Duration::from_millis(20));
             continue;
         }
@@ -252,23 +281,23 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                 }
             }
             Ok(Frame::Audio(pts)) => {
-                let (rate, ch) = sh.audio_format;
+                let f = sh.audio_format;
                 let Ok(samples) = media.audio() else { continue };
-                if ch == 0 || samples.is_empty() {
+                if f.channels == 0 || samples.is_empty() {
                     continue;
                 }
                 let mut pts = pts.unwrap_or(preroll_us.max(0));
                 let mut samples = samples.to_vec();
                 // Trim what comes before the seek target.
                 if pts < preroll_us {
-                    let skip = ((preroll_us - pts) * rate as i64 / 1_000_000) as usize * ch as usize;
+                    let skip = ((preroll_us - pts) * f.rate as i64 / 1_000_000) as usize * f.frame_bytes();
                     if skip >= samples.len() {
                         continue;
                     }
                     samples.drain(..skip);
                     pts = preroll_us;
                 }
-                let dur = samples.len() as i64 / ch as i64 * 1_000_000 / rate as i64;
+                let dur = f.us(samples.len());
                 let mut q = sh.audio.lock().unwrap();
                 q.chunks.push_back((gen, pts, samples));
                 q.queued_us += dur;
@@ -295,7 +324,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
 // ----------------------------------------------------------------- sound --
 
 fn audio_loop(sh: Arc<Shared>) {
-    let (rate, ch) = sh.audio_format;
+    let f = sh.audio_format;
     let mut pcm: Option<(Sink, Pcm)> = None;
     let mut failed: Option<Sink> = None;
     let mut gen = sh.generation.load(Ordering::Relaxed);
@@ -313,9 +342,15 @@ fn audio_loop(sh: Arc<Shared>) {
             if let Some(s) = &want {
                 // plughw: the device converts rate and format if it must.
                 let dev = s.pcm.replacen("hw:", "plughw:", 1);
-                match Pcm::open(&dev, rate, ch) {
+                match Pcm::open(&dev, f.rate, f.channels, f.bits) {
                     Ok(p) => {
-                        log::info!("sound: {dev}, {rate} Hz, {ch} channels, lip-sync delay {} ms", s.delay_ms);
+                        log::info!(
+                            "sound: {dev}, {} Hz, {} bits, {} channels, lip-sync delay {} ms",
+                            f.rate,
+                            f.bits,
+                            f.channels,
+                            s.delay_ms
+                        );
                         pcm = Some((s.clone(), p));
                         failed = None;
                     }
@@ -357,7 +392,7 @@ fn audio_loop(sh: Arc<Shared>) {
             let mut q = sh.audio.lock().unwrap();
             match q.chunks.pop_front() {
                 Some(c) => {
-                    q.queued_us -= c.2.len() as i64 / ch as i64 * 1_000_000 / rate as i64;
+                    q.queued_us -= f.us(c.2.len());
                     Some(c)
                 }
                 None => {
@@ -386,7 +421,7 @@ fn audio_loop(sh: Arc<Shared>) {
             pcm = None;
             continue;
         }
-        let end = pts + samples.len() as i64 / ch as i64 * 1_000_000 / rate as i64;
+        let end = pts + f.us(samples.len());
         let delay = p.delay_us();
         sh.pcm_delay_us.store(delay, Ordering::Relaxed);
         let heard = end - delay + sink.delay_ms as i64 * 1000;
@@ -475,16 +510,49 @@ pub fn output_rate(content: u32, policy_rates: Option<&[u32]>, device_rates: &[u
     rate
 }
 
-/// The active output: its PCM, how many channels it gets, and the PCM
-/// rates it takes (from audiod's details).
-fn active_sink() -> Result<Option<(Sink, u32, Vec<u32>)>, String> {
+/// The sample size to send: the device's Bit depth setting, else (Auto)
+/// 24 bits for content finer than 16 (24-bit lossless, and the float that
+/// lossy decoders give) where the device takes it, else 16.
+pub fn output_bits(fixed: Option<u32>, content_format: &str, device_bits: &[u32]) -> u32 {
+    if let Some(b) = fixed {
+        return b;
+    }
+    let fine = !matches!(content_format, "u8" | "u8p" | "s16" | "s16p" | "");
+    match [24, 32].into_iter().find(|b| device_bits.contains(b)) {
+        Some(b) if fine => b,
+        _ => 16,
+    }
+}
+
+/// The active output as audiod reports it.
+struct ActiveOutput {
+    sink: Sink,
+    /// Channels it gets with its settings.
+    max_channels: u32,
+    /// PCM rates it takes (from its details); empty: unknown.
+    rates: Vec<u32>,
+    /// Sample sizes it can be given.
+    bits: Vec<u32>,
+    /// Rate and sample size fixed by its settings (None: Auto).
+    fixed_rate: Option<u32>,
+    fixed_bits: Option<u32>,
+}
+
+fn active_sink() -> Result<Option<ActiveOutput>, String> {
     let mut c = Connection::connect("audiod").map_err(|e| e.to_string())?;
     c.set_read_timeout(Some(Duration::from_secs(1))).ok();
     match c.call::<_, AudioResponse>(&AudioRequest::Status).map_err(|e| e.to_string())? {
         AudioResponse::Status(s) => Ok(s.active.and_then(|id| s.outputs.into_iter().find(|o| o.id == id)).and_then(|o| {
             let f = &o.details.formats;
             let rates = f.iter().find(|f| f.name == "LPCM").or(f.first()).map(|f| f.rates.clone()).unwrap_or_default();
-            Some((Sink { pcm: o.pcm?, delay_ms: o.delay_ms }, o.max_pcm_channels, rates))
+            Some(ActiveOutput {
+                sink: Sink { pcm: o.pcm?, delay_ms: o.delay_ms },
+                max_channels: o.max_pcm_channels,
+                rates,
+                bits: o.pcm_bits,
+                fixed_rate: o.pcm_rate,
+                fixed_bits: o.pcm_sample_bits,
+            })
         })),
         _ => Ok(None),
     }
@@ -544,7 +612,8 @@ impl Session {
         );
         let i = media.info();
         // Sound: as many channels as the output takes (Stereo setting: 2),
-        // at the content's rate if audio-formats.toml allows it.
+        // at the content's rate if audio-formats.toml allows it, unless the
+        // output's PCM settings fix the rate or the sample size.
         let policy = tvos_policy::AudioPolicy::load().ok();
         let sink = match active_sink() {
             Ok(s) => s,
@@ -553,13 +622,23 @@ impl Session {
                 None
             }
         };
-        let mut audio_format = (0, 0);
+        let mut audio_format = AudioFormat::default();
         if let Some((_, ch, src_rate, _)) = &i.audio {
-            let max_ch = sink.as_ref().map(|s| s.1).unwrap_or(2);
-            let device_rates = sink.as_ref().map(|s| s.2.clone()).unwrap_or_default();
-            let rate = output_rate(*src_rate, policy.as_ref().map(|p| p.pcm_rates.as_slice()), &device_rates);
-            let used = media.set_audio_output(rate, (*ch).min(max_ch))?;
-            audio_format = (rate, used);
+            let max_ch = sink.as_ref().map(|s| s.max_channels).unwrap_or(2);
+            let rate = match &sink {
+                Some(ActiveOutput { fixed_rate: Some(r), .. }) => *r,
+                s => output_rate(
+                    *src_rate,
+                    policy.as_ref().map(|p| p.pcm_rates.as_slice()),
+                    s.as_ref().map(|s| s.rates.as_slice()).unwrap_or(&[]),
+                ),
+            };
+            let bits = match &sink {
+                Some(s) => output_bits(s.fixed_bits, &i.details.audio_sample_format, &s.bits),
+                None => 16,
+            };
+            let used = media.set_audio_output(rate, (*ch).min(max_ch), bits)?;
+            audio_format = AudioFormat { rate, channels: used, bits };
             if sink.is_none() {
                 send(PlayerEvent::Notice { message: "No audio output: playing without sound".into() });
             }
@@ -608,7 +687,7 @@ impl Session {
             last_video_pts: AtomicI64::new(0),
             audio: Mutex::new(AudioQueue { chunks: VecDeque::new(), queued_us: 0 }),
             audio_cv: Condvar::new(),
-            sink: Mutex::new(sink.map(|s| s.0)),
+            sink: Mutex::new(sink.map(|s| s.sink)),
             audio_format,
             has_video: i.video.is_some(),
             details: Mutex::new(None),
@@ -621,7 +700,7 @@ impl Session {
             let sh = sh.clone();
             threads.push(std::thread::Builder::new().name("decode".into()).spawn(move || decode_loop(sh, media)).unwrap());
         }
-        if audio_format.1 > 0 {
+        if audio_format.channels > 0 {
             let sh = sh.clone();
             threads.push(std::thread::Builder::new().name("sound".into()).spawn(move || audio_loop(sh)).unwrap());
         }
@@ -644,7 +723,7 @@ impl Session {
         if self.ended {
             return;
         }
-        if self.sh.audio_format.1 > 0 && self.sh.sink.lock().unwrap().is_some() {
+        if self.sh.audio_format.channels > 0 && self.sh.sink.lock().unwrap().is_some() {
             // Restart sound and picture together from the exact position.
             *self.sh.seek_to.lock().unwrap() = Some(pos);
             self.sh.audio_clock.store(false, Ordering::Relaxed);
@@ -678,7 +757,7 @@ impl Session {
         self.sh.audio_clock.store(false, Ordering::Relaxed);
         *self.sh.seek_to.lock().unwrap() = Some(to);
         let rate = self.sh.playing.load(Ordering::Relaxed) as i64;
-        self.sh.set_clock(ClockPoint { media_ns: to * 1000, mono_ns: mono_ns(), rate: if self.sh.audio_format.1 > 0 { 0 } else { rate } });
+        self.sh.set_clock(ClockPoint { media_ns: to * 1000, mono_ns: mono_ns(), rate: if self.sh.audio_format.channels > 0 { 0 } else { rate } });
     }
 
     /// What the information panel shows from the player's side.
@@ -722,9 +801,9 @@ impl Session {
                 layout: d.audio_layout.clone(),
                 sample_rate: *rate,
                 bitrate_kbps: kbps(d.audio_bitrate),
-                output_channels: self.sh.audio_format.1,
-                output_rate: self.sh.audio_format.0,
-                output_format: "S16".into(),
+                output_channels: self.sh.audio_format.channels,
+                output_rate: self.sh.audio_format.rate,
+                output_format: self.sh.audio_format.label(),
                 device: sink.as_ref().map(|s| s.pcm.clone()),
                 device_delay_ms: (self.sh.pcm_delay_us.load(Ordering::Relaxed).max(0) / 1000) as u32,
                 lipsync_ms: sink.as_ref().map(|s| s.delay_ms).unwrap_or(0),
@@ -742,7 +821,7 @@ impl Session {
         if self.ended || !self.sh.eof.load(Ordering::Relaxed) || !self.sh.playing.load(Ordering::Relaxed) {
             return false;
         }
-        let audio_ok = self.sh.audio_format.1 == 0 || self.sh.audio_done.load(Ordering::Relaxed) || self.sh.sink.lock().unwrap().is_none();
+        let audio_ok = self.sh.audio_format.channels == 0 || self.sh.audio_done.load(Ordering::Relaxed) || self.sh.sink.lock().unwrap().is_none();
         let video_ok = !self.sh.has_video || self.sh.now_us() >= self.sh.last_video_pts.load(Ordering::Relaxed);
         if audio_ok && video_ok {
             self.ended = true;
@@ -797,7 +876,7 @@ fn handle(conn: Connection) {
             while alive.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(250));
                 tick += 1;
-                let sink = if tick.is_multiple_of(8) { Some(active_sink().ok().flatten().map(|s| s.0)) } else { None };
+                let sink = if tick.is_multiple_of(8) { Some(active_sink().ok().flatten().map(|s| s.sink)) } else { None };
                 let mut g = session.lock().unwrap();
                 let Some(s) = g.as_mut() else { continue };
                 if let Some(sink) = sink {
@@ -930,7 +1009,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::output_rate;
+    use super::{output_bits, output_rate};
 
     #[test]
     fn finds_subtitle_files_next_to_the_video() {
@@ -952,6 +1031,21 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bit_depth_follows_content_and_device() {
+        // Auto: 16-bit content stays 16; finer content gets 24 bits where
+        // the device takes them (an HDMI receiver lists 16 20 24).
+        assert_eq!(output_bits(None, "s16", &[16, 24]), 16);
+        assert_eq!(output_bits(None, "fltp", &[16, 24]), 24);
+        assert_eq!(output_bits(None, "s32", &[16, 24, 32]), 24);
+        assert_eq!(output_bits(None, "s32", &[16, 32]), 32);
+        // A device that takes only 16 bits (Bluetooth SBC).
+        assert_eq!(output_bits(None, "fltp", &[16]), 16);
+        // The Bit depth setting wins.
+        assert_eq!(output_bits(Some(16), "s32", &[16, 24]), 16);
+        assert_eq!(output_bits(Some(24), "s16", &[16, 24]), 24);
     }
 
     #[test]
