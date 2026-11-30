@@ -2,8 +2,7 @@
 
 **Decision.** The OS has one media player: the `tvos-player` service, with
 the shell's single player screen. Everything that plays goes through it:
-Home and Continue watching, the Files app's videos and music, and any app
-later. Decoding is FFmpeg (libavformat, libavcodec, VA-API on the GPU when
+the Files app's videos and music today, and any app later. Decoding is FFmpeg (libavformat, libavcodec, VA-API on the GPU when
 it can, dav1d for AV1); sound is alsa-lib. The clock, A/V sync, frame
 pacing, letterboxing decisions and track choice are our own code. libmpv
 was rejected: its sync and presentation logic would be mpv's, which is
@@ -34,10 +33,6 @@ exactly the part we want to own.
   the UI into a transparent overlay (still only what changed), blended
   only on rows where the UI paints something (`platform/video.rs`).
   Nothing is composed when neither the frame nor the UI changed.
-- **Demo titles** (`demo://`) have no media behind them: they play as a
-  generated stream (FFmpeg test pattern and tone) at their own frame rate
-  and length, through the same decoder, clock and screen. The player
-  screen labels them "Demo title".
 
 ## Limits of this version
 

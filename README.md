@@ -54,18 +54,18 @@ navigation, settings persisted on the data partition, DHCP networking, any USB
 keyboard or game controller (no allowlist), audio outputs (HDMI by ELD, USB
 headsets/DACs) with settings per device (docs/decisions/0010-audio-per-device.md), CEC remote keys and
 One Touch Play, refresh-rate decision for content, supervised services,
-clean power off and reboot. Files app (All apps → Files): browses USB drives
+clean power off and reboot. Files app: browses USB drives
 (FAT32, exFAT, NTFS, ext4), mounted read-only by devd; the system's own
 partitions are never shown (see docs/decisions/0008-user-drives.md). Wi-Fi
 (WPA2/WPA3 Personal) through iwd: Settings > Network, with an on-screen
 keyboard for the password (docs/decisions/0009-wifi.md). Playback: one
-player for everything (Home, Continue watching, videos and music from
-Files), FFmpeg with VA-API on Intel GPUs, sound on the active output, our
+player for everything (videos and music from Files), FFmpeg with VA-API on Intel GPUs, sound on the active output, our
 own clock and A/V sync (docs/decisions/0003-player.md).
 
-Not yet: video on a KMS overlay plane (frames are copied by the CPU), HDR
-output and tone mapping, audio passthrough to receivers, subtitles and track
-selection, a photo viewer, Enterprise Wi-Fi, Bluetooth, UI sounds, updates,
-Raspberry Pi 5.
+The only apps are Files and Settings. Not yet: a media library (no recently
+played or continue watching on Home), search, profiles, video on a KMS overlay
+plane (frames are copied by the CPU), HDR output and tone mapping, audio
+passthrough to receivers, subtitles and track selection, a photo viewer,
+Enterprise Wi-Fi, Bluetooth, UI sounds, updates, Raspberry Pi 5.
 See [docs/architecture.md](docs/architecture.md) and
 [docs/decisions/](docs/decisions/).

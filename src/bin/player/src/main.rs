@@ -1,7 +1,7 @@
 //! tvos-player: the one media player of the OS.
 //!
-//! Everything that plays (Home, Continue watching, the Files app's videos
-//! and music) goes through this process and the shell's single player
+//! Everything that plays (the Files app's videos and music) goes through
+//! this process and the shell's single player
 //! screen. It runs apart from the shell so a bad file can never take the
 //! launcher down.
 //!
@@ -19,9 +19,7 @@
 //! Pause and resume go through a seek to the exact position, so audio and
 //! video restart together.
 
-mod source;
 
-use source::Source;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -98,7 +96,7 @@ impl Shared {
 
 // ------------------------------------------------------------- decoding --
 
-fn decode_loop(sh: Arc<Shared>, mut source: Source, mut media: Media) {
+fn decode_loop(sh: Arc<Shared>, mut media: Media) {
     let mut out_size: Option<(u32, u32)> = None;
     let mut preroll_us = i64::MIN;
     let mut gen = sh.generation.load(Ordering::Relaxed);
@@ -116,22 +114,9 @@ fn decode_loop(sh: Arc<Shared>, mut source: Source, mut media: Media) {
             return;
         }
         if let Some(to) = sh.seek_to.lock().unwrap().take() {
-            match source.seek(&mut media, to) {
-                Ok(()) => {
-                    // A demo seek opens the stream anew: same outputs again.
-                    if let Some((w, h)) = out_size {
-                        media.set_video_output(w, h);
-                    }
-                    if sh.audio_format.1 > 0 && !media.has_audio_output() {
-                        if let Err(e) = media.set_audio_output(sh.audio_format.0, sh.audio_format.1) {
-                            log::warn!("sound: {e}");
-                        }
-                    }
-                }
-                Err(e) => {
-                    log::warn!("seek to {} ms failed: {e}", to / 1000);
-                    (sh.send)(PlayerEvent::Notice { message: format!("Can't seek here: {e}") });
-                }
+            if let Err(e) = media.seek(to) {
+                log::warn!("seek to {} ms failed: {e}", to / 1000);
+                (sh.send)(PlayerEvent::Notice { message: format!("Can't seek here: {e}") });
             }
             gen = match sh.ring.lock().unwrap().as_ref() {
                 Some(r) => r.flush(),
@@ -188,7 +173,7 @@ fn decode_loop(sh: Arc<Shared>, mut source: Source, mut media: Media) {
         }
         match media.next() {
             Ok(Frame::Video(pts)) => {
-                let pts = source.media_us(pts.unwrap_or(preroll_us.max(0)));
+                let pts = pts.unwrap_or(preroll_us.max(0));
                 if pts + frame_us / 2 < preroll_us {
                     continue; // before the seek target: decoded only to get there
                 }
@@ -223,7 +208,7 @@ fn decode_loop(sh: Arc<Shared>, mut source: Source, mut media: Media) {
                 if ch == 0 || samples.is_empty() {
                     continue;
                 }
-                let mut pts = source.media_us(pts.unwrap_or(preroll_us.max(0)));
+                let mut pts = pts.unwrap_or(preroll_us.max(0));
                 let mut samples = samples.to_vec();
                 // Trim what comes before the seek target.
                 if pts < preroll_us {
@@ -379,8 +364,8 @@ struct Session {
 
 impl Session {
     fn open(uri: &str, send: Emit) -> Result<Self, String> {
-        let source = Source::parse(uri)?;
-        let mut media = source.open_at(0)?;
+        let path = uri.strip_prefix("file://").unwrap_or(uri);
+        let mut media = Media::open(path, false, true)?;
         let i = media.info();
         // Sound: as many channels as the output takes (Stereo setting: 2),
         // at the content's rate if audio-formats.toml allows it.
@@ -405,9 +390,13 @@ impl Session {
                 send(PlayerEvent::Notice { message: "No audio output: playing without sound".into() });
             }
         }
-        let duration_us = source.duration_us().or(i.duration_us);
-        let title = source.title().or(i.title.clone()).or(source.file_stem()).unwrap_or_else(|| "Untitled".into());
-        let (fps_num, fps_den) = source.fps().unwrap_or(i.fps);
+        let duration_us = i.duration_us;
+        let title = i
+            .title
+            .clone()
+            .or_else(|| std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "Untitled".into());
+        let (fps_num, fps_den) = i.fps;
         let decoder = if i.video.is_some() {
             format!("{} ({})", i.video_codec, if i.hw { "GPU" } else { "software" })
         } else {
@@ -463,7 +452,7 @@ impl Session {
         let mut threads = Vec::new();
         {
             let sh = sh.clone();
-            threads.push(std::thread::Builder::new().name("decode".into()).spawn(move || decode_loop(sh, source, media)).unwrap());
+            threads.push(std::thread::Builder::new().name("decode".into()).spawn(move || decode_loop(sh, media)).unwrap());
         }
         if audio_format.1 > 0 {
             let sh = sh.clone();

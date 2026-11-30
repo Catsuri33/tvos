@@ -2,7 +2,7 @@
 // this file only renders it.
 
 import { Theme, Icons } from "theme.slint";
-import { AppEntry, ContinueItem, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
+import { AppEntry, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
 import { Icon, Toast, DialogButton } from "components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
@@ -13,7 +13,7 @@ import { FilesScreen } from "files.slint";
 import { ChoiceScreen } from "choice.slint";
 import { KeyboardScreen } from "keyboard.slint";
 
-export { AppEntry, ContinueItem, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
+export { AppEntry, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
@@ -59,21 +59,13 @@ export component AppWindow inherits Window {
     in property <string> date;
     in property <string> network-icon: Icons.wifi;
 
-    in property <int> home-zone: 2;
+    in property <int> home-zone: 1;
     in property <int> home-top;
-    in property <int> home-hero;
     in property <int> home-app;
-    in property <int> home-continue;
     in property <[AppEntry]> home-apps;
-    in property <[ContinueItem]> continue-items;
-    in property <string> hero-source;
-    in property <string> hero-title;
-    in property <string> hero-subtitle;
-    in property <float> hero-progress;
 
     in property <[AppEntry]> all-apps;
     in property <int> all-apps-focus;
-    in property <int> all-apps-header;
 
     in property <int> quick-focus;
     in property <[QuickTileData]> quick-tiles;
@@ -94,14 +86,10 @@ export component AppWindow inherits Window {
     in property <float> player-progress;
     in property <bool> player-playing;
     in property <bool> player-controls: true;
-    in property <string> player-note;
     in property <bool> player-video;
     in property <bool> player-info-open;
     in property <[InfoRow]> player-info-rows;
     in property <int> player-info-scroll;
-    in property <int> player-art;
-    in property <color> player-base: #16263A;
-    in property <color> player-accent: #2A5072;
 
     in property <[NavEntry]> files-drives;
     in property <int> files-drive;
@@ -165,21 +153,10 @@ export component AppWindow inherits Window {
                 active: root.screen == 1 && !root.overlay;
                 zone: root.home-zone;
                 top-focus: root.home-top;
-                hero-focus: root.home-hero;
                 app-focus: root.home-app;
-                continue-focus: root.home-continue;
                 apps: root.home-apps;
-                continue-items: root.continue-items;
                 clock: root.clock;
                 network-icon: root.network-icon;
-                profile-initial: "D";
-                hero-source: root.hero-source;
-                hero-title: root.hero-title;
-                hero-subtitle: root.hero-subtitle;
-                hero-progress: root.hero-progress;
-                hero-art: root.continue-items.length > 0 ? root.continue-items[0].art-kind : 0;
-                hero-base: root.continue-items.length > 0 ? root.continue-items[0].color : #16263A;
-                hero-accent: root.continue-items.length > 0 ? root.continue-items[0].art : #2A5072;
             }
         }
         Layer {
@@ -188,7 +165,6 @@ export component AppWindow inherits Window {
                 active: root.screen == 2 && !root.overlay;
                 apps: root.all-apps;
                 focus-index: root.all-apps-focus;
-                header-focus: root.all-apps-header;
             }
         }
         Layer {
@@ -215,14 +191,10 @@ export component AppWindow inherits Window {
                 progress: root.player-progress;
                 playing: root.player-playing;
                 controls: root.player-controls;
-                note: root.player-note;
                 video: root.player-video;
                 info-open: root.player-info-open;
                 info-rows: root.player-info-rows;
                 info-scroll: root.player-info-scroll;
-                art: root.player-art;
-                base: root.player-base;
-                accent: root.player-accent;
             }
         }
 

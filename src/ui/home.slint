@@ -1,402 +1,125 @@
 import { Theme, Icons } from "theme.slint";
-import { AppEntry, ContinueItem } from "types.slint";
-import { Icon, PillButton, IconButton, AppTile, FocusRing } from "components.slint";
-import { KeyArt } from "art.slint";
+import { AppEntry } from "types.slint";
+import { Icon, IconButton, AppTile } from "components.slint";
 
 export component HomeScreen {
-    in property <int> zone;      // 0 top, 1 hero, 2 apps, 3 continue
+    in property <int> zone;      // 0 top, 1 apps
     in property <int> top-focus;
-    in property <int> hero-focus;
     in property <int> app-focus;
-    in property <int> continue-focus;
     in property <bool> active;   // false while an overlay has focus
     in property <[AppEntry]> apps; // shown on Home (the "All apps" tile is added here)
-    in property <[ContinueItem]> continue-items;
     in property <string> clock;
     in property <string> network-icon;
-    in property <string> profile-initial;
-    in property <string> hero-source;
-    in property <string> hero-title;
-    in property <string> hero-subtitle;
-    in property <float> hero-progress;
-    in property <int> hero-art;
-    in property <color> hero-base;
-    in property <color> hero-accent;
 
     property <bool> f-top: root.active && root.zone == 0;
-    property <bool> f-hero: root.active && root.zone == 1;
-    property <bool> f-apps: root.active && root.zone == 2;
-    property <bool> f-cont: root.active && root.zone == 3;
+    property <bool> f-apps: root.active && root.zone == 1;
 
-    // Vertical page scroll: reveal the continue-watching row when it has focus.
-    property <length> page-y: root.zone == 3 ? -354px : 0px;
-    animate page-y { duration: Theme.row-scroll; easing: Theme.ease; }
     // Horizontal row scroll: keep the focused tile inside the safe area.
     property <length> apps-x: max(0px, (root.app-focus - 5) * 240px);
     animate apps-x { duration: Theme.row-scroll; easing: Theme.ease; }
-    property <length> cont-x: max(0px, (root.continue-focus - 2) * 432px);
-    animate cont-x { duration: Theme.row-scroll; easing: Theme.ease; }
 
     width: 1920px;
     height: 1080px;
 
+    // Top bar
     Rectangle {
-        y: root.page-y;
-        height: 1500px;
+        x: Theme.margin-x;
+        y: 48px;
+        width: root.width - 2 * Theme.margin-x;
+        height: 64px;
 
-        // Top bar
-        Rectangle {
-            x: Theme.margin-x;
-            y: 48px;
-            width: root.width - 2 * Theme.margin-x;
-            height: 64px;
-
-            // Search
-            search := Rectangle {
+        HorizontalLayout {
+            alignment: end;
+            spacing: 16px;
+            // Quick settings: network status + clock
+            quick := Rectangle {
                 property <bool> f: root.f-top && root.top-focus == 0;
-                property <length> grow: self.f ? 10px : 0px;
-                x: 0;
-                width: 360px;
-                height: 64px;
+                width: ql.preferred-width;
                 Rectangle {
-                    x: -parent.grow;
-                    y: -parent.grow / 2;
-                    width: parent.width + 2 * parent.grow;
-                    height: parent.height + parent.grow;
-                    border-radius: self.height / 2;
-                    background: search.f ? Theme.focus : Theme.surface-2;
-                    animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
+                    border-radius: 32px;
+                    background: quick.f ? Theme.focus : transparent;
                 }
-                HorizontalLayout {
+                ql := HorizontalLayout {
                     padding-left: 24px;
-                    padding-right: 32px;
-                    spacing: 16px;
+                    padding-right: 24px;
+                    spacing: 20px;
                     Icon {
                         y: (parent.height - self.height) / 2;
-                        data: Icons.search;
-                        color: search.f ? Theme.ground : Theme.text-2;
+                        data: root.network-icon;
+                        color: quick.f ? Theme.ground : Theme.text-2;
                     }
                     Text {
-                        text: "Search apps and titles";
+                        text: root.clock;
                         vertical-alignment: center;
-                        color: search.f ? Theme.ground : Theme.text-2;
+                        color: quick.f ? Theme.ground : Theme.text;
                         font-family: Theme.ui-font;
-                        font-size: 24px;
+                        font-size: 28px;
                         font-weight: 500;
                     }
                 }
             }
-
-            HorizontalLayout {
-                alignment: end;
-                spacing: 16px;
-                // Quick settings: network status + clock
-                quick := Rectangle {
-                    property <bool> f: root.f-top && root.top-focus == 1;
-                    width: ql.preferred-width;
-                    Rectangle {
-                        border-radius: 32px;
-                        background: quick.f ? Theme.focus : transparent;
-                    }
-                    ql := HorizontalLayout {
-                        padding-left: 24px;
-                        padding-right: 24px;
-                        spacing: 20px;
-                        Icon {
-                            y: (parent.height - self.height) / 2;
-                            data: root.network-icon;
-                            color: quick.f ? Theme.ground : Theme.text-2;
-                        }
-                        Text {
-                            text: root.clock;
-                            vertical-alignment: center;
-                            color: quick.f ? Theme.ground : Theme.text;
-                            font-family: Theme.ui-font;
-                            font-size: 28px;
-                            font-weight: 500;
-                        }
-                    }
-                }
-                IconButton {
-                    icon: Icons.gear;
-                    focused: root.f-top && root.top-focus == 2;
-                }
-                profile := Rectangle {
-                    property <bool> f: root.f-top && root.top-focus == 3;
-                    width: 64px;
-                    height: 64px;
-                    Rectangle {
-                        border-radius: 32px;
-                        background: #E9A65A;
-                    }
-                    FocusRing {
-                        focused: profile.f;
-                        radius: 32px;
-                    }
-                    Text {
-                        text: root.profile-initial;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        color: Theme.ground;
-                        font-family: Theme.ui-font;
-                        font-size: 26px;
-                        font-weight: 600;
-                    }
-                }
+            IconButton {
+                icon: Icons.gear;
+                focused: root.f-top && root.top-focus == 1;
             }
         }
+    }
 
-        // Hero: last-used content
-        Rectangle {
-            x: Theme.margin-x;
-            y: 152px;
-            width: root.width - 2 * Theme.margin-x;
-            height: 480px;
-
-            VerticalLayout {
-                x: 0;
-                width: 720px;
-                alignment: center;
-                spacing: 24px;
-                HorizontalLayout {
-                    spacing: 12px;
-                    alignment: start;
-                    Rectangle {
-                        width: 32px;
-                        height: 32px;
-                        border-radius: 8px;
-                        background: #2B5FD9;
-                        Icon {
-                            x: 8px;
-                            y: 8px;
-                            data: Icons.play;
-                            filled: true;
-                            size: 16px;
-                            color: #FFFFFF;
-                        }
-                    }
-                    Text {
-                        text: root.hero-source;
-                        vertical-alignment: center;
-                        color: Theme.text-2;
-                        font-family: Theme.ui-font;
-                        font-size: 22px;
-                        font-weight: 500;
-                    }
-                }
-                Text {
-                    text: root.hero-title;
-                    color: Theme.text;
-                    font-family: Theme.display-font;
-                    font-size: 72px;
-                    font-weight: 600;
-                    letter-spacing: -1px;
-                }
-                Text {
-                    text: root.hero-subtitle;
-                    color: Theme.text-2;
-                    font-family: Theme.ui-font;
-                    font-size: 26px;
-                }
-                Rectangle {
-                    height: 6px;
-                    Rectangle {
-                        x: 0;
-                        width: 480px;
-                        border-radius: 3px;
-                        background: Theme.surface-3;
-                        Rectangle {
-                            x: 0;
-                            width: parent.width * root.hero-progress;
-                            border-radius: 3px;
-                            background: Theme.text;
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    padding-top: 16px;
-                    spacing: 16px;
-                    alignment: start;
-                    PillButton {
-                        text: "Resume";
-                        icon: Icons.play;
-                        kind: 1;
-                        focused: root.f-hero && root.hero-focus == 0;
-                    }
-                    PillButton {
-                        text: "Details";
-                        kind: 2;
-                        focused: root.f-hero && root.hero-focus == 1;
-                    }
-                }
-            }
-            KeyArt {
-                x: 720px + 64px;
-                width: parent.width - self.x;
-                height: parent.height;
-                kind: root.hero-art;
-                base: root.hero-base;
-                accent: root.hero-accent;
-                label: true;
-            }
+    // Apps row (bleeds past the right edge to show it scrolls)
+    Rectangle {
+        x: Theme.margin-x;
+        y: 152px;
+        width: root.width - Theme.margin-x;
+        height: 200px;
+        Text {
+            x: 0;
+            y: 0;
+            text: "Apps";
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 24px;
+            font-weight: 600;
         }
-
-        // Apps row (bleeds past the right edge to show it scrolls)
         Rectangle {
-            x: Theme.margin-x;
-            y: 672px;
-            width: root.width - Theme.margin-x;
-            height: 200px;
-            Text {
-                x: 0;
+            y: 56px;
+            height: 160px;
+            for app[i] in root.apps: Rectangle {
+                x: i * 240px - root.apps-x;
                 y: 0;
-                text: "Apps";
-                color: Theme.text-2;
-                font-family: Theme.ui-font;
-                font-size: 24px;
-                font-weight: 600;
+                width: 208px;
+                height: 117px;
+                AppTile {
+                    width: parent.width;
+                    height: parent.height;
+                    label: app.name;
+                    color: app.color;
+                    icon: app.icon;
+                    mono: app.mono;
+                    focused: root.f-apps && root.app-focus == i;
+                }
+                if root.f-apps && root.app-focus == i: Text {
+                    y: 117px + 24px;
+                    width: 208px;
+                    text: app.name;
+                    horizontal-alignment: center;
+                    color: Theme.text;
+                    font-family: Theme.ui-font;
+                    font-size: 22px;
+                    font-weight: 600;
+                }
             }
             Rectangle {
-                y: 56px;
-                height: 160px;
-                for app[i] in root.apps: Rectangle {
-                    x: i * 240px - root.apps-x;
-                    y: 0;
-                    width: 208px;
-                    height: 117px;
-                    AppTile {
-                        width: parent.width;
-                        height: parent.height;
-                        label: app.name;
-                        color: app.color;
-                        icon: app.icon;
-                        icon-filled: app.icon-filled;
-                        mono: app.mono;
-                        focused: root.f-apps && root.app-focus == i;
-                    }
-                    if root.f-apps && root.app-focus == i: Text {
-                        y: 117px + 24px;
-                        width: 208px;
-                        text: app.name;
-                        horizontal-alignment: center;
-                        color: Theme.text;
-                        font-family: Theme.ui-font;
-                        font-size: 22px;
-                        font-weight: 600;
-                    }
-                }
-                Rectangle {
-                    x: root.apps.length * 240px - root.apps-x;
-                    y: 0;
-                    width: 208px;
-                    height: 117px;
-                    AppTile {
-                        width: parent.width;
-                        height: parent.height;
-                        label: "All apps";
-                        icon: Icons.grid;
-                        outline: true;
-                        focused: root.f-apps && root.app-focus == root.apps.length;
-                    }
-                }
-            }
-        }
-
-        // Continue watching (peeks below the fold)
-        Rectangle {
-            x: Theme.margin-x;
-            y: 924px;
-            width: root.width - Theme.margin-x;
-            height: 420px;
-            Text {
-                x: 0;
+                x: root.apps.length * 240px - root.apps-x;
                 y: 0;
-                text: "Continue watching";
-                color: Theme.text-2;
-                font-family: Theme.ui-font;
-                font-size: 24px;
-                font-weight: 600;
-            }
-            for item[i] in root.continue-items: Rectangle {
-                property <bool> f: root.f-cont && root.continue-focus == i;
-                property <float> s: self.f ? 1.06 : 1.0;
-                animate s { duration: Theme.focus-move; easing: Theme.ease; }
-                x: i * 432px - root.cont-x;
-                y: 56px;
-                width: 400px;
-                height: 225px;
-                card := Rectangle {
-                    width: parent.width * parent.s;
-                    height: parent.height * parent.s;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    drop-shadow-offset-y: parent.f ? 16px : 0px;
-                    drop-shadow-blur: parent.f ? 40px : 0px;
-                    drop-shadow-color: parent.f ? #00000099 : transparent;
-                    border-radius: Theme.radius-tile;
-                    background: item.color;
-                    KeyArt {
-                        width: parent.width;
-                        height: parent.height;
-                        kind: item.art-kind;
-                        base: item.color;
-                        accent: item.art;
-                        radius: Theme.radius-tile;
-                    }
-                    if parent.f: Rectangle {
-                        x: 16px;
-                        y: 16px;
-                        width: badge.preferred-width + 24px;
-                        height: 32px;
-                        border-radius: 12px;
-                        background: Theme.ground;
-                        badge := Text {
-                            text: item.source;
-                            color: Theme.text;
-                            font-family: Theme.ui-font;
-                            font-size: 18px;
-                            font-weight: 600;
-                        }
-                    }
-                    // progress along the bottom edge
-                    Rectangle {
-                        y: parent.height - 6px;
-                        height: 6px;
-                        clip: true;
-                        border-radius: 0px;
-                        background: Theme.surface-3;
-                        Rectangle {
-                            x: 0;
-                            width: parent.width * item.progress;
-                            background: Theme.text;
-                        }
-                    }
-                }
-                FocusRing {
-                    x: card.x;
-                    y: card.y;
-                    width: card.width;
-                    height: card.height;
-                    focused: parent.f;
-                }
-                if self.f: VerticalLayout {
-                    y: card.y + card.height + 20px;
-                    height: 64px;
-                    spacing: 4px;
-                    Text {
-                        text: item.title;
-                        color: Theme.text;
-                        font-family: Theme.ui-font;
-                        font-size: 24px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: item.subtitle;
-                        color: Theme.text-2;
-                        font-family: Theme.ui-font;
-                        font-size: 20px;
-                        font-weight: 500;
-                    }
+                width: 208px;
+                height: 117px;
+                AppTile {
+                    width: parent.width;
+                    height: parent.height;
+                    label: "All apps";
+                    icon: Icons.grid;
+                    outline: true;
+                    focused: root.f-apps && root.app-focus == root.apps.length;
                 }
             }
         }

@@ -1,17 +1,16 @@
 import { Theme, Icons } from "theme.slint";
 import { AppEntry } from "types.slint";
-import { Icon, PillButton, AppTile, Hint } from "components.slint";
+import { Icon, AppTile, Hint } from "components.slint";
 
 export component AllAppsScreen {
     in property <[AppEntry]> apps;
-    in property <int> focus-index; // -1: header buttons
-    in property <int> header-focus;
+    in property <int> focus-index;
     in property <bool> active;
     property <length> tile-w: (1920px - 2 * Theme.margin-x - 5 * 32px) / 6;
     property <length> tile-h: self.tile-w * 9 / 16;
     property <length> row-h: self.tile-h + 16px + 32px + 40px;
     // Scroll so the focused row stays on screen.
-    property <length> grid-y: max(0px, (floor(max(0, root.focus-index) / 6) - 2) * root.row-h);
+    property <length> grid-y: max(0px, (floor(root.focus-index / 6) - 2) * root.row-h);
     animate grid-y { duration: Theme.row-scroll; easing: Theme.ease; }
     width: 1920px;
     height: 1080px;
@@ -63,23 +62,6 @@ export component AllAppsScreen {
                 }
             }
         }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 16px;
-            padding-top: 64px;
-            PillButton {
-                text: "Sort: Recently used";
-                pill-height: 56px;
-                font-size: 22px;
-                focused: root.active && root.focus-index == -1 && root.header-focus == 0;
-            }
-            PillButton {
-                text: "Get more apps";
-                pill-height: 56px;
-                font-size: 22px;
-                focused: root.active && root.focus-index == -1 && root.header-focus == 1;
-            }
-        }
     }
 
     // Grid
@@ -128,10 +110,6 @@ export component AllAppsScreen {
         Hint {
             key: "OK";
             label: "Open";
-        }
-        Hint {
-            key: "Hold OK";
-            label: "Move or pin to Home";
         }
         Hint {
             icon: Icons.chevron-left;

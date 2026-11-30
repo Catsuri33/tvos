@@ -117,9 +117,7 @@ try:
 
     q.key("right", "right")
     q.shot("03-home-apps-focus")
-    q.key("down")
-    q.shot("04-continue-watching")
-    q.key("up", "up", "up", "right", "right", "ret")
+    q.key("up", "right", "ret")  # the top bar's Settings button
     time.sleep(0.6)
     q.shot("05-settings-display")
     # Resolution, on its own screen: every resolution the simulated TV
@@ -197,23 +195,6 @@ try:
     q.shot("07-settings-system")
     q.key("esc", "esc")
     q.key("home")
-    q.key("up", "ret")
-    # The demo title plays for real: a generated stream decoded by FFmpeg,
-    # frames under the UI, sound on the analog output.
-    check(wait_for("shell info: video: showing frames", 10), "the shell shows the player's video frames")
-    check(wait_for("player info: sound: plughw:", 5), "the player opened the sound output")
-    time.sleep(2.0)
-    q.shot("08-player")
-    # The information panel: what plays and how, from the player's reports.
-    q.key("down")
-    time.sleep(1.5)
-    q.shot("08b-player-info")
-    q.key("down", "down")
-    time.sleep(0.5)
-    q.shot("08c-player-info-scrolled")
-    q.key("esc")  # closes the panel, playback goes on
-    q.key("right")
-    q.key("esc")
     q.key("compose")
     q.shot("09-quick-settings")
 
@@ -243,7 +224,7 @@ try:
     check(wait_for("audiod info: output usb:", 15), "audiod found the USB audio device")
     check(wait_for("QEMU USB Audio, hw:1,0) [active]", 5), "the USB audio device is in use (plugged in last)")
     time.sleep(2.5)  # the shell's next audiod poll
-    q.key("compose", "down", "right", "ret")  # Quick settings > Sound tile
+    q.key("compose", "down", "ret")  # Quick settings > Sound tile
     time.sleep(0.6)
     q.shot("09c-settings-sound")
     q.key("down", "ret")  # the device's page (in use: first in the list)
@@ -275,10 +256,7 @@ try:
     check('Some("TRIP")' in log, "exFAT label read")
     time.sleep(1)
     q.shot("11-toast-drive-connected")
-    q.key("home")
-    q.key(*["right"] * 7, "ret")
-    time.sleep(0.5)
-    q.key("down", "right", "ret")
+    q.key("home", "left", "left", "ret")  # Files: the first app on Home
     time.sleep(0.8)
     q.shot("12-files-drives")
     q.key("right", "down", "down", "ret")  # TV Shows (folders: Movies, Photos, TV Shows)
@@ -291,14 +269,25 @@ try:
     time.sleep(0.8)
     q.shot("15-files-empty-exfat")
     # Play a video from the stick: MOVIES > Movies > Arrival at Dawn.mkv
-    # (4 s, H.264 + AAC). It plays to the end and Files comes back.
+    # (8 s at 23.976 fps, H.264 + AAC): frames under the UI, sound on the
+    # analog output. It plays to the end and Files comes back.
     q.key("up", "right", "ret")  # MOVIES, its first folder (Movies)
     time.sleep(0.8)
     q.key("down", "ret")  # Copper Coast (folder), [Arrival at Dawn.mkv]
     check(wait_for("player info: opened Arrival at Dawn", 10), "the player opened the video file")
-    time.sleep(2.0)
+    check(wait_for("shell info: video: showing frames", 10), "the shell shows the player's video frames")
+    check(wait_for("player info: sound: plughw:", 5), "the player opened the sound output")
+    time.sleep(1.5)
     q.shot("17-files-video-playing")
-    check(wait_for("decoded to the end", 10), "the file decoded to its end")
+    # The information panel: what plays and how, from the player's reports.
+    q.key("down")
+    time.sleep(1.2)
+    q.shot("17b-player-info")
+    q.key("down", "down")
+    time.sleep(0.4)
+    q.shot("17c-player-info-scrolled")
+    q.key("esc")  # closes the panel, playback goes on
+    check(wait_for("decoded to the end", 15), "the file decoded to its end")
     time.sleep(2.0)
     q.shot("18-files-after-video")
     # A file that isn't media: refused, Files stays.
@@ -313,7 +302,6 @@ try:
     q.key("home")
 
     log = serial_text()
-    check("opened the long field" in log, "player opened the title")
     # The simulated TV declares HDMI VRR, but virtio-gpu can't drive it, so
     # "Seamless only" was unavailable and Off keeps video at the user's 50 Hz.
     check("staying at 1080p 50 Hz for 23.976 fps content (setting: Off)" in log,
@@ -322,7 +310,7 @@ try:
     late = sum(int(m.group(1)) for m in re.finditer(r"frames shown, (\d+) dropped", log))
     check(shown >= 100, f"video frames reached the screen ({shown} shown, {late} dropped late)")
     m = re.search(r"Arrival at Dawn.*?decoded to the end: (\d+) video frames", log, re.S)
-    check(m is not None and int(m.group(1)) >= 115, f"the whole clip was decoded ({m.group(1) if m else 0} of 120 frames)")
+    check(m is not None and int(m.group(1)) >= 185, f"the whole clip was decoded ({m.group(1) if m else 0} of 192 frames)")
     check("panicked" not in log and "exited with status" not in log and "killed by signal" not in log,
           "no service crashed")
 

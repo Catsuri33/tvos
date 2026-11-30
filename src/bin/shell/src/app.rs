@@ -1,12 +1,12 @@
 //! Shell state: owns navigation, settings and service state, applies effects
 //! and pushes everything into the Slint window.
 
-use crate::data::{self, Builtin, LIBRARY};
+use crate::data::{self, Builtin};
 use crate::files;
 use crate::keyboard::{self, Key, Page};
 use crate::nav::*;
 use crate::services::{Services, Update};
-use crate::{AppEntry, AppWindow, ChoiceRow, InfoRow, ContinueItem, DialogOption, KeyCap, NavEntry, QuickTileData, SettingRow};
+use crate::{AppEntry, AppWindow, ChoiceRow, InfoRow, DialogOption, KeyCap, NavEntry, QuickTileData, SettingRow};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -187,9 +187,7 @@ const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Network & internet", "wifi"),
     ("Display", "monitor"),
     ("Sound", "volume"),
-    ("Apps", "grid"),
     ("Remotes & accessories", "remote"),
-    ("Profiles", "user"),
     ("Privacy", "shield"),
     ("Accessibility", "accessibility"),
     ("System", "info"),
@@ -254,17 +252,10 @@ struct FilesView {
 struct NowPlaying {
     title: String,
     subtitle: String,
-    art: i32,
-    base: u32,
-    accent: u32,
-    /// A demo title: a generated test stream, not real media.
-    demo: bool,
 }
 
 #[derive(Debug, Default)]
 struct PlayerView {
-    /// The catalogue item playing, if it is one (its position is kept).
-    item: Option<usize>,
     now: Option<NowPlaying>,
     /// Video frames are on screen (the player sent its frame ring).
     video: bool,
@@ -295,7 +286,6 @@ pub struct Shell {
     cec: Option<CecStatus>,
 
     player: PlayerView,
-    positions: Vec<u64>,
     revert_mode_at: Option<Instant>,
     mode_switched: bool,
     /// VRR is on for the current video (seamless matching).
@@ -323,7 +313,6 @@ pub struct Shell {
     rows: Vec<RowId>,
     m_home_apps: Rc<VecModel<AppEntry>>,
     m_all_apps: Rc<VecModel<AppEntry>>,
-    m_continue: Rc<VecModel<ContinueItem>>,
     m_quick: Rc<VecModel<QuickTileData>>,
     m_rows: Rc<VecModel<SettingRow>>,
     m_drives: Rc<VecModel<NavEntry>>,
@@ -353,24 +342,15 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
     match name {
         "wifi" => i.get_wifi(),
         "monitor" => i.get_monitor(),
-        "grid" => i.get_grid(),
         "remote" => i.get_remote(),
-        "user" => i.get_user(),
         "shield" => i.get_shield(),
         "accessibility" => i.get_accessibility(),
         "info" => i.get_info(),
         "ethernet" => i.get_ethernet(),
-        "bluetooth" => i.get_bluetooth(),
         "volume" => i.get_volume(),
         "input" => i.get_input(),
         "moon" => i.get_moon(),
-        "play" => i.get_play(),
         "tv" => i.get_tv(),
-        "music" => i.get_music(),
-        "photos" => i.get_photos(),
-        "globe" => i.get_globe(),
-        "film" => i.get_film(),
-        "bag" => i.get_bag(),
         "power" => i.get_power(),
         "alert" => i.get_alert(),
         "gear" => i.get_gear(),
@@ -382,15 +362,8 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
 
 fn app_icon(i: data::Icon) -> &'static str {
     match i {
-        data::Icon::Play => "play",
-        data::Icon::Tv => "tv",
-        data::Icon::Music => "music",
-        data::Icon::Photos => "photos",
-        data::Icon::Globe => "globe",
-        data::Icon::Film => "film",
-        data::Icon::Bag => "bag",
         data::Icon::Folder => "folder",
-        data::Icon::None => "",
+        data::Icon::Gear => "gear",
     }
 }
 
@@ -527,7 +500,6 @@ impl Shell {
             init_services: None,
             cec: None,
             player: PlayerView::default(),
-            positions: LIBRARY.iter().map(|m| m.position_ms).collect(),
             revert_mode_at: None,
             mode_switched: false,
             vrr_on: false,
@@ -549,7 +521,6 @@ impl Shell {
             rows: Vec::new(),
             m_home_apps: Rc::new(VecModel::default()),
             m_all_apps: Rc::new(VecModel::default()),
-            m_continue: Rc::new(VecModel::default()),
             m_quick: Rc::new(VecModel::default()),
             m_rows: Rc::new(VecModel::default()),
             m_drives: Rc::new(VecModel::default()),
@@ -563,7 +534,6 @@ impl Shell {
         ui.set_dialog_options(ModelRc::from(s.m_dialog.clone()));
         ui.set_home_apps(ModelRc::from(s.m_home_apps.clone()));
         ui.set_all_apps(ModelRc::from(s.m_all_apps.clone()));
-        ui.set_continue_items(ModelRc::from(s.m_continue.clone()));
         ui.set_quick_tiles(ModelRc::from(s.m_quick.clone()));
         ui.set_detail_rows(ModelRc::from(s.m_rows.clone()));
         ui.set_files_drives(ModelRc::from(s.m_drives.clone()));
@@ -575,18 +545,13 @@ impl Shell {
         s
     }
 
-    fn home_app_indices() -> Vec<usize> {
-        data::APPS.iter().enumerate().filter(|(_, a)| a.on_home).map(|(i, _)| i).collect()
-    }
-
     fn counts(&self) -> Counts {
         let mut setting_rows = [0; CAT_COUNT];
         for (c, n) in setting_rows.iter_mut().enumerate() {
             *n = self.build_rows(c).1.len();
         }
         Counts {
-            home_apps: Self::home_app_indices().len() + 1,
-            continue_items: LIBRARY.len(),
+            home_apps: data::APPS.len() + 1,
             all_apps: data::APPS.len(),
             setting_rows,
             files_volumes: self.files.volumes.len(),
@@ -626,11 +591,10 @@ impl Shell {
             self.sync();
             return;
         }
-        let screen_before = self.nav.screen;
         let counts = self.counts();
         let effects = self.nav.handle(action, &counts);
         for e in effects {
-            self.apply(e, screen_before);
+            self.apply(e);
         }
         self.files_reconcile();
         // Home or Power closed "Keep this refresh rate?" without an answer.
@@ -642,31 +606,17 @@ impl Shell {
         self.sync();
     }
 
-    fn apply(&mut self, effect: Effect, screen_before: Screen) {
+    fn apply(&mut self, effect: Effect) {
         match effect {
             Effect::Moved => {}
-            Effect::LaunchApp(i) => {
-                let app_index = if screen_before == Screen::Home { Self::home_app_indices()[i] } else { i };
-                let app = &data::APPS[app_index];
-                match app.builtin {
-                    Builtin::Player => {
-                        let item = LIBRARY.iter().position(|m| m.source == app.name).unwrap_or(0);
-                        self.play(item);
-                    }
-                    Builtin::Settings => {
-                        let c = self.counts();
-                        self.nav.open_settings(CAT_DISPLAY, &c);
-                    }
-                    Builtin::Files => self.nav.open_files(),
-                    Builtin::None => self.toast(format!("{} isn't available in this build", app.name), 1),
+            Effect::LaunchApp(i) => match data::APPS[i].builtin {
+                Builtin::Settings => {
+                    let c = self.counts();
+                    self.nav.open_settings(CAT_DISPLAY, &c);
                 }
-            }
-            Effect::Play(i) => self.play(i),
-            Effect::Search => self.toast("Search isn't available in this build", 1),
-            Effect::Profile => self.toast("Profiles aren't available in this build", 1),
-            Effect::Details => self.toast("Details aren't available in this build", 1),
+                Builtin::Files => self.nav.open_files(),
+            },
             Effect::QuickTile(t) => match t {
-                QS_BLUETOOTH => self.toast("Bluetooth isn't supported in this build", 1),
                 QS_INPUT => self.cec(CecRequest::ActiveSource, "TV switched to this input"),
                 QS_SLEEP => {
                     let i = SLEEP_TIMER_STEPS.iter().position(|&m| m == self.sleep_timer_min).unwrap_or(0);
@@ -1322,12 +1272,8 @@ impl Shell {
                         Some(f) => format!("{drive} · {f}"),
                         None => drive,
                     },
-                    art: if e.kind == files::Kind::Audio { 3 } else { 0 },
-                    base: 0x16263A,
-                    accent: 0x2A5072,
-                    demo: false,
                 };
-                self.start_playback(format!("file://{}", file.display()), now, None, 0);
+                self.start_playback(format!("file://{}", file.display()), now);
             }
             files::Kind::Image => self.toast("Viewing photos isn't in this build", 1),
             files::Kind::Subtitle | files::Kind::Other => self.toast("TV OS can't open this kind of file", 1),
@@ -1479,42 +1425,23 @@ impl Shell {
         self.player.controls_until = Some(Instant::now() + Duration::from_secs(4));
     }
 
-    /// Play catalogue item `item` from where it was left.
-    fn play(&mut self, item: usize) {
-        let m = &LIBRARY[item];
-        let uri = format!("{}?fps={}/{}&duration_ms={}", m.uri, m.fps_num, m.fps_den, m.duration_ms);
-        let now = NowPlaying {
-            title: m.title.into(),
-            subtitle: m.episode.into(),
-            art: m.art_kind,
-            base: m.color,
-            accent: m.art,
-            demo: m.uri.starts_with("demo://"),
-        };
-        self.start_playback(uri, now, Some(item), self.positions[item]);
-    }
-
     /// Everything that plays goes through here: one player, one screen.
-    fn start_playback(&mut self, uri: String, now: NowPlaying, item: Option<usize>, from_ms: u64) {
+    fn start_playback(&mut self, uri: String, now: NowPlaying) {
         if !self.player.connected && !self.try_player() {
             self.toast("The player service isn't running", 2);
             return;
         }
-        self.player.item = item;
         self.player.now = Some(now);
         self.player.stats = None;
         self.player.display_note = String::new();
         self.player.info = None;
         self.player.state = Some(PlaybackState::Opening);
-        self.player.position_ms = from_ms;
+        self.player.position_ms = 0;
         // Frames are made at the screen's size.
         if let Some(d) = self.host.display() {
             self.services.player(PlayerCommand::Output { width: d.mode.width, height: d.mode.height });
         }
         self.services.player(PlayerCommand::Open { uri });
-        if from_ms > 0 {
-            self.services.player(PlayerCommand::Seek { position_ms: from_ms });
-        }
         self.revert_mode_at = None;
         self.nav.open_player();
         self.show_controls();
@@ -1526,9 +1453,6 @@ impl Shell {
     }
 
     fn stop_playback(&mut self) {
-        if let Some(i) = self.player.item.take() {
-            self.positions[i] = self.player.position_ms;
-        }
         self.services.player(PlayerCommand::Stop);
         self.host.video(None);
         self.player.video = false;
@@ -1787,10 +1711,6 @@ impl Shell {
             PlayerEvent::State { state } => {
                 self.player.state = Some(state);
                 if state == PlaybackState::Ended && self.nav.screen == Screen::Player {
-                    if let Some(i) = self.player.item {
-                        self.player.position_ms = 0;
-                        self.positions[i] = 0;
-                    }
                     self.stop_playback();
                 }
             }
@@ -2312,10 +2232,6 @@ impl Shell {
         self.player.now = Some(NowPlaying {
             title: "Batman".into(),
             subtitle: "MOVIES".into(),
-            art: 0,
-            base: 0x16263A,
-            accent: 0x2A5072,
-            demo: false,
         });
         self.player.state = Some(PlaybackState::Playing);
         self.player.position_ms = 754_000;
@@ -2394,7 +2310,6 @@ impl Shell {
             line("PLAYBACK", "Status", "Waiting for the player".into(), false);
             return out;
         };
-        let demo = p.now.as_ref().is_some_and(|n| n.demo);
         let disp = self.host.display();
 
         match &st.video {
@@ -2529,11 +2444,7 @@ impl Shell {
         }
 
         line("PLAYBACK", "Clock", if st.clock == "sound" { "Audio" } else { "System" }.into(), false);
-        let source = if demo {
-            "Demo (generated)".to_string()
-        } else {
-            p.info.as_ref().map(|i| i.uri.trim_start_matches("file://").to_string()).unwrap_or_default()
-        };
+        let source = p.info.as_ref().map(|i| i.uri.trim_start_matches("file://").to_string()).unwrap_or_default();
         if !source.is_empty() {
             line("PLAYBACK", "Source", source, false);
         }
@@ -2661,7 +2572,6 @@ impl Shell {
                 };
                 (r, i, "")
             }
-            CAT_APPS => (vec![], vec![], "Press OK to open the full list of apps."),
             CAT_REMOTES => (
                 vec![],
                 vec![],
@@ -2669,7 +2579,6 @@ impl Shell {
                  Their keys and buttons are mapped by policy/keymaps/evdev.toml. \
                  Pairing Bluetooth remotes and controllers isn't supported in this build.",
             ),
-            CAT_PROFILES => (vec![], vec![], "Profiles aren't supported in this build."),
             CAT_PRIVACY => (
                 vec![],
                 vec![],
@@ -2717,7 +2626,6 @@ impl Shell {
         };
         vec![
             tile(net_label, net_value, if connected.is_some_and(|i| i.kind == LinkKind::Ethernet) { "ethernet" } else { "wifi" }, connected.is_some()),
-            tile("Bluetooth", "Not supported".into(), "bluetooth", false),
             tile(
                 "Picture",
                 self.host.display().map(|d| d.mode.label()).unwrap_or_else(|| "Window".into()),
@@ -2778,42 +2686,18 @@ impl Shell {
         // Home
         ui.set_home_zone(n.home_zone.index());
         ui.set_home_top(n.home_top as i32);
-        ui.set_home_hero(n.home_hero as i32);
         ui.set_home_app(n.home_app as i32);
-        ui.set_home_continue(n.home_continue as i32);
         let entry = |a: &data::App| AppEntry {
             name: a.name.into(),
             color: data::rgb(a.color),
             icon: icon(app_icon(a.icon), &ui),
-            icon_filled: a.icon == data::Icon::Play,
             mono: a.mono.into(),
         };
-        update_model(&self.m_home_apps, data::APPS.iter().filter(|a| a.on_home).map(entry).collect());
+        update_model(&self.m_home_apps, data::APPS.iter().map(entry).collect());
         update_model(&self.m_all_apps, data::APPS.iter().map(entry).collect());
-        let items: Vec<ContinueItem> = LIBRARY
-            .iter()
-            .enumerate()
-            .map(|(i, m)| ContinueItem {
-                title: m.title.into(),
-                subtitle: format!("{} · {}", m.episode, data::minutes_left(m, self.positions[i])).into(),
-                source: m.source.into(),
-                progress: self.positions[i] as f32 / m.duration_ms as f32,
-                color: data::rgb(m.color),
-                art: data::rgb(m.art),
-                art_kind: m.art_kind,
-            })
-            .collect();
-        if let Some(first) = LIBRARY.first() {
-            ui.set_hero_source(format!("Continue in {}", first.source).into());
-            ui.set_hero_title(first.title.into());
-            ui.set_hero_subtitle(format!("{} · {}", first.episode, data::minutes_left(first, self.positions[0])).into());
-            ui.set_hero_progress(self.positions[0] as f32 / first.duration_ms as f32);
-        }
-        update_model(&self.m_continue, items);
 
         // All apps
-        ui.set_all_apps_focus(n.all_apps.map(|i| i as i32).unwrap_or(-1));
-        ui.set_all_apps_header(n.all_apps_header as i32);
+        ui.set_all_apps_focus(n.all_apps as i32);
 
         // Quick settings
         ui.set_quick_focus(n.quick as i32);
@@ -2876,8 +2760,7 @@ impl Shell {
         // Player
         let p = &self.player;
         if let Some(now) = &p.now {
-            let catalogue = p.item.map(|i| LIBRARY[i].duration_ms).unwrap_or(0);
-            let dur = p.info.as_ref().map(|i| i.duration_ms).filter(|&d| d > 0).unwrap_or(catalogue).max(1);
+            let dur = p.info.as_ref().map(|i| i.duration_ms).unwrap_or(0).max(1);
             ui.set_player_title(now.title.as_str().into());
             let fps = p
                 .info
@@ -2889,10 +2772,6 @@ impl Shell {
             ui.set_player_elapsed(data::fmt_duration(p.position_ms).into());
             ui.set_player_remaining(format!("-{}", data::fmt_duration(dur.saturating_sub(p.position_ms))).into());
             ui.set_player_progress((p.position_ms as f32 / dur as f32).clamp(0.0, 1.0));
-            ui.set_player_art(now.art);
-            ui.set_player_base(data::rgb(now.base));
-            ui.set_player_accent(data::rgb(now.accent));
-            ui.set_player_note(if now.demo { "Demo title · generated test stream".into() } else { "".into() });
         }
         ui.set_player_video(p.video && self.nav.screen == Screen::Player);
         ui.set_player_playing(p.state == Some(PlaybackState::Playing));

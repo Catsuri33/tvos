@@ -69,7 +69,7 @@ export component QuickSettingsPanel {
                 { label: "All settings", icon: Icons.gear, value: "" },
                 { label: "Power", icon: Icons.power, value: "Sleep · Restart · Off" },
             ]: Rectangle {
-                property <bool> f: root.open && root.focus-index == 6 + j;
+                property <bool> f: root.open && root.focus-index == root.tiles.length + j;
                 height: 80px;
                 Rectangle {
                     border-radius: Theme.radius-tile;

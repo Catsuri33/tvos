@@ -1,6 +1,5 @@
 import { Theme, Icons } from "theme.slint";
 import { Icon } from "components.slint";
-import { KeyArt } from "art.slint";
 import { InfoRow } from "types.slint";
 
 // What plays and how: codecs, decoder, display, sound path. Slides in from
@@ -96,27 +95,13 @@ export component PlayerScreen {
     in property <float> progress;
     in property <bool> playing;
     in property <bool> controls;
-    in property <string> note;
     // The video is on screen under this one: draw only the controls.
     in property <bool> video;
     in property <bool> info-open;
     in property <[InfoRow]> info-rows;
     in property <int> info-scroll;
-    in property <int> art;
-    in property <color> base;
-    in property <color> accent;
     width: 1920px;
     height: 1080px;
-
-    // Audio only, or before the first frame: the title's art.
-    if !root.video: KeyArt {
-        width: parent.width;
-        height: parent.height;
-        kind: root.art;
-        base: root.base;
-        accent: root.accent;
-        radius: 0px;
-    }
 
     Rectangle {
         opacity: root.controls ? 1 : 0;
@@ -126,22 +111,6 @@ export component PlayerScreen {
             y: parent.height - 420px;
             height: 420px;
             background: @linear-gradient(180deg, #0B0D1000 0%, #0B0D10E6 70%);
-        }
-        Rectangle {
-            x: Theme.margin-x;
-            y: 48px;
-            width: n.preferred-width + 32px;
-            height: 44px;
-            visible: root.note != "";
-            border-radius: Theme.radius-chip;
-            background: Theme.ground;
-            n := Text {
-                text: root.note;
-                color: Theme.text-2;
-                font-family: Theme.ui-font;
-                font-size: 20px;
-                font-weight: 500;
-            }
         }
         VerticalLayout {
             x: Theme.margin-x;

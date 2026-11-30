@@ -39,17 +39,17 @@ fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
 fn home_has_ground_and_focus_ring_on_first_app() {
     let p = render("home", "boot");
     assert_eq!(pixel(&p, 10, 10), GROUND);
-    // Focused tile: 208x117 at (96, 728) grown 10%, ring 4px at 4px outside.
-    assert_eq!(pixel(&p, 81, 786), FOCUS, "focus ring left edge");
+    // Focused tile: 208x117 at (96, 208) grown 10%, ring 4px at 4px outside.
+    assert_eq!(pixel(&p, 81, 266), FOCUS, "focus ring left edge");
     // Second tile is idle: no ring around it (the gap only holds the
     // focused tile's shadow).
-    assert_ne!(pixel(&p, 330, 786), FOCUS);
-    assert_eq!(pixel(&p, 440, 760), [0xC2, 0x41, 0x0C], "Live TV tile colour");
+    assert_ne!(pixel(&p, 330, 266), FOCUS);
+    assert_eq!(pixel(&p, 440, 240), [0x3A, 0x40, 0x4A], "Settings tile colour");
 }
 
 #[test]
 fn settings_focused_row_is_white() {
-    let p = render("settings", "boot up up up right right ok down down");
+    let p = render("settings", "boot up right ok down down");
     // Third row (HDR), focused: white fill. Rows show their descriptions
     // whether focused or not, so the rows above it are taller.
     assert_eq!(pixel(&p, 1200, 520), FOCUS);

@@ -39,45 +39,31 @@ impl Screen {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HomeZone {
     Top,
-    Hero,
     Apps,
-    Continue,
 }
 
 impl HomeZone {
     pub fn index(self) -> i32 {
         match self {
             HomeZone::Top => 0,
-            HomeZone::Hero => 1,
-            HomeZone::Apps => 2,
-            HomeZone::Continue => 3,
+            HomeZone::Apps => 1,
         }
     }
 }
 
-pub const TOP_SEARCH: usize = 0;
-pub const TOP_QUICK: usize = 1;
-pub const TOP_SETTINGS: usize = 2;
-#[allow(dead_code)]
-pub const TOP_PROFILE: usize = 3;
-pub const TOP_COUNT: usize = 4;
+pub const TOP_QUICK: usize = 0;
+pub const TOP_SETTINGS: usize = 1;
+pub const TOP_COUNT: usize = 2;
 
-pub const HERO_RESUME: usize = 0;
-#[allow(dead_code)]
-pub const HERO_DETAILS: usize = 1;
-
-/// Quick settings layout: six tiles in two columns, then two full-width rows.
-pub const QS_TILES: usize = 6;
+/// Quick settings layout: five tiles in two columns, then two full-width rows.
+pub const QS_TILES: usize = 5;
 pub const QS_WIFI: usize = 0;
-pub const QS_BLUETOOTH: usize = 1;
-pub const QS_PICTURE: usize = 2;
-pub const QS_SOUND: usize = 3;
-pub const QS_INPUT: usize = 4;
-pub const QS_SLEEP: usize = 5;
-pub const QS_ALL_SETTINGS: usize = 6;
-pub const QS_POWER: usize = 7;
-#[allow(dead_code)]
-pub const QS_COUNT: usize = 8;
+pub const QS_PICTURE: usize = 1;
+pub const QS_SOUND: usize = 2;
+pub const QS_INPUT: usize = 3;
+pub const QS_SLEEP: usize = 4;
+pub const QS_ALL_SETTINGS: usize = 5;
+pub const QS_POWER: usize = 6;
 
 pub const ALL_APPS_COLUMNS: usize = 6;
 
@@ -89,14 +75,12 @@ pub const PLAYER_INFO_MAX_SCROLL: usize = 12;
 pub const CAT_NETWORK: usize = 0;
 pub const CAT_DISPLAY: usize = 1;
 pub const CAT_SOUND: usize = 2;
-pub const CAT_APPS: usize = 3;
-pub const CAT_REMOTES: usize = 4;
-pub const CAT_PROFILES: usize = 5;
-pub const CAT_PRIVACY: usize = 6;
-pub const CAT_ACCESSIBILITY: usize = 7;
+pub const CAT_REMOTES: usize = 3;
+pub const CAT_PRIVACY: usize = 4;
+pub const CAT_ACCESSIBILITY: usize = 5;
 #[allow(dead_code)]
-pub const CAT_SYSTEM: usize = 8;
-pub const CAT_COUNT: usize = 9;
+pub const CAT_SYSTEM: usize = 6;
+pub const CAT_COUNT: usize = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogKind {
@@ -130,7 +114,6 @@ pub struct Dialog {
 pub struct Counts {
     /// App tiles on Home, including the trailing "All apps" tile.
     pub home_apps: usize,
-    pub continue_items: usize,
     pub all_apps: usize,
     /// Focusable rows in each settings category's detail pane.
     pub setting_rows: [usize; CAT_COUNT],
@@ -153,8 +136,6 @@ pub enum Effect {
     Moved,
     /// Launch app `i` (index into the full app list).
     LaunchApp(usize),
-    /// Start playing continue-watching item `i`.
-    Play(usize),
     /// OK on a settings row.
     ActivateSetting { category: usize, row: usize },
     /// Back on a settings sub-page (an audio device's settings): the
@@ -162,9 +143,6 @@ pub enum Effect {
     CloseSubPage,
     /// OK on a quick settings tile.
     QuickTile(usize),
-    Search,
-    Profile,
-    Details,
     PlayPause,
     Seek(i64),
     StopPlayback,
@@ -196,12 +174,9 @@ pub struct Nav {
     pub dialog: Option<Dialog>,
     pub home_zone: HomeZone,
     pub home_top: usize,
-    pub home_hero: usize,
     pub home_app: usize,
-    pub home_continue: usize,
-    /// `None` = header buttons row; otherwise index in the grid.
-    pub all_apps: Option<usize>,
-    pub all_apps_header: usize,
+    /// Focused tile in the All apps grid.
+    pub all_apps: usize,
     pub quick: usize,
     pub settings_cat: usize,
     pub settings_row: usize,
@@ -243,12 +218,9 @@ impl Nav {
             quick_open: false,
             dialog: None,
             home_zone: HomeZone::Apps,
-            home_top: TOP_SEARCH,
-            home_hero: HERO_RESUME,
+            home_top: TOP_QUICK,
             home_app: 0,
-            home_continue: 0,
-            all_apps: Some(0),
-            all_apps_header: 0,
+            all_apps: 0,
             quick: QS_WIFI,
             settings_cat: CAT_DISPLAY,
             settings_row: 0,
@@ -310,7 +282,7 @@ impl Nav {
 
     pub fn open_all_apps(&mut self) {
         self.quick_open = false;
-        self.all_apps = Some(0);
+        self.all_apps = 0;
         self.go(Screen::AllApps);
     }
 
@@ -360,16 +332,10 @@ impl Nav {
     pub fn clamp(&mut self, c: &Counts) {
         let clamp = |i: &mut usize, len: usize| *i = (*i).min(len.saturating_sub(1));
         clamp(&mut self.home_app, c.home_apps);
-        clamp(&mut self.home_continue, c.continue_items);
-        if let Some(i) = &mut self.all_apps {
-            clamp(i, c.all_apps);
-        }
+        clamp(&mut self.all_apps, c.all_apps);
         clamp(&mut self.settings_row, c.setting_rows[self.settings_cat]);
         if self.settings_in_detail && c.setting_rows[self.settings_cat] == 0 {
             self.settings_in_detail = false;
-        }
-        if self.home_zone == HomeZone::Continue && c.continue_items == 0 {
-            self.home_zone = HomeZone::Apps;
         }
         clamp(&mut self.files_volume, c.files_volumes);
         clamp(&mut self.files_row, c.files_rows);
@@ -573,12 +539,13 @@ impl Nav {
         let q = self.quick;
         let next = match action {
             Action::Left if q < QS_TILES && q % 2 == 1 => Some(q - 1),
-            Action::Right if q < QS_TILES && q % 2 == 0 => Some(q + 1),
+            Action::Right if q % 2 == 0 && q + 1 < QS_TILES => Some(q + 1),
             Action::Up if q >= 2 && q < QS_TILES => Some(q - 2),
-            Action::Up if q == QS_ALL_SETTINGS => Some(QS_TILES - 2),
+            // From the rows below the tiles: the first tile of the last row.
+            Action::Up if q == QS_ALL_SETTINGS => Some((QS_TILES - 1) / 2 * 2),
             Action::Up if q == QS_POWER => Some(QS_ALL_SETTINGS),
             Action::Down if q + 2 < QS_TILES => Some(q + 2),
-            Action::Down if q == QS_TILES - 2 || q == QS_TILES - 1 => Some(QS_ALL_SETTINGS),
+            Action::Down if q < QS_TILES => Some(QS_ALL_SETTINGS),
             Action::Down if q == QS_ALL_SETTINGS => Some(QS_POWER),
             _ => None,
         };
@@ -633,46 +600,18 @@ impl Nav {
                 }
             }
             (Top, Action::Down) => {
-                self.home_zone = Hero;
-                moved
-            }
-            (Top, Action::Ok) => match self.home_top {
-                TOP_SEARCH => vec![Effect::Search],
-                TOP_QUICK => {
-                    self.quick_open = true;
-                    self.quick = QS_WIFI;
-                    moved
-                }
-                TOP_SETTINGS => {
-                    self.open_settings(CAT_DISPLAY, c);
-                    moved
-                }
-                _ => vec![Effect::Profile],
-            },
-            (Hero, Action::Left | Action::Right) => {
-                let d = if action == Action::Left { -1 } else { 1 };
-                match step(self.home_hero, 2, d) {
-                    Some(i) => {
-                        self.home_hero = i;
-                        moved
-                    }
-                    None => vec![],
-                }
-            }
-            (Hero, Action::Up) => {
-                self.home_zone = Top;
-                moved
-            }
-            (Hero, Action::Down) => {
                 self.home_zone = Apps;
                 moved
             }
-            (Hero, Action::Ok) => {
-                if self.home_hero == HERO_RESUME {
-                    vec![Effect::Play(0)]
-                } else {
-                    vec![Effect::Details]
+            (Top, Action::Ok) => {
+                match self.home_top {
+                    TOP_SETTINGS => self.open_settings(CAT_DISPLAY, c),
+                    _ => {
+                        self.quick_open = true;
+                        self.quick = QS_WIFI;
+                    }
                 }
+                moved
             }
             (Apps, Action::Left | Action::Right) => {
                 let d = if action == Action::Left { -1 } else { 1 };
@@ -685,11 +624,7 @@ impl Nav {
                 }
             }
             (Apps, Action::Up) => {
-                self.home_zone = Hero;
-                moved
-            }
-            (Apps, Action::Down) if c.continue_items > 0 => {
-                self.home_zone = Continue;
+                self.home_zone = Top;
                 moved
             }
             (Apps, Action::Ok) => {
@@ -700,21 +635,6 @@ impl Nav {
                     vec![Effect::LaunchApp(self.home_app)]
                 }
             }
-            (Continue, Action::Left | Action::Right) => {
-                let d = if action == Action::Left { -1 } else { 1 };
-                match step(self.home_continue, c.continue_items, d) {
-                    Some(i) => {
-                        self.home_continue = i;
-                        moved
-                    }
-                    None => vec![],
-                }
-            }
-            (Continue, Action::Up) => {
-                self.home_zone = Apps;
-                moved
-            }
-            (Continue, Action::Ok) => vec![Effect::Play(self.home_continue)],
             // Back on Home returns focus to the start of the apps row.
             (_, Action::Back) => {
                 if self.home_zone == Apps && self.home_app == 0 {
@@ -730,53 +650,27 @@ impl Nav {
     }
 
     fn handle_all_apps(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
-        let moved = vec![Effect::Moved];
-        match (self.all_apps, action) {
-            (_, Action::Back) => {
+        let i = self.all_apps;
+        let next = match action {
+            Action::Back => {
                 self.go_back();
-                moved
+                return vec![Effect::Moved];
             }
-            (None, Action::Left | Action::Right) => {
-                let d = if action == Action::Left { -1 } else { 1 };
-                match step(self.all_apps_header, 2, d) {
-                    Some(i) => {
-                        self.all_apps_header = i;
-                        moved
-                    }
-                    None => vec![],
-                }
+            Action::Ok if i < c.all_apps => return vec![Effect::LaunchApp(i)],
+            Action::Left if i % ALL_APPS_COLUMNS > 0 => Some(i - 1),
+            Action::Right if i % ALL_APPS_COLUMNS < ALL_APPS_COLUMNS - 1 && i + 1 < c.all_apps => Some(i + 1),
+            Action::Up => i.checked_sub(ALL_APPS_COLUMNS),
+            Action::Down if i + ALL_APPS_COLUMNS < c.all_apps => Some(i + ALL_APPS_COLUMNS),
+            // Partial last row: land on its last tile.
+            Action::Down if (i / ALL_APPS_COLUMNS + 1) * ALL_APPS_COLUMNS < c.all_apps => Some(c.all_apps - 1),
+            _ => None,
+        };
+        match next {
+            Some(n) => {
+                self.all_apps = n;
+                vec![Effect::Moved]
             }
-            (None, Action::Down) if c.all_apps > 0 => {
-                self.all_apps = Some(0);
-                moved
-            }
-            (None, Action::Ok) => vec![Effect::Search],
-            (Some(i), Action::Left) if i % ALL_APPS_COLUMNS > 0 => {
-                self.all_apps = Some(i - 1);
-                moved
-            }
-            (Some(i), Action::Right) if i % ALL_APPS_COLUMNS < ALL_APPS_COLUMNS - 1 && i + 1 < c.all_apps => {
-                self.all_apps = Some(i + 1);
-                moved
-            }
-            (Some(i), Action::Up) => {
-                self.all_apps = i.checked_sub(ALL_APPS_COLUMNS);
-                moved
-            }
-            (Some(i), Action::Down) => {
-                if i + ALL_APPS_COLUMNS < c.all_apps {
-                    self.all_apps = Some(i + ALL_APPS_COLUMNS);
-                    moved
-                } else if (i / ALL_APPS_COLUMNS + 1) * ALL_APPS_COLUMNS < c.all_apps {
-                    // Partial last row: land on its last tile.
-                    self.all_apps = Some(c.all_apps - 1);
-                    moved
-                } else {
-                    vec![]
-                }
-            }
-            (Some(i), Action::Ok) => vec![Effect::LaunchApp(i)],
-            _ => vec![],
+            None => vec![],
         }
     }
 
@@ -794,10 +688,6 @@ impl Nav {
                         }
                         None => vec![],
                     }
-                }
-                Action::Right | Action::Ok if self.settings_cat == CAT_APPS && action == Action::Ok => {
-                    self.open_all_apps();
-                    moved
                 }
                 Action::Right | Action::Ok if c.setting_rows[self.settings_cat] > 0 => {
                     self.settings_in_detail = true;
@@ -878,9 +768,8 @@ mod tests {
     fn counts() -> Counts {
         Counts {
             home_apps: 8,
-            continue_items: 4,
             all_apps: 14,
-            setting_rows: [5, 8, 3, 0, 0, 0, 0, 0, 4],
+            setting_rows: [5, 8, 3, 0, 0, 0, 4],
             files_volumes: 2,
             files_rows: 3,
             files_depth: 0,
@@ -908,10 +797,7 @@ mod tests {
         let mut n = booted();
         assert_eq!(n.home_zone, HomeZone::Apps);
         n.handle(Action::Up, &c);
-        assert_eq!(n.home_zone, HomeZone::Hero);
-        n.handle(Action::Up, &c);
         assert_eq!(n.home_zone, HomeZone::Top);
-        n.handle(Action::Right, &c);
         n.handle(Action::Right, &c);
         assert_eq!(n.home_top, TOP_SETTINGS);
         n.handle(Action::Ok, &c);
@@ -952,13 +838,13 @@ mod tests {
         n.open_all_apps();
         n.handle(Action::Down, &c);
         n.handle(Action::Right, &c);
-        assert_eq!(n.all_apps, Some(7));
+        assert_eq!(n.all_apps, 7);
         n.handle(Action::Down, &c);
-        assert_eq!(n.all_apps, Some(13));
+        assert_eq!(n.all_apps, 13);
         n.handle(Action::Up, &c);
         n.handle(Action::Up, &c);
-        n.handle(Action::Up, &c);
-        assert_eq!(n.all_apps, None, "top row goes up into the header buttons");
+        assert_eq!(n.all_apps, 1);
+        assert!(n.handle(Action::Up, &c).is_empty(), "nothing above the top row");
     }
 
     #[test]
@@ -968,11 +854,16 @@ mod tests {
         n.handle(Action::Menu, &c);
         assert!(n.quick_open);
         n.handle(Action::Right, &c);
-        assert_eq!(n.quick, QS_BLUETOOTH);
+        assert_eq!(n.quick, QS_PICTURE);
         n.handle(Action::Down, &c);
-        n.handle(Action::Down, &c);
+        assert_eq!(n.quick, QS_INPUT);
+        // Nothing below Input: the tile under the grid takes focus.
         n.handle(Action::Down, &c);
         assert_eq!(n.quick, QS_ALL_SETTINGS);
+        n.handle(Action::Up, &c);
+        assert_eq!(n.quick, QS_SLEEP);
+        assert!(n.handle(Action::Right, &c).is_empty(), "Sleep is alone on its row");
+        n.handle(Action::Down, &c);
         n.handle(Action::Down, &c);
         assert_eq!(n.quick, QS_POWER);
         n.handle(Action::Ok, &c);
@@ -990,7 +881,7 @@ mod tests {
         assert!(n.settings_in_detail);
         n.handle(Action::Left, &c);
         n.handle(Action::Down, &c); // Display
-        n.handle(Action::Down, &c); // Apps
+        n.handle(Action::Down, &c); // Sound
         n.handle(Action::Down, &c); // Remotes (no rows)
         assert!(n.handle(Action::Right, &c).is_empty());
         assert!(!n.settings_in_detail);
@@ -1084,7 +975,6 @@ mod tests {
     fn home_key_lands_on_apps_row() {
         let c = counts();
         let mut n = booted();
-        n.handle(Action::Up, &c);
         n.handle(Action::Up, &c);
         assert_eq!(n.home_zone, HomeZone::Top);
         n.handle(Action::Home, &c);
