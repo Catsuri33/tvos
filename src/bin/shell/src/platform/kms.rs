@@ -285,6 +285,21 @@ impl Host for KmsHost {
         r
     }
 
+    fn switch_output(
+        &self,
+        mode: Option<Mode>,
+        hdr: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+    ) -> (Result<(), String>, Result<(), String>) {
+        let (m, h) = self.display.borrow_mut().switch_output(mode, hdr);
+        // New buffers, black: everything is drawn again.
+        self.redraw_all.set(true);
+        if let Some(v) = self.video.borrow_mut().as_mut() {
+            v.display_reset();
+        }
+        self.window.request_redraw();
+        (m.map_err(|e| e.to_string()), h.map_err(|e| e.to_string()))
+    }
+
     fn video_totals(&self) -> Option<crate::platform::video::FrameTotals> {
         self.video.borrow().as_ref().map(|v| v.totals)
     }

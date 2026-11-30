@@ -58,6 +58,18 @@ pub trait Host {
     fn set_hdr(&self, _signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>) -> Result<(), String> {
         Err("no display owned in this backend".into())
     }
+    /// Playback's output: a mode to switch to and an HDR signal to switch
+    /// to, together where the display can (the TV resyncs once). How each
+    /// went.
+    fn switch_output(
+        &self,
+        mode: Option<Mode>,
+        hdr: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+    ) -> (Result<(), String>, Result<(), String>) {
+        let m = if mode.is_some() { self.switch_mode(mode) } else { Ok(()) };
+        let h = if hdr.is_some() { self.set_hdr(hdr) } else { Ok(()) };
+        (m, h)
+    }
     /// Show the player's video frames (the ring at `path`) under the UI, or
     /// stop (None). Backends without a display of their own ignore it.
     fn video(&self, _path: Option<&str>) {}

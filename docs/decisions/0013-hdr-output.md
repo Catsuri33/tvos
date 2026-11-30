@@ -23,6 +23,15 @@ commit the kernel may turn into a mode set):
 Going back restores `max bpc`, `Colorspace` Default, no metadata, and
 XRGB8888 buffers.
 
+**One switch.** When a video needs both another refresh rate (decision
+0004) and HDR, both go to the display in one atomic commit (the mode, `max
+bpc`, `Colorspace`, the HDR metadata and the new 10-bit buffers), so the TV
+resyncs once. Done one after the other, they were two modesets a second
+apart, and the TV went black twice. Without the atomic API, or if the
+driver refuses the commit, they are still done one after the other. There
+is no waiting for the TV afterwards: HDMI says nothing about when it shows
+a picture again, and a fixed pause would only guess.
+
 **The picture.** The shell tells the player the signal with the screen
 size (`PlayerCommand::Output { signal }`); the player makes a new frame
 ring and sends frames in that transfer as 10-bit BT.2020 RGB (swscale

@@ -185,10 +185,17 @@ impl Shell {
             PlayerEvent::Stats { stats } => self.player.stats = Some(stats),
             PlayerEvent::Opened { info } => {
                 if info.width > 0 {
-                    self.choose_playback_mode(&info);
-                    // HDR video: the TV switched to HDR if it can; frames are
-                    // made for the signal it gets.
-                    self.player.signal = self.choose_signal(&info);
+                    // The content's frame rate and HDR decide the output;
+                    // both change together, so the TV resyncs once. Frames
+                    // are made for the signal it gets.
+                    let mode = self.choose_playback_mode(&info);
+                    let hdr = self.choose_hdr(&info);
+                    self.display_changed();
+                    let (m, h) = self.host.switch_output(mode, hdr.map(|(e, m, _)| (e, m)));
+                    if let Some(mode) = mode {
+                        self.mode_switched(&info, mode, m);
+                    }
+                    self.player.signal = self.hdr_switched(&info, hdr.map(|(_, _, name)| name), h);
                     self.send_output();
                 }
                 self.player.info = Some(info);
@@ -212,13 +219,16 @@ impl Shell {
         }
     }
 
-    /// The signal for this video: HDR10 or HLG as the video is, if HDR is
-    /// Auto and the TV and the GPU can take it; else SDR, and the player
-    /// tone-maps HDR video.
-    pub(super) fn choose_signal(&mut self, info: &MediaInfo) -> DynamicRange {
+    /// The HDR signal for this video (and its name): HDR10 or HLG as the
+    /// video is, if HDR is Auto and the TV and the GPU can take it. None:
+    /// SDR, and the player tone-maps HDR video.
+    pub(super) fn choose_hdr(
+        &mut self,
+        info: &MediaInfo,
+    ) -> Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering, &'static str)> {
         use tvos_display::hdr::{Eotf, Mastering};
         let eotf = match info.dynamic_range {
-            DynamicRange::Sdr => return DynamicRange::Sdr,
+            DynamicRange::Sdr => return None,
             DynamicRange::Hdr10 => Eotf::Pq,
             DynamicRange::Hlg => Eotf::Hlg,
         };
@@ -226,7 +236,7 @@ impl Shell {
         let sdr = |why: String, note: &mut String| {
             log::info!("display: HDR video shown in SDR ({why}), tone-mapped: {tone}");
             *note = format!("SDR · 8-bit RGB · HDR video tone-mapped: {why}");
-            DynamicRange::Sdr
+            None
         };
         if self.store.get().hdr == HdrMode::Off {
             return sdr("HDR is Off".into(), &mut self.player.signal_note);
@@ -234,7 +244,7 @@ impl Shell {
         if let Some(why) = self.hdr_unavailable() {
             return sdr(why, &mut self.player.signal_note);
         }
-        let Some(d) = self.display() else { return DynamicRange::Sdr };
+        let d = self.display()?;
         let (takes, name) = match eotf {
             Eotf::Pq => (d.hdr_pq, "HDR10"),
             Eotf::Hlg => (d.hdr_hlg, "HLG"),
@@ -251,7 +261,14 @@ impl Shell {
             max_cll: m.max_cll,
             max_fall: m.max_fall,
         };
-        match self.host.set_hdr(Some((eotf, mastering))) {
+        Some((eotf, mastering, name))
+    }
+
+    /// How switching to the HDR signal `name` went (None: none was asked
+    /// for): the signal frames are made for.
+    fn hdr_switched(&mut self, info: &MediaInfo, name: Option<&str>, r: Result<(), String>) -> DynamicRange {
+        let Some(name) = name else { return DynamicRange::Sdr };
+        match r {
             Ok(()) => {
                 self.hdr_on = true;
                 self.player.signal_note = format!("{name} · 10-bit BT.2020 RGB, as the video is");
@@ -259,32 +276,43 @@ impl Shell {
             }
             Err(e) => {
                 log::warn!("display: can't switch the TV to {name}: {e}");
-                sdr(format!("switching to {name} failed: {e}"), &mut self.player.signal_note)
+                let tone = self.store.get().tone_mapping.label();
+                log::info!("display: HDR video shown in SDR (switching to {name} failed), tone-mapped: {tone}");
+                self.player.signal_note = format!("SDR · 8-bit RGB · HDR video tone-mapped: switching to {name} failed: {e}");
+                DynamicRange::Sdr
             }
         }
     }
 
-    pub(super) fn choose_playback_mode(&mut self, info: &MediaInfo) {
+    /// How switching to `mode` for this video went.
+    fn mode_switched(&mut self, info: &MediaInfo, mode: tvos_display::Mode, r: Result<(), String>) {
+        let fps = info.frame_rate();
+        match r {
+            Ok(()) => {
+                log::info!("display: {fps:.3} fps content -> {}", mode.label());
+                self.mode_switched = true;
+                self.player.display_note = format!("Switched to {}", mode.rate_label());
+            }
+            Err(e) => {
+                log::warn!("display: mode switch failed: {e}");
+                self.player.display_note = format!("Switch to {} failed: {e}", mode.rate_label());
+            }
+        }
+    }
+
+    /// The mode for this video's frame rate, if the output should switch to
+    /// one (VRR and staying put are done here; notes say what happened).
+    pub(super) fn choose_playback_mode(&mut self, info: &MediaInfo) -> Option<tvos_display::Mode> {
         let (Some(policy), Some(disp)) = (&self.display_policy, self.display()) else {
             log::info!("player: {:.3} fps content; no display owned, no mode switch", info.frame_rate());
             self.player.display_note = "None".into();
-            return;
+            return None;
         };
         let setting = self.store.get().match_frame_rate;
         let fps = info.frame_rate();
         use tvos_display::modes::PlaybackOutput;
         match tvos_display::modes::choose_playback_output(policy, setting, &disp.offered, disp.mode, disp.vrr(), fps) {
-            PlaybackOutput::Mode(mode) => match self.switch_mode(Some(mode)) {
-                Ok(()) => {
-                    log::info!("display: {fps:.3} fps content -> {}", mode.label());
-                    self.mode_switched = true;
-                    self.player.display_note = format!("Switched to {}", mode.rate_label());
-                }
-                Err(e) => {
-                    log::warn!("display: mode switch failed: {e}");
-                    self.player.display_note = format!("Switch to {} failed: {e}", mode.rate_label());
-                }
-            },
+            PlaybackOutput::Mode(mode) => return Some(mode),
             PlaybackOutput::Vrr { refresh, repeat } => match self.set_vrr(true) {
                 Ok(()) => {
                     log::info!(
@@ -318,6 +346,7 @@ impl Shell {
                 );
             }
         }
+        None
     }
 
     /// Show the player screen with its information panel for a title
