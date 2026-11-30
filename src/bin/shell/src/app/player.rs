@@ -16,6 +16,8 @@ pub(super) struct PlayerView {
     pub(super) stats: Option<PlaybackStats>,
     /// What the display did for this video, in words.
     pub(super) display_note: String,
+    /// The signal the TV gets for this video, for the information panel.
+    pub(super) signal_note: String,
     pub(super) info: Option<MediaInfo>,
     pub(super) state: Option<PlaybackState>,
     pub(super) position_ms: u64,
@@ -98,13 +100,14 @@ impl Shell {
         self.player.now = Some(now);
         self.player.stats = None;
         self.player.display_note = String::new();
+        self.player.signal_note = String::new();
         self.player.info = None;
         self.player.tracks = (None, None);
         self.player.state = Some(PlaybackState::Opening);
         self.player.position_ms = 0;
-        // Frames are made at the screen's size.
+        // Frames are made at the screen's size, SDR until an HDR video opens.
         if let Some(d) = self.display() {
-            self.services.player(PlayerCommand::Output { width: d.mode.width, height: d.mode.height });
+            self.services.player(PlayerCommand::Output { width: d.mode.width, height: d.mode.height, signal: DynamicRange::Sdr });
         }
         self.services.player(PlayerCommand::Open { uri });
         self.revert_mode_at = None;
@@ -124,6 +127,13 @@ impl Shell {
         self.player.state = None;
         self.player.info = None;
         self.nav.leave_player();
+        if self.hdr_on {
+            // Menus are SDR: the TV goes back at once.
+            if let Err(e) = self.host.set_hdr(None) {
+                log::warn!("display: can't go back to SDR: {e}");
+            }
+            self.hdr_on = false;
+        }
         if self.vrr_on {
             // No blackout to avoid: back to the fixed refresh rate at once.
             if let Err(e) = self.set_vrr(false) {
@@ -151,6 +161,12 @@ impl Shell {
             PlayerEvent::Opened { info } => {
                 if info.width > 0 {
                     self.choose_playback_mode(&info);
+                    // HDR video: the TV switched to HDR if it can; frames are
+                    // made for the signal it gets.
+                    let signal = self.choose_signal(&info);
+                    if let Some(d) = self.display() {
+                        self.services.player(PlayerCommand::Output { width: d.mode.width, height: d.mode.height, signal });
+                    }
                 }
                 self.player.info = Some(info);
                 // Start only after the mode switch: TVs blank while they resync.
@@ -169,6 +185,58 @@ impl Shell {
                 if self.nav.screen == Screen::Player {
                     self.stop_playback();
                 }
+            }
+        }
+    }
+
+    /// The signal for this video: HDR10 or HLG as the video is, if HDR is
+    /// Auto and the TV and the GPU can take it; else SDR, and the player
+    /// tone-maps HDR video.
+    pub(super) fn choose_signal(&mut self, info: &MediaInfo) -> DynamicRange {
+        use tvos_display::hdr::{Eotf, Mastering};
+        let eotf = match info.dynamic_range {
+            DynamicRange::Sdr => return DynamicRange::Sdr,
+            DynamicRange::Hdr10 => Eotf::Pq,
+            DynamicRange::Hlg => Eotf::Hlg,
+        };
+        let tone = self.store.get().tone_mapping.label();
+        let sdr = |why: String, note: &mut String| {
+            log::info!("display: HDR video shown in SDR ({why}), tone-mapped: {tone}");
+            *note = format!("SDR · 8-bit RGB · HDR video tone-mapped: {why}");
+            DynamicRange::Sdr
+        };
+        if self.store.get().hdr == HdrMode::Off {
+            return sdr("HDR is Off".into(), &mut self.player.signal_note);
+        }
+        if let Some(why) = self.hdr_unavailable() {
+            return sdr(why, &mut self.player.signal_note);
+        }
+        let Some(d) = self.display() else { return DynamicRange::Sdr };
+        let (takes, name) = match eotf {
+            Eotf::Pq => (d.hdr_pq, "HDR10"),
+            Eotf::Hlg => (d.hdr_hlg, "HLG"),
+        };
+        if !takes {
+            return sdr(format!("the TV doesn't accept {name}"), &mut self.player.signal_note);
+        }
+        let m = info.mastering.unwrap_or_default();
+        let mastering = Mastering {
+            primaries: m.primaries,
+            white: m.white,
+            max_nits: m.max_nits,
+            min_nits: m.min_nits,
+            max_cll: m.max_cll,
+            max_fall: m.max_fall,
+        };
+        match self.host.set_hdr(Some((eotf, mastering))) {
+            Ok(()) => {
+                self.hdr_on = true;
+                self.player.signal_note = format!("{name} · 10-bit BT.2020 RGB, as the video is");
+                info.dynamic_range
+            }
+            Err(e) => {
+                log::warn!("display: can't switch the TV to {name}: {e}");
+                sdr(format!("switching to {name} failed: {e}"), &mut self.player.signal_note)
             }
         }
     }
@@ -333,7 +401,8 @@ impl Shell {
                 (false, None, _) => "Off · not supported by the TV".into(),
             };
             line("DISPLAY", "VRR", vrr, false);
-            line("DISPLAY", "Signal", "SDR · 8-bit RGB".into(), false);
+            let signal = if p.signal_note.is_empty() { "SDR · 8-bit RGB".to_string() } else { p.signal_note.clone() };
+            line("DISPLAY", "Signal", signal, false);
             let tv_hdr = match (d.hdr_pq, d.hdr_hlg) {
                 (true, true) => "HDR10 · HLG",
                 (true, false) => "HDR10",

@@ -1,10 +1,9 @@
 # 0012: HDR video on an SDR screen is tone-mapped on the CPU
 
 **Decision.** HDR video (PQ / HDR10, HLG) shown while the TV isn't in HDR
-is tone-mapped into SDR by the player, in `src/lib/av/csrc/tonemap.c`,
-with a curve the user picks: Settings > Display > Tone mapping. The TV
-isn't switched to HDR in this build (no HDR output yet), so for now this
-is how all HDR video is shown.
+(HDR Off, or a TV or GPU that can't take it, decision 0013) is
+tone-mapped into SDR by the player, in `src/lib/av/csrc/tonemap.c`, with
+a curve the user picks: Settings > Display > Tone mapping.
 
 **The curves.** Each maps the content's brightness, up to its peak, onto
 the SDR screen, whose 100% stands for diffuse white (203 nits, ITU-R
@@ -35,7 +34,6 @@ The player reads the setting at open and every second while playing; a
 change applies from the next frame. The information panel shows the curve,
 the transfer and the peak in use.
 
-**Not done.** HDR output (HDR_OUTPUT_METADATA, the TV in HDR10 or HLG):
-with it, tone mapping becomes what HDR Off means and Auto sends HDR as is.
-Dolby Vision's dynamic metadata is ignored (its HDR10 base layer is what
-plays). Tone mapping on the GPU (libplacebo) comes with the plane path.
+**Not done.** Dolby Vision's dynamic metadata is ignored (its HDR10 base
+layer is what plays). Tone mapping on the GPU (libplacebo) comes with the
+plane path.

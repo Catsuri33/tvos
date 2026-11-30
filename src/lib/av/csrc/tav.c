@@ -75,6 +75,14 @@ struct tav {
     size_t hdr_size;
     int tone_profile;
     double hdr_peak;
+    /* The screen's signal (tav_set_hdr_output): 0 SDR, else TONE_PQ or
+     * TONE_HLG. HDR frames in it are sent as they are, 10-bit. */
+    int out_transfer;
+    /* HDR metadata from the first frame (HEVC SEI), for files whose
+     * container has none: what the TV is told when it switches to HDR. */
+    AVMasteringDisplayMetadata first_md;
+    AVContentLightMetadata first_cll;
+    int has_first_md, has_first_cll;
     char tone_desc[64];
     int out_w, out_h;
     /* Last decoded video frame: on the GPU (VAAPI) or in system memory.
@@ -163,6 +171,43 @@ fail:
     return r;
 }
 
+int tav_next(tav *t, int64_t *pts_us);
+int tav_seek(tav *t, int64_t us);
+
+/* HDR video whose container carries no mastering metadata (it is in the
+ * HEVC SEI): decode the first frame for it, then go back to the start. */
+static void probe_hdr_metadata(tav *t) {
+    if (t->vi < 0)
+        return;
+    const AVCodecParameters *p = t->fmt->streams[t->vi]->codecpar;
+    if (p->color_trc != AVCOL_TRC_SMPTE2084 ||
+        av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_MASTERING_DISPLAY_METADATA))
+        return;
+    int64_t pts;
+    for (int i = 0; i < 1000; i++) {
+        int r = tav_next(t, &pts);
+        if (r <= 0)
+            break;
+        if (r != TAV_VIDEO)
+            continue;
+        const AVFrameSideData *sd = av_frame_get_side_data(t->vlast, AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
+        if (sd) {
+            t->first_md = *(const AVMasteringDisplayMetadata *)sd->data;
+            t->has_first_md = 1;
+        }
+        sd = av_frame_get_side_data(t->vlast, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
+        if (sd) {
+            t->first_cll = *(const AVContentLightMetadata *)sd->data;
+            t->has_first_cll = 1;
+        }
+        break;
+    }
+    int64_t start = t->fmt->start_time != AV_NOPTS_VALUE ? t->fmt->start_time : 0;
+    tav_seek(t, start);
+    t->frames_decoded = t->gpu_frames = 0;
+    t->vpts_us = t->apts_us = AV_NOPTS_VALUE;
+}
+
 tav *tav_open(const char *url, int hwaccel, char *err, int errlen) {
     struct tav *t = calloc(1, sizeof *t);
     if (!t) {
@@ -218,6 +263,7 @@ tav *tav_open(const char *url, int hwaccel, char *err, int errlen) {
         if (vendor && display)
             snprintf(t->hw_driver, sizeof t->hw_driver, "%s", vendor(display));
     }
+    probe_hdr_metadata(t);
     return t;
 fail:
     err_str(r, err, errlen);
@@ -334,6 +380,29 @@ void tav_info(tav *t, struct tav_info *i) {
         snprintf(i->frame_sw_format, sizeof i->frame_sw_format, "%s", n ? n : "");
         i->frames_decoded = t->frames_decoded;
         snprintf(i->tone_map, sizeof i->tone_map, "%s", t->tone_desc);
+        const AVPacketSideData *sd =
+            av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_MASTERING_DISPLAY_METADATA);
+        const AVMasteringDisplayMetadata *m = sd ? (const void *)sd->data : t->has_first_md ? &t->first_md : NULL;
+        if (m) {
+            if (m->has_primaries) {
+                for (int c = 0; c < 3; c++) {
+                    i->mastering_xy[c * 2] = av_q2d(m->display_primaries[c][0]);
+                    i->mastering_xy[c * 2 + 1] = av_q2d(m->display_primaries[c][1]);
+                }
+                i->mastering_xy[6] = av_q2d(m->white_point[0]);
+                i->mastering_xy[7] = av_q2d(m->white_point[1]);
+            }
+            if (m->has_luminance) {
+                i->mastering_max = av_q2d(m->max_luminance);
+                i->mastering_min = av_q2d(m->min_luminance);
+            }
+        }
+        sd = av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_CONTENT_LIGHT_LEVEL);
+        const AVContentLightMetadata *cll = sd ? (const void *)sd->data : t->has_first_cll ? &t->first_cll : NULL;
+        if (cll) {
+            i->max_cll = (int)cll->MaxCLL;
+            i->max_fall = (int)cll->MaxFALL;
+        }
         i->gpu_frames = t->gpu_frames;
     }
     if (t->ai >= 0) {
@@ -582,12 +651,44 @@ static struct SwsContext *scaler(tav *t, const AVFrame *f, int w, int h, int hdr
 }
 
 /* Blend one libass image (an alpha mask in one colour) into BGRX. */
-static void blend_ass(uint8_t *dst, int stride, int ow, int oh, const ASS_Image *im) {
+/* A subtitle colour, in the output's format: 8-bit BT.709, or (in an HDR
+ * signal) 10-bit codes of that signal. */
+struct subcol {
+    int c[3];
+    int deep; /* XRGB2101010 */
+};
+
+static struct subcol sub_colour(int transfer, int r, int g, int b) {
+    struct subcol s = {{r, g, b}, transfer != 0};
+    if (transfer) {
+        uint16_t o[3];
+        tone_sdr_in_hdr(transfer, (uint8_t)r, (uint8_t)g, (uint8_t)b, o);
+        s.c[0] = o[0], s.c[1] = o[1], s.c[2] = o[2];
+    }
+    return s;
+}
+
+/* `c` at opacity `a` (0..255) over pixel `p`. */
+static inline uint32_t blend_px(uint32_t p, const struct subcol *c, int a) {
+    int k = 255 - a;
+    if (c->deep) {
+        uint32_t r = ((uint32_t)c->c[0] * a + ((p >> 20) & 1023) * k + 127) / 255;
+        uint32_t g = ((uint32_t)c->c[1] * a + ((p >> 10) & 1023) * k + 127) / 255;
+        uint32_t b = ((uint32_t)c->c[2] * a + (p & 1023) * k + 127) / 255;
+        return r << 20 | g << 10 | b;
+    }
+    uint32_t r = ((uint32_t)c->c[0] * a + ((p >> 16) & 255) * k + 127) / 255;
+    uint32_t g = ((uint32_t)c->c[1] * a + ((p >> 8) & 255) * k + 127) / 255;
+    uint32_t b = ((uint32_t)c->c[2] * a + (p & 255) * k + 127) / 255;
+    return r << 16 | g << 8 | b;
+}
+
+static void blend_ass(uint8_t *dst, int stride, int ow, int oh, const ASS_Image *im, int transfer) {
     uint32_t c = im->color;
     int opacity = 255 - (int)(c & 0xff);
     if (!opacity)
         return;
-    int cr = (int)(c >> 24), cg = (int)(c >> 16) & 255, cb = (int)(c >> 8) & 255;
+    struct subcol col = sub_colour(transfer, (int)(c >> 24), (int)(c >> 16) & 255, (int)(c >> 8) & 255);
     for (int y = 0; y < im->h; y++) {
         int dy = im->dst_y + y;
         if (dy < 0 || dy >= oh)
@@ -598,12 +699,7 @@ static void blend_ass(uint8_t *dst, int stride, int ow, int oh, const ASS_Image 
             int dx = im->dst_x + x;
             if (dx < 0 || dx >= ow || !m[x])
                 continue;
-            int a = (m[x] * opacity + 127) / 255, k = 255 - a;
-            uint32_t p = row[dx];
-            int r = (cr * a + (int)((p >> 16) & 255) * k + 127) / 255;
-            int g = (cg * a + (int)((p >> 8) & 255) * k + 127) / 255;
-            int b = (cb * a + (int)(p & 255) * k + 127) / 255;
-            row[dx] = (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+            row[dx] = blend_px(row[dx], &col, (m[x] * opacity + 127) / 255);
         }
     }
 }
@@ -611,7 +707,7 @@ static void blend_ass(uint8_t *dst, int stride, int ow, int oh, const ASS_Image 
 /* Text subtitles at `pts_us` over the frame: libass lays them out on the
  * whole output, the bars included (below a wide film's picture). Returns
  * whether anything was drawn. */
-static int draw_ass(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, int y0, int w, int h) {
+static int draw_ass(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, int y0, int w, int h, int transfer) {
     const AVFrame *f = t->vlast;
     int key[6] = {t->out_w, t->out_h, x0, y0, f->width, f->height};
     if (memcmp(key, t->ass_key, sizeof key)) {
@@ -623,7 +719,7 @@ static int draw_ass(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, in
     }
     int drew = 0;
     for (ASS_Image *im = ass_render_frame(t->assr, t->asst, pts_us / 1000, NULL); im; im = im->next) {
-        blend_ass(dst, stride, t->out_w, t->out_h, im);
+        blend_ass(dst, stride, t->out_w, t->out_h, im, transfer);
         drew = 1;
     }
     return drew;
@@ -631,7 +727,7 @@ static int draw_ass(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, in
 
 /* Picture subtitles showing at `pts_us`, scaled from their canvas (the
  * disc's frame, usually the video's size) onto the picture. */
-static int draw_bitmaps(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, int y0, int w, int h) {
+static int draw_bitmaps(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, int y0, int w, int h, int transfer) {
     /* Gone for good: before the shown frame. */
     int keep = 0;
     for (int i = 0; i < t->nbsubs; i++) {
@@ -655,6 +751,11 @@ static int draw_bitmaps(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0
             if (r->type != SUBTITLE_BITMAP || r->w <= 0 || r->h <= 0 || !r->data[1])
                 continue;
             const uint32_t *pal = (const uint32_t *)r->data[1];
+            /* Its colours in the output's format (r->nb_colors of them). */
+            struct subcol cols[256];
+            int ncol = r->nb_colors > 0 && r->nb_colors <= 256 ? r->nb_colors : 256;
+            for (int i = 0; i < ncol; i++)
+                cols[i] = sub_colour(transfer, (int)(pal[i] >> 16) & 255, (int)(pal[i] >> 8) & 255, (int)pal[i] & 255);
             int dx0 = x0 + (int)((int64_t)r->x * w / cw), dy0 = y0 + (int)((int64_t)r->y * h / ch);
             int dw = (int)((int64_t)r->w * w / cw), dh = (int)((int64_t)r->h * h / ch);
             for (int y = 0; y < dh; y++) {
@@ -667,15 +768,11 @@ static int draw_bitmaps(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0
                     int ox = dx0 + x;
                     if (ox < 0 || ox >= t->out_w)
                         continue;
-                    uint32_t c = pal[src[x * r->w / dw]];
-                    int a = (int)(c >> 24), k = 255 - a;
+                    int idx = src[x * r->w / dw];
+                    int a = idx < ncol ? (int)(pal[idx] >> 24) : 0;
                     if (!a)
                         continue;
-                    uint32_t p = row[ox];
-                    int rr = ((int)((c >> 16) & 255) * a + (int)((p >> 16) & 255) * k + 127) / 255;
-                    int gg = ((int)((c >> 8) & 255) * a + (int)((p >> 8) & 255) * k + 127) / 255;
-                    int bb = ((int)(c & 255) * a + (int)(p & 255) * k + 127) / 255;
-                    row[ox] = (uint32_t)rr << 16 | (uint32_t)gg << 8 | (uint32_t)bb;
+                    row[ox] = blend_px(row[ox], &cols[idx], a);
                     drew = 1;
                 }
             }
@@ -717,6 +814,10 @@ static double content_peak(tav *t, const AVFrame *f) {
 
 void tav_set_tone_mapping(tav *t, int profile) {
     t->tone_profile = profile;
+}
+
+void tav_set_hdr_output(tav *t, int transfer) {
+    t->out_transfer = transfer == TONE_PQ || transfer == TONE_HLG ? transfer : 0;
 }
 
 static void no_free(void *opaque, uint8_t *data) {
@@ -804,7 +905,12 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     av_frame_free(&out);
     if (r < 0)
         return r;
-    if (transfer) {
+    /* In the TV's own HDR signal: as it is, 10-bit. */
+    int deep = transfer && transfer == t->out_transfer;
+    if (deep) {
+        tone_pack10(t->hdr_buf, w * 3, pic, stride, w, h);
+        t->tone_desc[0] = 0;
+    } else if (transfer) {
         static const char *names[] = {"Natural", "Bright", "Filmic", "Reference"};
         int profile = t->tone_profile >= 0 && t->tone_profile <= 3 ? t->tone_profile : 0;
         double peak = transfer == TONE_HLG ? 1000 : content_peak(t, f);
@@ -821,9 +927,9 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     int drew = 0;
     if (t->si >= 0 && t->vpts_us != AV_NOPTS_VALUE) {
         if (t->sbitmap && t->sdec)
-            drew = draw_bitmaps(t, dst, stride, t->vpts_us, x0, y0, w, h);
+            drew = draw_bitmaps(t, dst, stride, t->vpts_us, x0, y0, w, h, deep ? transfer : 0);
         else if (t->asst && t->assr)
-            drew = draw_ass(t, dst, stride, t->vpts_us, x0, y0, w, h);
+            drew = draw_ass(t, dst, stride, t->vpts_us, x0, y0, w, h, deep ? transfer : 0);
     }
     if (drew) {
         for (int i = 0; i < t->nbarred; i++)

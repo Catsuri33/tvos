@@ -203,7 +203,7 @@ fn signal_lines(e: &Edid, d: &DisplayState) -> Vec<Line> {
     }
     desc.push(
         if d.hdr_metadata {
-            "The driver can send HDR metadata; TV OS doesn't output HDR yet."
+            "The driver can send HDR metadata: HDR video switches the TV to HDR (HDR set to Auto)."
         } else {
             "The driver can't send HDR metadata on this output."
         }

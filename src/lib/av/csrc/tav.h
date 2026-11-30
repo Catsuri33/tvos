@@ -45,6 +45,12 @@ struct tav_info {
     char frame_sw_format[32];/* frames copied from the GPU are in this format */
     int64_t frames_decoded, gpu_frames;
     char tone_map[64];       /* how HDR is tone-mapped: "Natural · PQ peak 1000 nits"; "" for SDR */
+    /* HDR mastering metadata from the container (0 if it has none): the
+     * display's R, G, B and white xy, its peak and black (nits), and the
+     * content's MaxCLL and MaxFALL. */
+    double mastering_xy[8];
+    double mastering_max, mastering_min;
+    int max_cll, max_fall;
 };
 
 /* `hwaccel`: decode video on the GPU (VA-API) when it can. */
@@ -67,6 +73,10 @@ int tav_seek(tav *t, int64_t us);
 /* How HDR frames are brought to SDR from the next one on: TONE_NATURAL,
  * TONE_BRIGHT, TONE_FILMIC or TONE_REFERENCE (tonemap.h). */
 void tav_set_tone_mapping(tav *t, int profile);
+/* The screen's signal: 0 SDR (HDR frames are tone-mapped, BGRX), or 1 PQ /
+ * 2 HLG: frames in that transfer are sent as they are, XRGB2101010 BT.2020,
+ * subtitles converted into it. */
+void tav_set_hdr_output(tav *t, int transfer);
 
 /* Audio and subtitle tracks, up to `max`; returns how many. */
 int tav_tracks(tav *t, struct tav_track *out, int max);

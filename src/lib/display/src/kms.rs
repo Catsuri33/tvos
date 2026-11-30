@@ -7,6 +7,7 @@
 //! lands on its own plane; the UI path only needs the primary plane.
 
 use crate::edid::{self, Edid};
+use crate::hdr::{self, Eotf, Mastering, SdrInHdr};
 use crate::modes::{self, Mode};
 use drm::control::{
     connector, crtc, dumbbuffer::DumbBuffer, framebuffer, ClipRect, Device as ControlDevice, PageFlipFlags,
@@ -130,7 +131,16 @@ pub struct KmsDisplay {
     pub auto_mode: Mode,
     pub info: DisplayInfo,
     vrr_on: bool,
+    /// The HDR signal the TV gets, if any (see [`Self::set_hdr`]): the
+    /// buffers are then 10-bit BT.2020 and the UI is converted into them.
+    hdr: Option<SdrInHdr>,
+    /// `max bpc` and the `HDR_OUTPUT_METADATA` blob while in HDR.
+    sdr_bpc: Option<u64>,
+    hdr_blob: Option<u64>,
 }
+
+/// Scanout buffers, their framebuffers and their mappings.
+type Buffers = ([DumbBuffer; 2], [framebuffer::Handle; 2], [Mapping; 2]);
 
 impl KmsDisplay {
     /// Open `/dev/dri/cardN` and take over its first connected output, at
@@ -228,8 +238,8 @@ impl KmsDisplay {
         };
 
         let (w, h) = drm_mode.size();
-        let (b0, f0, m0) = scanout_buffer(&card, (w as u32, h as u32))?;
-        let (b1, f1, m1) = scanout_buffer(&card, (w as u32, h as u32))?;
+        let (b0, f0, m0) = scanout_buffer(&card, (w as u32, h as u32), false)?;
+        let (b1, f1, m1) = scanout_buffer(&card, (w as u32, h as u32), false)?;
         card.set_crtc(crtc, Some(f0), (0, 0), &[conn.handle()], Some(drm_mode))?;
 
         let mode = to_mode(&drm_mode);
@@ -259,6 +269,9 @@ impl KmsDisplay {
             auto_mode: auto,
             info: DisplayInfo { connector: conn_name, mode, edid, offered, native, vrr_capable, driver, max_bpc, hdr_metadata },
             vrr_on: false,
+            hdr: None,
+            sdr_bpc: None,
+            hdr_blob: None,
         })
     }
 
@@ -276,7 +289,19 @@ impl KmsDisplay {
         self.buffers[self.back].pitch() as usize / 4
     }
 
-    /// Draw into the back buffer (XRGB8888, little endian).
+    /// The HDR signal the TV gets (None: SDR). While it is on, the buffers
+    /// are XRGB2101010 in that signal; [`Self::sdr_in_hdr`] converts SDR
+    /// pixels for them.
+    pub fn hdr(&self) -> Option<Eotf> {
+        self.hdr.as_ref().map(|h| h.eotf)
+    }
+
+    pub fn sdr_in_hdr(&self) -> Option<&SdrInHdr> {
+        self.hdr.as_ref()
+    }
+
+    /// Draw into the back buffer (XRGB8888, little endian; XRGB2101010
+    /// while in HDR).
     pub fn draw<R>(&mut self, f: impl FnOnce(&mut [u32], usize) -> R) -> R {
         let stride = self.stride();
         f(self.maps[self.back].pixels(), stride)
@@ -325,7 +350,21 @@ impl KmsDisplay {
         let full = damage.iter().any(|&(x, y, dw, dh)| x <= 0 && y <= 0 && x + dw as i32 >= w as i32 && y + dh as i32 >= h as i32);
         let older = if self.present == Present::Flip && !full { self.prev_damage.as_slice() } else { &[] };
         let rects = copy_rects(damage, older, w, h);
-        self.draw(|px, dst_stride| copy_into(px, dst_stride, shadow, stride, &rects));
+        let stride_dst = self.stride();
+        let hdr = self.hdr.take();
+        let px = self.maps[self.back].pixels();
+        match &hdr {
+            // The UI is SDR: converted into the HDR signal.
+            Some(conv) => {
+                for &(x1, y1, x2, y2) in &rects {
+                    for row in y1..y2 {
+                        conv.convert_row(&shadow[row * stride + x1..row * stride + x2], &mut px[row * stride_dst + x1..row * stride_dst + x2]);
+                    }
+                }
+            }
+            None => copy_into(px, stride_dst, shadow, stride, &rects),
+        }
+        self.hdr = hdr;
         self.prev_damage = damage.to_vec();
         self.present(damage)
     }
@@ -431,36 +470,8 @@ impl KmsDisplay {
             .find(|m| to_mode(m) == mode)
             .ok_or_else(|| io::Error::other("mode not offered by the display"))?;
         if mode.size() != self.info.mode.size() {
-            let (b0, f0, m0) = scanout_buffer(&self.card, mode.size())?;
-            let (b1, f1, m1) = match scanout_buffer(&self.card, mode.size()) {
-                Ok(b) => b,
-                Err(e) => {
-                    drop(m0);
-                    let _ = self.card.destroy_framebuffer(f0);
-                    let _ = self.card.destroy_dumb_buffer(b0);
-                    return Err(e);
-                }
-            };
-            if let Err(e) = self.card.set_crtc(self.crtc, Some(f0), (0, 0), &[self.connector], Some(m)) {
-                drop((m0, m1));
-                for (fb, db) in [(f0, b0), (f1, b1)] {
-                    let _ = self.card.destroy_framebuffer(fb);
-                    let _ = self.card.destroy_dumb_buffer(db);
-                }
-                return Err(e);
-            }
-            // Unmapped (dropped) before the buffers go.
-            drop(std::mem::replace(&mut self.maps, [m0, m1]));
-            let old_fbs = std::mem::replace(&mut self.fbs, [f0, f1]);
-            let old_buffers = std::mem::replace(&mut self.buffers, [b0, b1]);
-            for (fb, db) in old_fbs.into_iter().zip(old_buffers) {
-                let _ = self.card.destroy_framebuffer(fb);
-                let _ = self.card.destroy_dumb_buffer(db);
-            }
-            self.back = if self.present == Present::Flip { 1 } else { 0 };
-            self.prev_damage.clear();
-            self.last_flip = None;
-            self.current = m;
+            let bufs = self.new_buffers(mode.size(), self.hdr.is_some())?;
+            self.install_buffers(bufs, m)?;
             self.info.mode = mode;
             log::info!("display: now {}", mode.label());
             return Ok(());
@@ -474,6 +485,133 @@ impl KmsDisplay {
     }
 }
 
+impl KmsDisplay {
+    /// Two new black scanout buffers: 10-bit (XRGB2101010) if `deep`.
+    fn new_buffers(&self, size: (u32, u32), deep: bool) -> io::Result<Buffers> {
+        let (b0, f0, m0) = scanout_buffer(&self.card, size, deep)?;
+        match scanout_buffer(&self.card, size, deep) {
+            Ok((b1, f1, m1)) => Ok(([b0, b1], [f0, f1], [m0, m1])),
+            Err(e) => {
+                drop(m0);
+                let _ = self.card.destroy_framebuffer(f0);
+                let _ = self.card.destroy_dumb_buffer(b0);
+                Err(e)
+            }
+        }
+    }
+
+    fn destroy_buffers(&self, (buffers, fbs, maps): Buffers) {
+        // Unmapped (dropped) before the buffers go.
+        drop(maps);
+        for (fb, db) in fbs.into_iter().zip(buffers) {
+            let _ = self.card.destroy_framebuffer(fb);
+            let _ = self.card.destroy_dumb_buffer(db);
+        }
+    }
+
+    /// Show `bufs` (the first one, black) in `mode`, and free the old ones.
+    fn install_buffers(&mut self, bufs: Buffers, mode: drm::control::Mode) -> io::Result<()> {
+        if let Err(e) = self.card.set_crtc(self.crtc, Some(bufs.1[0]), (0, 0), &[self.connector], Some(mode)) {
+            self.destroy_buffers(bufs);
+            return Err(e);
+        }
+        let (buffers, fbs, maps) = bufs;
+        let old = (
+            std::mem::replace(&mut self.buffers, buffers),
+            std::mem::replace(&mut self.fbs, fbs),
+            std::mem::replace(&mut self.maps, maps),
+        );
+        self.destroy_buffers(old);
+        self.back = if self.present == Present::Flip { 1 } else { 0 };
+        self.prev_damage.clear();
+        self.last_flip = None;
+        self.current = mode;
+        Ok(())
+    }
+
+    fn set_conn_prop(&self, name: &str, value: u64) -> io::Result<()> {
+        let prop = find_prop(&self.card, self.connector, name)
+            .ok_or_else(|| io::Error::other(format!("the driver has no {name} property on this output")))?;
+        self.card.set_property(self.connector, prop, value)
+    }
+
+    /// Switch the TV to an HDR signal for HDR video (`Some`), or back to
+    /// SDR (`None`): 10 bits per colour (`max bpc`), BT.2020 colorimetry
+    /// (`Colorspace`) and the content's mastering metadata in the HDR
+    /// infoframe (`HDR_OUTPUT_METADATA`), with new 10-bit buffers (black,
+    /// like a mode change: redraw everything). The TV resyncs.
+    pub fn set_hdr(&mut self, signal: Option<(Eotf, Mastering)>) -> io::Result<()> {
+        let Some((eotf, mastering)) = signal else {
+            if self.hdr.is_none() {
+                return Ok(());
+            }
+            let bufs = self.new_buffers(self.size(), false)?;
+            let colorspace = enum_value(&self.card, self.connector, "Colorspace", "Default").unwrap_or(0);
+            let mut result = self.set_conn_prop("HDR_OUTPUT_METADATA", 0);
+            result = result.and(self.set_conn_prop("Colorspace", colorspace));
+            if let Some(bpc) = self.sdr_bpc.take() {
+                result = result.and(self.set_conn_prop("max bpc", bpc));
+            }
+            if let Some(blob) = self.hdr_blob.take() {
+                let _ = self.card.destroy_property_blob(blob);
+            }
+            self.hdr = None;
+            let r = self.install_buffers(bufs, self.current);
+            log::info!("display: SDR signal");
+            return result.and(r);
+        };
+        if !self.info.hdr_metadata {
+            return Err(io::Error::other("the driver can't send HDR metadata on this output"));
+        }
+        if self.info.max_bpc.is_none_or(|(_, max)| max < 10) {
+            return Err(io::Error::other("the output can't send 10 bits per colour"));
+        }
+        let bt2020 = enum_value(&self.card, self.connector, "Colorspace", "BT2020_RGB")
+            .ok_or_else(|| io::Error::other("the driver can't signal BT.2020 colours on this output"))?;
+        let bufs = self.new_buffers(self.size(), true)?;
+        let blob = match self.card.create_property_blob(&hdr::output_metadata(eotf, &mastering)) {
+            Ok(drm::control::property::Value::Blob(id)) => id,
+            Ok(_) => unreachable!("create_property_blob makes blobs"),
+            Err(e) => {
+                self.destroy_buffers(bufs);
+                return Err(e);
+            }
+        };
+        let sdr_bpc = self.sdr_bpc.or(self.info.max_bpc.map(|(v, _)| v));
+        let r = self
+            .set_conn_prop("max bpc", 10)
+            .and_then(|_| self.set_conn_prop("Colorspace", bt2020))
+            .and_then(|_| self.set_conn_prop("HDR_OUTPUT_METADATA", blob));
+        if let Err(e) = r {
+            // Back to how it was.
+            let _ = self.set_conn_prop("HDR_OUTPUT_METADATA", self.hdr_blob.unwrap_or(0));
+            if self.hdr.is_none() {
+                let _ = self.set_conn_prop("Colorspace", enum_value(&self.card, self.connector, "Colorspace", "Default").unwrap_or(0));
+                if let Some(bpc) = sdr_bpc {
+                    let _ = self.set_conn_prop("max bpc", bpc);
+                }
+            }
+            let _ = self.card.destroy_property_blob(blob);
+            self.destroy_buffers(bufs);
+            return Err(e);
+        }
+        if let Some(old) = self.hdr_blob.replace(blob) {
+            let _ = self.card.destroy_property_blob(old);
+        }
+        self.sdr_bpc = sdr_bpc;
+        self.hdr = Some(SdrInHdr::new(eotf));
+        self.install_buffers(bufs, self.current)?;
+        log::info!(
+            "display: HDR signal ({eotf:?}, mastering {:.0}/{:.4} nits, MaxCLL {}, MaxFALL {})",
+            mastering.max_nits,
+            mastering.min_nits,
+            mastering.max_cll,
+            mastering.max_fall
+        );
+        Ok(())
+    }
+}
+
 impl Drop for KmsDisplay {
     fn drop(&mut self) {
         for (fb, db) in self.fbs.iter().zip(self.buffers.iter()) {
@@ -483,9 +621,12 @@ impl Drop for KmsDisplay {
     }
 }
 
-/// A black XRGB8888 scanout buffer, its framebuffer, and its mapping.
-fn scanout_buffer(card: &Card, (w, h): (u32, u32)) -> io::Result<(DumbBuffer, framebuffer::Handle, Mapping)> {
-    let mut db = card.create_dumb_buffer((w, h), drm::buffer::DrmFourcc::Xrgb8888, 32)?;
+/// A black scanout buffer, XRGB8888 or (`deep`) XRGB2101010, its
+/// framebuffer, and its mapping.
+fn scanout_buffer(card: &Card, (w, h): (u32, u32), deep: bool) -> io::Result<(DumbBuffer, framebuffer::Handle, Mapping)> {
+    use drm::buffer::DrmFourcc;
+    let format = if deep { DrmFourcc::Xrgb2101010 } else { DrmFourcc::Xrgb8888 };
+    let mut db = card.create_dumb_buffer((w, h), format, 32)?;
     let mapping = {
         let mut map = card.map_dumb_buffer(&mut db)?;
         let bytes: &mut [u8] = map.as_mut();
@@ -496,7 +637,15 @@ fn scanout_buffer(card: &Card, (w, h): (u32, u32)) -> io::Result<(DumbBuffer, fr
         std::mem::forget(map);
         m
     };
-    let fb = card.add_framebuffer(&db, 24, 32)?;
+    // Depth 30 is XRGB2101010 for the legacy call.
+    let fb = match card.add_framebuffer(&db, if deep { 30 } else { 24 }, 32) {
+        Ok(fb) => fb,
+        Err(e) => {
+            drop(mapping);
+            let _ = card.destroy_dumb_buffer(db);
+            return Err(e);
+        }
+    };
     Ok((db, fb, mapping))
 }
 
@@ -544,6 +693,17 @@ fn prop_value<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str) 
         .zip(values)
         .find(|(h, _)| card.get_property(**h).is_ok_and(|i| i.name().to_bytes() == name.as_bytes()))
         .map(|(_, v)| *v)
+}
+
+/// The raw value of `value` in the enum property `name`.
+fn enum_value<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str, value: &str) -> Option<u64> {
+    let prop = find_prop(card, obj, name)?;
+    match card.get_property(prop).ok()?.value_type() {
+        drm::control::property::ValueType::Enum(e) => {
+            e.values().1.iter().find(|v| v.name().to_bytes() == value.as_bytes()).map(|v| v.value())
+        }
+        _ => None,
+    }
 }
 
 /// The upper bound of a range property.

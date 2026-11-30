@@ -41,6 +41,11 @@ struct RawInfo {
     frames_decoded: i64,
     gpu_frames: i64,
     tone_map: [c_char; 64],
+    mastering_xy: [f64; 8],
+    mastering_max: f64,
+    mastering_min: f64,
+    max_cll: c_int,
+    max_fall: c_int,
 }
 
 #[repr(C)]
@@ -67,6 +72,7 @@ extern "C" {
     fn tav_info(t: *mut tav, i: *mut RawInfo);
     fn tav_set_video_output(t: *mut tav, w: c_int, h: c_int) -> c_int;
     fn tav_set_tone_mapping(t: *mut tav, profile: c_int);
+    fn tav_set_hdr_output(t: *mut tav, transfer: c_int);
     fn tav_set_audio_output(t: *mut tav, rate: c_int, channels: c_int, bits: c_int) -> c_int;
     fn tav_next(t: *mut tav, pts_us: *mut i64) -> c_int;
     fn tav_video(t: *mut tav, dst: *mut u8, stride: c_int) -> c_int;
@@ -126,6 +132,8 @@ pub struct Info {
     /// (codec, channels, rate, language) of the audio.
     pub audio: Option<(String, u32, u32, Option<String>)>,
     pub title: Option<String>,
+    /// HDR mastering metadata, if the container has some.
+    pub mastering: Option<Mastering>,
     pub details: Details,
 }
 
@@ -163,6 +171,19 @@ pub struct Details {
     /// How HDR frames are tone-mapped ("Natural · PQ peak 1000 nits"),
     /// once one was shown; empty for SDR.
     pub tone_map: String,
+}
+
+/// HDR mastering metadata as the container gives it (SMPTE ST 2086,
+/// CTA-861.3); zero fields are unknown.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Mastering {
+    /// CIE xy of the mastering display's red, green, blue, and white.
+    pub primaries: [(f64, f64); 3],
+    pub white: (f64, f64),
+    pub max_nits: f64,
+    pub min_nits: f64,
+    pub max_cll: u32,
+    pub max_fall: u32,
 }
 
 /// Tone mapping curves for HDR video on an SDR screen (csrc/tonemap.c).
@@ -246,6 +267,18 @@ impl Media {
                 (cstr(&r.audio_codec), r.audio_channels as u32, r.audio_rate as u32, opt(cstr(&r.audio_lang)))
             }),
             title: opt(cstr(&r.title)),
+            mastering: (r.mastering_max > 0.0 || r.max_cll > 0 || r.mastering_xy[0] > 0.0).then(|| Mastering {
+                primaries: [
+                    (r.mastering_xy[0], r.mastering_xy[1]),
+                    (r.mastering_xy[2], r.mastering_xy[3]),
+                    (r.mastering_xy[4], r.mastering_xy[5]),
+                ],
+                white: (r.mastering_xy[6], r.mastering_xy[7]),
+                max_nits: r.mastering_max,
+                min_nits: r.mastering_min,
+                max_cll: r.max_cll.max(0) as u32,
+                max_fall: r.max_fall.max(0) as u32,
+            }),
             details: Details {
                 container: cstr(&r.container),
                 video_profile: cstr(&r.video_profile),
@@ -271,6 +304,18 @@ impl Media {
                 tone_map: cstr(&r.tone_map),
             },
         }
+    }
+
+    /// The screen's signal, from the next frame on: SDR (HDR frames are
+    /// tone-mapped into BGRX), or an HDR transfer: frames in it are sent
+    /// as they are, XRGB2101010 BT.2020.
+    pub fn set_hdr_output(&mut self, signal: Transfer) {
+        let t = match signal {
+            Transfer::Sdr => 0,
+            Transfer::Pq => 1,
+            Transfer::Hlg => 2,
+        };
+        unsafe { tav_set_hdr_output(self.t, t) };
     }
 
     /// How HDR frames are brought to SDR, from the next one on.
@@ -643,6 +688,19 @@ mod tests {
         assert!((190..250).contains(&natural), "{natural}");
         assert!(filmic < natural, "{filmic} < {natural}");
         assert!(m.info().details.tone_map.starts_with("Filmic · PQ"), "{}", m.info().details.tone_map);
+
+        // A screen in the TV's own PQ signal: the frame as it is, 10-bit.
+        // Grey at PQ 0.58: code 593 of 1023 in each channel.
+        m.set_hdr_output(Transfer::Pq);
+        m.seek(0).unwrap();
+        m.set_video_output(320, 180);
+        let mut frame = vec![0u8; 320 * 180 * 4];
+        while m.next_frame().unwrap() != Frame::Video(Some(0)) {}
+        m.video(&mut frame, 320 * 4).unwrap();
+        let px = u32::from_le_bytes(frame[(90 * 320 + 160) * 4..][..4].try_into().unwrap());
+        let (r, g, b) = ((px >> 20) & 1023, (px >> 10) & 1023, px & 1023);
+        assert!((588..=598).contains(&r) && r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2, "{r} {g} {b}");
+        assert_eq!(m.info().details.tone_map, "", "not tone-mapped");
 
         // The same picture tagged SDR is shown as coded, not tone-mapped.
         let Some(sdr) = clip("sdr.mkv", &["color=c=0x949494:size=320x180:rate=25:duration=0.2"], &["-c:v", "ffv1"]) else { return };

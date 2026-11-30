@@ -123,7 +123,15 @@ pub enum PlayerCommand {
     Open { uri: String },
     /// The screen's size: video frames are scaled to it (letterboxed). Sent
     /// by the shell before `Play` and whenever the output mode changes.
-    Output { width: u32, height: u32 },
+    /// `signal`: what the TV gets. SDR: HDR video is tone-mapped into 8-bit
+    /// BGRX frames. HDR10 or HLG: video in that transfer is sent as it is,
+    /// in 10-bit frames (XRGB2101010, BT.2020).
+    Output {
+        width: u32,
+        height: u32,
+        #[serde(default)]
+        signal: DynamicRange,
+    },
     Play,
     Pause,
     Seek { position_ms: u64 },
@@ -142,12 +150,28 @@ pub enum PlaybackState {
     Ended,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DynamicRange {
+    #[default]
     Sdr,
     Hdr10,
     Hlg,
+}
+
+/// HDR mastering metadata (SMPTE ST 2086) and light levels (CTA-861.3).
+/// Zero fields are unknown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct HdrMastering {
+    /// CIE xy of the mastering display's red, green and blue, and white.
+    pub primaries: [(f64, f64); 3],
+    pub white: (f64, f64),
+    /// The mastering display's peak and black, in nits.
+    pub max_nits: f64,
+    pub min_nits: f64,
+    /// The content's brightest pixel and brightest frame average, in nits.
+    pub max_cll: u32,
+    pub max_fall: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -189,6 +213,10 @@ pub struct MediaInfo {
     pub frame_rate_num: u32,
     pub frame_rate_den: u32,
     pub dynamic_range: DynamicRange,
+    /// HDR mastering metadata, if the file has some: what the TV is told
+    /// when it is switched to HDR.
+    #[serde(default)]
+    pub mastering: Option<HdrMastering>,
     pub audio_tracks: Vec<Track>,
     pub subtitle_tracks: Vec<Track>,
     /// How the video is decoded, e.g. "h264 (GPU)" or "hevc (software)";

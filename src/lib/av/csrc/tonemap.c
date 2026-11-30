@@ -203,3 +203,30 @@ void tone_apply(const struct tone_map *m, const uint16_t *src, int src_stride, u
         if (started[i])
             pthread_join(th[i], NULL);
 }
+
+void tone_pack10(const uint16_t *src, int src_stride, uint8_t *dst, int dst_stride, int w, int h) {
+    for (int y = 0; y < h; y++) {
+        const uint16_t *s = src + (size_t)y * src_stride;
+        uint32_t *d = (uint32_t *)(dst + (size_t)y * dst_stride);
+        for (int x = 0; x < w; x++, s += 3)
+            d[x] = (uint32_t)(s[0] >> 6) << 20 | (uint32_t)(s[1] >> 6) << 10 | (uint32_t)(s[2] >> 6);
+    }
+}
+
+static double hlg_from_scene(double e) {
+    const double a = 0.17883277, b = 0.28466892, c = 0.55991073;
+    return e <= 1.0 / 12 ? sqrt(3 * fmax(e, 0)) : a * log(12 * e - b) + c;
+}
+
+void tone_sdr_in_hdr(int transfer, uint8_t r, uint8_t g, uint8_t b, uint16_t out[3]) {
+    double lr = pow(r / 255.0, 2.4), lg = pow(g / 255.0, 2.4), lb = pow(b / 255.0, 2.4);
+    /* BT.709 to BT.2020 (BT.2087). */
+    double c[3] = {0.6274 * lr + 0.3293 * lg + 0.0433 * lb, 0.0691 * lr + 0.9195 * lg + 0.0114 * lb,
+                   0.0164 * lr + 0.0880 * lg + 0.8956 * lb};
+    for (int i = 0; i < 3; i++) {
+        /* HLG scene light 0.2647 encodes to 75%. */
+        double v = transfer == TONE_HLG ? hlg_from_scene(c[i] * 0.2647) : nits_to_pq(c[i] * TONE_SDR_WHITE);
+        v = v * 1023 + 0.5;
+        out[i] = (uint16_t)(v > 1023 ? 1023 : v < 0 ? 0 : v);
+    }
+}

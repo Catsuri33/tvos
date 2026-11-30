@@ -149,6 +149,13 @@ impl app::Host for FakeTv {
         log::info!("display: (simulated) VRR {}", if on { "on" } else { "off" });
         Ok(())
     }
+    fn set_hdr(&self, signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>) -> Result<(), String> {
+        match signal {
+            Some((eotf, m)) => log::info!("display: (simulated) HDR signal {eotf:?}, mastering peak {} nits", m.max_nits),
+            None => log::info!("display: (simulated) SDR signal"),
+        }
+        Ok(())
+    }
     fn set_ui_mode(&self, mode: tvos_display::Mode) -> Result<(), String> {
         self.mode.set(mode);
         self.ui_mode.set(mode);
@@ -489,6 +496,7 @@ fn demo_player_info() {
         frame_rate_num: 24000,
         frame_rate_den: 1001,
         dynamic_range: DynamicRange::Hdr10,
+        mastering: None,
         // Batman's: two DTS-HD tracks, French forced and full subtitles,
         // English SDH, and a subtitle file next to it.
         audio_tracks: vec![

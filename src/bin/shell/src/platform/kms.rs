@@ -248,13 +248,27 @@ impl Host for KmsHost {
         self.display.borrow_mut().set_vrr(on).map_err(|e| e.to_string())
     }
 
+    fn set_hdr(&self, signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>) -> Result<(), String> {
+        let r = self.display.borrow_mut().set_hdr(signal).map_err(|e| e.to_string());
+        // New buffers, black: everything is drawn again.
+        self.redraw_all.set(true);
+        if let Some(v) = self.video.borrow_mut().as_mut() {
+            v.fresh = true;
+        }
+        self.window.request_redraw();
+        r
+    }
+
     fn video_totals(&self) -> Option<crate::platform::video::FrameTotals> {
         self.video.borrow().as_ref().map(|v| v.totals)
     }
 
     fn video(&self, path: Option<&str>) {
-        let size = self.display.borrow().size();
-        let layer = path.and_then(|p| match VideoLayer::open(std::path::Path::new(p), size) {
+        let (size, hdr) = {
+            let d = self.display.borrow();
+            (d.size(), d.hdr())
+        };
+        let layer = path.and_then(|p| match VideoLayer::open(std::path::Path::new(p), size, hdr) {
             Ok(v) => Some(v),
             Err(e) => {
                 log::error!("video: can't show {p}: {e}");

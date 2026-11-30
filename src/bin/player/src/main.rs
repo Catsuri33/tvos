@@ -43,6 +43,10 @@ struct AudioQueue {
     queued_us: i64,
 }
 
+/// The screen frames are made for: its size, and the signal the TV gets
+/// (an HDR one takes HDR frames as they are, 10-bit).
+type OutSize = (u32, u32, DynamicRange);
+
 /// What sound is decoded to and sent as.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct AudioFormat {
@@ -81,8 +85,8 @@ struct Sink {
 struct Shared {
     send: Emit,
     ring: Mutex<Option<Arc<Ring>>>,
-    /// Screen size asked for by the shell.
-    out_size: Mutex<Option<(u32, u32)>>,
+    /// Screen size and signal asked for by the shell.
+    out_size: Mutex<Option<OutSize>>,
     clock: Mutex<ClockPoint>,
     playing: AtomicBool,
     generation: AtomicU64,
@@ -147,7 +151,7 @@ impl Shared {
 // ------------------------------------------------------------- decoding --
 
 fn decode_loop(sh: Arc<Shared>, mut media: Media) {
-    let mut out_size: Option<(u32, u32)> = None;
+    let mut out_size: Option<OutSize> = None;
     let mut preroll_us = i64::MIN;
     let mut gen = sh.generation.load(Ordering::Relaxed);
     let fps = media.info().fps;
@@ -216,9 +220,10 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                 *pending = None;
             }
         }
-        // The shell's screen size: (re)make the ring.
+        // The shell's screen size and signal: (re)make the ring, so no
+        // frame made for the old one is shown.
         let want = *sh.out_size.lock().unwrap();
-        if let Some((w, h)) = want.filter(|_| sh.has_video && want != out_size) {
+        if let Some((w, h, signal)) = want.filter(|_| sh.has_video && want != out_size) {
             // Within the memory budget, but at least 100 ms ahead (a full
             // ring holds up the demuxer, and so the sound, too).
             let by_budget = RING_BUDGET_BYTES / (w as usize * h as usize * 4);
@@ -236,7 +241,12 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                     r.set_clock(*sh.clock.lock().unwrap());
                     *sh.ring.lock().unwrap() = Some(r);
                     media.set_video_output(w, h);
-                    log::info!("video: {w}x{h}, {slots} frames ahead");
+                    media.set_hdr_output(match signal {
+                        DynamicRange::Sdr => Transfer::Sdr,
+                        DynamicRange::Hdr10 => Transfer::Pq,
+                        DynamicRange::Hlg => Transfer::Hlg,
+                    });
+                    log::info!("video: {w}x{h}, {slots} frames ahead, {signal:?} signal");
                     (sh.send)(PlayerEvent::Video { path: path.to_string_lossy().into(), width: w, height: h });
                 }
                 Err(e) => log::error!("video: can't make the frame ring: {e}"),
@@ -692,6 +702,14 @@ impl Session {
                 Transfer::Hlg => DynamicRange::Hlg,
                 Transfer::Sdr => DynamicRange::Sdr,
             },
+            mastering: i.mastering.map(|m| HdrMastering {
+                primaries: m.primaries,
+                white: m.white,
+                max_nits: m.max_nits,
+                min_nits: m.min_nits,
+                max_cll: m.max_cll,
+                max_fall: m.max_fall,
+            }),
             audio_tracks: tracks.iter().filter(|t| t.audio).map(to_track).collect(),
             subtitle_tracks: tracks.iter().filter(|t| !t.audio).map(to_track).collect(),
             decoder,
@@ -890,7 +908,7 @@ fn handle(conn: Connection) {
         })
     };
     let session: Arc<Mutex<Option<Session>>> = Arc::new(Mutex::new(None));
-    let out_size: Arc<Mutex<Option<(u32, u32)>>> = Arc::new(Mutex::new(None));
+    let out_size: Arc<Mutex<Option<OutSize>>> = Arc::new(Mutex::new(None));
 
     // Position reports (4 Hz while playing), end detection, and following
     // the active audio output (every 2 s).
@@ -972,10 +990,10 @@ fn handle(conn: Connection) {
                     }
                 }
             }
-            PlayerCommand::Output { width, height } => {
-                *out_size.lock().unwrap() = Some((width, height));
+            PlayerCommand::Output { width, height, signal } => {
+                *out_size.lock().unwrap() = Some((width, height, signal));
                 if let Some(s) = session.lock().unwrap().as_ref() {
-                    *s.sh.out_size.lock().unwrap() = Some((width, height));
+                    *s.sh.out_size.lock().unwrap() = Some((width, height, signal));
                 }
             }
             PlayerCommand::Play => {

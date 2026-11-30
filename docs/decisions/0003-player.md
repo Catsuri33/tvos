@@ -54,8 +54,8 @@ exactly the part we want to own.
   1080p, heavy at 2160p. The next step is putting the decoded frames on a
   KMS overlay plane (no copy, no conversion), with the UI on the primary
   plane.
-- HDR video is tone-mapped to SDR on the CPU (decision 0012); HDR output
-  to the TV comes with the plane path.
+- HDR video switches the TV to HDR (decision 0013), or is tone-mapped to
+  SDR on the CPU (decision 0012).
 - Sound is always decoded to PCM (2, 6 or 8 channels as the output and
   its Surround setting allow). Bitstream passthrough (IEC 61937) to a
   receiver is not done yet, although audiod already reports which formats

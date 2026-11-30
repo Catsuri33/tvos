@@ -119,7 +119,16 @@ impl Shell {
     /// Why HDR "Auto" can't work on this TV, if it can't.
     pub(super) fn hdr_unavailable(&self) -> Option<String> {
         let d = self.display()?;
-        (!d.hdr_pq && !d.hdr_hlg).then(|| "Your TV doesn't accept HDR: it reports neither HDR10 nor HLG.".into())
+        if !d.hdr_pq && !d.hdr_hlg {
+            return Some("Your TV doesn't accept HDR: it reports neither HDR10 nor HLG.".into());
+        }
+        if !d.hdr_metadata {
+            return Some(format!("Your TV accepts HDR, but the GPU driver ({}) can't send HDR on this output.", d.driver));
+        }
+        if d.max_bpc.is_none_or(|(_, max)| max < 10) {
+            return Some("Your TV accepts HDR, but this output can't send 10 bits per colour.".into());
+        }
+        None
     }
 
     /// Why a frame-rate matching option can't work with this TV and GPU.

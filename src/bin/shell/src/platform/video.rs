@@ -9,10 +9,15 @@
 //! toast, a dialog). Those rows are blended in a cached row buffer: the
 //! scanout buffer is write-combined, never read back. Nothing is composed
 //! when neither the frame nor the UI changed.
+//!
+//! While the TV is in HDR the frames are 10-bit (XRGB2101010) in its
+//! signal, and the UI, which is SDR, is converted into it as it is
+//! blended (`tvos_display::hdr::SdrInHdr`).
 
 use slint::platform::software_renderer::PremultipliedRgbaColor;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use tvos_display::hdr::{Eotf, SdrInHdr};
 use tvos_media::video::{mono_ns, Pick, Ring};
 
 const CLEAR: PremultipliedRgbaColor = PremultipliedRgbaColor { red: 0, green: 0, blue: 0, alpha: 0 };
@@ -34,6 +39,8 @@ pub struct VideoLayer {
     /// Since the start: frames shown, dropped, and the summed lateness of
     /// shown frames at the moment they were picked (µs).
     pub totals: FrameTotals,
+    /// The TV's HDR signal: frames are 10-bit in it, the UI is converted.
+    hdr: Option<SdrInHdr>,
 }
 
 /// How frames reached the screen, for the information panel.
@@ -45,9 +52,14 @@ pub struct FrameTotals {
 }
 
 impl VideoLayer {
-    pub fn open(path: &Path, (w, h): (u32, u32)) -> std::io::Result<Self> {
+    pub fn open(path: &Path, (w, h): (u32, u32), hdr: Option<Eotf>) -> std::io::Result<Self> {
         let ring = Ring::open(path)?;
-        log::info!("video: showing frames from {} ({:?}, screen {w}x{h})", path.display(), ring.size());
+        log::info!(
+            "video: showing frames from {} ({:?}, screen {w}x{h}{})",
+            path.display(),
+            ring.size(),
+            hdr.map(|e| format!(", {e:?} signal")).unwrap_or_default()
+        );
         Ok(Self {
             ring,
             overlay: vec![CLEAR; w as usize * h as usize],
@@ -59,6 +71,7 @@ impl VideoLayer {
             fresh: true,
             stats: (0, 0, Instant::now()),
             totals: FrameTotals::default(),
+            hdr: hdr.map(SdrInHdr::new),
         })
     }
 
@@ -140,6 +153,13 @@ impl VideoLayer {
                 None => row.fill(0),
             }
             let ov = &self.overlay[y * self.width..y * self.width + w];
+            if let Some(conv) = &self.hdr {
+                for (o, p) in row.iter_mut().zip(ov) {
+                    *o = conv.blend((p.red, p.green, p.blue, p.alpha), *o);
+                }
+                out.copy_from_slice(row);
+                continue;
+            }
             for (o, p) in row.iter_mut().zip(ov) {
                 match p.alpha {
                     0 => {}
@@ -175,7 +195,7 @@ mod tests {
         let i = ring.acquire().unwrap();
         ring.frame_mut(i).chunks_mut(4).for_each(|p| p.copy_from_slice(&[0x40, 0x80, 0xC0, 0])); // B G R X
         ring.publish(i, 0, 0);
-        let mut v = VideoLayer::open(&path, (4, 2)).unwrap();
+        let mut v = VideoLayer::open(&path, (4, 2), None).unwrap();
         assert!(v.tick(Duration::ZERO));
         // Row 1, pixel 0: half-transparent white (premultiplied 128).
         v.overlay[4] = PremultipliedRgbaColor { red: 128, green: 128, blue: 128, alpha: 128 };

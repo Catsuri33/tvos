@@ -49,6 +49,10 @@ pub trait Host {
     fn set_ui_mode(&self, mode: Mode) -> Result<(), String>;
     /// Variable refresh rate on or off (seamless frame rate matching).
     fn set_vrr(&self, on: bool) -> Result<(), String>;
+    /// Switch the TV to an HDR signal for HDR video, or back to SDR.
+    fn set_hdr(&self, _signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>) -> Result<(), String> {
+        Err("no display owned in this backend".into())
+    }
     /// Show the player's video frames (the ring at `path`) under the UI, or
     /// stop (None). Backends without a display of their own ignore it.
     fn video(&self, _path: Option<&str>) {}
@@ -175,6 +179,8 @@ pub struct Shell {
     mode_switched: bool,
     /// VRR is on for the current video (seamless matching).
     vrr_on: bool,
+    /// The TV is in an HDR signal for the video playing.
+    hdr_on: bool,
     mode_confirm: Option<ModeConfirm>,
     /// Setting shown on the Choice screen.
     choice: Option<ChoiceKind>,
@@ -315,6 +321,7 @@ impl Shell {
             revert_mode_at: None,
             mode_switched: false,
             vrr_on: false,
+            hdr_on: false,
             mode_confirm: None,
             choice: None,
             keyboard: KeyboardView::default(),
