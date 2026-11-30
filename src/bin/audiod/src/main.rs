@@ -66,6 +66,25 @@ fn output(
         kind,
         connected: true,
         pcm,
+        details: AudioDetails {
+            connection: caps.connection.clone(),
+            card: caps.card.clone(),
+            chip: caps.chip.clone(),
+            formats: caps
+                .formats
+                .iter()
+                .map(|f| AudioFormatCaps {
+                    name: f.name.clone(),
+                    channels: f.channels,
+                    rates: f.rates.clone(),
+                    bits: f.bits.clone(),
+                    max_kbps: f.max_kbps,
+                })
+                .collect(),
+            speakers: caps.speakers.clone(),
+            latency_ms: caps.latency_ms,
+            sample_formats: caps.sample_formats.clone(),
+        },
     }
 }
 
@@ -88,9 +107,9 @@ fn scan(policy: &AudioPolicy, settings: &Settings, arrivals: &mut Arrivals, unmu
         }
     }
     unmuted.retain(|id| analog.iter().any(|a| &a.card_id == id));
-    let stereo = SinkCaps { monitor_present: true, pcm_max_channels: 2, ..Default::default() };
+    let analog_caps: HashMap<u32, SinkCaps> = analog.iter().map(|a| (a.card, tvos_alsa::analog_caps(proc_asound, a.card))).collect();
     for a in analog.iter().filter(|a| a.connected && a.jack != "Headphone" && !a.jack.starts_with("Headphone")) {
-        outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &stereo, Some(format!("hw:{},0", a.card))));
+        outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &analog_caps[&a.card], Some(format!("hw:{},0", a.card))));
     }
     // Each card's connected HDMI pins (in ELD order) play through its
     // connected HDMI PCM devices (in number order).
@@ -103,7 +122,7 @@ fn scan(policy: &AudioPolicy, settings: &Settings, arrivals: &mut Arrivals, unmu
         outputs.push(output(policy, settings, pin.device_id(), name, OutputKind::Hdmi, &pin.caps, pcm));
     }
     for a in analog.iter().filter(|a| a.connected && (a.jack == "Headphone" || a.jack.starts_with("Headphone"))) {
-        outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &stereo, Some(format!("hw:{},0", a.card))));
+        outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &analog_caps[&a.card], Some(format!("hw:{},0", a.card))));
     }
     for usb in usb_outputs(proc_asound) {
         outputs.push(output(policy, settings, usb.device_id(), usb.name.clone(), OutputKind::Usb, &usb.caps, Some(format!("hw:{},0", usb.card))));

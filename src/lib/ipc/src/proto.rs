@@ -480,6 +480,38 @@ pub struct AudioOutput {
     /// The ALSA device that plays to it, e.g. "hw:0,3".
     #[serde(default)]
     pub pcm: Option<String>,
+    /// What the device reports about itself, for Settings > Diagnostics.
+    #[serde(default)]
+    pub details: AudioDetails,
+}
+
+/// Everything an audio device reports: its ELD for HDMI, its USB stream
+/// descriptors, its codec for analog outputs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AudioDetails {
+    /// "HDMI", "DisplayPort", "USB", "Analog".
+    pub connection: String,
+    /// The sound card ("HDA Intel PCH") and the chip on it ("Realtek
+    /// ALC269VC", "USB 0bda:4014").
+    pub card: String,
+    pub chip: Option<String>,
+    /// Every format the device lists.
+    pub formats: Vec<AudioFormatCaps>,
+    /// Speakers the sink declares ("FL/FR", "LFE", "FC").
+    pub speakers: Vec<String>,
+    /// Audio latency the sink reports, in milliseconds.
+    pub latency_ms: Option<u32>,
+    /// PCM sample formats the device takes ("S16_LE", "S24_3LE").
+    pub sample_formats: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AudioFormatCaps {
+    pub name: String,
+    pub channels: u32,
+    pub rates: Vec<u32>,
+    pub bits: Vec<u32>,
+    pub max_kbps: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

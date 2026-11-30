@@ -80,6 +80,13 @@ pub struct DisplayInfo {
     /// The driver can drive this output with variable refresh rate
     /// (connector property `vrr_capable`). virtio-gpu never can.
     pub vrr_capable: bool,
+    /// The GPU's kernel driver ("i915", "amdgpu", "virtio_gpu").
+    pub driver: String,
+    /// The connector's `max bpc` property: its value and the most the
+    /// driver allows. `None` without the property (no deep colour).
+    pub max_bpc: Option<(u64, u64)>,
+    /// The driver can send HDR metadata to the TV (`HDR_OUTPUT_METADATA`).
+    pub hdr_metadata: bool,
 }
 
 pub struct KmsDisplay {
@@ -150,6 +157,9 @@ impl KmsDisplay {
 
         let edid = read_edid(&card, conn.handle());
         let vrr_capable = prop_value(&card, conn.handle(), "vrr_capable").is_some_and(|v| v != 0);
+        let max_bpc = prop_value(&card, conn.handle(), "max bpc")
+            .map(|v| (v, prop_range_max(&card, conn.handle(), "max bpc").unwrap_or(v)));
+        let hdr_metadata = prop_value(&card, conn.handle(), "HDR_OUTPUT_METADATA").is_some();
         let usable_modes: Vec<drm::control::Mode> = conn.modes().iter().filter(|m| usable(m)).copied().collect();
         let offered: Vec<Mode> = usable_modes.iter().map(to_mode).collect();
         let native = usable_modes
@@ -223,7 +233,7 @@ impl KmsDisplay {
             current: drm_mode,
             ui_mode: mode,
             auto_mode: auto,
-            info: DisplayInfo { connector: conn_name, mode, edid, offered, native, vrr_capable },
+            info: DisplayInfo { connector: conn_name, mode, edid, offered, native, vrr_capable, driver, max_bpc, hdr_metadata },
             vrr_on: false,
         })
     }
@@ -539,6 +549,17 @@ fn prop_value<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str) 
         .zip(values)
         .find(|(h, _)| card.get_property(**h).is_ok_and(|i| i.name().to_bytes() == name.as_bytes()))
         .map(|(_, v)| *v)
+}
+
+/// The upper bound of a range property.
+fn prop_range_max<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str) -> Option<u64> {
+    let props = card.get_properties(obj).ok()?;
+    let (handles, _) = props.as_props_and_values();
+    let info = handles.iter().filter_map(|h| card.get_property(*h).ok()).find(|i| i.name().to_bytes() == name.as_bytes())?;
+    match info.value_type() {
+        drm::control::property::ValueType::UnsignedRange(_, max) => Some(*max),
+        _ => None,
+    }
 }
 
 fn read_edid(card: &Card, conn: connector::Handle) -> Option<Edid> {

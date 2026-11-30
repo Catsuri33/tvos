@@ -10,7 +10,11 @@ decisions depend on it, so the QEMU kernel gets this EDID instead
     119.88 / 59.94 / 29.97 / 23.976 variants itself), plus the 640x480 every
     EDID has: Settings lists every resolution and rate the TV offers,
     above 60 Hz too,
-  - HDR static metadata: SDR, HDR10 (PQ) and HLG,
+  - HDR static metadata: SDR, HDR10 (PQ) and HLG, plus HDR10+,
+  - 10 and 12-bit deep colour (RGB and YCbCr 4:4:4), YCbCr 4:4:4 and
+    4:2:2, BT.2020 and DCI-P3 colorimetry, ALLM,
+  - sound like a TV's: stereo LPCM, AC-3 5.1 and E-AC-3 with Atmos, with
+    its speakers (front left/right, centre, LFE),
   - HDMI 2.1 VRR from 48 Hz up to the mode's refresh (HDMI Forum VSDB,
     VRRmax 0; virtio-gpu can't use it, which is the point: the box must
     notice and say so),
@@ -71,15 +75,23 @@ def cta_block():
     hdr_payload = [0x06, 0x0D, 0x01, 0x78, 0x5A, 0x00]
     hdr = bytes([(7 << 5) | len(hdr_payload)] + hdr_payload)
     vcdb = bytes([(7 << 5) | 2, 0x00, 0x4A])   # video capability: selectable RGB quantization, underscanned
+    # Short audio descriptors: LPCM 2 ch 32/44.1/48 kHz 16/20/24-bit; AC-3
+    # 6 ch 32-48 kHz up to 640 kbit/s; E-AC-3 8 ch 44.1/48 kHz with JOC (Atmos).
+    sads = [(1 << 3) | 1, 0x07, 0x07, (2 << 3) | 5, 0x07, 80, (10 << 3) | 7, 0x06, 0x01]
+    audio = bytes([(1 << 5) | len(sads)] + sads)
+    speakers = bytes([(4 << 5) | 3, 0x07, 0x00, 0x00])  # FL/FR, LFE, FC
+    colorimetry = bytes([(7 << 5) | 3, 0x05, 0xC0, 0x80])  # BT.2020 YCC + RGB; DCI-P3
+    hdr10plus = bytes([(7 << 5) | 5, 0x01, 0x8B, 0x84, 0x90, 0x01])  # HDR10+ (OUI 90-84-8B), application version 1
     # HDMI 1.4 VSDB (OUI 00-0C-03, physical address 1.0.0.0, max TMDS 340 MHz),
     # required before the HDMI Forum block.
-    hdmi = bytes([(3 << 5) | 7, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x00, 340 // 5])
-    # HDMI Forum VSDB: version 1, max TMDS 600 MHz, SCDC; VRRmin 48, VRRmax 0.
-    hf_payload = [0xD8, 0x5D, 0xC4, 1, 600 // 5, 0x80, 0, 0, 48, 0]
+    # Deep colour 30 and 36 bit, in YCbCr 4:4:4 too.
+    hdmi = bytes([(3 << 5) | 7, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x38, 340 // 5])
+    # HDMI Forum VSDB: version 1, max TMDS 600 MHz, SCDC; ALLM; VRRmin 48, VRRmax 0.
+    hf_payload = [0xD8, 0x5D, 0xC4, 1, 600 // 5, 0x80, 0, 0x02, 48, 0]
     hf = bytes([(3 << 5) | len(hf_payload)] + hf_payload)
-    blocks = video + vcdb + hdmi + hf + hdr
-    # Underscanned by default, one native mode.
-    b = bytearray([0x02, 0x03, 4 + len(blocks), 0x81]) + blocks
+    blocks = video + audio + speakers + vcdb + colorimetry + hdmi + hf + hdr + hdr10plus
+    # Underscanned by default, basic audio, YCbCr 4:4:4 and 4:2:2, one native mode.
+    b = bytearray([0x02, 0x03, 4 + len(blocks), 0xF1]) + blocks
     b += bytes(127 - len(b))
     return checksum(b)
 

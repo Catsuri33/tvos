@@ -130,6 +130,14 @@ impl app::Host for FakeTv {
             hdr_hlg: self.hdr,
             tv_vrr: self.tv_vrr,
             vrr_capable: self.gpu_vrr,
+            // The QEMU board's simulated TV, for the full TVs.
+            edid: self.hdr.then(|| {
+                let bin = include_bytes!("../../../../../external/board/qemu/firmware/edid/tvos-tv.bin");
+                tvos_display::edid::parse(bin).ok()
+            }).flatten(),
+            driver: if self.gpu_vrr { "amdgpu" } else { "i915" }.into(),
+            max_bpc: Some((8, 12)),
+            hdr_metadata: self.hdr,
         })
     }
     fn set_blank(&self, _: bool) {}
@@ -251,11 +259,49 @@ pub fn run(script: &str, connect: bool) {
                 device_max_channels: ch,
                 delay_ms: 0,
                 pcm: Some(pcm.into()),
+                details: AudioDetails::default(),
+            };
+            let f = |name: &str, channels, rates: &[u32], bits: &[u32], max_kbps| AudioFormatCaps {
+                name: name.into(),
+                channels,
+                rates: rates.to_vec(),
+                bits: bits.to_vec(),
+                max_kbps,
+            };
+            let avr = AudioDetails {
+                connection: "HDMI".into(),
+                card: "HDA Intel PCH".into(),
+                chip: Some("Intel Kabylake HDMI".into()),
+                formats: vec![
+                    f("LPCM", 8, &[32000, 44100, 48000, 88200, 96000, 176400, 192000], &[16, 20, 24], None),
+                    f("AC-3", 8, &[32000, 44100, 48000], &[], Some(640)),
+                    f("E-AC-3", 8, &[44100, 48000], &[], None),
+                    f("Dolby TrueHD", 8, &[48000, 96000, 192000], &[], None),
+                    f("DTS-HD", 8, &[48000, 96000, 192000], &[], None),
+                ],
+                speakers: ["FL/FR", "LFE", "FC", "RL/RR", "RLC/RRC"].map(String::from).to_vec(),
+                latency_ms: Some(20),
+                sample_formats: vec![],
+            };
+            let headset = AudioDetails {
+                connection: "USB".into(),
+                card: "Logitech USB Headset".into(),
+                chip: Some("USB 046d:0a44".into()),
+                formats: vec![f("LPCM", 2, &[44100, 48000], &[16], None)],
+                speakers: vec![],
+                latency_ms: None,
+                sample_formats: vec!["S16_LE".into()],
             };
             let status = AudioStatus {
                 outputs: vec![
-                    out("hdmi:110c2f00:AVR-X2800H", "AVR-X2800H", OutputKind::Hdmi, &["ac3", "eac3", "truehd", "dtshd-ma"], 8, "hw:0,3"),
-                    out("usb:046d:0a44:Logitech USB Headset", "Logitech USB Headset", OutputKind::Usb, &[], 2, "hw:1,0"),
+                    AudioOutput {
+                        details: avr,
+                        ..out("hdmi:110c2f00:AVR-X2800H", "AVR-X2800H", OutputKind::Hdmi, &["ac3", "eac3", "truehd", "dtshd-ma"], 8, "hw:0,3")
+                    },
+                    AudioOutput {
+                        details: headset,
+                        ..out("usb:046d:0a44:Logitech USB Headset", "Logitech USB Headset", OutputKind::Usb, &[], 2, "hw:1,0")
+                    },
                 ],
                 active: Some("usb:046d:0a44:Logitech USB Headset".into()),
                 volume_method: Some(VolumeMethod::Software),

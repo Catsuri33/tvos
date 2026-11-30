@@ -79,7 +79,8 @@ pub const CAT_PRIVACY: usize = 4;
 pub const CAT_ACCESSIBILITY: usize = 5;
 #[allow(dead_code)]
 pub const CAT_SYSTEM: usize = 6;
-pub const CAT_COUNT: usize = 7;
+pub const CAT_DIAGNOSTICS: usize = 7;
+pub const CAT_COUNT: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogKind {
@@ -865,7 +866,7 @@ mod tests {
         Counts {
             home_apps: 8,
             all_apps: 14,
-            setting_rows: [5, 8, 3, 0, 0, 0, 4],
+            setting_rows: [5, 8, 3, 0, 0, 0, 4, 6],
             files_volumes: 2,
             files_rows: 3,
             files_depth: 0,

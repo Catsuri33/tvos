@@ -26,6 +26,57 @@ pub struct SinkCaps {
     pub pcm_rates: Vec<u32>,
     /// Bitstream formats, using policy names (ac3, eac3, dts, truehd, dtshd-ma).
     pub bitstreams: Vec<String>,
+    /// Everything the device lists, for diagnostics: each format with its
+    /// channels, rates and sample sizes.
+    pub formats: Vec<FormatCaps>,
+    /// Speakers the sink declares ("FL/FR", "LFE", "FC").
+    pub speakers: Vec<String>,
+    /// "HDMI" or "DisplayPort" for an ELD; "USB", "Analog" otherwise.
+    pub connection: String,
+    /// Audio latency the sink reports (ELD), in milliseconds.
+    pub latency_ms: Option<u32>,
+    /// PCM sample formats the device takes ("S16_LE", "S24_3LE").
+    pub sample_formats: Vec<String>,
+    /// The sound card ("HDA Intel PCH") and the chip on it, if known
+    /// ("Realtek ALC269VC", "USB 0bda:4014").
+    pub card: String,
+    pub chip: Option<String>,
+}
+
+/// One format a device takes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FormatCaps {
+    pub name: String,
+    pub channels: u32,
+    pub rates: Vec<u32>,
+    pub bits: Vec<u32>,
+    pub max_kbps: Option<u32>,
+}
+
+/// Display names of CTA-861 audio format codes (the kernel's are longer).
+fn coding_type_label(code: u32) -> Option<&'static str> {
+    Some(match code {
+        1 => "LPCM",
+        2 => "AC-3",
+        3 => "MPEG-1",
+        4 => "MP3",
+        5 => "MPEG-2",
+        6 => "AAC LC",
+        7 => "DTS",
+        8 => "ATRAC",
+        9 => "DSD",
+        10 => "E-AC-3",
+        11 => "DTS-HD",
+        12 => "Dolby TrueHD",
+        13 => "DST",
+        14 => "WMA Pro",
+        _ => return None,
+    })
+}
+
+/// Numbers after "[0x..]" in an ELD line: "[0xe0000] 16 20 24".
+fn bracket_list(v: &str) -> Vec<u32> {
+    v.split(']').nth(1).unwrap_or("").split_whitespace().filter_map(|r| r.parse().ok()).collect()
 }
 
 fn coding_type_name(code: u32) -> Option<&'static str> {
@@ -52,7 +103,8 @@ fn bracket_hex(v: &str) -> Option<u32> {
 /// Parse the text form of an ELD as printed by the HDA driver.
 pub fn parse_eld(text: &str) -> SinkCaps {
     let mut caps = SinkCaps::default();
-    let mut sads: std::collections::BTreeMap<u32, (u32, u32, Vec<u32>)> = Default::default();
+    // Per SAD: coding type, its name, channels, rates, bits, max bit rate.
+    let mut sads: std::collections::BTreeMap<u32, (u32, String, u32, Vec<u32>, Vec<u32>, Option<u32>)> = Default::default();
     for line in text.lines() {
         let mut it = line.splitn(2, char::is_whitespace);
         let (Some(key), Some(value)) = (it.next(), it.next()) else { continue };
@@ -62,23 +114,39 @@ pub fn parse_eld(text: &str) -> SinkCaps {
             "monitor_name" => caps.monitor_name = value.to_string(),
             "manufacture_id" => caps.manufacturer = hex(value),
             "product_id" => caps.product = hex(value),
+            "connection_type" => caps.connection = value.to_string(),
+            "aud_synch_delay" => caps.latency_ms = value.parse().ok().filter(|&ms: &u32| ms > 0),
+            "speakers" => {
+                caps.speakers = value.split(']').nth(1).unwrap_or("").split_whitespace().map(str::to_string).collect()
+            }
             _ => {
                 let Some(rest) = key.strip_prefix("sad") else { continue };
                 let Some((idx, field)) = rest.split_once('_') else { continue };
                 let Ok(idx) = idx.parse::<u32>() else { continue };
                 let e = sads.entry(idx).or_default();
                 match field {
-                    "coding_type" => e.0 = bracket_hex(value).unwrap_or(0),
-                    "channels" => e.1 = value.parse().unwrap_or(0),
-                    "rates" => {
-                        e.2 = value.split(']').nth(1).unwrap_or("").split_whitespace().filter_map(|r| r.parse().ok()).collect()
+                    "coding_type" => {
+                        e.0 = bracket_hex(value).unwrap_or(0);
+                        e.1 = value.split_once("] ").map(|(_, n)| n.trim().to_string()).unwrap_or_default();
                     }
+                    "channels" => e.2 = value.parse().unwrap_or(0),
+                    "rates" => e.3 = bracket_list(value),
+                    "bits" => e.4 = bracket_list(value),
+                    // Bits per second.
+                    "max_bitrate" => e.5 = value.parse::<u32>().ok().filter(|&b| b > 0).map(|b| b / 1000),
                     _ => {}
                 }
             }
         }
     }
-    for (coding, channels, rates) in sads.into_values() {
+    for (coding, label, channels, rates, bits, max_kbps) in sads.into_values() {
+        caps.formats.push(FormatCaps {
+            name: coding_type_label(coding).map(str::to_string).unwrap_or(label),
+            channels,
+            rates: rates.clone(),
+            bits,
+            max_kbps,
+        });
         if coding == 1 {
             caps.pcm_max_channels = caps.pcm_max_channels.max(channels);
             for r in rates {
@@ -199,9 +267,14 @@ fn card_names(proc_asound: &Path) -> std::collections::HashMap<u32, String> {
 pub fn parse_usb_stream(text: &str) -> Option<SinkCaps> {
     let playback = text.split("\nPlayback:").nth(1)?;
     let playback = playback.split("\nCapture:").next().unwrap_or(playback);
-    let mut caps = SinkCaps { monitor_present: true, ..Default::default() };
+    let mut caps = SinkCaps { monitor_present: true, connection: "USB".into(), ..Default::default() };
     for line in playback.lines().map(str::trim) {
-        if let Some(v) = line.strip_prefix("Channels:") {
+        if let Some(v) = line.strip_prefix("Format:") {
+            let f = v.trim().to_string();
+            if !caps.sample_formats.contains(&f) {
+                caps.sample_formats.push(f);
+            }
+        } else if let Some(v) = line.strip_prefix("Channels:") {
             caps.pcm_max_channels = caps.pcm_max_channels.max(v.trim().parse().unwrap_or(0));
         } else if let Some(v) = line.strip_prefix("Rates:") {
             for r in v.split(',').filter_map(|r| r.trim().parse().ok()) {
@@ -212,7 +285,47 @@ pub fn parse_usb_stream(text: &str) -> Option<SinkCaps> {
         }
     }
     caps.pcm_rates.sort_unstable();
+    let mut bits: Vec<u32> = caps.sample_formats.iter().filter_map(|f| sample_bits(f)).collect();
+    bits.sort_unstable();
+    bits.dedup();
+    caps.formats = vec![FormatCaps {
+        name: "LPCM".into(),
+        channels: caps.pcm_max_channels,
+        rates: caps.pcm_rates.clone(),
+        bits,
+        max_kbps: None,
+    }];
     (caps.pcm_max_channels > 0).then_some(caps)
+}
+
+/// Bits of an ALSA sample format: "S24_3LE" → 24.
+fn sample_bits(format: &str) -> Option<u32> {
+    let digits: String = format.trim_start_matches(['S', 'U']).chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// An HD-Audio codec's name and the rates and sample sizes of its first
+/// audio output, from /proc/asound/cardN/codec#M.
+pub fn parse_hda_codec(text: &str) -> (Option<String>, Vec<u32>, Vec<u32>) {
+    let name = text.lines().find_map(|l| l.strip_prefix("Codec:")).map(|n| n.trim().to_string());
+    let mut in_output = false;
+    let (mut rates, mut bits) = (Vec::new(), Vec::new());
+    for line in text.lines() {
+        if line.starts_with("Node ") {
+            if !rates.is_empty() {
+                break;
+            }
+            in_output = line.contains("Audio Output");
+        } else if in_output {
+            let l = line.trim();
+            if let Some(v) = l.strip_prefix("rates ") {
+                rates = v.split(':').nth(1).unwrap_or("").split_whitespace().filter_map(|r| r.parse().ok()).collect();
+            } else if let Some(v) = l.strip_prefix("bits ") {
+                bits = v.split(':').nth(1).unwrap_or("").split_whitespace().filter_map(|r| r.parse().ok()).collect();
+            }
+        }
+    }
+    (name, rates, bits)
 }
 
 /// Find every USB audio device with a playback stream.
@@ -224,11 +337,14 @@ pub fn usb_outputs(proc_asound: &Path) -> Vec<UsbOutput> {
         let name = card.file_name().to_string_lossy().into_owned();
         let Some(n) = name.strip_prefix("card").and_then(|n| n.parse().ok()) else { continue };
         let Ok(usb_id) = std::fs::read_to_string(card.path().join("usbid")) else { continue };
-        let Some(caps) = std::fs::read_to_string(card.path().join("stream0")).ok().and_then(|t| parse_usb_stream(&t)) else {
+        let Some(mut caps) = std::fs::read_to_string(card.path().join("stream0")).ok().and_then(|t| parse_usb_stream(&t)) else {
             continue;
         };
         let name = names.get(&n).cloned().unwrap_or_else(|| "USB audio".into());
-        out.push(UsbOutput { card: n, usb_id: usb_id.trim().to_string(), name, caps });
+        let usb_id = usb_id.trim().to_string();
+        caps.card = name.clone();
+        caps.chip = Some(format!("USB {usb_id}"));
+        out.push(UsbOutput { card: n, usb_id, name, caps });
     }
     out.sort_by_key(|o| o.card);
     out
@@ -392,8 +508,43 @@ pub fn connected_hdmi_pcms(card: u32) -> Vec<u32> {
     out
 }
 
+/// The codec chip `codec` of `card` ("Intel Kabylake HDMI").
+fn codec_name(proc_asound: &Path, card: u32, codec: &str) -> Option<String> {
+    let text = std::fs::read_to_string(proc_asound.join(format!("card{card}/codec#{codec}"))).ok()?;
+    parse_hda_codec(&text).0
+}
+
+/// What an analog output of `card` takes: stereo, at the rates and sample
+/// sizes of the card's analog codec (the first one not driving HDMI).
+pub fn analog_caps(proc_asound: &Path, card: u32) -> SinkCaps {
+    let mut caps = SinkCaps {
+        monitor_present: true,
+        pcm_max_channels: 2,
+        connection: "Analog".into(),
+        card: card_names(proc_asound).remove(&card).unwrap_or_default(),
+        ..Default::default()
+    };
+    let mut codecs: Vec<PathBuf> = std::fs::read_dir(proc_asound.join(format!("card{card}")))
+        .map(|d| d.flatten().map(|f| f.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("codec#"))).collect())
+        .unwrap_or_default();
+    codecs.sort();
+    for path in codecs {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let (name, rates, bits) = parse_hda_codec(&text);
+        if name.as_deref().is_some_and(|n| n.contains("HDMI")) {
+            continue;
+        }
+        caps.chip = name;
+        caps.pcm_rates = rates.clone();
+        caps.formats = vec![FormatCaps { name: "LPCM".into(), channels: 2, rates, bits, max_kbps: None }];
+        break;
+    }
+    caps
+}
+
 /// Find every HDMI pin with a monitor attached.
 pub fn hdmi_pins(proc_asound: &Path) -> Vec<HdmiPin> {
+    let names = card_names(proc_asound);
     let mut pins = Vec::new();
     let Ok(cards) = std::fs::read_dir(proc_asound) else { return pins };
     for card in cards.flatten() {
@@ -405,8 +556,12 @@ pub fn hdmi_pins(proc_asound: &Path) -> Vec<HdmiPin> {
                 continue;
             }
             if let Ok(text) = std::fs::read_to_string(f.path()) {
-                let caps = parse_eld(&text);
+                let mut caps = parse_eld(&text);
                 if caps.monitor_present {
+                    caps.card = names.get(&n).cloned().unwrap_or_default();
+                    // eld#C.P: pin P of codec C.
+                    let codec = f.file_name().to_string_lossy().trim_start_matches("eld#").split('.').next().unwrap_or("0").to_string();
+                    caps.chip = codec_name(proc_asound, n, &codec);
                     pins.push(HdmiPin { card: n, eld_path: f.path(), caps });
                 }
             }
@@ -451,6 +606,20 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
         assert_eq!(c.pcm_max_channels, 8);
         assert!(c.pcm_rates.contains(&96000));
         assert_eq!(c.bitstreams, vec!["ac3", "eac3", "truehd"]);
+        // Everything it lists, for diagnostics.
+        assert_eq!(c.connection, "HDMI");
+        let f: Vec<_> = c.formats.iter().map(|f| (f.name.as_str(), f.channels, f.bits.clone())).collect();
+        assert_eq!(f, vec![("LPCM", 8, vec![16, 20, 24]), ("AC-3", 8, vec![]), ("E-AC-3", 8, vec![]), ("Dolby TrueHD", 8, vec![])]);
+        assert_eq!(c.formats[3].rates, vec![48000, 96000, 192000]);
+    }
+
+    #[test]
+    fn reads_an_hda_codec() {
+        let text = "Codec: Realtek ALC269VC\nAddress: 0\nNode 0x02 [Audio Output] wcaps 0x41d: Stereo Amp-Out\n  PCM:\n    rates [0x560]: 44100 48000 96000 192000\n    bits [0xe]: 16 20 24\n    formats [0x1]: PCM\nNode 0x03 [Audio Output] wcaps 0x41d: Stereo Amp-Out\n  PCM:\n    rates [0x60]: 44100 48000\n";
+        let (name, rates, bits) = parse_hda_codec(text);
+        assert_eq!(name.as_deref(), Some("Realtek ALC269VC"));
+        assert_eq!(rates, vec![44100, 48000, 96000, 192000]);
+        assert_eq!(bits, vec![16, 20, 24]);
     }
 
     #[test]
@@ -537,6 +706,9 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
         assert_eq!(outs[0].caps.pcm_max_channels, 2);
         assert_eq!(outs[0].caps.pcm_rates, vec![44100, 48000]);
         assert!(outs[0].caps.bitstreams.is_empty());
+        assert_eq!(outs[0].caps.sample_formats, vec!["S24_3LE"]);
+        assert_eq!(outs[0].caps.formats[0].bits, vec![24]);
+        assert_eq!((outs[0].caps.card.as_str(), outs[0].caps.chip.as_deref()), ("WD15 Dock", Some("USB 0bda:4014")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

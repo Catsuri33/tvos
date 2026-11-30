@@ -215,6 +215,10 @@ impl Host for KmsHost {
             // HDMI VRRmax 0 means "up to the mode's refresh".
             tv_vrr: edid.and_then(|e| e.vrr).map(|v| (v.min_hz, v.max_hz.unwrap_or(d.ui_mode.refresh))),
             vrr_capable: d.info.vrr_capable,
+            edid: d.info.edid.clone(),
+            driver: d.info.driver.clone(),
+            max_bpc: d.info.max_bpc,
+            hdr_metadata: d.info.hdr_metadata,
         })
     }
 

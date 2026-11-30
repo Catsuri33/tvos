@@ -55,6 +55,14 @@ pub struct DisplayState {
     /// Whether the GPU driver can drive this output with VRR. Seamless
     /// matching needs both.
     pub vrr_capable: bool,
+    /// Everything the TV's EDID says, for Settings > Diagnostics.
+    pub edid: Option<tvos_display::edid::Edid>,
+    /// The GPU's kernel driver.
+    pub driver: String,
+    /// The connector's `max bpc` value and the most the driver allows.
+    pub max_bpc: Option<(u64, u64)>,
+    /// The driver can send HDR metadata to the TV.
+    pub hdr_metadata: bool,
 }
 
 impl DisplayState {
@@ -222,6 +230,7 @@ const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Privacy", "shield"),
     ("Accessibility", "accessibility"),
     ("System", "info"),
+    ("Diagnostics", "activity"),
 ];
 
 const SCREEN_SAVER_STEPS: [u32; 5] = [0, 5, 10, 30, 60];
@@ -378,6 +387,7 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "shield" => i.get_shield(),
         "accessibility" => i.get_accessibility(),
         "info" => i.get_info(),
+        "activity" => i.get_activity(),
         "ethernet" => i.get_ethernet(),
         "volume" => i.get_volume(),
         "input" => i.get_input(),
@@ -2645,6 +2655,25 @@ impl Shell {
                 r.on = self.store.get().reduce_motion;
                 r.description = "Crossfades only: no scaling or sliding.".into();
                 (vec![r], vec![RowId::ReduceMotion], "")
+            }
+            CAT_DIAGNOSTICS => {
+                let display = self.host.display();
+                let lines = crate::diagnostics::display_lines(display.as_ref())
+                    .into_iter()
+                    .chain(crate::diagnostics::audio_lines(self.audio.as_ref()));
+                let rows: Vec<SettingRow> = lines
+                    .map(|l| SettingRow {
+                        header: l.header.into(),
+                        label: l.label.into(),
+                        value: l.value.into(),
+                        description: l.description.into(),
+                        kind: 2,
+                        tone: l.tone,
+                        ..Default::default()
+                    })
+                    .collect();
+                let ids = vec![RowId::Info; rows.len()];
+                (rows, ids, "")
             }
             _ => {
                 let (r, i) = self.system_rows();

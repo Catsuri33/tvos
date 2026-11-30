@@ -193,6 +193,13 @@ try:
     q.key("ret")
     time.sleep(0.5)
     q.shot("07-settings-system")
+    # Diagnostics: the simulated TV's EDID and the HD-Audio line out.
+    q.key("left", "down", "right")
+    time.sleep(0.5)
+    q.shot("07b-diagnostics")
+    q.key(*["down"] * 22)
+    time.sleep(0.5)
+    q.shot("07c-diagnostics-scrolled")
     q.key("esc", "esc")
     q.key("home")
     q.key("compose")
