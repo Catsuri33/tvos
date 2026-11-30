@@ -128,6 +128,8 @@ pub struct Counts {
     pub quick_audio: Vec<bool>,
     /// Notifications in the history.
     pub notifications: usize,
+    /// Rows of the player's audio and subtitle list.
+    pub player_tracks: usize,
     /// The on-screen keyboard's current rows (they change with the page).
     pub keyboard: Vec<Vec<keyboard::Cap>>,
 }
@@ -158,6 +160,11 @@ pub enum Effect {
     Poweroff,
     /// Show the player controls overlay.
     PlayerControls,
+    /// Open the player's audio and subtitle list (the app focuses the
+    /// track in use, `open_player_tracks`).
+    PlayerTracks,
+    /// OK on row `i` of that list.
+    PickTrack(usize),
     Volume(i32),
     Mute,
     /// OK on entry `i` of the open folder.
@@ -200,6 +207,8 @@ pub struct Nav {
     /// The player's information panel is open, scrolled this many steps.
     pub player_info: bool,
     pub player_info_scroll: usize,
+    /// The player's audio and subtitle list is open, this row focused.
+    pub player_tracks: Option<usize>,
     /// Files: drive focused in the left pane, whether focus is in the folder
     /// listing, and the entry focused there.
     pub files_volume: usize,
@@ -243,6 +252,7 @@ impl Nav {
             settings_sub: None,
             player_info: false,
             player_info_scroll: 0,
+            player_tracks: None,
             files_volume: 0,
             files_in_list: false,
             files_row: 0,
@@ -329,9 +339,16 @@ impl Nav {
         }
     }
 
+    /// Open the player's audio and subtitle list, `focus` focused.
+    pub fn open_player_tracks(&mut self, focus: usize) {
+        self.player_info = false;
+        self.player_tracks = Some(focus);
+    }
+
     pub fn open_player(&mut self) {
         self.quick_open = false;
         self.player_info = false;
+        self.player_tracks = None;
         self.go(Screen::Player);
     }
 
@@ -402,7 +419,7 @@ impl Nav {
             return self.handle_quick(action, c);
         }
         // Menu opens quick settings over any screen except the player,
-        // where it shows the playback controls instead.
+        // where it opens the audio and subtitle list instead.
         if action == Action::Menu && self.screen != Screen::Player {
             self.open_quick();
             return vec![Effect::Moved];
@@ -412,7 +429,7 @@ impl Nav {
             Screen::Home => self.handle_home(action, c),
             Screen::AllApps => self.handle_all_apps(action, c),
             Screen::Settings => self.handle_settings(action, c),
-            Screen::Player => self.handle_player(action),
+            Screen::Player => self.handle_player(action, c),
             Screen::Files => self.handle_files(action, c),
             Screen::Choice => self.handle_choice(action, c),
             Screen::Keyboard => self.handle_keyboard(action, c),
@@ -820,12 +837,35 @@ impl Nav {
         }
     }
 
-    fn handle_player(&mut self, action: Action) -> Vec<Effect> {
+    fn handle_player(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
+        if let Some(f) = self.player_tracks {
+            // The audio and subtitle list: Up/Down choose, OK picks (it
+            // stays open), Back closes; play/pause still works.
+            match action {
+                Action::Up | Action::Down => {
+                    let d = if action == Action::Up { -1 } else { 1 };
+                    return match step(f, c.player_tracks, d) {
+                        Some(i) => {
+                            self.player_tracks = Some(i);
+                            vec![Effect::Moved]
+                        }
+                        None => vec![],
+                    };
+                }
+                Action::Ok if f < c.player_tracks => return vec![Effect::PickTrack(f)],
+                Action::Back | Action::Menu | Action::Tracks | Action::Left => {
+                    self.player_tracks = None;
+                    return vec![Effect::Moved];
+                }
+                Action::PlayPause | Action::Play | Action::Pause => return vec![Effect::PlayPause],
+                _ => return vec![],
+            }
+        }
         if self.player_info {
             // The information panel: Up/Down scroll it, Back closes it
             // (playback goes on); the transport keys still work.
             match action {
-                Action::Back | Action::Info | Action::Menu => {
+                Action::Back | Action::Info => {
                     self.player_info = false;
                     return vec![Effect::Moved];
                 }
@@ -850,7 +890,8 @@ impl Nav {
             Action::Ok | Action::PlayPause | Action::Play | Action::Pause => vec![Effect::PlayPause],
             Action::Left | Action::Rewind => vec![Effect::Seek(-10_000)],
             Action::Right | Action::FastForward => vec![Effect::Seek(30_000)],
-            Action::Up | Action::Menu => vec![Effect::PlayerControls],
+            Action::Menu | Action::Tracks => vec![Effect::PlayerTracks],
+            Action::Up => vec![Effect::PlayerControls],
             _ => vec![],
         }
     }
@@ -871,6 +912,7 @@ mod tests {
             choice_enabled: vec![true, false, true],
             quick_audio: vec![true, true, false, true],
             notifications: 3,
+            player_tracks: 4,
             keyboard: keyboard::rows(keyboard::Page::Letters, false),
         }
     }
@@ -1113,8 +1155,30 @@ mod tests {
         assert!(n.quick_open);
         n.handle(Action::Back, &c);
         n.open_player();
-        assert_eq!(n.handle(Action::Menu, &c), vec![Effect::PlayerControls]);
+        assert_eq!(n.handle(Action::Menu, &c), vec![Effect::PlayerTracks]);
         assert!(!n.quick_open);
+    }
+
+    #[test]
+    fn player_track_list() {
+        let c = counts(); // 4 rows
+        let mut n = booted();
+        n.open_player();
+        assert_eq!(n.handle(Action::Tracks, &c), vec![Effect::PlayerTracks]);
+        n.open_player_tracks(1);
+        n.handle(Action::Down, &c);
+        n.handle(Action::Down, &c);
+        assert!(n.handle(Action::Down, &c).is_empty(), "last row");
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::PickTrack(3)]);
+        assert_eq!(n.player_tracks, Some(3), "stays open on a pick");
+        assert_eq!(n.handle(Action::PlayPause, &c), vec![Effect::PlayPause]);
+        n.handle(Action::Back, &c);
+        assert_eq!(n.player_tracks, None);
+        // The list and the information panel replace each other.
+        n.handle(Action::Info, &c);
+        assert!(n.player_info);
+        n.open_player_tracks(0);
+        assert!(!n.player_info);
     }
 
     #[test]

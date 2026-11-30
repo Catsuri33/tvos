@@ -333,17 +333,28 @@ try:
     time.sleep(0.8)
     q.shot("15-files-empty-exfat")
     # Play a video from the stick: MOVIES > Movies > Arrival at Dawn.mkv
-    # (8 s at 23.976 fps, H.264 + AAC): frames under the UI, sound on the
+    # (12 s at 23.976 fps, H.264, two AAC tracks, subtitles): frames under the UI, sound on the
     # analog output. It plays to the end and Files comes back.
     q.key("up", "right", "ret")  # MOVIES, its first folder (Movies)
     time.sleep(0.8)
     at = mark()
-    q.key("down", "ret")  # Copper Coast (folder), [Arrival at Dawn.mkv]
+    q.key("down", "down", "ret")  # Copper Coast (folder), Arrival at Dawn.fr.srt, [Arrival at Dawn.mkv]
     check(wait_for("player info: opened Arrival at Dawn", 10, at), "the player opened the video file")
+    check(wait_for("tracks: 2 audio, 2 subtitles (1 files)", 5, at), "the player found both audio tracks, the subtitles and the subtitle file")
     check(wait_for("shell info: video: showing frames", 10, at), "the shell shows the player's video frames")
     check(wait_for("player info: sound: bluealsa:DEV=", 5, at), "the player plays to the Bluetooth speaker")
     time.sleep(1.5)
     q.shot("17-files-video-playing")
+    # Audio and subtitles (Menu): English subtitles, drawn into the frames.
+    q.key("compose")
+    time.sleep(0.8)
+    q.shot("17d-player-tracks")
+    sub = mark()
+    q.key("down", "down", "down", "ret")  # English, French, Off, [English subtitles], French file
+    check(wait_for("tracks: Subtitle(Some(", 5, sub), "the subtitles were switched on")
+    q.key("esc")
+    time.sleep(1.0)
+    q.shot("17e-player-subtitles")
     # The information panel: what plays and how, from the player's reports.
     q.key("down")
     time.sleep(1.2)
@@ -357,7 +368,7 @@ try:
     q.shot("18-files-after-video")
     # A file that isn't media: refused, Files stays.
     at = mark()
-    q.key("up", "ret", "down", "ret")  # Copper Coast > Copper Coast.mp4 (random bytes)
+    q.key("up", "up", "ret", "down", "ret")  # Copper Coast > Copper Coast.mp4 (random bytes)
     check(wait_for("cannot open", 10, at), "a broken file is refused")
     time.sleep(1)
     q.shot("19-files-broken-file")
@@ -376,7 +387,8 @@ try:
     late = sum(int(m.group(1)) for m in re.finditer(r"frames shown, (\d+) dropped", log))
     check(shown >= 100, f"video frames reached the screen ({shown} shown, {late} dropped late)")
     m = re.search(r"Arrival at Dawn.*?decoded to the end: (\d+) video frames", log, re.S)
-    check(m is not None and int(m.group(1)) >= 185, f"the whole clip was decoded ({m.group(1) if m else 0} of 192 frames)")
+    # At least every frame once (switching subtitles decodes a few again).
+    check(m is not None and int(m.group(1)) >= 280, f"the whole clip was decoded ({m.group(1) if m else 0} frames, 288 in the clip)")
     check("panicked" not in log and "exited with status" not in log and "killed by signal" not in log,
           "no service crashed")
 

@@ -77,6 +77,15 @@ struct Shared {
     pcm_delay_us: AtomicI64,
     /// A sound device is open: after a seek, it starts the clock.
     pcm_open: AtomicBool,
+    /// Track changes for the decode thread (it owns the media), applied
+    /// just before the seek that follows them.
+    track_req: Mutex<Vec<TrackReq>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum TrackReq {
+    Audio(usize),
+    Subtitle(Option<usize>),
 }
 
 impl Shared {
@@ -122,6 +131,24 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
         }
         if sh.stop.load(Ordering::Relaxed) {
             return;
+        }
+        let reqs = std::mem::take(&mut *sh.track_req.lock().unwrap());
+        if !reqs.is_empty() {
+            for r in reqs {
+                let res = match r {
+                    TrackReq::Audio(i) => media.select_audio(i),
+                    TrackReq::Subtitle(i) => media.select_subtitle(i),
+                };
+                match res {
+                    Ok(()) => log::info!("tracks: {r:?}"),
+                    Err(e) => {
+                        log::warn!("tracks: {r:?} failed: {e}");
+                        (sh.send)(PlayerEvent::Notice { message: format!("Can't switch tracks: {e}") });
+                    }
+                }
+            }
+            let (audio, subtitle) = media.selected();
+            (sh.send)(PlayerEvent::Tracks { audio, subtitle });
         }
         // The request stays pending (the sound thread leaves the clock
         // alone) until the new generation is in place.
@@ -371,6 +398,68 @@ fn audio_loop(sh: Arc<Shared>) {
     }
 }
 
+/// The font for text subtitles: the UI's (Inter), installed with the
+/// player; `TVOS_FONT_DIR` in development.
+fn subtitle_font() -> Option<String> {
+    let dir = std::env::var("TVOS_FONT_DIR").unwrap_or_else(|_| "/usr/share/tvos/fonts".into());
+    let f = std::path::Path::new(&dir).join("Inter-Variable.ttf");
+    f.exists().then(|| f.to_string_lossy().into_owned())
+}
+
+/// Forced subtitles: flagged so, or named so (discs often only say it in
+/// the title: "Sous-titres français forcés").
+fn is_forced(t: &tvos_av::Track) -> bool {
+    let title = t.title.as_deref().unwrap_or("").to_lowercase();
+    t.forced || ["forced", "forcé", "forzad", "erzwungen", "forçad"].iter().any(|w| title.contains(w))
+}
+
+fn to_track(t: &tvos_av::Track) -> Track {
+    Track {
+        index: t.id,
+        codec: t.codec.clone(),
+        language: t.language.clone(),
+        channels: t.channels,
+        title: t.title.clone(),
+        default: t.default,
+        forced: is_forced(t),
+        hearing_impaired: t.hearing_impaired,
+        bitmap: t.bitmap,
+        external: t.external,
+    }
+}
+
+/// A subtitle file next to a video.
+#[derive(Debug, PartialEq)]
+pub struct SubtitleFile {
+    pub path: std::path::PathBuf,
+    pub language: Option<String>,
+}
+
+/// Subtitle files next to `video` that belong to it: "Movie.srt",
+/// "Movie.fr.srt", "Movie.en.forced.ass", ".vtt" (the language is the
+/// first part after the title that is a language code). Sorted by name.
+pub fn subtitle_files(video: &std::path::Path) -> Vec<SubtitleFile> {
+    let (Some(dir), Some(stem)) = (video.parent(), video.file_stem().map(|s| s.to_string_lossy().into_owned())) else {
+        return vec![];
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
+    let mut out: Vec<SubtitleFile> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let (base, ext) = name.rsplit_once('.')?;
+            if !["srt", "ass", "ssa", "vtt"].contains(&ext.to_ascii_lowercase().as_str()) {
+                return None;
+            }
+            let rest = if base == stem { "" } else { base.strip_prefix(&stem)?.strip_prefix('.')? };
+            let language = rest.split('.').find(|p| tvos_media::lang::is_code(p)).map(str::to_string);
+            Some(SubtitleFile { path: e.path(), language })
+        })
+        .collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
 /// The rate to open the output at: the content's if the policy allows it
 /// and the device takes it, else 48 kHz, else the device's highest. A
 /// Bluetooth stream runs at the one rate agreed when it connected; HDMI,
@@ -409,12 +498,50 @@ struct Session {
     info: MediaInfo,
     duration_us: Option<i64>,
     ended: bool,
+    /// Tracks in use at open (later changes come from the decode thread).
+    selected: (Option<usize>, Option<usize>),
 }
 
 impl Session {
     fn open(uri: &str, send: Emit) -> Result<Self, String> {
         let path = uri.strip_prefix("file://").unwrap_or(uri);
         let mut media = Media::open(path, true)?;
+        if let Some(font) = subtitle_font() {
+            media.set_subtitle_font(&font);
+        }
+        for f in subtitle_files(std::path::Path::new(path)) {
+            let name = f.path.file_name().map(|n| n.to_string_lossy().into_owned());
+            if let Err(e) = media.add_subtitle_file(&f.path.to_string_lossy(), f.language.as_deref(), name.as_deref()) {
+                log::warn!("subtitles: {}: {e}", f.path.display());
+            }
+        }
+        let tracks = media.tracks();
+        // Subtitles start off, except forced ones (foreign-language parts)
+        // in the language of the sound.
+        let audio_lang = media
+            .selected()
+            .0
+            .and_then(|a| tracks.iter().find(|t| t.id == a))
+            .and_then(|t| t.language.clone())
+            .unwrap_or_default();
+        let forced = tracks
+            .iter()
+            .find(|t| !t.audio && is_forced(t) && t.language.as_deref().is_some_and(|l| tvos_media::lang::same(l, &audio_lang)))
+            .map(|t| t.id);
+        if forced.is_some() {
+            if let Err(e) = media.select_subtitle(forced) {
+                log::warn!("subtitles: {e}");
+            }
+        }
+        let selected = media.selected();
+        log::info!(
+            "tracks: {} audio, {} subtitles ({} files); in use: audio {:?}, subtitles {:?}",
+            tracks.iter().filter(|t| t.audio).count(),
+            tracks.iter().filter(|t| !t.audio).count(),
+            tracks.iter().filter(|t| t.external).count(),
+            selected.0,
+            selected.1
+        );
         let i = media.info();
         // Sound: as many channels as the output takes (Stereo setting: 2),
         // at the content's rate if audio-formats.toml allows it.
@@ -462,17 +589,8 @@ impl Session {
                 Transfer::Hlg => DynamicRange::Hlg,
                 Transfer::Sdr => DynamicRange::Sdr,
             },
-            audio_tracks: i
-                .audio
-                .iter()
-                .map(|(codec, channels, _, lang)| Track {
-                    index: 0,
-                    codec: codec.clone(),
-                    language: lang.clone(),
-                    channels: Some(*channels),
-                })
-                .collect(),
-            subtitle_tracks: vec![],
+            audio_tracks: tracks.iter().filter(|t| t.audio).map(to_track).collect(),
+            subtitle_tracks: tracks.iter().filter(|t| !t.audio).map(to_track).collect(),
             decoder,
         };
         let sh = Arc::new(Shared {
@@ -496,6 +614,7 @@ impl Session {
             details: Mutex::new(None),
             pcm_delay_us: AtomicI64::new(0),
             pcm_open: AtomicBool::new(false),
+            track_req: Mutex::new(Vec::new()),
         });
         let mut threads = Vec::new();
         {
@@ -506,7 +625,7 @@ impl Session {
             let sh = sh.clone();
             threads.push(std::thread::Builder::new().name("sound".into()).spawn(move || audio_loop(sh)).unwrap());
         }
-        Ok(Self { sh, threads, info, duration_us, ended: false })
+        Ok(Self { sh, threads, info, duration_us, ended: false, selected })
     }
 
     fn position_ms(&self) -> u64 {
@@ -540,6 +659,14 @@ impl Session {
         let pos = self.sh.now_us();
         self.sh.audio_clock.store(false, Ordering::Relaxed);
         self.sh.set_clock(ClockPoint { media_ns: pos * 1000, mono_ns: mono_ns(), rate: 0 });
+    }
+
+    /// Switch a track; the decode thread does it, then picks up the
+    /// position again so sound and subtitles start from there.
+    fn select(&mut self, req: TrackReq) {
+        self.sh.track_req.lock().unwrap().push(req);
+        let pos = self.position_ms();
+        self.seek(pos);
     }
 
     fn seek(&mut self, ms: u64) {
@@ -721,8 +848,10 @@ fn handle(conn: Connection) {
                         );
                         *s.sh.out_size.lock().unwrap() = *out_size.lock().unwrap();
                         let info = s.info.clone();
+                        let (audio, subtitle) = s.selected;
                         *session.lock().unwrap() = Some(s);
                         send(PlayerEvent::Opened { info });
+                        send(PlayerEvent::Tracks { audio, subtitle });
                         send(PlayerEvent::State { state: PlaybackState::Paused });
                     }
                     Err(message) => {
@@ -769,8 +898,15 @@ fn handle(conn: Connection) {
                 *session.lock().unwrap() = None;
                 send(PlayerEvent::State { state: PlaybackState::Idle });
             }
-            PlayerCommand::SelectAudio { .. } | PlayerCommand::SelectSubtitle { .. } => {
-                send(PlayerEvent::Notice { message: "Track selection isn't available in this build".into() });
+            PlayerCommand::SelectAudio { index } => {
+                if let Some(s) = session.lock().unwrap().as_mut() {
+                    s.select(TrackReq::Audio(index));
+                }
+            }
+            PlayerCommand::SelectSubtitle { index } => {
+                if let Some(s) = session.lock().unwrap().as_mut() {
+                    s.select(TrackReq::Subtitle(index));
+                }
             }
         }
     }
@@ -795,6 +931,28 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::output_rate;
+
+    #[test]
+    fn finds_subtitle_files_next_to_the_video() {
+        let dir = std::env::temp_dir().join(format!("tvos-player-subs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["Movie.mkv", "Movie.srt", "Movie.fr.srt", "Movie.en.forced.ass", "Movie 2.srt", "Movie.nfo", "Other.srt"] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        let found: Vec<(String, Option<String>)> = super::subtitle_files(&dir.join("Movie.mkv"))
+            .into_iter()
+            .map(|f| (f.path.file_name().unwrap().to_string_lossy().into_owned(), f.language))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("Movie.en.forced.ass".into(), Some("en".into())),
+                ("Movie.fr.srt".into(), Some("fr".into())),
+                ("Movie.srt".into(), None),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn rate_follows_content_policy_and_device() {

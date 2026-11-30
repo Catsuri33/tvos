@@ -5,7 +5,20 @@
 typedef struct tav tav;
 typedef struct tav_pcm tav_pcm;
 
-enum { TAV_EOF = 0, TAV_VIDEO = 1, TAV_AUDIO = 2 };
+enum { TAV_EOF = 0, TAV_VIDEO = 1, TAV_AUDIO = 2, TAV_SUBTITLE = 3 };
+
+/* Track ids: a stream's index, or TAV_EXTERNAL + n for the n-th subtitle
+ * file added. */
+#define TAV_EXTERNAL 10000
+
+struct tav_track {
+    int id, type; /* TAV_AUDIO or TAV_SUBTITLE */
+    char codec[32], lang[16], title[128];
+    int channels;
+    int is_default, forced, hearing_impaired;
+    int bitmap;   /* picture subtitles (PGS, DVD, DVB) */
+    int external; /* a subtitle file next to the video */
+};
 
 struct tav_info {
     int64_t duration_us; /* 0 if unknown (live streams) */
@@ -49,6 +62,22 @@ int tav_video(tav *t, uint8_t *dst, int stride);
 /* The last audio frame, converted; returns frames (valid until the next call). */
 int tav_audio(tav *t, const int16_t **data);
 int tav_seek(tav *t, int64_t us);
+
+/* Audio and subtitle tracks, up to `max`; returns how many. */
+int tav_tracks(tav *t, struct tav_track *out, int max);
+/* The tracks in use (subtitle -1: none). */
+void tav_selected(tav *t, int *audio, int *subtitle);
+/* Switch the audio track; the output format stays. Seek afterwards so the
+ * new track's sound starts where the picture is. */
+int tav_select_audio(tav *t, int id);
+/* Show subtitle track `id` (-1: none), drawn into the frames by tav_video.
+ * Seek afterwards so an embedded track's packets around now are read. */
+int tav_select_subtitle(tav *t, int id);
+/* A text subtitle file (SRT, ASS, WebVTT) as one more track. Returns its
+ * id, or <0. */
+int tav_add_subtitle_file(tav *t, const char *path, const char *lang, const char *title, char *err, int errlen);
+/* Font for text subtitles that name none the file carries. */
+void tav_set_subtitle_font(tav *t, const char *path);
 
 tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, char *err, int errlen);
 int tav_pcm_write(tav_pcm *p, const int16_t *data, int frames);

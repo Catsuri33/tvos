@@ -11,7 +11,7 @@ use crate::files;
 use crate::keyboard::{self, Key, Page};
 use crate::nav::*;
 use crate::services::{Services, Update};
-use crate::{AppEntry, AppWindow, ChoiceRow, InfoRow, DialogOption, NotificationRow, KeyCap, NavEntry, QuickTileData, SettingRow};
+use crate::{AppEntry, AppWindow, ChoiceRow, InfoRow, DialogOption, NotificationRow, KeyCap, NavEntry, QuickTileData, SettingRow, TrackRow};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -27,6 +27,7 @@ mod keyboard_view;
 mod net;
 mod player;
 mod rows;
+mod tracks;
 
 use choice::*;
 use files_view::*;
@@ -216,6 +217,7 @@ pub struct Shell {
     m_choice: Rc<VecModel<ChoiceRow>>,
     m_keys: Rc<VecModel<KeyCap>>,
     m_player_info: Rc<VecModel<InfoRow>>,
+    m_player_tracks: Rc<VecModel<TrackRow>>,
 }
 
 fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
@@ -343,6 +345,7 @@ impl Shell {
             m_choice: Rc::new(VecModel::default()),
             m_keys: Rc::new(VecModel::default()),
             m_player_info: Rc::new(VecModel::default()),
+            m_player_tracks: Rc::new(VecModel::default()),
         };
         ui.set_kb_keys(ModelRc::from(s.m_keys.clone()));
         ui.set_choice_options(ModelRc::from(s.m_choice.clone()));
@@ -356,6 +359,7 @@ impl Shell {
         ui.set_home_apps(apps.clone());
         ui.set_all_apps(apps);
         ui.set_player_info_rows(ModelRc::from(s.m_player_info.clone()));
+        ui.set_player_track_rows(ModelRc::from(s.m_player_tracks.clone()));
         ui.set_quick_tiles(ModelRc::from(s.m_quick.clone()));
         ui.set_quick_audio_options(ModelRc::from(s.m_quick_audio.clone()));
         ui.set_notifications(ModelRc::from(s.m_notifications.clone()));
@@ -394,6 +398,7 @@ impl Shell {
                 None => vec![],
             },
             notifications: self.notifications.len(),
+            player_tracks: if self.nav.player_tracks.is_some() { self.track_lines().len() } else { 0 },
             keyboard: keyboard::rows(self.keyboard.page(), self.keyboard.shift),
         }
     }
@@ -527,6 +532,8 @@ impl Shell {
                 self.show_controls();
             }
             Effect::PlayerControls => self.show_controls(),
+            Effect::PlayerTracks => self.open_tracks(),
+            Effect::PickTrack(i) => self.pick_track(i),
             Effect::StopPlayback => self.stop_playback(),
             Effect::Sleep => self.sleep(true),
             Effect::Restart => self.init_request(InitRequest::Reboot),
@@ -945,6 +952,17 @@ impl Shell {
                 })
                 .collect();
             update_model(&self.m_player_info, rows);
+        }
+        let tracks_open = self.nav.player_tracks.is_some() && screen == Screen::Player;
+        ui.set_player_tracks_open(tracks_open);
+        ui.set_player_tracks_focus(self.nav.player_tracks.map(|i| i as i32).unwrap_or(-1));
+        if tracks_open {
+            let rows: Vec<TrackRow> = self
+                .track_lines()
+                .into_iter()
+                .map(|l| TrackRow { header: l.header.into(), label: l.label.into(), detail: l.detail.into(), selected: l.selected })
+                .collect();
+            update_model(&self.m_player_tracks, rows);
         }
 
         self.sync_clock(&ui);

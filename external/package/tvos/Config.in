@@ -9,6 +9,8 @@ config BR2_PACKAGE_TVOS
 	select BR2_PACKAGE_FFMPEG_SWSCALE
 	select BR2_PACKAGE_ALSA_LIB
 	select BR2_PACKAGE_DAV1D # AV1 in software
+	# Text subtitles (SRT, ASS, WebVTT) are laid out by libass.
+	select BR2_PACKAGE_LIBASS
 	help
 	  The TV OS userspace: init (PID 1), shell (UI), player, netd,
 	  btd, devd, audiod, cecd, plus the policy files that define what

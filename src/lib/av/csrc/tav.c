@@ -13,6 +13,7 @@
 #include "tav.h"
 
 #include <alsa/asoundlib.h>
+#include <ass/ass.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
@@ -23,8 +24,32 @@
 #include <libswscale/swscale.h>
 #include <dlfcn.h>
 #include <libavutil/pixdesc.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+
+/* Picture subtitles (PGS, DVD, DVB) decoded ahead of the video, each with
+ * the time it shows; drawn into the frames they cover. */
+#define MAX_BSUBS 32
+struct bsub {
+    AVSubtitle sub;
+    int64_t start_us, end_us; /* end: INT64_MAX until the next one */
+};
+
+/* One event of a subtitle file, as libass takes it. */
+struct ext_event {
+    char *line;
+    long long start_ms, dur_ms;
+};
+
+/* A text subtitle file next to the video, read whole when added. */
+struct ext_sub {
+    char lang[16], title[128], codec[32];
+    char *header;
+    int header_size;
+    struct ext_event *ev;
+    int nev;
+};
 
 struct tav {
     AVFormatContext *fmt;
@@ -54,7 +79,23 @@ struct tav {
     uint8_t *abuf;
     int abuf_frames;
     int perm[8];
+    int req_ch; /* channels asked for: kept when the audio track changes */
     int64_t vpts_us, apts_us;
+    /* Subtitles: the track shown (a stream index, TAV_EXTERNAL + n for a
+     * file, -1 for none). Text goes through libass, pictures are kept in
+     * `bsubs`; both are drawn into the frames by tav_video. */
+    int si;
+    AVCodecContext *sdec;
+    int sbitmap;
+    struct bsub bsubs[MAX_BSUBS];
+    int nbsubs;
+    ASS_Library *ass;
+    ASS_Renderer *assr;
+    ASS_Track *asst;
+    int ass_key[6]; /* geometry the renderer is set up for */
+    char font[512];
+    struct ext_sub *ext;
+    int next;
     /* For the information panel. */
     int64_t frames_decoded, gpu_frames;
     int last_format, last_sw_format;
@@ -116,7 +157,7 @@ tav *tav_open(const char *url, int hwaccel, char *err, int errlen) {
         err_str(AVERROR(ENOMEM), err, errlen);
         return NULL;
     }
-    t->vi = t->ai = -1;
+    t->vi = t->ai = t->si = -1;
     int r = avformat_open_input(&t->fmt, url, NULL, NULL);
     if (r < 0)
         goto fail;
@@ -172,9 +213,41 @@ fail:
     return NULL;
 }
 
+static void bsubs_clear(tav *t) {
+    for (int i = 0; i < t->nbsubs; i++)
+        avsubtitle_free(&t->bsubs[i].sub);
+    t->nbsubs = 0;
+}
+
+/* Stop showing subtitles. */
+static void sub_off(tav *t) {
+    if (t->si >= 0 && t->si < (int)t->fmt->nb_streams)
+        t->fmt->streams[t->si]->discard = AVDISCARD_ALL;
+    avcodec_free_context(&t->sdec);
+    bsubs_clear(t);
+    if (t->asst)
+        ass_free_track(t->asst);
+    t->asst = NULL;
+    t->si = -1;
+    t->sbitmap = 0;
+}
+
 void tav_close(tav *t) {
     if (!t)
         return;
+    if (t->fmt)
+        sub_off(t);
+    if (t->assr)
+        ass_renderer_done(t->assr);
+    if (t->ass)
+        ass_library_done(t->ass);
+    for (int i = 0; i < t->next; i++) {
+        for (int e = 0; e < t->ext[i].nev; e++)
+            free(t->ext[i].ev[e].line);
+        free(t->ext[i].ev);
+        free(t->ext[i].header);
+    }
+    free(t->ext);
     avcodec_free_context(&t->vdec);
     avcodec_free_context(&t->adec);
     av_buffer_unref(&t->hw);
@@ -277,6 +350,7 @@ int tav_set_audio_output(tav *t, int rate, int channels) {
     else
         out = (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;
     swr_free(&t->swr);
+    t->req_ch = channels;
     int r = swr_alloc_set_opts2(&t->swr, &out, AV_SAMPLE_FMT_S16, rate, &t->adec->ch_layout, t->adec->sample_fmt,
                                 t->adec->sample_rate, 0, NULL);
     if (r < 0 || (r = swr_init(t->swr)) < 0)
@@ -306,6 +380,53 @@ static int receive(tav *t, AVCodecContext *c, int idx, int64_t *pts_us) {
         return r;
     *pts_us = to_us(t, idx, t->frame->best_effort_timestamp);
     return 1;
+}
+
+static int is_text_sub(const AVCodecContext *c) {
+    return c->codec_descriptor && (c->codec_descriptor->props & AV_CODEC_PROP_TEXT_SUB);
+}
+
+/* One subtitle packet of the shown track: text to libass, pictures to the
+ * queue (a newer picture, or an empty one, ends the one before). */
+static void decode_subtitle(tav *t, AVPacket *pkt) {
+    AVSubtitle sub;
+    int got = 0;
+    if (avcodec_decode_subtitle2(t->sdec, &sub, &got, pkt) < 0 || !got)
+        return;
+    int64_t pts = sub.pts != AV_NOPTS_VALUE ? sub.pts : to_us(t, t->si, pkt->pts);
+    if (pts == AV_NOPTS_VALUE) {
+        avsubtitle_free(&sub);
+        return;
+    }
+    if (!t->sbitmap) {
+        long long start = pts / 1000 + sub.start_display_time;
+        long long dur = (long long)sub.end_display_time - sub.start_display_time;
+        if (dur <= 0 && pkt->duration > 0)
+            dur = to_us(t, t->si, pkt->duration) / 1000;
+        for (unsigned i = 0; i < sub.num_rects; i++)
+            if (sub.rects[i]->ass && t->asst)
+                ass_process_chunk(t->asst, sub.rects[i]->ass, (int)strlen(sub.rects[i]->ass), start, dur > 0 ? dur : 5000);
+        avsubtitle_free(&sub);
+        return;
+    }
+    int64_t start = pts + (int64_t)sub.start_display_time * 1000;
+    for (int i = 0; i < t->nbsubs; i++)
+        if (t->bsubs[i].start_us < start && t->bsubs[i].end_us > start)
+            t->bsubs[i].end_us = start;
+    if (!sub.num_rects) {
+        avsubtitle_free(&sub);
+        return;
+    }
+    if (t->nbsubs == MAX_BSUBS) {
+        avsubtitle_free(&t->bsubs[0].sub);
+        memmove(t->bsubs, t->bsubs + 1, sizeof t->bsubs[0] * (MAX_BSUBS - 1));
+        t->nbsubs--;
+    }
+    struct bsub *b = &t->bsubs[t->nbsubs++];
+    b->sub = sub;
+    b->start_us = start;
+    b->end_us = sub.end_display_time && sub.end_display_time != UINT32_MAX ? pts + (int64_t)sub.end_display_time * 1000
+                                                                           : INT64_MAX;
 }
 
 int tav_next(tav *t, int64_t *pts_us) {
@@ -349,6 +470,11 @@ int tav_next(tav *t, int64_t *pts_us) {
         }
         if (r < 0)
             return r;
+        if (t->sdec && t->pkt->stream_index == t->si) {
+            decode_subtitle(t, t->pkt);
+            av_packet_unref(t->pkt);
+            continue;
+        }
         AVCodecContext *c = t->pkt->stream_index == t->vi ? t->vdec : t->pkt->stream_index == t->ai ? t->adec : NULL;
         if (c) {
             r = avcodec_send_packet(c, t->pkt);
@@ -432,6 +558,109 @@ static struct SwsContext *scaler(tav *t, const AVFrame *f, int w, int h) {
     return c;
 }
 
+/* Blend one libass image (an alpha mask in one colour) into BGRX. */
+static void blend_ass(uint8_t *dst, int stride, int ow, int oh, const ASS_Image *im) {
+    uint32_t c = im->color;
+    int opacity = 255 - (int)(c & 0xff);
+    if (!opacity)
+        return;
+    int cr = (int)(c >> 24), cg = (int)(c >> 16) & 255, cb = (int)(c >> 8) & 255;
+    for (int y = 0; y < im->h; y++) {
+        int dy = im->dst_y + y;
+        if (dy < 0 || dy >= oh)
+            continue;
+        uint32_t *row = (uint32_t *)(dst + (size_t)dy * stride);
+        const uint8_t *m = im->bitmap + (size_t)y * im->stride;
+        for (int x = 0; x < im->w; x++) {
+            int dx = im->dst_x + x;
+            if (dx < 0 || dx >= ow || !m[x])
+                continue;
+            int a = (m[x] * opacity + 127) / 255, k = 255 - a;
+            uint32_t p = row[dx];
+            int r = (cr * a + (int)((p >> 16) & 255) * k + 127) / 255;
+            int g = (cg * a + (int)((p >> 8) & 255) * k + 127) / 255;
+            int b = (cb * a + (int)(p & 255) * k + 127) / 255;
+            row[dx] = (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+        }
+    }
+}
+
+/* Text subtitles at `pts_us` over the frame: libass lays them out on the
+ * whole output, the bars included (below a wide film's picture). Returns
+ * whether anything was drawn. */
+static int draw_ass(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, int y0, int w, int h) {
+    const AVFrame *f = t->vlast;
+    int key[6] = {t->out_w, t->out_h, x0, y0, f->width, f->height};
+    if (memcmp(key, t->ass_key, sizeof key)) {
+        memcpy(t->ass_key, key, sizeof key);
+        ass_set_frame_size(t->assr, t->out_w, t->out_h);
+        ass_set_storage_size(t->assr, f->width, f->height);
+        ass_set_margins(t->assr, y0, t->out_h - y0 - h, x0, t->out_w - x0 - w);
+        ass_set_use_margins(t->assr, 1);
+    }
+    int drew = 0;
+    for (ASS_Image *im = ass_render_frame(t->assr, t->asst, pts_us / 1000, NULL); im; im = im->next) {
+        blend_ass(dst, stride, t->out_w, t->out_h, im);
+        drew = 1;
+    }
+    return drew;
+}
+
+/* Picture subtitles showing at `pts_us`, scaled from their canvas (the
+ * disc's frame, usually the video's size) onto the picture. */
+static int draw_bitmaps(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, int y0, int w, int h) {
+    /* Gone for good: before the shown frame. */
+    int keep = 0;
+    for (int i = 0; i < t->nbsubs; i++) {
+        if (t->bsubs[i].end_us <= pts_us)
+            avsubtitle_free(&t->bsubs[i].sub);
+        else
+            t->bsubs[keep++] = t->bsubs[i];
+    }
+    t->nbsubs = keep;
+    int cw = t->sdec->width > 0 ? t->sdec->width : t->vlast->width;
+    int ch = t->sdec->height > 0 ? t->sdec->height : t->vlast->height;
+    if (cw <= 0 || ch <= 0)
+        return 0;
+    int drew = 0;
+    for (int i = 0; i < t->nbsubs; i++) {
+        struct bsub *b = &t->bsubs[i];
+        if (b->start_us > pts_us)
+            continue;
+        for (unsigned n = 0; n < b->sub.num_rects; n++) {
+            const AVSubtitleRect *r = b->sub.rects[n];
+            if (r->type != SUBTITLE_BITMAP || r->w <= 0 || r->h <= 0 || !r->data[1])
+                continue;
+            const uint32_t *pal = (const uint32_t *)r->data[1];
+            int dx0 = x0 + (int)((int64_t)r->x * w / cw), dy0 = y0 + (int)((int64_t)r->y * h / ch);
+            int dw = (int)((int64_t)r->w * w / cw), dh = (int)((int64_t)r->h * h / ch);
+            for (int y = 0; y < dh; y++) {
+                int oy = dy0 + y;
+                if (oy < 0 || oy >= t->out_h)
+                    continue;
+                const uint8_t *src = r->data[0] + (size_t)(y * r->h / dh) * r->linesize[0];
+                uint32_t *row = (uint32_t *)(dst + (size_t)oy * stride);
+                for (int x = 0; x < dw; x++) {
+                    int ox = dx0 + x;
+                    if (ox < 0 || ox >= t->out_w)
+                        continue;
+                    uint32_t c = pal[src[x * r->w / dw]];
+                    int a = (int)(c >> 24), k = 255 - a;
+                    if (!a)
+                        continue;
+                    uint32_t p = row[ox];
+                    int rr = ((int)((c >> 16) & 255) * a + (int)((p >> 16) & 255) * k + 127) / 255;
+                    int gg = ((int)((c >> 8) & 255) * a + (int)((p >> 8) & 255) * k + 127) / 255;
+                    int bb = ((int)(c & 255) * a + (int)(p & 255) * k + 127) / 255;
+                    row[ox] = (uint32_t)rr << 16 | (uint32_t)gg << 8 | (uint32_t)bb;
+                    drew = 1;
+                }
+            }
+        }
+    }
+    return drew;
+}
+
 static void no_free(void *opaque, uint8_t *data) {
     (void)opaque;
     (void)data;
@@ -494,7 +723,23 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     out->buf[0] = av_buffer_create(out->data[0], (size_t)stride * h, no_free, NULL, 0);
     int r = out->buf[0] ? sws_scale_frame(sws, out, f) : AVERROR(ENOMEM);
     av_frame_free(&out);
-    return r < 0 ? r : 0;
+    if (r < 0)
+        return r;
+    /* Subtitles over the picture. Where they were drawn (the bars too),
+     * this buffer must be cleaned next time it is used. */
+    int drew = 0;
+    if (t->si >= 0 && t->vpts_us != AV_NOPTS_VALUE) {
+        if (t->sbitmap && t->sdec)
+            drew = draw_bitmaps(t, dst, stride, t->vpts_us, x0, y0, w, h);
+        else if (t->asst && t->assr)
+            drew = draw_ass(t, dst, stride, t->vpts_us, x0, y0, w, h);
+    }
+    if (drew) {
+        for (int i = 0; i < t->nbarred; i++)
+            if (t->barred[i] == dst)
+                t->barred[i] = t->barred[--t->nbarred];
+    }
+    return 0;
 }
 
 int tav_audio(tav *t, const int16_t **data) {
@@ -538,10 +783,258 @@ int tav_seek(tav *t, int64_t us) {
         swr_close(t->swr);
         swr_init(t->swr);
     }
+    if (t->sdec) {
+        avcodec_flush_buffers(t->sdec);
+        bsubs_clear(t);
+        /* Events of an embedded track come back with the packets; a file's
+         * are all loaded already. */
+        if (t->asst)
+            ass_flush_events(t->asst);
+    }
     av_frame_unref(t->vlast);
     t->vpts_us = t->apts_us = AV_NOPTS_VALUE;
     t->eof_sent = 0;
     return 0;
+}
+
+/* ----------------------------------------------------------- tracks ---- */
+
+static void ass_quiet(int level, const char *fmt, va_list va, void *data) {
+    (void)level;
+    (void)fmt;
+    (void)va;
+    (void)data;
+}
+
+void tav_set_subtitle_font(tav *t, const char *path) {
+    snprintf(t->font, sizeof t->font, "%s", path ? path : "");
+}
+
+/* libass, made on first use: the default font, and the fonts the file
+ * carries (Matroska attachments) for styled subtitles. */
+static int ensure_ass(tav *t) {
+    if (t->assr)
+        return 0;
+    if (!t->ass && !(t->ass = ass_library_init()))
+        return AVERROR(ENOMEM);
+    ass_set_message_cb(t->ass, ass_quiet, NULL);
+    ass_set_extract_fonts(t->ass, 1);
+    for (unsigned i = 0; i < t->fmt->nb_streams; i++) {
+        AVStream *st = t->fmt->streams[i];
+        if (st->codecpar->codec_type != AVMEDIA_TYPE_ATTACHMENT || !st->codecpar->extradata_size)
+            continue;
+        AVDictionaryEntry *name = av_dict_get(st->metadata, "filename", NULL, 0);
+        ass_add_font(t->ass, name ? name->value : "attachment", (const char *)st->codecpar->extradata,
+                     st->codecpar->extradata_size);
+    }
+    if (!(t->assr = ass_renderer_init(t->ass)))
+        return AVERROR(ENOMEM);
+    /* Without a font file (a desktop), the system's fonts. */
+    ass_set_fonts(t->assr, t->font[0] ? t->font : NULL, "sans-serif",
+                  t->font[0] ? ASS_FONTPROVIDER_NONE : ASS_FONTPROVIDER_AUTODETECT, NULL, 1);
+    return 0;
+}
+
+int tav_tracks(tav *t, struct tav_track *out, int max) {
+    int n = 0;
+    for (unsigned i = 0; i < t->fmt->nb_streams && n < max; i++) {
+        AVStream *st = t->fmt->streams[i];
+        enum AVMediaType type = st->codecpar->codec_type;
+        if (type != AVMEDIA_TYPE_AUDIO && type != AVMEDIA_TYPE_SUBTITLE)
+            continue;
+        struct tav_track *k = &out[n++];
+        memset(k, 0, sizeof *k);
+        k->id = (int)i;
+        k->type = type == AVMEDIA_TYPE_AUDIO ? TAV_AUDIO : TAV_SUBTITLE;
+        snprintf(k->codec, sizeof k->codec, "%s", avcodec_get_name(st->codecpar->codec_id));
+        AVDictionaryEntry *e = av_dict_get(st->metadata, "language", NULL, 0);
+        if (e)
+            snprintf(k->lang, sizeof k->lang, "%s", e->value);
+        if ((e = av_dict_get(st->metadata, "title", NULL, 0)))
+            snprintf(k->title, sizeof k->title, "%s", e->value);
+        k->channels = st->codecpar->ch_layout.nb_channels;
+        k->is_default = !!(st->disposition & AV_DISPOSITION_DEFAULT);
+        k->forced = !!(st->disposition & AV_DISPOSITION_FORCED);
+        k->hearing_impaired = !!(st->disposition & AV_DISPOSITION_HEARING_IMPAIRED);
+        const AVCodecDescriptor *d = avcodec_descriptor_get(st->codecpar->codec_id);
+        k->bitmap = type == AVMEDIA_TYPE_SUBTITLE && d && (d->props & AV_CODEC_PROP_BITMAP_SUB);
+    }
+    for (int i = 0; i < t->next && n < max; i++) {
+        struct tav_track *k = &out[n++];
+        memset(k, 0, sizeof *k);
+        k->id = TAV_EXTERNAL + i;
+        k->type = TAV_SUBTITLE;
+        k->external = 1;
+        snprintf(k->codec, sizeof k->codec, "%s", t->ext[i].codec);
+        snprintf(k->lang, sizeof k->lang, "%s", t->ext[i].lang);
+        snprintf(k->title, sizeof k->title, "%s", t->ext[i].title);
+    }
+    return n;
+}
+
+void tav_selected(tav *t, int *audio, int *subtitle) {
+    *audio = t->ai;
+    *subtitle = t->si;
+}
+
+int tav_select_audio(tav *t, int id) {
+    if (id == t->ai)
+        return 0;
+    if (id < 0 || id >= (int)t->fmt->nb_streams || t->fmt->streams[id]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO)
+        return AVERROR(EINVAL);
+    AVCodecContext *c = NULL;
+    int r = open_decoder(t, id, &c, 0);
+    if (r < 0)
+        return r;
+    avcodec_free_context(&t->adec);
+    t->adec = c;
+    if (t->ai >= 0)
+        t->fmt->streams[t->ai]->discard = AVDISCARD_ALL;
+    t->fmt->streams[id]->discard = AVDISCARD_DEFAULT;
+    t->ai = id;
+    /* Same output as before (the device is open for it). */
+    if (t->swr && (r = tav_set_audio_output(t, t->out_rate, t->req_ch)) < 0)
+        return r;
+    return 0;
+}
+
+int tav_select_subtitle(tav *t, int id) {
+    sub_off(t);
+    if (id < 0)
+        return 0;
+    if (id >= TAV_EXTERNAL) {
+        int k = id - TAV_EXTERNAL;
+        if (k >= t->next)
+            return AVERROR(EINVAL);
+        int r = ensure_ass(t);
+        if (r < 0)
+            return r;
+        if (!(t->asst = ass_new_track(t->ass)))
+            return AVERROR(ENOMEM);
+        struct ext_sub *x = &t->ext[k];
+        if (x->header)
+            ass_process_codec_private(t->asst, x->header, x->header_size);
+        for (int e = 0; e < x->nev; e++)
+            ass_process_chunk(t->asst, x->ev[e].line, (int)strlen(x->ev[e].line), x->ev[e].start_ms, x->ev[e].dur_ms);
+        t->si = id;
+        return 0;
+    }
+    if (id >= (int)t->fmt->nb_streams || t->fmt->streams[id]->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE)
+        return AVERROR(EINVAL);
+    AVStream *st = t->fmt->streams[id];
+    const AVCodec *codec = avcodec_find_decoder(st->codecpar->codec_id);
+    if (!codec)
+        return AVERROR_DECODER_NOT_FOUND;
+    AVCodecContext *c = avcodec_alloc_context3(codec);
+    if (!c)
+        return AVERROR(ENOMEM);
+    int r = avcodec_parameters_to_context(c, st->codecpar);
+    if (r >= 0) {
+        c->pkt_timebase = st->time_base;
+        r = avcodec_open2(c, codec, NULL);
+    }
+    if (r < 0) {
+        avcodec_free_context(&c);
+        return r;
+    }
+    t->sdec = c;
+    t->sbitmap = !is_text_sub(c);
+    if (!t->sbitmap) {
+        if ((r = ensure_ass(t)) < 0 || !(t->asst = ass_new_track(t->ass))) {
+            sub_off(t);
+            return r < 0 ? r : AVERROR(ENOMEM);
+        }
+        if (c->subtitle_header)
+            ass_process_codec_private(t->asst, (const char *)c->subtitle_header, c->subtitle_header_size);
+    }
+    st->discard = AVDISCARD_DEFAULT;
+    t->si = id;
+    return 0;
+}
+
+int tav_add_subtitle_file(tav *t, const char *path, const char *lang, const char *title, char *err, int errlen) {
+    AVFormatContext *f = NULL;
+    AVCodecContext *c = NULL;
+    AVPacket *pkt = av_packet_alloc();
+    struct ext_sub x = {0};
+    int r = pkt ? avformat_open_input(&f, path, NULL, NULL) : AVERROR(ENOMEM);
+    if (r < 0)
+        goto done;
+    if ((r = avformat_find_stream_info(f, NULL)) < 0)
+        goto done;
+    int idx = av_find_best_stream(f, AVMEDIA_TYPE_SUBTITLE, -1, -1, NULL, 0);
+    if ((r = idx) < 0)
+        goto done;
+    AVStream *st = f->streams[idx];
+    const AVCodec *codec = avcodec_find_decoder(st->codecpar->codec_id);
+    if (!codec) {
+        r = AVERROR_DECODER_NOT_FOUND;
+        goto done;
+    }
+    if (!(c = avcodec_alloc_context3(codec))) {
+        r = AVERROR(ENOMEM);
+        goto done;
+    }
+    if ((r = avcodec_parameters_to_context(c, st->codecpar)) < 0)
+        goto done;
+    c->pkt_timebase = st->time_base;
+    if ((r = avcodec_open2(c, codec, NULL)) < 0)
+        goto done;
+    if (!is_text_sub(c)) {
+        r = AVERROR_PATCHWELCOME; /* picture subtitle files (.sup, .sub) */
+        goto done;
+    }
+    snprintf(x.lang, sizeof x.lang, "%s", lang ? lang : "");
+    snprintf(x.title, sizeof x.title, "%s", title ? title : "");
+    snprintf(x.codec, sizeof x.codec, "%s", codec->name);
+    if (c->subtitle_header && c->subtitle_header_size > 0) {
+        x.header = malloc(c->subtitle_header_size);
+        if (x.header) {
+            memcpy(x.header, c->subtitle_header, c->subtitle_header_size);
+            x.header_size = c->subtitle_header_size;
+        }
+    }
+    while (av_read_frame(f, pkt) >= 0) {
+        AVSubtitle sub;
+        int got = 0;
+        if (pkt->stream_index == idx && avcodec_decode_subtitle2(c, &sub, &got, pkt) >= 0 && got) {
+            long long start = (sub.pts != AV_NOPTS_VALUE ? sub.pts / 1000 : 0) + sub.start_display_time;
+            long long dur = (long long)sub.end_display_time - sub.start_display_time;
+            if (dur <= 0 && pkt->duration > 0)
+                dur = av_rescale_q(pkt->duration, st->time_base, (AVRational){1, 1000});
+            for (unsigned i = 0; i < sub.num_rects; i++) {
+                if (!sub.rects[i]->ass)
+                    continue;
+                struct ext_event *ev = realloc(x.ev, sizeof *ev * (x.nev + 1));
+                if (!ev)
+                    break;
+                x.ev = ev;
+                x.ev[x.nev++] = (struct ext_event){strdup(sub.rects[i]->ass), start, dur > 0 ? dur : 5000};
+            }
+            avsubtitle_free(&sub);
+        }
+        av_packet_unref(pkt);
+    }
+    struct ext_sub *all = realloc(t->ext, sizeof *all * (t->next + 1));
+    if (!all) {
+        r = AVERROR(ENOMEM);
+        goto done;
+    }
+    t->ext = all;
+    t->ext[t->next] = x;
+    memset(&x, 0, sizeof x);
+    r = TAV_EXTERNAL + t->next++;
+done:
+    if (r < 0)
+        err_str(r, err, errlen);
+    for (int e = 0; e < x.nev; e++)
+        free(x.ev[e].line);
+    free(x.ev);
+    free(x.header);
+    avcodec_free_context(&c);
+    avformat_close_input(&f);
+    av_packet_free(&pkt);
+    return r;
 }
 
 /* ------------------------------------------------------------- ALSA ---- */

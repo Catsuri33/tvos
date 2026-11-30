@@ -29,10 +29,13 @@ pub enum Action {
     Power,
     /// The remote's Info key: what is playing and how.
     Info,
+    /// The remote's Subtitle or Audio key: the player's audio and
+    /// subtitle tracks.
+    Tracks,
 }
 
 impl Action {
-    pub const ALL: [Action; 19] = [
+    pub const ALL: [Action; 20] = [
         Action::Up,
         Action::Down,
         Action::Left,
@@ -52,6 +55,7 @@ impl Action {
         Action::Mute,
         Action::Power,
         Action::Info,
+        Action::Tracks,
     ];
 
     pub fn name(self) -> &'static str {
@@ -75,6 +79,7 @@ impl Action {
             Action::Mute => "mute",
             Action::Power => "power",
             Action::Info => "info",
+            Action::Tracks => "tracks",
         }
     }
 
@@ -147,10 +152,30 @@ pub enum DynamicRange {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Track {
+    /// What `SelectAudio` / `SelectSubtitle` take.
     pub index: usize,
     pub codec: String,
+    /// As the file says: an ISO 639 code ("eng", "fr"), if any.
     pub language: Option<String>,
     pub channels: Option<u32>,
+    /// The file's own name for it ("Director's commentary").
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub default: bool,
+    /// Only the foreign-language parts (signs, a character speaking
+    /// another language).
+    #[serde(default)]
+    pub forced: bool,
+    /// For the deaf and hard of hearing (SDH).
+    #[serde(default)]
+    pub hearing_impaired: bool,
+    /// Picture subtitles (PGS, DVD, DVB).
+    #[serde(default)]
+    pub bitmap: bool,
+    /// A subtitle file next to the video.
+    #[serde(default)]
+    pub external: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -272,6 +297,9 @@ pub enum PlayerEvent {
     State { state: PlaybackState },
     Position { position_ms: u64 },
     Error { message: String },
+    /// The tracks in use (`Track::index`); after `Opened` and after every
+    /// change.
+    Tracks { audio: Option<usize>, subtitle: Option<usize> },
 }
 
 // ------------------------------------------------------------------ net ----

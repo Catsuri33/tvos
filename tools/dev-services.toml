@@ -22,6 +22,7 @@ exec = ["src/target/debug/tvos-btd"]
 [[service]]
 name = "player"
 exec = ["src/target/debug/tvos-player"]
+env = { TVOS_FONT_DIR = "assets/fonts" }
 
 [[service]]
 name = "audiod"

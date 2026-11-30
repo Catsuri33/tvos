@@ -42,6 +42,21 @@ struct RawInfo {
     gpu_frames: i64,
 }
 
+#[repr(C)]
+struct RawTrack {
+    id: c_int,
+    kind: c_int,
+    codec: [c_char; 32],
+    lang: [c_char; 16],
+    title: [c_char; 128],
+    channels: c_int,
+    is_default: c_int,
+    forced: c_int,
+    hearing_impaired: c_int,
+    bitmap: c_int,
+    external: c_int,
+}
+
 #[allow(non_camel_case_types)]
 type tav = std::ffi::c_void;
 
@@ -55,6 +70,19 @@ extern "C" {
     fn tav_video(t: *mut tav, dst: *mut u8, stride: c_int) -> c_int;
     fn tav_audio(t: *mut tav, data: *mut *const i16) -> c_int;
     fn tav_seek(t: *mut tav, us: i64) -> c_int;
+    fn tav_tracks(t: *mut tav, out: *mut RawTrack, max: c_int) -> c_int;
+    fn tav_selected(t: *mut tav, audio: *mut c_int, subtitle: *mut c_int);
+    fn tav_select_audio(t: *mut tav, id: c_int) -> c_int;
+    fn tav_select_subtitle(t: *mut tav, id: c_int) -> c_int;
+    fn tav_add_subtitle_file(
+        t: *mut tav,
+        path: *const c_char,
+        lang: *const c_char,
+        title: *const c_char,
+        err: *mut c_char,
+        len: c_int,
+    ) -> c_int;
+    fn tav_set_subtitle_font(t: *mut tav, path: *const c_char);
     fn tav_strerror(e: c_int, buf: *mut c_char, len: c_int);
     fn tav_pcm_open(dev: *const c_char, rate: c_int, ch: c_int, err: *mut c_char, len: c_int) -> *mut tav;
     fn tav_pcm_write(p: *mut tav, data: *const i16, frames: c_int) -> c_int;
@@ -143,6 +171,25 @@ pub enum Frame {
 }
 
 /// An open file or stream.
+/// An audio or subtitle track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Track {
+    /// The stream's index, or a subtitle file's id (see `add_subtitle_file`).
+    pub id: usize,
+    pub audio: bool,
+    pub codec: String,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    pub channels: Option<u32>,
+    pub default: bool,
+    pub forced: bool,
+    pub hearing_impaired: bool,
+    /// Picture subtitles (PGS, DVD, DVB).
+    pub bitmap: bool,
+    /// A subtitle file next to the video.
+    pub external: bool,
+}
+
 pub struct Media {
     t: *mut tav,
     /// Audio output channels (set_audio_output).
@@ -256,6 +303,76 @@ impl Media {
     /// Has an audio stream (set_audio_output was accepted).
     pub fn has_audio_output(&self) -> bool {
         self.channels > 0
+    }
+
+    /// Every audio and subtitle track, subtitle files last.
+    pub fn tracks(&self) -> Vec<Track> {
+        let mut raw: Vec<RawTrack> = (0..64).map(|_| unsafe { std::mem::zeroed() }).collect();
+        let n = unsafe { tav_tracks(self.t, raw.as_mut_ptr(), raw.len() as c_int) }.max(0) as usize;
+        let opt = |s: String| (!s.is_empty()).then_some(s);
+        raw[..n]
+            .iter()
+            .map(|r| Track {
+                id: r.id as usize,
+                audio: r.kind == 2,
+                codec: cstr(&r.codec),
+                language: opt(cstr(&r.lang)),
+                title: opt(cstr(&r.title)),
+                channels: (r.channels > 0).then_some(r.channels as u32),
+                default: r.is_default != 0,
+                forced: r.forced != 0,
+                hearing_impaired: r.hearing_impaired != 0,
+                bitmap: r.bitmap != 0,
+                external: r.external != 0,
+            })
+            .collect()
+    }
+
+    /// The audio track and the subtitle track in use.
+    pub fn selected(&self) -> (Option<usize>, Option<usize>) {
+        let (mut a, mut s) = (-1, -1);
+        unsafe { tav_selected(self.t, &mut a, &mut s) };
+        ((a >= 0).then_some(a as usize), (s >= 0).then_some(s as usize))
+    }
+
+    /// Switch the audio track (same output format). Seek afterwards: the
+    /// new track's sound starts where the picture is.
+    pub fn select_audio(&mut self, id: usize) -> Result<(), String> {
+        let r = unsafe { tav_select_audio(self.t, id as c_int) };
+        if r < 0 {
+            return Err(av_error(r));
+        }
+        Ok(())
+    }
+
+    /// Show a subtitle track, drawn into the frames (None: no subtitles).
+    /// Seek afterwards so an embedded track's packets around now are read.
+    pub fn select_subtitle(&mut self, id: Option<usize>) -> Result<(), String> {
+        let r = unsafe { tav_select_subtitle(self.t, id.map(|i| i as c_int).unwrap_or(-1)) };
+        if r < 0 {
+            return Err(av_error(r));
+        }
+        Ok(())
+    }
+
+    /// A text subtitle file (SRT, ASS, WebVTT) as one more track; returns
+    /// its id.
+    pub fn add_subtitle_file(&mut self, path: &str, language: Option<&str>, title: Option<&str>) -> Result<usize, String> {
+        let c = |s: &str| CString::new(s).map_err(|e| e.to_string());
+        let (p, l, t) = (c(path)?, c(language.unwrap_or(""))?, c(title.unwrap_or(""))?);
+        let mut err = [0 as c_char; 256];
+        let r = unsafe { tav_add_subtitle_file(self.t, p.as_ptr(), l.as_ptr(), t.as_ptr(), err.as_mut_ptr(), err.len() as c_int) };
+        if r < 0 {
+            return Err(cstr(&err));
+        }
+        Ok(r as usize)
+    }
+
+    /// The font for text subtitles (their files may carry their own).
+    pub fn set_subtitle_font(&mut self, path: &str) {
+        if let Ok(p) = CString::new(path) {
+            unsafe { tav_set_subtitle_font(self.t, p.as_ptr()) };
+        }
     }
 
     pub fn seek(&mut self, us: i64) -> Result<(), String> {
@@ -398,6 +515,104 @@ mod tests {
         assert_ne!(px(960, 300), [0, 0, 0]);
     }
 
+    const FONT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/Inter-Variable.ttf");
+
+    /// An SRT file: "HELLO THERE" from 0.5 s to 2.5 s.
+    fn srt(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("tvos-av-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, "1\n00:00:00,500 --> 00:00:02,500\nHELLO THERE\n\n").unwrap();
+        path
+    }
+
+    /// Bright pixels in the bottom third of a black picture: subtitle text.
+    fn text_pixels(m: &mut Media, at_us: i64) -> usize {
+        let (w, h) = (640usize, 360usize);
+        m.set_video_output(w as u32, h as u32);
+        m.seek(0).unwrap();
+        let mut frame = vec![0u8; w * h * 4];
+        loop {
+            match m.next_frame().unwrap() {
+                Frame::Video(Some(p)) if p >= at_us => break,
+                Frame::End => panic!("no frame at {at_us}"),
+                _ => {}
+            }
+        }
+        m.video(&mut frame, w * 4).unwrap();
+        frame[w * 4 * (h * 2 / 3)..].chunks(4).filter(|p| p[0] > 200 && p[1] > 200 && p[2] > 200).count()
+    }
+
+    #[test]
+    fn audio_and_subtitle_tracks() {
+        let sub = srt("in.srt");
+        let Some(path) = clip(
+            "tracks.mkv",
+            &["color=black:size=320x240:rate=25:duration=3", "sine=frequency=440:duration=3", "sine=frequency=880:duration=3"],
+            &[
+                "-i",
+                sub.to_str().unwrap(),
+                "-map",
+                "0",
+                "-map",
+                "1",
+                "-map",
+                "2",
+                "-map",
+                "3",
+                "-c:v",
+                "ffv1",
+                "-c:a",
+                "pcm_s16le",
+                "-c:s",
+                "srt",
+                "-metadata:s:a:0",
+                "language=eng",
+                "-metadata:s:a:1",
+                "language=fra",
+                "-metadata:s:s:0",
+                "language=eng",
+            ],
+        ) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        m.set_subtitle_font(FONT);
+        let tracks = m.tracks();
+        let langs: Vec<(bool, Option<&str>)> = tracks.iter().map(|t| (t.audio, t.language.as_deref())).collect();
+        assert_eq!(langs, vec![(true, Some("eng")), (true, Some("fra")), (false, Some("eng"))]);
+        assert!(!tracks[2].bitmap && !tracks[2].external);
+        let (a, s) = m.selected();
+        assert_eq!((a, s), (Some(tracks[0].id), None));
+
+        // Another audio track, same output.
+        assert_eq!(m.set_audio_output(48000, 2).unwrap(), 2);
+        m.select_audio(tracks[1].id).unwrap();
+        assert_eq!(m.selected().0, Some(tracks[1].id));
+        m.seek(0).unwrap();
+        let audio = loop {
+            if let Frame::Audio(_) = m.next_frame().unwrap() {
+                break m.audio().unwrap().len();
+            }
+        };
+        assert!(audio > 0);
+
+        // No subtitles: black. The embedded track: text at 1 s, none at 2.8 s.
+        assert_eq!(text_pixels(&mut m, 1_000_000), 0);
+        m.select_subtitle(Some(tracks[2].id)).unwrap();
+        assert!(text_pixels(&mut m, 1_000_000) > 50, "subtitle drawn");
+        assert_eq!(text_pixels(&mut m, 2_800_000), 0, "and gone after its end");
+        m.select_subtitle(None).unwrap();
+        assert_eq!(text_pixels(&mut m, 1_000_000), 0);
+
+        // A file next to the video.
+        let id = m.add_subtitle_file(srt("Movie.fr.srt").to_str().unwrap(), Some("fra"), None).unwrap();
+        let file = m.tracks().into_iter().find(|t| t.id == id).unwrap();
+        assert!(file.external && file.language.as_deref() == Some("fra"));
+        m.select_subtitle(Some(id)).unwrap();
+        assert!(text_pixels(&mut m, 1_000_000) > 50, "subtitle file drawn");
+    }
+
     #[test]
     fn seeks_in_a_file() {
         let Some(path) = clip("seek.mkv", &["testsrc2=size=320x240:rate=25:duration=6"], &["-g", "25"]) else { return };
@@ -420,6 +635,38 @@ mod tests {
 
 #[cfg(test)]
 mod gpu {
+    /// A frame of a real file with a subtitle track, as an image to look at:
+    /// `TAV_CLIP=file TAV_SUB=<track id> TAV_AT=<seconds> TAV_OUT=x.ppm
+    /// cargo test -p tvos-av -- --ignored subtitle_frame`.
+    #[test]
+    #[ignore]
+    fn subtitle_frame() {
+        let env = |k: &str| std::env::var(k).unwrap();
+        let mut m = super::Media::open(&env("TAV_CLIP"), true).unwrap();
+        m.set_subtitle_font(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/Inter-Variable.ttf"));
+        println!("{:#?}", m.tracks());
+        m.select_subtitle(Some(env("TAV_SUB").parse().unwrap())).unwrap();
+        let at = (env("TAV_AT").parse::<f64>().unwrap() * 1e6) as i64;
+        let (w, h) = (1920usize, 1080usize);
+        m.set_video_output(w as u32, h as u32);
+        // Back a little: the subtitle's packet comes before its frame.
+        m.seek(at - 5_000_000).unwrap();
+        let mut frame = vec![0u8; w * h * 4];
+        loop {
+            match m.next_frame().unwrap() {
+                super::Frame::Video(Some(p)) if p >= at => break,
+                super::Frame::End => panic!("ended"),
+                _ => {}
+            }
+        }
+        m.video(&mut frame, w * 4).unwrap();
+        let mut ppm = format!("P6 {w} {h} 255\n").into_bytes();
+        for p in frame.chunks(4) {
+            ppm.extend_from_slice(&[p[2], p[1], p[0]]);
+        }
+        std::fs::write(env("TAV_OUT"), ppm).unwrap();
+    }
+
     /// Decodes with VA-API on this machine's GPU and prints the details:
     /// `TAV_CLIP=file cargo test -p tvos-av -- --ignored --nocapture`.
     #[test]

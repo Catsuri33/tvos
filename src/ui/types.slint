@@ -14,6 +14,15 @@ export struct NotificationRow {
 }
 
 // One line of the player's information panel. `header` starts a section.
+// One row of the player's audio and subtitle list. `header` starts a
+// section.
+export struct TrackRow {
+    header: string,
+    label: string,
+    detail: string,
+    selected: bool,
+}
+
 export struct InfoRow {
     header: string,
     label: string,

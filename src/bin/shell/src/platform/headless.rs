@@ -244,6 +244,10 @@ pub fn run(script: &str, connect: bool) {
             advance(300);
         } else if step == "info-demo" {
             demo_player_info();
+        } else if step == "tracks" {
+            // The remote's Subtitle key.
+            with_shell(|s| s.action(tvos_ipc::Action::Tracks));
+            advance(400);
         } else if step == "audio-demo" {
             // An AV receiver on HDMI and a USB headset, the headset in use.
             use tvos_ipc::*;
@@ -417,6 +421,21 @@ pub fn run(script: &str, connect: bool) {
 /// with DTS-HD on a receiver, decoded on the GPU.
 fn demo_player_info() {
     use tvos_ipc::*;
+    #[allow(clippy::too_many_arguments)]
+    fn track(index: usize, codec: &str, lang: Option<&str>, ch: Option<u32>, title: &str, forced: bool, sdh: bool, file: bool) -> Track {
+        Track {
+            index,
+            codec: codec.into(),
+            language: lang.map(str::to_string),
+            channels: ch,
+            title: Some(title.into()),
+            default: false,
+            forced,
+            hearing_impaired: sdh,
+            bitmap: codec.ends_with("pgs_subtitle"),
+            external: file,
+        }
+    }
     let info = MediaInfo {
         uri: "file:///run/media/sda1/batman.mkv".into(),
         title: "Batman".into(),
@@ -426,8 +445,18 @@ fn demo_player_info() {
         frame_rate_num: 24000,
         frame_rate_den: 1001,
         dynamic_range: DynamicRange::Hdr10,
-        audio_tracks: vec![],
-        subtitle_tracks: vec![],
+        // Batman's: two DTS-HD tracks, French forced and full subtitles,
+        // English SDH, and a subtitle file next to it.
+        audio_tracks: vec![
+            track(1, "dts", Some("fre"), Some(6), "DTS-HDMA / 2262 Kbps / 5.1 / Français", false, false, false),
+            track(2, "dts", Some("eng"), Some(6), "DTS-HDMA / 3814 Kbps / 5.1 / English", false, false, false),
+        ],
+        subtitle_tracks: vec![
+            track(3, "hdmv_pgs_subtitle", Some("fre"), None, "Sous-titres Français forcés PGS", true, false, false),
+            track(4, "hdmv_pgs_subtitle", Some("fre"), None, "Sous-titres Français complets PGS", false, false, false),
+            track(5, "hdmv_pgs_subtitle", Some("eng"), None, "English Subtitles SDH PGS", false, true, false),
+            track(10000, "subrip", Some("es"), None, "Batman.es.srt", false, false, true),
+        ],
         decoder: "hevc (GPU)".into(),
     };
     let stats = PlaybackStats {
@@ -475,5 +504,9 @@ fn demo_player_info() {
         clock: "sound".into(),
         position_ms: 754_000,
     };
-    with_shell(|s| s.show_player_panel("Batman", "MOVIES", info, stats, "Switched to 23.976 Hz"));
+    with_shell(|s| {
+        s.show_player_panel("Batman", "MOVIES", info, stats, "Switched to 23.976 Hz");
+        // English sound, French forced subtitles.
+        s.update(services::Update::Player(Box::new(PlayerEvent::Tracks { audio: Some(2), subtitle: Some(3) })));
+    });
 }

@@ -30,6 +30,9 @@ KEY_VOLUMEDOWN = "volume-down"
 KEY_MUTE = "mute"
 KEY_POWER = "power"
 KEY_INFO = "info"
+KEY_SUBTITLE = "tracks"
+KEY_AUDIO = "tracks"
+KEY_LANGUAGE = "tracks"
 
 # Game controllers (Xbox, PlayStation, Switch Pro, generic USB pads). The
 # D-pad, the hat and the left stick all arrive as BTN_DPAD_*. Names are

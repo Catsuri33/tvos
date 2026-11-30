@@ -6,6 +6,7 @@
 
 pub mod cadence;
 pub mod clock;
+pub mod lang;
 pub mod video;
 
 pub use cadence::Cadence;

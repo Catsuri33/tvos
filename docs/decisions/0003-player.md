@@ -33,6 +33,20 @@ exactly the part we want to own.
   the UI into a transparent overlay (still only what changed), blended
   only on rows where the UI paints something (`platform/video.rs`).
   Nothing is composed when neither the frame nor the UI changed.
+- **Tracks**: every audio and subtitle track of the file, plus subtitle
+  files next to it (`Movie.srt`, `Movie.fr.srt`, `.ass`, `.vtt`; the
+  language comes from the name). The player screen's Menu key (or a
+  remote's Subtitle / Audio key) opens "Audio & subtitles". A switch is a
+  seek to the current position, so the new sound starts where the picture
+  is. Audio starts on FFmpeg's choice (the file's default); subtitles start
+  off, except a forced track (flagged so, or named so: discs often only say
+  "forcés" in the title) in the sound's language.
+- **Subtitles are drawn into the frames** by the player, at the frame's
+  time, so they are exactly in sync and cost the shell nothing. Text
+  (SRT, ASS, WebVTT) is laid out by libass in the UI's font (Inter,
+  installed in /usr/share/tvos/fonts), with the fonts the file carries;
+  it may use the black bars below a wide film. Pictures (PGS, DVD, DVB)
+  are scaled from the disc's frame onto the picture.
 
 ## Limits of this version
 
@@ -46,6 +60,8 @@ exactly the part we want to own.
   its Surround setting allow). Bitstream passthrough (IEC 61937) to a
   receiver is not done yet, although audiod already reports which formats
   each device would take.
-- One audio track (FFmpeg's best), no subtitles, no track selection.
+- Picture subtitle files (`.sup`, `.idx/.sub`) next to the video aren't
+  read; picture subtitles inside the file are. No language preference
+  yet (each title starts on its own defaults).
 - The output keeps its channel count if the active device changes during
   playback; a device that can't take it plays nothing until the next title.

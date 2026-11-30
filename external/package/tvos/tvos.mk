@@ -14,7 +14,7 @@ TVOS_VERSION = 0.1.0
 TVOS_SITE = $(BR2_EXTERNAL_TVOS_PATH)/..
 TVOS_SITE_METHOD = local
 TVOS_LICENSE = MIT
-TVOS_DEPENDENCIES = host-rustc ffmpeg alsa-lib
+TVOS_DEPENDENCIES = host-rustc ffmpeg alsa-lib libass
 TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude buildroot --exclude output --exclude 'output-*' \
 	--exclude src/target --exclude .git --exclude docs --exclude tests \
@@ -30,7 +30,11 @@ define TVOS_BUILD_CMDS
 		cargo build --release --locked --workspace --no-default-features
 endef
 
+# The player draws text subtitles in the UI's font (the shell has it built
+# in).
 define TVOS_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0644 $(@D)/assets/fonts/Inter-Variable.ttf $(TARGET_DIR)/usr/share/tvos/fonts/Inter-Variable.ttf
+	$(INSTALL) -D -m 0644 $(@D)/assets/fonts/OFL.txt $(TARGET_DIR)/usr/share/tvos/fonts/OFL.txt
 	$(foreach b,$(TVOS_BINS),\
 		$(INSTALL) -D -m 0755 $(@D)/src/target/$(RUSTC_TARGET_NAME)/release/tvos-$(b) \
 			$(TARGET_DIR)/usr/bin/tvos-$(b)$(sep))

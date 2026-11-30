@@ -87,8 +87,8 @@ Stated plainly so nothing pretends otherwise:
   under the UI; no KMS overlay plane, no HDR output or tone mapping
   (decision 0003).
 * **Audio passthrough** to receivers: sound is always decoded to PCM.
-* **Subtitles, track selection, a media library, search, profiles, a
-  photo viewer.** The only apps are Files and Settings.
+* **A media library, search, profiles, a photo viewer.** The only apps
+  are Files and Settings.
 * **UI sounds.**
 * **Updates** (A/B with RAUC or SWUpdate).
 * **Raspberry Pi 5 target.** Only the board notes exist.

@@ -18,12 +18,22 @@ truncate -s $((327680 * 512)) "$TMP/p1"
 mkfs.vfat -F 32 -n MOVIES "$TMP/p1" >/dev/null
 export MTOOLS_SKIP_CHECK=1
 mmd -i "$TMP/p1" ::Movies "::Movies/Copper Coast" "::TV Shows" "::TV Shows/Night Shift" "::TV Shows/Night Shift/Season 2" ::Photos "::System Volume Information"
-# A real clip for the player: 8 s, 1280x720 at 24000/1001, H.264 + AAC.
-# The other "videos" are random bytes: the player must refuse them.
-ffmpeg -v error -f lavfi -i "testsrc2=size=1280x720:rate=24000/1001:duration=8" \
-    -f lavfi -i "sine=frequency=330:beep_factor=2:duration=8" \
-    -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -ac 2 -shortest "$TMP/clip.mkv"
+# A real clip for the player: 12 s, 1280x720 at 24000/1001, H.264, two AAC
+# tracks (English, French) and English subtitles (SRT), plus French
+# subtitles in a file next to it. The other "videos" are random bytes: the
+# player must refuse them.
+printf '1\n00:00:00,500 --> 00:00:11,500\nARRIVAL AT DAWN\n\n' > "$TMP/en.srt"
+printf '1\n00:00:00,500 --> 00:00:11,500\nARRIVÉE À L AUBE\n\n' > "$TMP/fr.srt"
+ffmpeg -v error -f lavfi -i "testsrc2=size=1280x720:rate=24000/1001:duration=12" \
+    -f lavfi -i "sine=frequency=330:beep_factor=2:duration=12" \
+    -f lavfi -i "sine=frequency=550:beep_factor=2:duration=12" \
+    -i "$TMP/en.srt" \
+    -map 0 -map 1 -map 2 -map 3 \
+    -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -ac 2 -c:s srt -t 12 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=fre -metadata:s:s:0 language=eng \
+    "$TMP/clip.mkv"
 mcopy -i "$TMP/p1" "$TMP/clip.mkv" "::Movies/Arrival at Dawn.mkv"
+mcopy -i "$TMP/p1" "$TMP/fr.srt" "::Movies/Arrival at Dawn.fr.srt"
 for f in "Movies/Copper Coast/Copper Coast.mp4" "Movies/Copper Coast/Copper Coast.en.srt" "Photos/IMG_2001.jpg" "README.txt"; do
     head -c 4096 /dev/urandom > "$TMP/f"
     mcopy -i "$TMP/p1" "$TMP/f" "::$f"

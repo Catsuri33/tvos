@@ -1,6 +1,6 @@
 import { Theme, Icons } from "theme.slint";
-import { Icon } from "components.slint";
-import { InfoRow } from "types.slint";
+import { Icon, OptionRow } from "components.slint";
+import { InfoRow, TrackRow } from "types.slint";
 
 // What plays and how: codecs, decoder, display, sound path. Slides in from
 // the right over the video; Up/Down scroll, Back closes.
@@ -87,6 +87,88 @@ component InfoPanel {
     }
 }
 
+// Audio and subtitles: radio lists of the file's tracks (and the subtitle
+// files next to it). Slides in from the right over the video; Up/Down
+// choose, OK switches (playback goes on), Back closes.
+component TracksPanel {
+    in property <bool> open;
+    in property <[TrackRow]> rows;
+    in property <int> focus-row;
+    width: 1920px;
+    height: 1080px;
+
+    panel := Rectangle {
+        x: root.open ? root.width - self.width : root.width + 40px;
+        animate x { duration: root.open ? Theme.panel-in : Theme.panel-out; easing: root.open ? Theme.ease : Theme.ease-exit; }
+        width: 820px;
+        background: Theme.surface-1;
+        border-top-left-radius: Theme.radius-panel;
+        border-bottom-left-radius: Theme.radius-panel;
+        drop-shadow-blur: 64px;
+        drop-shadow-color: #00000099;
+
+        Text {
+            x: 56px;
+            y: 52px;
+            text: "Audio & subtitles";
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 36px;
+            font-weight: 600;
+        }
+        Text {
+            x: 56px;
+            y: 102px;
+            text: "▲ ▼  choose   ·   OK  switch   ·   Back  close";
+            color: Theme.text-3;
+            font-family: Theme.ui-font;
+            font-size: 20px;
+        }
+        viewport := Rectangle {
+            y: 150px;
+            height: parent.height - self.y - 32px;
+            clip: true;
+            // Rows with a detail are 96px, the others 72px, 8px apart, and
+            // a section header adds 56px: keep the focused one in view with
+            // a step that fits both.
+            property <length> step: 104px;
+            property <length> max-scroll: max(0px, content.preferred-height - self.height);
+            content := VerticalLayout {
+                y: -min(max(0px, root.focus-row * viewport.step - viewport.height / 2), viewport.max-scroll);
+                animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+                height: self.preferred-height;
+                padding-left: 48px;
+                padding-right: 48px;
+                padding-bottom: 32px;
+                spacing: 8px;
+                for r[i] in root.rows: VerticalLayout {
+                    spacing: 8px;
+                    if r.header != "": HorizontalLayout {
+                        padding-left: 8px;
+                        Text {
+                        height: 56px;
+                        vertical-alignment: bottom;
+                        text: r.header;
+                        color: Theme.text-3;
+                        font-family: Theme.ui-font;
+                        font-size: 18px;
+                        font-weight: 600;
+                        letter-spacing: 1px;
+                        }
+                    }
+                    OptionRow {
+                        radio: true;
+                        label: r.label;
+                        description: r.detail;
+                        selected: r.selected;
+                        focused: root.open && root.focus-row == i;
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component PlayerScreen {
     in property <string> title;
     in property <string> subtitle;
@@ -98,6 +180,9 @@ export component PlayerScreen {
     in property <bool> info-open;
     in property <[InfoRow]> info-rows;
     in property <int> info-scroll;
+    in property <bool> tracks-open;
+    in property <int> tracks-focus;
+    in property <[TrackRow]> track-rows;
     width: 1920px;
     height: 1080px;
 
@@ -123,11 +208,21 @@ export component PlayerScreen {
                 font-size: 56px;
                 font-weight: 600;
             }
-            Text {
-                text: root.subtitle;
-                color: Theme.text-2;
-                font-family: Theme.ui-font;
-                font-size: 26px;
+            HorizontalLayout {
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.subtitle;
+                    color: Theme.text-2;
+                    font-family: Theme.ui-font;
+                    font-size: 26px;
+                }
+                Text {
+                    text: "Menu  audio & subtitles   ·   ▼  info";
+                    vertical-alignment: center;
+                    color: Theme.text-3;
+                    font-family: Theme.ui-font;
+                    font-size: 20px;
+                }
             }
             Rectangle { height: 16px; }
             HorizontalLayout {
@@ -183,5 +278,11 @@ export component PlayerScreen {
         open: root.info-open;
         rows: root.info-rows;
         scroll: root.info-scroll;
+    }
+
+    TracksPanel {
+        open: root.tracks-open;
+        rows: root.track-rows;
+        focus-row: root.tracks-focus;
     }
 }

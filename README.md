@@ -83,7 +83,7 @@ Working:
 The only apps are Files and Settings. Not yet: a media library (no recently
 played or continue watching on Home), search, profiles, video on a KMS
 overlay plane (frames are copied by the CPU), HDR output and tone mapping,
-audio passthrough to receivers, subtitles and track selection, a photo
+audio passthrough to receivers, picture subtitle files (.sup), a photo
 viewer, Enterprise Wi-Fi, Bluetooth headset microphones and codecs beyond
 SBC, UI sounds, updates, Raspberry Pi 5.
 See [docs/architecture.md](docs/architecture.md) and

@@ -2,7 +2,7 @@
 // this file only renders it.
 
 import { Theme, Icons } from "theme.slint";
-import { AppEntry, NotificationRow, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
+import { AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
 import { Icon, Toast, DialogButton } from "components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
@@ -13,7 +13,7 @@ import { FilesScreen } from "files.slint";
 import { ChoiceScreen } from "choice.slint";
 import { KeyboardScreen } from "keyboard.slint";
 
-export { AppEntry, NotificationRow, InfoRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
+export { AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
@@ -96,6 +96,9 @@ export component AppWindow inherits Window {
     in property <bool> player-info-open;
     in property <[InfoRow]> player-info-rows;
     in property <int> player-info-scroll;
+    in property <bool> player-tracks-open;
+    in property <int> player-tracks-focus;
+    in property <[TrackRow]> player-track-rows;
 
     in property <[NavEntry]> files-drives;
     in property <int> files-drive;
@@ -201,6 +204,9 @@ export component AppWindow inherits Window {
                 info-open: root.player-info-open;
                 info-rows: root.player-info-rows;
                 info-scroll: root.player-info-scroll;
+                tracks-open: root.player-tracks-open;
+                tracks-focus: root.player-tracks-focus;
+                track-rows: root.player-track-rows;
             }
         }
 

@@ -31,6 +31,7 @@ pub fn desktop_key(text: &str) -> Option<Action> {
             "-" => Action::VolumeDown,
             "p" => Action::Power,
             "i" => Action::Info,
+            "t" => Action::Tracks,
             _ => return None,
         }
     })

@@ -5,7 +5,7 @@ fn main() {
     println!("cargo:rerun-if-changed=csrc/tav.c");
     println!("cargo:rerun-if-changed=csrc/tav.h");
     cc::Build::new().file("csrc/tav.c").include("csrc").warnings(true).compile("tav");
-    for lib in ["avformat", "avcodec", "swscale", "swresample", "avutil", "asound"] {
+    for lib in ["avformat", "avcodec", "swscale", "swresample", "avutil", "ass", "asound"] {
         println!("cargo:rustc-link-lib={lib}");
     }
 }

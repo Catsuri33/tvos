@@ -21,6 +21,8 @@ pub(super) struct PlayerView {
     pub(super) position_ms: u64,
     pub(super) controls_until: Option<Instant>,
     pub(super) connected: bool,
+    /// Tracks in use (`Track::index`): audio, subtitles.
+    pub(super) tracks: (Option<usize>, Option<usize>),
 }
 
 /// One line of the player's information panel.
@@ -55,6 +57,13 @@ pub(super) fn codec_name(c: &str) -> String {
         "vorbis" => "Vorbis".into(),
         "mp3" => "MP3".into(),
         c if c.starts_with("pcm_") => "PCM".into(),
+        "hdmv_pgs_subtitle" => "PGS".into(),
+        "dvd_subtitle" => "DVD".into(),
+        "dvb_subtitle" => "DVB".into(),
+        "subrip" | "srt" => "SRT".into(),
+        "ass" | "ssa" => "ASS".into(),
+        "webvtt" => "WebVTT".into(),
+        "mov_text" => "MP4 text".into(),
         other => other.to_uppercase(),
     }
 }
@@ -94,6 +103,7 @@ impl Shell {
         self.player.stats = None;
         self.player.display_note = String::new();
         self.player.info = None;
+        self.player.tracks = (None, None);
         self.player.state = Some(PlaybackState::Opening);
         self.player.position_ms = 0;
         // Frames are made at the screen's size.
@@ -157,6 +167,7 @@ impl Shell {
                 }
             }
             PlayerEvent::Position { position_ms } => self.player.position_ms = position_ms,
+            PlayerEvent::Tracks { audio, subtitle } => self.player.tracks = (audio, subtitle),
             PlayerEvent::Error { message } => {
                 self.toast(message, 2);
                 if self.nav.screen == Screen::Player {
@@ -349,10 +360,10 @@ impl Shell {
                 if let Some(k) = a.bitrate_kbps {
                     t.push(kbps_text(k));
                 }
-                line("AUDIO", "Track", t.join(" · "), false);
-                if st.audio_tracks > 1 {
-                    line("AUDIO", "Tracks", format!("1 of {}", st.audio_tracks), false);
+                if let Some(which) = self.audio_track_summary() {
+                    line("AUDIO", "Language", which, false);
                 }
+                line("AUDIO", "Track", t.join(" · "), false);
                 let out = self.audio.as_ref().and_then(|s| s.outputs.iter().find(|o| o.pcm.is_some() && o.pcm == a.device));
                 match (&a.device, out) {
                     (Some(dev), Some(o)) => line("AUDIO", "Device", format!("{} · {} · {dev}", o.name, crate::labels::output_kind(o.kind)), false),
@@ -390,8 +401,8 @@ impl Shell {
             c.push_str(&format!(" · {}", kbps_text(k)));
         }
         line("PLAYBACK", "Container", c, false);
-        if st.subtitle_tracks > 0 {
-            line("PLAYBACK", "Subtitles", format!("{} · not shown", st.subtitle_tracks), false);
+        if let Some(subs) = self.subtitle_summary() {
+            line("PLAYBACK", "Subtitles", subs, false);
         }
         out
     }
