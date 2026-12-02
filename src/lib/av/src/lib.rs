@@ -46,6 +46,7 @@ struct RawInfo {
     mastering_min: f64,
     max_cll: c_int,
     max_fall: c_int,
+    decode_errors: i64,
 }
 
 #[repr(C)]
@@ -238,6 +239,8 @@ pub struct Details {
     /// How HDR frames are tone-mapped ("Natural · PQ peak 1000 nits"),
     /// once one was shown; empty for SDR.
     pub tone_map: String,
+    /// Corrupt packets or frames the decoders skipped so far.
+    pub decode_errors: u64,
 }
 
 /// HDR mastering metadata as the container gives it (SMPTE ST 2086,
@@ -369,6 +372,7 @@ impl Media {
                 frames_decoded: r.frames_decoded.max(0) as u64,
                 gpu_frames: r.gpu_frames.max(0) as u64,
                 tone_map: cstr(&r.tone_map),
+                decode_errors: r.decode_errors.max(0) as u64,
             },
         }
     }
@@ -919,10 +923,17 @@ mod tests {
             let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
             assert_eq!(m.set_passthrough(Some(mode)).unwrap(), Some((rate, ch)), "{mode}");
             let (mut frames, mut bursts) = (0usize, 0);
+            let mut times = Vec::new();
             loop {
                 match m.next_frame().unwrap() {
-                    Frame::Audio(_) => {
+                    Frame::Audio(pts) => {
                         let a = m.audio().unwrap();
+                        times.push((pts.unwrap(), a.len() / (ch as usize * 2)));
+                        // Whole bursts each time (the muxer's output is
+                        // flushed per packet).
+                        let w0 = u16::from_le_bytes([a[0], a[1]]);
+                        let w1 = u16::from_le_bytes([a[2], a[3]]);
+                        assert_eq!((w0, w1), (0xF872, 0x4E1F), "{mode}: starts on a burst");
                         assert_eq!(a.len() % (ch as usize * 2), 0);
                         // Each burst starts with Pa Pb (F872 4E1F) and its type.
                         let w = |i: usize| u16::from_le_bytes([a[i], a[i + 1]]);
@@ -939,6 +950,14 @@ mod tests {
                 }
             }
             assert!(bursts > 10, "{mode}: {bursts} bursts");
+            // Each burst is stamped with its first packet's time: they
+            // follow on from each other (TrueHD's muxer holds 24 packets
+            // per burst; stamping the last one's was 19 ms late).
+            eprintln!("{mode}: first bursts at {:?}", &times[..3]);
+            for w in times.windows(2) {
+                let expect = w[0].0 + (w[0].1 as i64 * 1_000_000 / rate as i64);
+                assert!((w[1].0 - expect).abs() <= 1_000, "{mode}: {:?} then {:?}, expected {expect}", w[0], w[1]);
+            }
             // The bursts take the clip's time at the IEC rate.
             let secs = frames as f64 / rate as f64;
             assert!((1.8..2.2).contains(&secs), "{mode}: {secs} s");
@@ -1130,6 +1149,142 @@ mod tests {
         };
         // Lands on the keyframe at or before 4 s.
         assert!((3_000_000..=4_000_000).contains(&first), "{first}");
+    }
+
+    /// The first video frame at or after `at` (µs), converted, and its time.
+    fn frame_at(m: &mut Media, at: i64, half: i64) -> (i64, Vec<u8>) {
+        let (w, h) = (160usize, 120usize);
+        m.set_video_output(w as u32, h as u32);
+        let mut frame = vec![0u8; w * h * 4];
+        loop {
+            match m.next_frame().unwrap() {
+                Frame::Video(Some(p)) if p + half >= at => {
+                    m.video(&mut frame, w * 4).unwrap();
+                    return (p, frame);
+                }
+                Frame::End => panic!("no frame at {at}"),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn times_start_at_the_files_start() {
+        // MPEG-TS starts at 1.4 s, here 10 s later still: times handed out
+        // are from the start, seeks go back to the file's own.
+        let Some(path) = clip(
+            "start.ts",
+            &["testsrc2=size=320x240:rate=25:duration=6", "sine=frequency=440:sample_rate=48000:duration=6"],
+            &["-c:v", "mpeg2video", "-g", "25", "-c:a", "mp2", "-output_ts_offset", "10", "-f", "mpegts"],
+        ) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        let d = m.info().duration_us.unwrap();
+        assert!((5_900_000..=6_200_000).contains(&d), "{d}");
+        m.set_audio_output(48000, 2, 16).unwrap();
+        let (mut video, mut audio) = (None, None);
+        while video.is_none() || audio.is_none() {
+            match m.next_frame().unwrap() {
+                Frame::Video(p) => {
+                    video.get_or_insert(p.unwrap());
+                }
+                Frame::Audio(p) => {
+                    m.audio().unwrap();
+                    audio.get_or_insert(p.unwrap());
+                }
+                Frame::End => panic!("ended"),
+            }
+        }
+        let (v, a) = (video.unwrap(), audio.unwrap());
+        assert!((0..=100_000).contains(&v) && (0..=100_000).contains(&a), "first video at {v}, audio at {a}");
+        // Near the end: lands on the keyframe before (one a second).
+        let to = d - 500_000;
+        m.seek(to).unwrap();
+        let first = loop {
+            match m.next_frame().unwrap() {
+                Frame::Video(p) => break p.unwrap(),
+                Frame::End => panic!("nothing after a seek to {to}"),
+                Frame::Audio(_) => {
+                    m.audio().unwrap();
+                }
+            }
+        };
+        assert!((to - 1_100_000..=to).contains(&first), "seek to {to}: {first}");
+        let (p, _) = frame_at(&mut m, to, 20_000);
+        assert!((p - to).abs() <= 20_000, "{p}");
+    }
+
+    #[test]
+    fn skips_corrupt_packets() {
+        // Ten JPEG frames and ten MP2 frames full of noise, in a file that
+        // is otherwise fine: they are skipped and counted, the rest plays.
+        let Some(path) = clip(
+            "corrupt.mkv",
+            &["testsrc2=size=320x240:rate=25:duration=4", "sine=frequency=440:sample_rate=48000:duration=4"],
+            &[
+                "-c:v",
+                "mjpeg",
+                "-c:a",
+                "mp2",
+                "-bsf:v",
+                "noise=amount=if(between(n\\,30\\,39)\\,1\\,0)",
+                "-bsf:a",
+                "noise=amount=if(between(n\\,40\\,49)\\,1\\,0)",
+            ],
+        ) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        m.set_audio_output(48000, 2, 16).unwrap();
+        let (mut videos, mut last) = (0, 0);
+        loop {
+            match m.next_frame() {
+                Ok(Frame::Video(p)) => {
+                    videos += 1;
+                    last = p.unwrap();
+                }
+                Ok(Frame::Audio(_)) => {
+                    m.audio().unwrap();
+                }
+                Ok(Frame::End) => break,
+                Err(e) => panic!("gave up after {videos} frames: {e}"),
+            }
+        }
+        let errors = m.info().details.decode_errors;
+        assert!(errors >= 10, "{errors} errors counted");
+        assert!((80..100).contains(&videos), "{videos} frames");
+        assert!(last >= 3_900_000, "to the end: {last}");
+    }
+
+    #[test]
+    fn seeks_to_a_frame_decoded_whole() {
+        // H.264 with B-frames (some of them references): frames before the
+        // target are decoded only partly (skip_frame), the one at it whole,
+        // the same as when played through.
+        let Some(path) = clip(
+            "bframes.mkv",
+            &["testsrc2=size=320x240:rate=25:duration=4"],
+            &["-c:v", "libx264", "-g", "50", "-bf", "3", "-preset", "veryfast"],
+        ) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        for at in [1_520_000, 1_560_000, 3_000_000] {
+            m.seek(0).unwrap();
+            let (p, played) = frame_at(&mut m, at, 20_000);
+            m.seek(at).unwrap();
+            let (q, sought) = frame_at(&mut m, at, 20_000);
+            assert_eq!(p, q);
+            assert!(played == sought, "frame at {at} differs after a seek");
+        }
+        // And every frame after it.
+        m.seek(1_520_000).unwrap();
+        let mut n = 0;
+        while let Frame::Video(_) | Frame::Audio(_) = m.next_frame().unwrap() {
+            n += 1;
+        }
+        assert!(n >= 60, "{n} frames after");
     }
 }
 

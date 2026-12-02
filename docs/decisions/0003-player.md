@@ -20,8 +20,29 @@ exactly the part we want to own.
   the active output's ALSA device (from audiod) and is the master clock:
   the media time heard now is what was written minus what the device still
   holds, shifted by the device's lip-sync delay. Without sound (no stream,
-  no output) the clock is the system's. Pause and resume go through a seek
-  to the exact position, so sound and picture restart together.
+  no output) the clock is the system's. Times are from the file's start
+  (an MPEG-TS clock starts anywhere: its start time is taken off every
+  timestamp and put back on seeks).
+- **Play, pause, seek.** A title opens paused with the ring and the audio
+  queue filling; Play starts from what is decoded already, no seek: the
+  audio thread starts the clock from the first sound it writes. A pause
+  stops the clock and takes back from the device the sound it hadn't
+  played yet (all that was written lately is kept a moment for that);
+  resume writes it first, so sound and picture carry on together without
+  decoding anything twice. A seek decodes from the keyframe before the
+  target, skipping the frames nothing refers to (`skip_frame`) until a
+  packet near the target; from there every frame is decoded whole. The
+  in-loop filter is never skipped: reference frames decoded without it
+  would carry their errors into the frame shown.
+- **Damaged files.** A packet or frame a decoder refuses is skipped and
+  counted (logged at most once a second, and in `tav_info`); the decoder
+  conceals it. A title is given up on ("Can't play this") only when the
+  file can't be read further or a decoder fails 100 times in a row.
+- **The audio queue** holds chunks of at least 20 ms: decoders that give
+  tiny frames (TrueHD: 40 samples) would otherwise cost the audio thread
+  a write, a delay query and a clock update 1200 times a second. Pieces
+  are joined only where their times follow on; a chunk is stamped with
+  its first piece's time, so the clock is the same as before.
 - **The frame ring** (`tvos_media::video`): a memory-mapped file of frames
   at the screen's size (BGRX), each with its presentation time, plus the
   clock. The player writes frames, the shell shows them; slots change

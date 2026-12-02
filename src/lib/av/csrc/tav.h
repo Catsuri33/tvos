@@ -51,6 +51,7 @@ struct tav_info {
     double mastering_xy[8];
     double mastering_max, mastering_min;
     int max_cll, max_fall;
+    int64_t decode_errors; /* corrupt packets or frames skipped */
 };
 
 /* ---- Frames for a display plane (no copy) ------------------------------
@@ -119,12 +120,17 @@ int tav_set_video_output(tav *t, int w, int h);
  * order: S16 for `bits` 16, S32 for 24 or 32. Returns the channel count
  * used. */
 int tav_set_audio_output(tav *t, int rate, int channels, int bits);
-/* Decode until the next frame: TAV_VIDEO, TAV_AUDIO (pts in *pts_us), TAV_EOF, <0 error. */
+/* Decode until the next frame: TAV_VIDEO, TAV_AUDIO (pts in *pts_us, from
+ * the file's start), TAV_EOF, <0 error: the file can't be read further, or
+ * a decoder failed everything for a long run (corrupt packets and frames
+ * are skipped and counted in tav_info.decode_errors). */
 int tav_next(tav *t, int64_t *pts_us);
 /* The last video frame, converted into dst (out_w x out_h, `stride` bytes per row). */
 int tav_video(tav *t, uint8_t *dst, int stride);
 /* The last audio frame, converted; returns frames (valid until the next call). */
 int tav_audio(tav *t, const void **data);
+/* Seek to the keyframe at or before `us` (from the file's start); video
+ * frames nothing refers to are skipped until near `us`. */
 int tav_seek(tav *t, int64_t us);
 /* How HDR frames are brought to SDR from the next one on: TONE_NATURAL,
  * TONE_BRIGHT, TONE_FILMIC or TONE_REFERENCE (tonemap.h). */

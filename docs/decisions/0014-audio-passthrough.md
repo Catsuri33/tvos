@@ -25,6 +25,15 @@ high bit rate) while it is open, and put back on close. That is what
 alsa-lib's `hdmi:` PCM does, done directly so the device's own `hw:` name
 from audiod is enough.
 
+**Timing.** A burst is stamped with the time of the first packet in it:
+TrueHD's muxer holds 24 packets (20 ms) per burst. The muxer gets its own
+increasing packet count as timestamps (Matroska's millisecond times repeat
+for TrueHD's 0.83 ms units, and the muxer would drop those packets). The
+muxer's output is flushed after each packet, so the queue only ever holds
+whole bursts, and a seek never cuts one: bursts ending before the target
+are dropped, the one across it plays whole. A pause takes back whole
+bursts too (a few ms may be heard twice).
+
 **Following the output.** audiod's report of the active output (every
 2 s) decides: another device (headphones plugged in, the TV picked in
 Quick settings) or other settings for it (a format switched off,

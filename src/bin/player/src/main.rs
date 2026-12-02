@@ -19,8 +19,10 @@
 //! volume as it is written, when the output gets PCM only (decision 0015).
 //!
 //! Without sound (no audio stream, no output) the clock is the system's.
-//! Pause and resume go through a seek to the exact position, so audio and
-//! video restart together.
+//! Play starts from what is already decoded (no seek): the sound thread
+//! starts the clock from the sound it writes. A pause takes back from the
+//! device what it hadn't played yet, and plays it first on resume, so sound
+//! and picture carry on together.
 
 
 use std::collections::VecDeque;
@@ -36,6 +38,20 @@ use tvos_media::video::{mono_ns, ClockPoint, Encoding, Kind, PlaneFrame as RingP
 const RING_BUDGET_BYTES: usize = 160 << 20;
 /// Audio decoded ahead of the device.
 const AUDIO_AHEAD_US: i64 = 2_000_000;
+/// Decoded sound is queued in chunks of at least this long: some decoders
+/// give tiny frames (TrueHD: 40 samples, 1200 a second), and each chunk
+/// costs the sound thread locks, a write, a delay query and a clock update.
+const MERGE_US: i64 = 20_000;
+/// A piece further than this from where the chunk being gathered ends (a
+/// jump in the timestamps) starts a new chunk.
+const MERGE_GAP_US: i64 = 10_000;
+/// Sound written to the device kept after it, at least as long as the
+/// device can hold: a pause takes back what wasn't played yet.
+const WRITTEN_KEEP_US: i64 = 600_000;
+/// The shell saves the volume up to a second after sending it: its level
+/// wins over the settings file's until the file agrees, for this long at
+/// most.
+const SENT_VOLUME_US: u64 = 5_000_000;
 
 type Emit = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
 
@@ -152,6 +168,33 @@ struct Shared {
     /// Track changes for the decode thread (it owns the media), applied
     /// just before the seek that follows them.
     track_req: Mutex<Vec<TrackReq>>,
+    /// The level the shell last sent (`PlayerCommand::Volume`), until the
+    /// settings file has it too.
+    sent_volume: Mutex<Option<SentVolume>>,
+}
+
+/// A volume the shell sent for an output, and when.
+#[derive(Debug, Clone, PartialEq)]
+struct SentVolume {
+    output: String,
+    percent: u32,
+    at: std::time::Instant,
+}
+
+/// The level to play an output at: the settings file's (`saved`; None:
+/// not ours, full level), except one the shell sent for this output and
+/// hasn't saved yet. The sent one is forgotten once the file agrees, the
+/// output changes, or after SENT_VOLUME_US.
+fn volume_now(saved: Option<u32>, output: Option<&str>, sent: &mut Option<SentVolume>, now: std::time::Instant) -> Option<u32> {
+    if let Some(v) = sent {
+        let stale = now.saturating_duration_since(v.at) > Duration::from_micros(SENT_VOLUME_US);
+        if saved.is_none() || saved == Some(v.percent) || output != Some(v.output.as_str()) || stale {
+            *sent = None;
+        } else {
+            return Some(v.percent);
+        }
+    }
+    saved
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -190,10 +233,35 @@ impl Shared {
     /// it): the ring's copy is written under the same lock.
     fn set_clock(&self, c: ClockPoint) {
         let mut clock = self.clock.lock().unwrap();
+        self.publish_clock(&mut clock, c);
+    }
+
+    fn publish_clock(&self, clock: &mut ClockPoint, c: ClockPoint) {
         *clock = c;
         if let Some(r) = self.ring.lock().unwrap().as_ref() {
             r.set_clock(c);
         }
+    }
+
+    /// Run the clock from `make(current)`, only while playing, with no
+    /// seek pending and (`gen`) the generation still this one: checked
+    /// under the clock's lock, which a pause takes to stop it, so a clock
+    /// set for sound written just before a pause can't start it again.
+    /// `sound`: the sound thread drives it from now on.
+    fn run_clock_if(&self, gen: Option<u64>, sound: bool, make: impl FnOnce(&ClockPoint) -> ClockPoint) -> bool {
+        let mut clock = self.clock.lock().unwrap();
+        if !self.playing.load(Ordering::Acquire)
+            || gen.is_some_and(|g| self.generation.load(Ordering::Acquire) != g)
+            || self.seeking()
+        {
+            return false;
+        }
+        let c = make(&clock);
+        self.publish_clock(&mut clock, c);
+        if sound {
+            self.audio_clock.store(true, Ordering::Relaxed);
+        }
+        true
     }
 
     fn seeking(&self) -> bool {
@@ -206,6 +274,73 @@ impl Shared {
 }
 
 // ------------------------------------------------------------- decoding --
+
+/// Decoded sound gathered into chunks of at least MERGE_US before it is
+/// queued. Pieces are appended whole (a passthrough piece is whole bursts,
+/// so a chunk never cuts one); a chunk's time is its first piece's, and a
+/// piece that doesn't follow on (a jump in the timestamps) or another format
+/// starts a new one. The sound thread sees the same times as before: each
+/// chunk's end is its start plus what it holds.
+struct Merger {
+    fmt: AudioFormat,
+    pts: i64,
+    data: Vec<u8>,
+}
+
+impl Merger {
+    fn new() -> Self {
+        Self { fmt: AudioFormat::default(), pts: 0, data: Vec::new() }
+    }
+
+    /// Add `samples` (at `pts`, in format `f`); `out` gets each chunk
+    /// completed.
+    fn push(&mut self, pts: i64, samples: &[u8], f: AudioFormat, mut out: impl FnMut(i64, Vec<u8>)) {
+        if !self.data.is_empty() {
+            if f != self.fmt {
+                self.data.clear(); // another format: a seek follows, nothing of it plays
+            } else if (pts - (self.pts + f.us(self.data.len()))).abs() > MERGE_GAP_US {
+                if let Some((p, d)) = self.take() {
+                    out(p, d);
+                }
+            }
+        }
+        if self.data.is_empty() {
+            self.fmt = f;
+            self.pts = pts;
+            if self.data.capacity() == 0 {
+                // Room for two chunks' worth, so pieces rarely reallocate.
+                let bytes = (MERGE_US * 2 * f.rate as i64 / 1_000_000) as usize * f.frame_bytes();
+                self.data.reserve(bytes.max(samples.len()));
+            }
+        }
+        self.data.extend_from_slice(samples);
+        if f.us(self.data.len()) >= MERGE_US {
+            if let Some((p, d)) = self.take() {
+                out(p, d);
+            }
+        }
+    }
+
+    /// The chunk gathered so far, if any.
+    fn take(&mut self) -> Option<(i64, Vec<u8>)> {
+        (!self.data.is_empty()).then(|| (self.pts, std::mem::take(&mut self.data)))
+    }
+
+    /// Drop what is gathered (a seek).
+    fn clear(&mut self) {
+        self.data.clear();
+    }
+}
+
+/// Queue a chunk of sound for the sound thread.
+fn queue_audio(sh: &Shared, gen: u64, pts: i64, data: Vec<u8>, f: &AudioFormat) {
+    let dur = f.us(data.len());
+    let mut q = sh.audio.lock().unwrap();
+    q.chunks.push_back((gen, pts, data));
+    q.queued_us += dur;
+    drop(q);
+    sh.audio_cv.notify_all();
+}
 
 /// A new frame ring of `kind` for the screen `out` (so no frame made for
 /// the old one is shown), keeping the generation and clock; the shell is
@@ -260,6 +395,8 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
     let fps = media.info().fps;
     let frame_us = if fps.0 > 0 { fps.1 as i64 * 1_000_000 / fps.0 as i64 } else { 40_000 };
     let mut stats = (0u64, 0u64); // video frames, audio chunks
+    let mut merger = Merger::new();
+    let mut errors_logged = 0u64;
     let mut tone = u8::MAX; // set before the first frame
     let slot_wait = Duration::from_micros((frame_us / 4).clamp(2_000, 10_000) as u64);
     // The ring's kind, which hold bank its plane frames use, and the bank
@@ -279,7 +416,15 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
     let mut details_at = std::time::Instant::now();
     loop {
         if details_at.elapsed() > Duration::from_millis(900) {
-            *sh.details.lock().unwrap() = Some(media.info());
+            let info = media.info();
+            // Corrupt packets are skipped (the decoder conceals them): said
+            // at most once a refresh.
+            let errors = info.details.decode_errors;
+            if errors > errors_logged {
+                log::warn!("decode: {errors} corrupt packets or frames skipped so far");
+                errors_logged = errors;
+            }
+            *sh.details.lock().unwrap() = Some(info);
             details_at = std::time::Instant::now();
         }
         if sh.stop.load(Ordering::Relaxed) {
@@ -343,6 +488,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                 q.chunks.clear();
                 q.queued_us = 0;
             }
+            merger.clear();
             sh.audio_cv.notify_all();
             preroll_us = to;
             sh.eof.store(false, Ordering::Relaxed);
@@ -546,30 +692,43 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                     continue;
                 }
                 let mut pts = pts.unwrap_or(preroll_us.max(0));
-                let mut samples = samples.to_vec();
-                // Trim what comes before the seek target.
+                let mut samples = samples;
+                // What comes before the seek target goes.
                 if pts < preroll_us {
-                    let skip = ((preroll_us - pts) * f.rate as i64 / 1_000_000) as usize * f.frame_bytes();
-                    if skip >= samples.len() {
-                        continue;
+                    if f.passthrough.is_some() {
+                        // Bursts are never cut (the receiver would get
+                        // noise): those ending before the target go, one
+                        // across it plays whole.
+                        if pts + f.us(samples.len()) <= preroll_us {
+                            continue;
+                        }
+                    } else {
+                        let skip = ((preroll_us - pts) * f.rate as i64 / 1_000_000) as usize * f.frame_bytes();
+                        if skip >= samples.len() {
+                            continue;
+                        }
+                        samples = &samples[skip..];
+                        pts = preroll_us;
                     }
-                    samples.drain(..skip);
-                    pts = preroll_us;
                 }
-                let dur = f.us(samples.len());
-                let mut q = sh.audio.lock().unwrap();
-                q.chunks.push_back((gen, pts, samples));
-                q.queued_us += dur;
-                drop(q);
-                sh.audio_cv.notify_all();
-                stats.1 += 1;
+                merger.push(pts, samples, f, |p, d| {
+                    queue_audio(&sh, gen, p, d, &f);
+                    stats.1 += 1;
+                });
             }
             Ok(Frame::End) => {
+                if let Some((p, d)) = merger.take() {
+                    queue_audio(&sh, gen, p, d, &merger.fmt);
+                    stats.1 += 1;
+                }
                 log::info!("decoded to the end: {} video frames, {} audio chunks", stats.0, stats.1);
                 sh.eof.store(true, Ordering::Relaxed);
                 sh.audio_cv.notify_all();
             }
             Err(e) => {
+                // The file can't be read further, or the decoder failed
+                // everything for a long run (single corrupt packets are
+                // skipped in tav.c).
                 log::error!("decode error: {e}");
                 (sh.send)(PlayerEvent::Error { message: format!("Can't play this: {e}") });
                 sh.eof.store(true, Ordering::Relaxed);
@@ -626,6 +785,33 @@ pub fn summary(s: &PlaybackStats) -> String {
 
 // ----------------------------------------------------------------- sound --
 
+/// A chunk of sound: (generation, pts in µs, samples as bytes).
+type Chunk = (u64, i64, Vec<u8>);
+
+/// What a pause takes back from the device: the last `delay_us` of the
+/// sound written (`written`, oldest first), which it hadn't played yet, to
+/// write again on resume. PCM is cut at the frame; a passthrough chunk the
+/// cut falls in comes back whole (bursts are never cut: a few ms are heard
+/// twice, and the clock follows).
+fn take_back(written: &mut VecDeque<Chunk>, delay_us: i64, f: &AudioFormat) -> VecDeque<Chunk> {
+    let mut back = VecDeque::new();
+    let mut left = (delay_us.max(0) * f.rate as i64 / 1_000_000) as usize * f.frame_bytes();
+    while left > 0 {
+        let Some((g, pts, mut data)) = written.pop_back() else { break };
+        if data.len() <= left || f.passthrough.is_some() {
+            left = left.saturating_sub(data.len());
+            back.push_front((g, pts, data));
+        } else {
+            let played = data.len() - left;
+            let tail = data.split_off(played);
+            back.push_front((g, pts + f.us(played), tail));
+            written.push_back((g, pts, data));
+            left = 0;
+        }
+    }
+    back
+}
+
 fn audio_loop(sh: Arc<Shared>) {
     let mut pcm: Option<(Sink, AudioFormat, Pcm)> = None;
     let mut failed: Option<(Sink, AudioFormat)> = None;
@@ -633,6 +819,12 @@ fn audio_loop(sh: Arc<Shared>) {
     let mut was_playing = false;
     // The gain the last chunk ended at: a change ramps over the next one.
     let mut gain = sh.gain();
+    // Sound written to the device lately (oldest first) and how long it
+    // plays: a pause takes back what the device hadn't played yet...
+    let mut written: VecDeque<Chunk> = VecDeque::new();
+    let mut written_us = 0i64;
+    // ...which is written first on resume (already at its volume).
+    let mut replay: VecDeque<Chunk> = VecDeque::new();
     loop {
         sh.pcm_open.store(pcm.is_some(), Ordering::Relaxed);
         if sh.stop.load(Ordering::Relaxed) {
@@ -645,6 +837,9 @@ fn audio_loop(sh: Arc<Shared>) {
         if pcm.as_ref().map(|p| (&p.0, &p.1)) != want.as_ref().map(|w| (&w.0, &w.1)) && failed != want {
             pcm = None;
             sh.audio_clock.store(false, Ordering::Relaxed);
+            written.clear();
+            written_us = 0;
+            replay.clear();
             if let Some((s, f)) = &want {
                 match open_pcm(s, f) {
                     Ok((p, dev)) => {
@@ -665,10 +860,12 @@ fn audio_loop(sh: Arc<Shared>) {
                     }
                 }
             }
-            if pcm.is_none() && sh.playing.load(Ordering::Relaxed) {
+            if pcm.is_none() {
                 // The system clock takes over from where sound was.
-                let now = sh.now_us();
-                sh.set_clock(ClockPoint { media_ns: now * 1000, mono_ns: mono_ns(), rate: 1 });
+                sh.run_clock_if(None, false, |c| {
+                    let now = mono_ns();
+                    ClockPoint { media_ns: c.at(now), mono_ns: now, rate: 1 }
+                });
             }
         }
         let g = sh.generation.load(Ordering::Acquire);
@@ -677,14 +874,23 @@ fn audio_loop(sh: Arc<Shared>) {
             if let Some((_, _, p)) = &mut pcm {
                 p.drop_buffered();
             }
+            written.clear();
+            written_us = 0;
+            replay.clear();
         }
         let playing = sh.playing.load(Ordering::Relaxed);
         if !playing {
-            // Paused: silence at once, then wait.
+            // Paused: silence at once, then wait. What the device hadn't
+            // played yet comes back first on resume.
             if was_playing {
-                if let Some((_, _, p)) = &mut pcm {
+                if let Some((_, pf, p)) = &mut pcm {
+                    let mut back = take_back(&mut written, p.delay_us(), pf);
+                    back.append(&mut replay);
+                    replay = back;
                     p.drop_buffered();
                 }
+                written.clear();
+                written_us = 0;
             }
             was_playing = false;
             let q = sh.audio.lock().unwrap();
@@ -692,25 +898,29 @@ fn audio_loop(sh: Arc<Shared>) {
             continue;
         }
         was_playing = true;
-        let chunk = {
-            let mut q = sh.audio.lock().unwrap();
-            match q.chunks.pop_front() {
-                Some(c) => {
-                    q.queued_us -= f.us(c.2.len());
-                    Some(c)
-                }
-                None => {
-                    if sh.eof.load(Ordering::Relaxed) && !sh.audio_done.load(Ordering::Relaxed) {
-                        drop(q);
-                        if let Some((_, _, p)) = &mut pcm {
-                            p.drain();
-                        }
-                        sh.audio_done.store(true, Ordering::Relaxed);
-                        continue;
+        let (chunk, replayed) = match replay.pop_front() {
+            Some(c) => (Some(c), true),
+            None => {
+                let mut q = sh.audio.lock().unwrap();
+                let c = match q.chunks.pop_front() {
+                    Some(c) => {
+                        q.queued_us -= f.us(c.2.len());
+                        Some(c)
                     }
-                    let _ = sh.audio_cv.wait_timeout(q, Duration::from_millis(20));
-                    None
-                }
+                    None => {
+                        if sh.eof.load(Ordering::Relaxed) && !sh.audio_done.load(Ordering::Relaxed) {
+                            drop(q);
+                            if let Some((_, _, p)) = &mut pcm {
+                                p.drain();
+                            }
+                            sh.audio_done.store(true, Ordering::Relaxed);
+                            continue;
+                        }
+                        let _ = sh.audio_cv.wait_timeout(q, Duration::from_millis(20));
+                        None
+                    }
+                };
+                (c, false)
             }
         };
         let Some((cgen, pts, mut samples)) = chunk else { continue };
@@ -720,7 +930,7 @@ fn audio_loop(sh: Arc<Shared>) {
         let Some((sink, _, p)) = &mut pcm else {
             continue; // no device: the system clock runs, samples are dropped
         };
-        if f.passthrough.is_none() {
+        if f.passthrough.is_none() && !replayed {
             let to = sh.gain();
             scale(&mut samples, f.bits, f.channels as usize, gain, to);
             gain = to;
@@ -730,14 +940,19 @@ fn audio_loop(sh: Arc<Shared>) {
             pcm = None;
             continue;
         }
-        let end = pts + f.us(samples.len());
+        let dur = f.us(samples.len());
+        let end = pts + dur;
         let delay = p.delay_us();
         sh.pcm_delay_us.store(delay, Ordering::Relaxed);
         let heard = end - delay + sink.delay_ms as i64 * 1000;
-        // Not while a seek is pending: this chunk is from the old position.
-        if sh.generation.load(Ordering::Acquire) == gen && sh.playing.load(Ordering::Relaxed) && !sh.seeking() {
-            sh.audio_clock.store(true, Ordering::Relaxed);
-            sh.set_clock(ClockPoint { media_ns: heard * 1000, mono_ns: mono_ns(), rate: 1 });
+        // Not after a pause or while a seek is pending (this chunk is from
+        // the old position): checked under the clock's lock.
+        sh.run_clock_if(Some(gen), true, |_| ClockPoint { media_ns: heard * 1000, mono_ns: mono_ns(), rate: 1 });
+        written.push_back((cgen, pts, samples));
+        written_us += dur;
+        while written.len() > 1 && written_us - f.us(written[0].2.len()) >= WRITTEN_KEEP_US {
+            let (_, _, old) = written.pop_front().unwrap();
+            written_us -= f.us(old.len());
         }
     }
 }
@@ -1149,6 +1364,7 @@ impl Session {
             plane: Mutex::new((false, String::new())),
             tone_mapping: AtomicU8::new(tone_mapping(settings.tone_mapping) as u8),
             track_req: Mutex::new(Vec::new()),
+            sent_volume: Mutex::new(None),
         });
         let mut threads = Vec::new();
         {
@@ -1170,29 +1386,38 @@ impl Session {
         }
     }
 
+    /// Play from what is decoded already, without a seek: at open, the
+    /// start of the title (or of a seek made while paused); after a pause,
+    /// what the device hadn't played yet, then the queue. With sound, the
+    /// sound thread starts the clock from what it writes; else the system
+    /// clock runs from where it stands.
     fn play(&mut self) {
-        if self.sh.playing.swap(true, Ordering::Relaxed) {
+        if self.sh.playing.swap(true, Ordering::Release) {
             return;
         }
-        let pos = self.sh.now_us();
         if self.ended {
             return;
         }
-        if self.sh.fmt().channels > 0 && self.sh.sink.lock().unwrap().is_some() {
-            // Restart sound and picture together from the exact position.
-            *self.sh.seek_to.lock().unwrap() = Some(pos);
-            self.sh.audio_clock.store(false, Ordering::Relaxed);
-        } else {
-            self.sh.set_clock(ClockPoint { media_ns: pos * 1000, mono_ns: mono_ns(), rate: 1 });
+        let sound = self.sh.fmt().channels > 0 && self.sh.sink.lock().unwrap().is_some() && self.sh.pcm_open.load(Ordering::Relaxed);
+        if !sound {
+            // (A seek pending sets it again, from its target.)
+            self.sh.run_clock_if(None, false, |c| {
+                let now = mono_ns();
+                ClockPoint { media_ns: c.at(now), mono_ns: now, rate: 1 }
+            });
         }
         self.sh.audio_cv.notify_all();
     }
 
+    /// Stop the clock where it is, under its lock so the sound thread
+    /// can't start it again with what it was writing (see run_clock_if).
     fn pause(&mut self) {
-        self.sh.playing.store(false, Ordering::Relaxed);
-        let pos = self.sh.now_us();
+        let mut clock = self.sh.clock.lock().unwrap();
+        self.sh.playing.store(false, Ordering::Release);
         self.sh.audio_clock.store(false, Ordering::Relaxed);
-        self.sh.set_clock(ClockPoint { media_ns: pos * 1000, mono_ns: mono_ns(), rate: 0 });
+        let now = mono_ns();
+        let c = ClockPoint { media_ns: clock.at(now), mono_ns: now, rate: 0 };
+        self.sh.publish_clock(&mut clock, c);
     }
 
     /// Switch a track; the decode thread does it, then picks up the
@@ -1372,9 +1597,13 @@ fn handle(conn: Connection) {
                         s.select(TrackReq::Output);
                     }
                 }
-                // The volume, as the shell saved it (it also sends it at
-                // once, `PlayerCommand::Volume`).
-                let volume = s.sh.output.lock().unwrap().as_ref().and_then(|o| o.volume(settings.get(), s.sh.volume_policy.as_ref()));
+                // The volume, as the shell saved it; one it sent
+                // (`PlayerCommand::Volume`) and hasn't saved yet wins.
+                let (saved, id) = match s.sh.output.lock().unwrap().as_ref() {
+                    Some(o) => (o.volume(settings.get(), s.sh.volume_policy.as_ref()), Some(o.id.clone())),
+                    None => (None, None),
+                };
+                let volume = volume_now(saved, id.as_deref(), &mut s.sh.sent_volume.lock().unwrap(), std::time::Instant::now());
                 s.sh.set_volume(volume);
                 if tick.is_multiple_of(4) {
                     let t = tone_mapping(settings.get().tone_mapping) as u8;
@@ -1490,6 +1719,7 @@ fn handle(conn: Connection) {
                 if let Some(s) = session.lock().unwrap().as_ref() {
                     let ours = s.sh.output.lock().unwrap().as_ref().is_some_and(|o| o.id == output && o.software_volume);
                     if ours {
+                        *s.sh.sent_volume.lock().unwrap() = Some(SentVolume { output, percent, at: std::time::Instant::now() });
                         s.sh.set_volume(Some(percent));
                     }
                 }
@@ -1516,7 +1746,9 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{hw_device, output_bits, output_rate, passthrough_mode, scale, summary};
+    use super::{hw_device, output_bits, output_rate, passthrough_mode, scale, summary, take_back, volume_now, AudioFormat, Merger, SentVolume};
+    use std::collections::VecDeque;
+    use std::time::{Duration, Instant};
     use tvos_ipc::{PlaybackStats, VideoStats};
 
     #[test]
@@ -1558,6 +1790,84 @@ mod tests {
         let mut s = vec![1u8, 2, 3, 4];
         scale(&mut s, 16, 2, 1.0, 1.0);
         assert_eq!(s, [1, 2, 3, 4]);
+    }
+
+    const PCM: AudioFormat = AudioFormat { rate: 48000, channels: 2, bits: 16, passthrough: None };
+
+    #[test]
+    fn small_audio_frames_are_queued_in_chunks() {
+        // TrueHD-sized pieces (40 samples, 833 µs) gathered into 20 ms
+        // chunks, each stamped with its first piece's time.
+        let mut m = Merger::new();
+        let mut out = Vec::new();
+        let piece = vec![1u8; 40 * 4];
+        for i in 0..100i64 {
+            m.push(i * 40 * 1_000_000 / 48000, &piece, PCM, |p, d| out.push((p, d.len())));
+        }
+        // 24 pieces (960 samples) make the first 20 ms.
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[0], (0, 24 * 160));
+        assert_eq!(out[1], (20_000, 24 * 160));
+        assert_eq!(m.take(), Some((80_000, vec![1u8; 4 * 160])));
+        assert_eq!(m.take(), None);
+
+        // A jump in the timestamps ends the chunk; so does the end of a
+        // passthrough burst that is long enough by itself, kept whole.
+        let mut out = Vec::new();
+        m.push(0, &piece, PCM, |p, d| out.push((p, d.len())));
+        m.push(500_000, &piece, PCM, |p, d| out.push((p, d.len())));
+        assert_eq!(out, [(0, 160)]);
+        m.clear();
+        let iec = AudioFormat { rate: 48000, channels: 2, bits: 16, passthrough: Some("ac3") };
+        let burst = vec![0u8; 1536 * 4]; // 32 ms
+        let mut out = Vec::new();
+        m.push(1_000_000, &burst, iec, |p, d| out.push((p, d.len())));
+        assert_eq!(out, [(1_000_000, 1536 * 4)]);
+        // Another format: what was gathered goes (a seek follows).
+        m.push(0, &piece, PCM, |_, _| {});
+        let mut out = Vec::new();
+        m.push(2_000_000, &[0u8; 64], iec, |p, d| out.push((p, d.len())));
+        assert!(out.is_empty());
+        assert_eq!(m.take(), Some((2_000_000, vec![0u8; 64])));
+    }
+
+    #[test]
+    fn a_pause_takes_back_what_the_device_had_not_played() {
+        // Three 10 ms chunks written; the device still holds 15 ms.
+        let chunk = |pts: i64| (1u64, pts, vec![0u8; 480 * 4]);
+        let mut written: VecDeque<_> = [chunk(0), chunk(10_000), chunk(20_000)].into();
+        let back = take_back(&mut written, 15_000, &PCM);
+        // The last chunk whole, and the second half of the one before.
+        let back: Vec<(i64, usize)> = back.iter().map(|c| (c.1, c.2.len())).collect();
+        assert_eq!(back, [(15_000, 240 * 4), (20_000, 480 * 4)]);
+        assert_eq!(written.back().map(|c| c.2.len()), Some(240 * 4));
+        // A burst is never cut: the one the cut falls in comes back whole.
+        let iec = AudioFormat { passthrough: Some("ac3"), ..PCM };
+        let mut written: VecDeque<_> = [chunk(0), chunk(10_000), chunk(20_000)].into();
+        let back: Vec<i64> = take_back(&mut written, 15_000, &iec).iter().map(|c| c.1).collect();
+        assert_eq!(back, [10_000, 20_000]);
+        // More than was kept: all of it.
+        let mut written: VecDeque<_> = [chunk(0)].into();
+        assert_eq!(take_back(&mut written, 1_000_000, &PCM).len(), 1);
+        assert!(take_back(&mut VecDeque::new(), 0, &PCM).is_empty());
+    }
+
+    #[test]
+    fn a_sent_volume_wins_until_it_is_saved() {
+        let t0 = Instant::now();
+        let mut sent = Some(SentVolume { output: "hdmi".into(), percent: 40, at: t0 });
+        // The file still has the old level: the sent one plays.
+        assert_eq!(volume_now(Some(50), Some("hdmi"), &mut sent, t0 + Duration::from_millis(500)), Some(40));
+        // Saved: the file's from now on.
+        assert_eq!(volume_now(Some(40), Some("hdmi"), &mut sent, t0 + Duration::from_millis(900)), Some(40));
+        assert!(sent.is_none());
+        assert_eq!(volume_now(Some(55), Some("hdmi"), &mut sent, t0), Some(55));
+        // Another output, not ours any more, or never saved: the file's.
+        for (saved, out, at) in [(Some(50), Some("usb"), 0), (None, Some("hdmi"), 0), (Some(50), Some("hdmi"), 6000)] {
+            let mut sent = Some(SentVolume { output: "hdmi".into(), percent: 40, at: t0 });
+            assert_eq!(volume_now(saved, out, &mut sent, t0 + Duration::from_millis(at)), saved);
+            assert!(sent.is_none());
+        }
     }
 
     #[test]

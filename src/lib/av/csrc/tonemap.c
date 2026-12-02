@@ -16,7 +16,11 @@
  *   Bright     Natural on the picture brightened by half, for a bright
  *              room.
  *   Filmic     John Hable's filmic curve: a toe and a shoulder.
- *   Reference  Exact up to diffuse white, clipped above. */
+ *   Reference  Exact up to diffuse white, clipped above.
+ *
+ * The 8-bit output is dithered (an 8x8 ordered pattern): smooth gradients
+ * of the 10-bit source would otherwise band. Rows are split over a pool of
+ * threads made once per tone_map. */
 
 #include "tonemap.h"
 
@@ -26,6 +30,29 @@
 #include <unistd.h>
 
 #define N 4096
+#define MAX_THREADS 16
+
+struct tone_map;
+
+/* A slice of rows for one thread. */
+struct job {
+    const struct tone_map *m;
+    const uint16_t *src;
+    int src_stride;
+    uint8_t *dst;
+    int dst_stride, w, y0, y1;
+};
+
+/* Threads that wait for slices of each frame: `round` bumped with new
+ * jobs, `left` counting the workers not done with them yet. */
+struct pool {
+    pthread_mutex_t mu;
+    pthread_cond_t go, done;
+    pthread_t th[MAX_THREADS];
+    struct job jobs[MAX_THREADS];
+    int workers, left, quit;
+    uint64_t round;
+};
 
 struct tone_map {
     int profile, transfer, bt2020;
@@ -33,8 +60,9 @@ struct tone_map {
     float lin[N];      /* code >> 4 -> PQ: nits; HLG: scene light 0..1 */
     float hlg[N];      /* sqrt(scene luminance) -> nits per unit of scene light */
     float gain[N];     /* sqrt(nits / 10000) of the brightest channel -> gain */
-    uint8_t oetf[N];   /* sqrt(linear 0..1) -> 8-bit gamma 2.4 */
+    uint16_t oetf[N];  /* sqrt(linear 0..1) -> gamma 2.4, 8-bit code * 256 */
     float mat[9];      /* BT.2020 -> BT.709 */
+    struct pool *pool; /* made on the first frame */
 };
 
 /* SMPTE ST 2084 (PQ). */
@@ -104,7 +132,12 @@ struct tone_map *tone_new(void) {
     return m;
 }
 
+static void pool_free(struct pool *p);
+
 void tone_free(struct tone_map *m) {
+    if (!m)
+        return;
+    pool_free(m->pool);
     free(m);
 }
 
@@ -127,9 +160,10 @@ void tone_setup(struct tone_map *m, int profile, int transfer, double peak, int 
         /* The gain bringing the brightest channel down (or up) the curve. */
         double nits = fmax(ys * 10000, 1e-3);
         m->gain[i] = (float)(tone_curve(profile, nits, peak) / nits);
-        /* Linear (0..1) to a gamma 2.4 screen. */
-        double v = 255 * pow(ys, 1 / 2.4) + 0.5;
-        m->oetf[i] = (uint8_t)(v > 255 ? 255 : v);
+        /* Linear (0..1) to a gamma 2.4 screen, with 8 bits below the
+         * output's for the dither to round. */
+        double v = 255 * 256 * pow(ys, 1 / 2.4) + 0.5;
+        m->oetf[i] = (uint16_t)(v > 255 * 256 ? 255 * 256 : v);
     }
     static const float to709[9] = {1.6605f, -0.5876f, -0.0728f, -0.1246f, 1.1329f, -0.0083f, -0.0182f, -0.1006f, 1.1187f};
     static const float same[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -144,22 +178,28 @@ static inline int sq_index(float x) {
     return i > N - 1 ? N - 1 : i;
 }
 
-struct job {
-    const struct tone_map *m;
-    const uint16_t *src;
-    int src_stride;
-    uint8_t *dst;
-    int dst_stride, w, y0, y1;
+/* An 8x8 Bayer matrix, as thresholds 0..255 (in 1/256 of an output step). */
+static const uint8_t bayer[8][8] = {
+    {2, 130, 34, 162, 10, 138, 42, 170},   {194, 66, 226, 98, 202, 74, 234, 106},
+    {50, 178, 18, 146, 58, 186, 26, 154},  {242, 114, 210, 82, 250, 122, 218, 90},
+    {14, 142, 46, 174, 6, 134, 38, 166},   {206, 78, 238, 110, 198, 70, 230, 102},
+    {62, 190, 30, 158, 54, 182, 22, 150},  {254, 126, 222, 94, 246, 118, 214, 86},
 };
 
-static void *rows(void *arg) {
-    const struct job *j = arg;
+/* A channel's 8-bit code: the table's, plus the pixel's threshold,
+ * truncated (on average, the exact value). */
+static inline uint32_t dither(const struct tone_map *m, float v, unsigned th) {
+    return (m->oetf[sq_index(v < 1 ? v : 1)] + th) >> 8;
+}
+
+static void rows(const struct job *j) {
     const struct tone_map *m = j->m;
     const float *k = m->mat;
     int hlg = m->transfer == TONE_HLG;
     for (int y = j->y0; y < j->y1; y++) {
         const uint16_t *s = j->src + (size_t)y * j->src_stride;
         uint32_t *d = (uint32_t *)(j->dst + (size_t)y * j->dst_stride);
+        const uint8_t *th = bayer[y & 7];
         for (int x = 0; x < j->w; x++, s += 3) {
             float r = m->lin[s[0] >> 4], g = m->lin[s[1] >> 4], b = m->lin[s[2] >> 4];
             if (hlg) {
@@ -173,35 +213,109 @@ static void *rows(void *arg) {
             float r2 = k[0] * r + k[1] * g + k[2] * b;
             float g2 = k[3] * r + k[4] * g + k[5] * b;
             float b2 = k[6] * r + k[7] * g + k[8] * b;
-            d[x] = (uint32_t)m->oetf[sq_index(r2 < 1 ? r2 : 1)] << 16 | (uint32_t)m->oetf[sq_index(g2 < 1 ? g2 : 1)] << 8 |
-                   m->oetf[sq_index(b2 < 1 ? b2 : 1)];
+            unsigned t = th[x & 7];
+            d[x] = dither(m, r2, t) << 16 | dither(m, g2, t) << 8 | dither(m, b2, t);
         }
     }
+}
+
+struct worker {
+    struct pool *p;
+    int i;
+};
+
+static void *work(void *arg) {
+    struct pool *p = ((struct worker *)arg)->p;
+    int i = ((struct worker *)arg)->i;
+    free(arg);
+    uint64_t seen = 0;
+    pthread_mutex_lock(&p->mu);
+    for (;;) {
+        while (!p->quit && p->round == seen)
+            pthread_cond_wait(&p->go, &p->mu);
+        if (p->quit)
+            break;
+        seen = p->round;
+        struct job j = p->jobs[i];
+        pthread_mutex_unlock(&p->mu);
+        rows(&j);
+        pthread_mutex_lock(&p->mu);
+        if (--p->left == 0)
+            pthread_cond_signal(&p->done);
+    }
+    pthread_mutex_unlock(&p->mu);
     return NULL;
 }
 
-void tone_apply(const struct tone_map *m, const uint16_t *src, int src_stride, uint8_t *dst, int dst_stride, int w, int h) {
-    enum { MAX_THREADS = 16 };
+static void pool_free(struct pool *p) {
+    if (!p)
+        return;
+    pthread_mutex_lock(&p->mu);
+    p->quit = 1;
+    pthread_cond_broadcast(&p->go);
+    pthread_mutex_unlock(&p->mu);
+    for (int i = 0; i < p->workers; i++)
+        pthread_join(p->th[i], NULL);
+    pthread_cond_destroy(&p->go);
+    pthread_cond_destroy(&p->done);
+    pthread_mutex_destroy(&p->mu);
+    free(p);
+}
+
+/* A thread for every core but this one (none if threads can't start). */
+static struct pool *pool_new(void) {
+    struct pool *p = calloc(1, sizeof *p);
+    if (!p)
+        return NULL;
+    pthread_mutex_init(&p->mu, NULL);
+    pthread_cond_init(&p->go, NULL);
+    pthread_cond_init(&p->done, NULL);
     long cores = sysconf(_SC_NPROCESSORS_ONLN);
     int n = cores < 1 ? 1 : cores > MAX_THREADS ? MAX_THREADS : (int)cores;
+    for (int i = 0; i < n - 1; i++) {
+        struct worker *w = malloc(sizeof *w);
+        if (!w)
+            break;
+        *w = (struct worker){p, i};
+        if (pthread_create(&p->th[i], NULL, work, w) != 0) {
+            free(w);
+            break;
+        }
+        p->workers++;
+    }
+    return p;
+}
+
+void tone_apply(struct tone_map *m, const uint16_t *src, int src_stride, uint8_t *dst, int dst_stride, int w, int h) {
+    if (!m->pool)
+        m->pool = pool_new();
+    struct pool *p = m->pool;
+    int workers = p ? p->workers : 0;
+    /* Slices of at least 16 rows: one per worker and one here. */
+    int n = workers + 1;
     if (n > h / 16)
         n = h / 16 > 0 ? h / 16 : 1;
-    struct job jobs[MAX_THREADS];
-    pthread_t th[MAX_THREADS];
-    int started[MAX_THREADS] = {0};
-    for (int i = 0; i < n; i++) {
-        jobs[i] = (struct job){m, src, src_stride, dst, dst_stride, w, h * i / n, h * (i + 1) / n};
-        /* The last slice on this thread; others on their own (or here, if
-         * a thread can't start). */
-        if (i < n - 1 && pthread_create(&th[i], NULL, rows, &jobs[i]) == 0)
-            started[i] = 1;
-        else if (i < n - 1)
-            rows(&jobs[i]);
+    struct job mine = {m, src, src_stride, dst, dst_stride, w, h * (n - 1) / n, h};
+    if (n > 1) {
+        pthread_mutex_lock(&p->mu);
+        for (int i = 0; i < workers; i++) {
+            /* Workers past the slices get none. */
+            int k = i < n - 1 ? i : n - 1;
+            int y0 = i < n - 1 ? h * k / n : 0, y1 = i < n - 1 ? h * (k + 1) / n : 0;
+            p->jobs[i] = (struct job){m, src, src_stride, dst, dst_stride, w, y0, y1};
+        }
+        p->left = workers;
+        p->round++;
+        pthread_cond_broadcast(&p->go);
+        pthread_mutex_unlock(&p->mu);
     }
-    rows(&jobs[n - 1]);
-    for (int i = 0; i < n - 1; i++)
-        if (started[i])
-            pthread_join(th[i], NULL);
+    rows(&mine);
+    if (n > 1) {
+        pthread_mutex_lock(&p->mu);
+        while (p->left > 0)
+            pthread_cond_wait(&p->done, &p->mu);
+        pthread_mutex_unlock(&p->mu);
+    }
 }
 
 static double hlg_from_scene(double e) {

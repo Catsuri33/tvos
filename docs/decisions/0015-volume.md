@@ -28,11 +28,14 @@ sounds the same size, which a linear factor doesn't do.
 **Who applies it.** The player, on the PCM it writes to ALSA, after
 decoding, resampling and mixing down: S16 or S32, rounded, never on a
 passthrough burst. A change ramps across the next chunk, so it never
-clicks, and is heard within the device's 200 ms buffer. The shell saves
-the level and sends it to the player at once (`PlayerCommand::Volume`);
+clicks, and is heard within the device's 200 ms buffer. The shell sends
+the level to the player at once (`PlayerCommand::Volume`) and saves it;
 the player also follows the settings file (every 250 ms) and the output
 audiod reports, so a new title, another device or another process's
-change all land on the right level. Hardware mixers stay where they are:
+change all land on the right level. The file may be written up to a
+second later than the level is sent: a level the shell sent wins over the
+file until the file has it too, the output changes, or 5 s pass, so the
+volume never jumps back to the level before while the file catches up. Hardware mixers stay where they are:
 analog outputs at `analog_volume_percent`, the rest untouched.
 
 **Mute** is the level 0, saved like any other; Mute again, or Volume up,

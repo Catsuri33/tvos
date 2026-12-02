@@ -21,9 +21,9 @@ void tone_free(struct tone_map *m);
 void tone_setup(struct tone_map *m, int profile, int transfer, double peak_nits, int bt2020);
 
 /* RGB48 (full range, still in the source's transfer and primaries; `src_stride`
- * in samples) into BGRX (`dst_stride` in bytes), w x h, rows split over
- * every core. */
-void tone_apply(const struct tone_map *m, const uint16_t *src, int src_stride, uint8_t *dst, int dst_stride, int w, int h);
+ * in samples) into BGRX (`dst_stride` in bytes), w x h, dithered, rows split over
+ * every core (threads made on the first call, ended by tone_free). */
+void tone_apply(struct tone_map *m, const uint16_t *src, int src_stride, uint8_t *dst, int dst_stride, int w, int h);
 
 /* An SDR colour (8-bit BT.709, gamma 2.4) in an HDR signal (BT.2408):
  * BT.2020, SDR white at 203 nits (PQ) or 75% (HLG), as 10-bit codes. */

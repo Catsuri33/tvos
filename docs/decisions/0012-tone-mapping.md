@@ -28,9 +28,12 @@ the source's transfer. Per pixel: each channel to linear light, the curve
 on the brightest channel (one gain for all three, so hues hold while
 highlights are compressed), BT.2020 to BT.709 primaries, then encoded for
 a gamma 2.4 (BT.1886) screen. Tables (rebuilt only when the curve, the
-transfer or the peak changes) do the transfers and the curve; rows are
-split across every core. A 1080p frame takes about 18 ms on one desktop
-core, 4 ms across cores.
+transfer or the peak changes) do the transfers and the curve; the 8-bit
+output is dithered with an 8x8 ordered (Bayer) pattern from a table with 8
+more bits, so 10-bit gradients (skies) don't band. Rows are split across
+every core, by a pool of threads made with the first frame and kept for
+the title (no thread is started per frame). A 1080p frame takes about
+18 ms on one desktop core, 4 ms across cores.
 
 The player reads the setting at open and every second while playing; a
 change applies from the next frame. The information panel shows the curve,

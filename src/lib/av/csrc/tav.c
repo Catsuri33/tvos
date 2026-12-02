@@ -40,6 +40,10 @@ typedef unsigned int VASurfaceID;
 #include <stdio.h>
 #include <string.h>
 
+/* Decoding errors in a row (one decoder) before a title is given up on:
+ * a few seconds of video that won't decode at all. */
+#define MAX_DECODE_ERRORS 100
+
 /* Picture subtitles (PGS, DVD, DVB) decoded ahead of the video, each with
  * the time it shows; drawn into the frames they cover. */
 #define MAX_BSUBS 32
@@ -72,6 +76,18 @@ struct tav {
     AVPacket *pkt;
     AVFrame *frame, *sw;
     int eof_sent;
+    /* The file's start time (fmt->start_time, 0 if unknown), in µs: taken
+     * off every timestamp handed out, so a title starts at 0 (MPEG-TS
+     * starts at 1.4 s, or anywhere), and put back on seeks. */
+    int64_t start_us;
+    /* Packets the decoders refused, or frames they failed: skipped. In a
+     * row (per decoder) only up to MAX_DECODE_ERRORS, then the title is
+     * given up on. */
+    int64_t decode_errors;
+    int verr_run, aerr_run;
+    /* After a seek: video packets before this time (µs) are decoded only
+     * to reach it, without their non-reference frames (skip_frame). */
+    int64_t skip_until;
     /* video output */
     struct SwsContext *sws;
     /* What `sws` was made for: source size, format, colours; output size;
@@ -105,7 +121,10 @@ struct tav {
     VASurfaceID gid[TAV_MAX_SURFACES];
     tav_surface gsurf[TAV_MAX_SURFACES];
     int ngsurf;
-    const void *gpool;
+    /* The pool the table is for: a reference, so that it can't be freed
+     * and another made at the same address while the table names its
+     * surfaces. */
+    AVBufferRef *gpool;
     uint64_t ggen;
     AVFrame *held[TAV_MAX_HELD];
     /* HDR frames for an SDR screen tone-mapped on the GPU (VA-API video
@@ -140,6 +159,10 @@ struct tav {
     uint8_t *iec;
     size_t iec_len, iec_cap;
     int64_t iec_pts;
+    /* The next packet into the muxer starts a new burst: its time is the
+     * burst's (TrueHD's muxer holds 24 packets before a burst comes out). */
+    int iec_pts_pending;
+    int64_t iec_seq; /* the muxer's packet timestamps: a count */
     int64_t vpts_us, apts_us;
     /* Subtitles: the track shown (a stream index, TAV_EXTERNAL + n for a
      * file, -1 for none). Text goes through libass, pictures are kept in
@@ -249,8 +272,7 @@ static void probe_hdr_metadata(tav *t) {
         }
         break;
     }
-    int64_t start = t->fmt->start_time != AV_NOPTS_VALUE ? t->fmt->start_time : 0;
-    tav_seek(t, start);
+    tav_seek(t, 0); /* the start (times are from it) */
     t->frames_decoded = t->gpu_frames = 0;
     t->vpts_us = t->apts_us = AV_NOPTS_VALUE;
 }
@@ -262,12 +284,14 @@ tav *tav_open(const char *url, int hwaccel, char *err, int errlen) {
         return NULL;
     }
     t->vi = t->ai = t->si = -1;
+    t->skip_until = AV_NOPTS_VALUE;
     int r = avformat_open_input(&t->fmt, url, NULL, NULL);
     if (r < 0)
         goto fail;
     r = avformat_find_stream_info(t->fmt, NULL);
     if (r < 0)
         goto fail;
+    t->start_us = t->fmt->start_time != AV_NOPTS_VALUE ? t->fmt->start_time : 0;
     t->vi = av_find_best_stream(t->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
     t->ai = av_find_best_stream(t->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
     if (t->vi < 0)
@@ -351,6 +375,7 @@ static void pt_close(tav *t) {
     avformat_free_context(t->spdif);
     t->spdif = NULL;
     t->iec_len = 0;
+    t->iec_pts_pending = 1;
 }
 
 #if defined(FF_API_AVIO_WRITE_NONCONST) && FF_API_AVIO_WRITE_NONCONST
@@ -409,6 +434,8 @@ static int pt_open(tav *t) {
         return r;
     }
     t->iec_len = 0;
+    t->iec_pts_pending = 1;
+    t->iec_seq = 0;
     return 0;
 }
 
@@ -463,24 +490,34 @@ static int64_t to_us(tav *t, int idx, int64_t ts);
 
 /* One audio packet into the muxer. */
 static void pt_write(tav *t, AVPacket *pkt) {
-    if (t->iec_len == 0) {
+    /* The burst starts with the first packet written since the last one
+     * was taken: its time, not that of the packets the muxer holds with it. */
+    if (t->iec_pts_pending) {
         int64_t ts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
         t->iec_pts = to_us(t, t->ai, ts);
+        t->iec_pts_pending = 0;
     }
     AVPacket *p = av_packet_clone(pkt);
     if (!p)
         return;
     p->stream_index = 0;
+    /* The muxer only checks that timestamps increase, and drops packets
+     * whose don't: Matroska's are rounded to the millisecond, so TrueHD's
+     * 0.83 ms units often share one. A count instead. */
+    p->pts = p->dts = t->iec_seq++;
+    p->duration = 0;
     /* A broken frame is skipped (the receiver mutes for it). */
     av_write_frame(t->spdif, p);
     av_packet_free(&p);
+    /* Whatever burst came out, whole, into `iec` now. */
+    avio_flush(t->spdif->pb);
 }
 
 static void gsurf_clear(tav *t) {
     for (int i = 0; i < t->ngsurf; i++)
         close(t->gsurf[i].fd);
     t->ngsurf = 0;
-    t->gpool = NULL;
+    av_buffer_unref(&t->gpool);
     t->ggen++;
 }
 
@@ -609,6 +646,7 @@ void tav_info(tav *t, struct tav_info *i) {
         }
         i->gpu_frames = t->gpu_frames;
     }
+    i->decode_errors = t->decode_errors;
     if (t->ai >= 0) {
         AVCodecParameters *p = t->fmt->streams[t->ai]->codecpar;
         const char *prof = avcodec_profile_name(p->codec_id, p->profile);
@@ -660,20 +698,37 @@ int tav_set_audio_output(tav *t, int rate, int channels, int bits) {
     return t->out_ch;
 }
 
+/* A timestamp of stream `idx` in µs from the file's start. */
 static int64_t to_us(tav *t, int idx, int64_t ts) {
     if (ts == AV_NOPTS_VALUE)
         return AV_NOPTS_VALUE;
-    return av_rescale_q(ts, t->fmt->streams[idx]->time_base, AV_TIME_BASE_Q);
+    return av_rescale_q(ts, t->fmt->streams[idx]->time_base, AV_TIME_BASE_Q) - t->start_us;
+}
+
+/* A duration of stream `idx` in µs. */
+static int64_t dur_us(tav *t, int idx, int64_t d) {
+    return av_rescale_q(d, t->fmt->streams[idx]->time_base, AV_TIME_BASE_Q);
+}
+
+/* A decoder failed a packet or a frame: skipped (the picture or sound
+ * conceals it), unless it fails everything it is given. `run` counts its
+ * failures in a row; 0, or the error to give up with. */
+static int decode_error(tav *t, int *run, int err) {
+    t->decode_errors++;
+    if (++*run >= MAX_DECODE_ERRORS)
+        return err;
+    return 0;
 }
 
 /* Try to take one frame out of a decoder: 1 got one, 0 needs input or is
- * drained, <0 a decoding error. */
-static int receive(tav *t, AVCodecContext *c, int idx, int64_t *pts_us) {
+ * drained (or failed this frame: skipped), <0 too many failures in a row. */
+static int receive(tav *t, AVCodecContext *c, int idx, int *run, int64_t *pts_us) {
     int r = avcodec_receive_frame(c, t->frame);
     if (r == AVERROR(EAGAIN) || r == AVERROR_EOF)
         return 0;
     if (r < 0)
-        return r;
+        return decode_error(t, run, r);
+    *run = 0;
     *pts_us = to_us(t, idx, t->frame->best_effort_timestamp);
     return 1;
 }
@@ -689,7 +744,8 @@ static void decode_subtitle(tav *t, AVPacket *pkt) {
     int got = 0;
     if (avcodec_decode_subtitle2(t->sdec, &sub, &got, pkt) < 0 || !got)
         return;
-    int64_t pts = sub.pts != AV_NOPTS_VALUE ? sub.pts : to_us(t, t->si, pkt->pts);
+    /* sub.pts is in µs from the stream's origin, as the packet's. */
+    int64_t pts = sub.pts != AV_NOPTS_VALUE ? sub.pts - t->start_us : to_us(t, t->si, pkt->pts);
     if (pts == AV_NOPTS_VALUE) {
         avsubtitle_free(&sub);
         return;
@@ -698,7 +754,7 @@ static void decode_subtitle(tav *t, AVPacket *pkt) {
         long long start = pts / 1000 + sub.start_display_time;
         long long dur = (long long)sub.end_display_time - sub.start_display_time;
         if (dur <= 0 && pkt->duration > 0)
-            dur = to_us(t, t->si, pkt->duration) / 1000;
+            dur = dur_us(t, t->si, pkt->duration) / 1000;
         for (unsigned i = 0; i < sub.num_rects; i++)
             if (sub.rects[i]->ass && t->asst)
                 ass_process_chunk(t->asst, sub.rects[i]->ass, (int)strlen(sub.rects[i]->ass), start, dur > 0 ? dur : 5000);
@@ -725,11 +781,26 @@ static void decode_subtitle(tav *t, AVPacket *pkt) {
                                                                            : INT64_MAX;
 }
 
+/* Decoding towards a seek's target: frames nothing refers to are skipped
+ * until a packet near the target, from which every frame is decoded whole. */
+static void preroll_packet(tav *t, const AVPacket *pkt) {
+    int64_t ts = to_us(t, t->vi, pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts);
+    int64_t d = pkt->duration > 0 ? dur_us(t, t->vi, pkt->duration) : 0;
+    /* A frame's length of margin: the player keeps a frame from half a
+     * frame before the target. */
+    if (d <= 0 || d > 200000)
+        d = 50000;
+    if (ts == AV_NOPTS_VALUE || ts + d >= t->skip_until) {
+        t->vdec->skip_frame = AVDISCARD_DEFAULT;
+        t->skip_until = AV_NOPTS_VALUE;
+    }
+}
+
 int tav_next(tav *t, int64_t *pts_us) {
     for (;;) {
         /* Drain what the decoders already have. */
         if (t->vdec) {
-            int r = receive(t, t->vdec, t->vi, pts_us);
+            int r = receive(t, t->vdec, t->vi, &t->verr_run, pts_us);
             if (r < 0)
                 return r;
             if (r == 1) {
@@ -744,7 +815,7 @@ int tav_next(tav *t, int64_t *pts_us) {
             }
         }
         if (t->adec) {
-            int r = receive(t, t->adec, t->ai, pts_us);
+            int r = receive(t, t->adec, t->ai, &t->aerr_run, pts_us);
             if (r < 0)
                 return r;
             if (r == 1) {
@@ -764,8 +835,10 @@ int tav_next(tav *t, int64_t *pts_us) {
             t->eof_sent = 1;
             continue;
         }
+        if (r == AVERROR(EAGAIN))
+            continue;
         if (r < 0)
-            return r;
+            return r; /* the file can't be read further */
         if (t->sdec && t->pkt->stream_index == t->si) {
             decode_subtitle(t, t->pkt);
             av_packet_unref(t->pkt);
@@ -780,10 +853,14 @@ int tav_next(tav *t, int64_t *pts_us) {
             }
             continue;
         }
-        AVCodecContext *c = t->pkt->stream_index == t->vi ? t->vdec : t->pkt->stream_index == t->ai ? t->adec : NULL;
+        int video = t->pkt->stream_index == t->vi;
+        AVCodecContext *c = video ? t->vdec : t->pkt->stream_index == t->ai ? t->adec : NULL;
         if (c) {
+            if (video && t->skip_until != AV_NOPTS_VALUE)
+                preroll_packet(t, t->pkt);
             r = avcodec_send_packet(c, t->pkt);
-            if (r < 0 && r != AVERROR(EAGAIN) && r != AVERROR_INVALIDDATA) {
+            /* A packet the decoder refuses (corrupt) is skipped. */
+            if (r < 0 && r != AVERROR(EAGAIN) && (r = decode_error(t, video ? &t->verr_run : &t->aerr_run, r)) < 0) {
                 av_packet_unref(t->pkt);
                 return r;
             }
@@ -1111,7 +1188,9 @@ static void no_free(void *opaque, uint8_t *data) {
  * shape (sample aspect included), centred; black bars fill the rest. */
 static void fit_picture(const tav *t, const AVFrame *f, int *x0, int *y0, int *w, int *h) {
     AVRational sar = f->sample_aspect_ratio.num ? f->sample_aspect_ratio : (AVRational){1, 1};
-    double aspect = (double)f->width * sar.num / ((double)f->height * sar.den);
+    /* The visible picture (a GPU frame may keep a left or top crop). */
+    int fw = f->width - (int)(f->crop_left + f->crop_right), fh = f->height - (int)(f->crop_top + f->crop_bottom);
+    double aspect = (double)fw * sar.num / ((double)fh * sar.den);
     *w = t->out_w;
     *h = (int)(t->out_w / aspect + 0.5);
     if (*h > t->out_h) {
@@ -1132,9 +1211,12 @@ static void fit_picture(const tav *t, const AVFrame *f, int *x0, int *y0, int *w
  * (the decoder started again: new size, new stream) empties the table. */
 static int plane_surface(tav *t, const AVFrame *f, char *why, int whylen) {
     AVHWFramesContext *fc = (AVHWFramesContext *)f->hw_frames_ctx->data;
-    if (t->gpool != fc) {
+    if (!t->gpool || t->gpool->data != f->hw_frames_ctx->data) {
         gsurf_clear(t);
-        t->gpool = fc;
+        if (!(t->gpool = av_buffer_ref(f->hw_frames_ctx))) {
+            snprintf(why, whylen, "out of memory");
+            return -1;
+        }
     }
     VASurfaceID id = (VASurfaceID)(uintptr_t)f->data[3];
     for (int i = 0; i < t->ngsurf; i++)
@@ -1517,8 +1599,10 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
     pf->surface = i;
     pf->src_x = (int)f->crop_left;
     pf->src_y = (int)f->crop_top;
-    pf->src_w = f->width;
-    pf->src_h = f->height;
+    /* A GPU frame's right and bottom crop are off its size already (FFmpeg
+     * does that for hardware frames); the left and top remain. */
+    pf->src_w = f->width - (int)(f->crop_left + f->crop_right);
+    pf->src_h = f->height - (int)(f->crop_top + f->crop_bottom);
     fit_picture(t, f, &pf->dst_x, &pf->dst_y, &pf->dst_w, &pf->dst_h);
     switch (f->colorspace) {
     case AVCOL_SPC_BT2020_NCL:
@@ -1734,6 +1818,9 @@ int tav_audio(tav *t, const void **data) {
         memcpy(t->abuf, t->iec, n * fb);
         memmove(t->iec, t->iec + n * fb, t->iec_len - n * fb);
         t->iec_len -= n * fb;
+        /* All taken: the next packet starts the next burst. */
+        if (!t->iec_len)
+            t->iec_pts_pending = 1;
         *data = t->abuf;
         return (int)n;
     }
@@ -1772,12 +1859,57 @@ int tav_audio(tav *t, const void **data) {
     return n;
 }
 
+/* MPEG-TS and MPEG-PS have no index: libavformat seeks them by bisecting
+ * on timestamps, to just before `ts` but not to a keyframe, so the video
+ * after it can't be decoded until the next one (past the end, near it).
+ * Look back from `ts` (1 s, then further) for the last video keyframe at or
+ * before it, and seek to its bytes. <0 if none was found. */
+static int seek_keyframe_unindexed(tav *t, int64_t ts) {
+    int64_t found = -1;
+    for (int64_t back = 1000000; back <= 16000000 && found < 0; back *= 2) {
+        int64_t at = ts - back;
+        if (avformat_seek_file(t->fmt, -1, INT64_MIN, at, at, 0) < 0)
+            return -1;
+        for (int n = 0; n < 100000 && av_read_frame(t->fmt, t->pkt) >= 0; n++) {
+            int video = t->pkt->stream_index == t->vi;
+            int64_t pts = video ? to_us(t, t->vi, t->pkt->pts != AV_NOPTS_VALUE ? t->pkt->pts : t->pkt->dts) : 0;
+            int key = video && (t->pkt->flags & AV_PKT_FLAG_KEY) && t->pkt->pos >= 0;
+            int64_t pos = t->pkt->pos;
+            av_packet_unref(t->pkt);
+            if (!video || pts == AV_NOPTS_VALUE)
+                continue;
+            if (pts + t->start_us > ts)
+                break;
+            if (key)
+                found = pos;
+        }
+        if (at <= t->start_us)
+            break;
+    }
+    if (found < 0)
+        return -1;
+    return avformat_seek_file(t->fmt, -1, found, found, found, AVSEEK_FLAG_BYTE);
+}
+
 int tav_seek(tav *t, int64_t us) {
-    int r = avformat_seek_file(t->fmt, -1, INT64_MIN, us, us, 0);
+    /* Times handed out are from the file's start; the demuxer's are not. */
+    int64_t ts = us + t->start_us;
+    int r = -1;
+    if (t->vi >= 0 && (t->fmt->iformat->flags & AVFMT_TS_DISCONT))
+        r = seek_keyframe_unindexed(t, ts);
+    if (r < 0)
+        r = avformat_seek_file(t->fmt, -1, INT64_MIN, ts, ts, 0);
     if (r < 0)
         return r;
-    if (t->vdec)
+    if (t->vdec) {
         avcodec_flush_buffers(t->vdec);
+        /* Frames before the target are decoded only to get there: those
+         * nothing refers to are skipped until near it (preroll_packet).
+         * The in-loop filter isn't skipped: reference frames decoded
+         * without it would leave their errors in the frames shown. */
+        t->vdec->skip_frame = AVDISCARD_NONREF;
+        t->skip_until = us;
+    }
     if (t->adec)
         avcodec_flush_buffers(t->adec);
     if (t->swr) {
