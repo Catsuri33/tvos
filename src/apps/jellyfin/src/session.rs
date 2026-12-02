@@ -1,7 +1,7 @@
 //! The session in the app's data folder: readable by its owner only (it
 //! holds the access token), written whole or not at all.
 
-use crate::api::Session;
+use crate::api::{Account, Server, Session};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -17,7 +17,35 @@ impl Session {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => log::warn!("jellyfin: {}: {e}", path.display()),
         }
-        Self { device_id: device_id(), server: None, user: None }
+        Self { device_id: device_id(), server: None, user: None, others: vec![] }
+    }
+
+    /// Use `server`, the one in use kept aside with its sign-in. A server
+    /// already known comes back with its own.
+    pub fn use_server(&mut self, server: Server) {
+        if self.server.as_ref().is_some_and(|s| s.url == server.url) {
+            self.server = Some(server);
+            return;
+        }
+        let user = match self.others.iter().position(|a| a.server.url == server.url) {
+            Some(i) => self.others.remove(i).user,
+            None => None,
+        };
+        let user = std::mem::replace(&mut self.user, user);
+        if let Some(server) = self.server.replace(server) {
+            self.others.insert(0, Account { server, user });
+        }
+    }
+
+    /// Forget the server in use; the one used before it, if any, is next.
+    pub fn remove_server(&mut self) {
+        (self.server, self.user) = match self.others.is_empty() {
+            true => (None, None),
+            false => {
+                let a = self.others.remove(0);
+                (Some(a.server), a.user)
+            }
+        };
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -51,8 +79,27 @@ pub fn device_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{Server, User};
+    use crate::api::User;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn servers_keep_their_sign_in() {
+        let server = |u: &str| Server { url: u.into(), name: u.into() };
+        let user = |n: &str| Some(User { id: "ab".into(), name: n.into(), token: "t".into() });
+        // A file from before there were several.
+        let mut s: Session = serde_json::from_str(r#"{"device_id":"d","server":{"url":"a","name":"a"},"user":{"id":"ab","name":"ana","token":"t"}}"#).unwrap();
+        s.use_server(server("b"));
+        assert_eq!((s.user.clone(), s.others.len()), (None, 1));
+        s.user = user("bob");
+        s.use_server(server("a"));
+        assert_eq!((s.user.clone(), s.others.len()), (user("ana").map(|u| User { id: "ab".into(), ..u }), 1));
+        s.use_server(server("a"));
+        assert_eq!(s.others.len(), 1, "the same one again");
+        s.remove_server();
+        assert_eq!((s.server.clone().unwrap().url.as_str(), s.user.clone().unwrap().name.as_str()), ("b", "bob"));
+        s.remove_server();
+        assert!(s.server.is_none() && s.user.is_none());
+    }
 
     #[test]
     fn saved_privately_and_read_back() {

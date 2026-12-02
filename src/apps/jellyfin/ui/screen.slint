@@ -170,7 +170,7 @@ component Step {
 export component JellyfinScreen {
     in property <bool> active;
     in property <string> back: "Home";
-    in property <int> place; // 0 setup, 1 library, 2 page, 3 the setup's code
+    in property <int> place; // 0 setup, 1 library, 2 page, 3 a list over them
     in property <[NavEntry]> sections;
     in property <int> section;
     in property <bool> in-content;
@@ -197,13 +197,13 @@ export component JellyfinScreen {
     property <bool> grid: root.place == 1 && root.section < 2;
     // Where the list or the grid starts.
     property <length> left: root.place == 2 ? 96px + 320px + 80px : root.place == 1 ? 480px : 840px;
-    property <length> top: root.place == 2 ? 430px : root.place == 1 ? 170px : root.place == 3 ? 700px : 370px;
+    property <length> top: root.place == 2 ? 430px : root.place == 1 ? 170px : root.code != "" ? 700px : 370px;
     property <length> list-width: 1920px - root.left - Theme.margin-x;
 
     Breadcrumb {
         x: Theme.margin-x;
         y: Theme.margin-y;
-        text: root.place == 2 ? "Jellyfin" : root.back;
+        text: root.place >= 2 ? "Jellyfin" : root.back;
     }
 
     // The setup: the logo on the left, the steps over the list.
@@ -236,21 +236,21 @@ export component JellyfinScreen {
         font-family: Theme.ui-font;
         font-size: 26px;
     }
-    if root.setup: Step {
+    if root.setup && root.step > 0: Step {
         x: root.left;
         y: 130px;
         number: 1;
         label: "Server";
         current: root.step;
     }
-    if root.setup: Step {
+    if root.setup && root.step > 0: Step {
         x: root.left + 200px;
         y: 130px;
         number: 2;
         label: "Sign in";
         current: root.step;
     }
-    if root.place == 3: Rectangle {
+    if root.setup && root.code != "": Rectangle {
         x: root.left;
         y: 440px;
         width: root.list-width;

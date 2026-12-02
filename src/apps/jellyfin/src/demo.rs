@@ -3,7 +3,7 @@
 //! steps the SDK hands over (`App::on_script_step`). Never a real server:
 //! headless runs make no request (`Jellyfin::ask`).
 
-use crate::api::{Item, PublicUser, Server, User};
+use crate::api::{Account, Item, PublicUser, Server, User};
 use crate::{Jellyfin, Library};
 use slint::{Rgb8Pixel, SharedPixelBuffer};
 
@@ -21,14 +21,15 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         }
         // "Use your phone": the code to enter there.
         "code-demo" => {
-            j.code = Some(crate::Code { text: "482913".into(), cancelled: Default::default() });
-            j.nav.push();
+            j.open_over(crate::Over::Code(crate::Code { text: "482913".into(), cancelled: Default::default() }));
         }
         // Signed in: films and shows, some with posters, some watched.
         "library-demo" => {
             j.forget();
             j.session.server = Some(server());
             j.session.user = Some(User { id: "a1".into(), name: "Ana".into(), token: "demo".into() });
+            let other = Server { url: "https://jellyfin.example.com".into(), name: "Grandma's".into() };
+            j.session.others = vec![Account { server: other, user: None }];
             j.libraries = [library(films()), library(shows())];
             for (n, i) in j.libraries.iter().flat_map(|l| l.items.iter()).enumerate() {
                 if i.has_poster() {

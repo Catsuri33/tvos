@@ -26,6 +26,16 @@ pub struct Session {
     /// "http://nas:8096", without a final slash.
     pub server: Option<Server>,
     pub user: Option<User>,
+    /// The other servers set up, each with who is signed in there.
+    #[serde(default)]
+    pub others: Vec<Account>,
+}
+
+/// A server set up, not the one in use.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub server: Server,
+    pub user: Option<User>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

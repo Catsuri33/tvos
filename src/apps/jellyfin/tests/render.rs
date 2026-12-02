@@ -52,6 +52,17 @@ fn the_library_is_a_grid_of_posters() {
 }
 
 #[test]
+fn signing_out_is_asked_first_and_answered_no_unless_yes_is_chosen() {
+    // Account > Sign out: Cancel is focused.
+    for no in ["ok", "back"] {
+        let (_, log) = render("sign-out-no", &format!("library-demo down down right down ok {no}"));
+        assert!(!log.contains("Signed out"), "{no}: {log}");
+    }
+    let (_, log) = render("sign-out-yes", "library-demo down down right down ok down ok");
+    assert!(log.contains("Signed out of Jellyfin"), "{log}");
+}
+
+#[test]
 fn a_film_plays_with_the_token_in_the_headers_only() {
     let (_, log) = render("play", "library-demo right ok ok");
     let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);

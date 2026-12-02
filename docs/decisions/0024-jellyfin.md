@@ -42,6 +42,11 @@ films and shows with the system's player.
   the TV; cancelled late, the session made for it is revoked. An address or
   a name that failed is corrected, not typed again; a local one on another
   port offers 8096. An address copied from a browser works as it is.
+- **Several servers** are kept, each with its own sign-in (one user each).
+  Changing server signs out of nothing, and one being added replaces the
+  one in use only once it answers. Signing out and removing a server ask
+  first, with Cancel focused: the app asks on a screen of its own, since
+  an app has no system dialog to ask with.
 - **The logo** is adapted from Jellyfin's (CC BY-SA 4.0, see
   `assets/apps/README.md`). It fills the app's tile (the manifest's
   `icon_file`, decision 0022) and heads the app's own screens.
@@ -57,7 +62,7 @@ films and shows with the system's player.
 
 ## Not done
 
-Transcoding, search, server discovery, several servers or users at once,
+Transcoding, search, server discovery, several users of one server,
 external subtitle files, music and live TV, choosing between versions of a
 film, next-episode autoplay. The box has no NTP client: HTTPS certificates
 are checked against the hardware clock, so a box whose clock is wrong can
