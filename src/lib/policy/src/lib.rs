@@ -273,41 +273,50 @@ impl AudioPolicy {
 
 // ----------------------------------------------------------- text keys ---
 
-/// Characters keys type into a text field: key name -> (plain, shifted).
+/// Characters per key: plain, shifted, and optional AltGr levels.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextMap {
-    pub keys: HashMap<String, (char, char)>,
+    pub keys: HashMap<String, Vec<char>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawTextMap {
-    keys: HashMap<String, [String; 2]>,
+    keys: HashMap<String, Vec<String>>,
 }
 
 impl TextMap {
-    pub fn load() -> Result<Self> {
-        Self::load_from(&policy_dir().join("keymaps").join("text.toml"))
+    pub fn load(name: &str) -> Result<Self> {
+        Self::load_from(&policy_dir().join("keymaps").join(format!("{name}.toml")))
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
         let raw: RawTextMap = load(path)?;
         let mut keys = HashMap::new();
-        for (k, [plain, shifted]) in raw.keys {
-            let one = |s: &str| {
-                let mut c = s.chars();
-                match (c.next(), c.next()) {
+        for (key, levels) in raw.keys {
+            if !(2..=4).contains(&levels.len()) {
+                return Err(invalid(path, format!("`{key}` needs two to four character levels")));
+            }
+            let chars = levels.iter().map(|s| {
+                let mut chars = s.chars();
+                match (chars.next(), chars.next()) {
                     (Some(ch), None) => Ok(ch),
-                    _ => Err(invalid(path, format!("`{k}`: \"{s}\" is not one character"))),
+                    _ => Err(invalid(path, format!("`{key}`: {s:?} is not one character"))),
                 }
-            };
-            keys.insert(k.to_ascii_lowercase(), (one(&plain)?, one(&shifted)?));
+            }).collect::<Result<Vec<_>>>()?;
+            keys.insert(key.to_ascii_lowercase(), chars);
         }
         Ok(Self { keys })
     }
 
     pub fn lookup(&self, key: &str, shift: bool) -> Option<char> {
-        self.keys.get(&key.to_ascii_lowercase()).map(|&(p, s)| if shift { s } else { p })
+        self.character(key, shift, false)
+    }
+
+    pub fn character(&self, key: &str, shift: bool, alt_gr: bool) -> Option<char> {
+        let chars = self.keys.get(&key.to_ascii_lowercase())?;
+        let level = usize::from(shift) + if alt_gr { 2 } else { 0 };
+        chars.get(level).or_else(|| chars.get(level & !1)).copied()
     }
 }
 
@@ -387,7 +396,7 @@ struct RawKeymap {
 }
 
 /// A mapping from physical key names to actions.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Keymap {
     pub keys: HashMap<String, Action>,
     pub repeat: Option<RepeatPolicy>,

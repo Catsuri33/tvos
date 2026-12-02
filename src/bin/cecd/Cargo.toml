@@ -8,5 +8,6 @@ license.workspace = true
 [dependencies]
 libc.workspace = true
 log.workspace = true
+tvos-display.workspace = true
 tvos-ipc.workspace = true
 tvos-policy.workspace = true

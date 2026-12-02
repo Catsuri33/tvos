@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use tvos_display::Mode;
 use tvos_ipc::*;
 use tvos_policy::{DisplayPolicy, StoragePolicy};
-use tvos_settings::{FrameRateMatching, HdrMode, Store, SurroundMode, ToneMapping};
+use tvos_settings::{FrameRateMatching, HdrMode, KeyboardLayout, Store, SurroundMode, ToneMapping};
 
 
 mod choice;

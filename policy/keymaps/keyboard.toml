@@ -1,0 +1,7 @@
+# Letter shortcuts, by character in the selected keyboard layout.
+[keys]
+h = "home"
+m = "menu"
+p = "power"
+i = "info"
+t = "tracks"

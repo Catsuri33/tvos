@@ -1,0 +1,21 @@
+# Game controllers (Xbox, PlayStation, Switch Pro, generic USB pads). The
+# D-pad, the hat and the left stick all arrive as BTN_DPAD_*. Names are
+# positional: SOUTH is the bottom face button (A / Cross).
+
+[keys]
+BTN_DPAD_UP = "up"
+BTN_DPAD_DOWN = "down"
+BTN_DPAD_LEFT = "left"
+BTN_DPAD_RIGHT = "right"
+BTN_SOUTH = "ok"
+BTN_EAST = "back"
+BTN_WEST = "play-pause"
+BTN_NORTH = "info"
+BTN_TL = "rewind"
+BTN_TR = "fast-forward"
+BTN_SELECT = "back"
+BTN_START = "menu"
+BTN_MODE = "home"
+# Generic HID joysticks number their buttons instead: 1 and 2.
+BTN_TRIGGER = "ok"
+BTN_THUMB = "back"

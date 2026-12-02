@@ -188,6 +188,27 @@ pub const AUDIO_DELAY_MIN_MS: i32 = -100;
 pub const AUDIO_DELAY_MAX_MS: i32 = 300;
 pub const AUDIO_DELAY_STEP_MS: i32 = 10;
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeyboardLayout {
+    #[default]
+    Us,
+    French,
+    German,
+}
+
+impl KeyboardLayout {
+    pub const ALL: [Self; 3] = [Self::Us, Self::French, Self::German];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Us => "US (QWERTY)",
+            Self::French => "French (AZERTY)",
+            Self::German => "German (QWERTZ)",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -210,6 +231,7 @@ pub struct Settings {
     #[serde(rename = "audio_delay_ms", skip_serializing)]
     pub legacy_audio_delay_ms: std::collections::BTreeMap<String, i32>,
     pub reduce_motion: bool,
+    pub keyboard_layout: KeyboardLayout,
     /// Refresh rate the box and its menus run at, in Hz (exact: 59.94 is
     /// not 60). `None` = Auto, decided by display-modes.toml. Only saved
     /// after the user confirmed the TV shows it. Video may still switch to
@@ -255,6 +277,7 @@ impl Default for Settings {
             legacy_surround: None,
             legacy_audio_delay_ms: Default::default(),
             reduce_motion: false,
+            keyboard_layout: KeyboardLayout::default(),
             ui_refresh_hz: None,
             ui_resolution: None,
             cec_take_over_input: false,
@@ -579,6 +602,17 @@ mod tests {
         assert_eq!(s.audio_device("hdmi:4c2d0f71:Living room TV").passthrough_off, vec!["dts".to_string()]);
         assert_eq!(s.audio_device("usb:1234:abcd:Headset").delay_ms, 60);
         assert_eq!(s.audio_device("usb:1234:abcd:Headset").surround, SurroundMode::Stereo);
+    }
+
+    #[test]
+    fn keyboard_layout_defaults_to_us_and_round_trips() {
+        let old: Settings = toml::from_str("reduce_motion = true").unwrap();
+        assert_eq!(old.keyboard_layout, KeyboardLayout::Us);
+        for layout in KeyboardLayout::ALL {
+            let settings = Settings { keyboard_layout: layout, ..old.clone() };
+            let restored: Settings = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+            assert_eq!(restored, settings);
+        }
     }
 
     #[test]

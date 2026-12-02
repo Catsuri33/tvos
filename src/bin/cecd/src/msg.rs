@@ -10,6 +10,9 @@ pub enum Message {
     ReportPowerStatus { from: u8, on: bool },
     MenuRequest { from: u8, kind: u8 },
     RequestActiveSource,
+    ActiveSource { address: u16 },
+    Routing { address: u16 },
+    SetStreamPath { address: u16 },
     Standby { from: u8 },
     Other { from: u8, opcode: u8 },
 }
@@ -24,7 +27,17 @@ pub fn parse(m: &[u8]) -> Option<Message> {
         0x8f => Message::GiveDevicePowerStatus { from },
         0x90 => Message::ReportPowerStatus { from, on: *m.get(2)? == 0 },
         0x8d => Message::MenuRequest { from, kind: *m.get(2)? },
-        0x85 => Message::RequestActiveSource,
+        0x85 if header & 0xf == BROADCAST => Message::RequestActiveSource,
+        0x82 if header & 0xf == BROADCAST => Message::ActiveSource {
+            address: u16::from_be_bytes([*m.get(2)?, *m.get(3)?]),
+        },
+        0x80 | 0x81 if header & 0xf == BROADCAST => {
+            let at = if opcode == 0x80 { 4 } else { 2 };
+            Message::Routing { address: u16::from_be_bytes([*m.get(at)?, *m.get(at + 1)?]) }
+        },
+        0x86 if header == BROADCAST => Message::SetStreamPath {
+            address: u16::from_be_bytes([*m.get(2)?, *m.get(3)?]),
+        },
         0x36 => Message::Standby { from },
         _ => Message::Other { from, opcode },
     })
@@ -74,6 +87,13 @@ mod tests {
     fn parses_remote_key_from_tv() {
         assert_eq!(parse(&[0x04, 0x44, 0x01]), Some(Message::UserControlPressed { from: 0, operand: 0x01 }));
         assert_eq!(parse(&[0x04]), None);
+    }
+
+    #[test]
+    fn parses_the_tv_selecting_a_stream_path() {
+        assert_eq!(parse(&[0x0f, 0x86, 0x10, 0]), Some(Message::SetStreamPath { address: 0x1000 }));
+        assert_eq!(parse(&[0x1f, 0x86, 0x10, 0]), Some(Message::Other { from: 1, opcode: 0x86 }));
+        assert_eq!(parse(&[0x0f, 0x86, 0x10]), None);
     }
 
     #[test]

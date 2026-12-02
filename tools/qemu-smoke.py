@@ -20,7 +20,9 @@ Checks, in order:
      paired and connected through the UI, and used as the audio output;
      the Bluetooth switch turns the adapter off and on, and the speaker
      comes back; with its Auto connect off it doesn't, until Connect;
-     disconnected, choosing it in Quick settings connects it,
+     disconnected, choosing it in Quick settings connects it. A Bluetooth-style
+     evdev remote opens Keyboard layout with KEY_OK, a gamepad picks French
+     AZERTY with its hat and face button, and a keyboard types the speaker's name,
   8. a USB stick hot-plugged over QMP has its partitions mounted read-only
      and Files lists them, while the system disks (root, data) are never
      offered; a video on it plays to the end (frames on screen, sound on
@@ -84,8 +86,11 @@ class Qmp:
 
     def key(self, *names):
         for n in names:
-            self.cmd("send-key", keys=[{"type": "qcode", "data": n}], **{"hold-time": 60})
-            time.sleep(0.45)
+            self.chord(n)
+
+    def chord(self, *names):
+        self.cmd("send-key", keys=[{"type": "qcode", "data": n} for n in names], **{"hold-time": 60})
+        time.sleep(0.45)
 
     def shot(self, name):
         ppm = os.path.join(OUT, name + ".ppm")
@@ -131,6 +136,7 @@ env = dict(os.environ, QMP_SOCKET=QMP, DATA_DISK=DATA)
 start = time.time()
 qemu = subprocess.Popen(
     [os.path.join(IMAGES, "run-qemu.sh"), "headless"],
+    stdin=subprocess.PIPE,
     stdout=open(SERIAL, "w"),
     stderr=subprocess.STDOUT,
     env=env,
@@ -263,7 +269,7 @@ try:
     check("error" not in r, "USB keyboard attached")
     r = q.cmd("device_add", driver="usb-mouse", id="mouse0")
     check(wait_for("connected 0627:0001 (QEMU USB Keyboard", 10), "devd accepted the USB keyboard")
-    check(wait_for("USB Keyboard, Keys)", 10), "the shell reads the USB keyboard")
+    check(wait_for("USB Keyboard, Keyboard)", 10), "the shell reads the USB keyboard")
     check(wait_for("connected 0627:0001 (QEMU USB Mouse", 10), "devd accepted the USB mouse")
     time.sleep(0.5)
     q.shot("09b-toast-keyboard-connected")
@@ -389,6 +395,49 @@ try:
     time.sleep(1.0)
     q.key("home")
 
+    # Open the layout choice with a remote which advertises KEY_OK but no
+    # KEY_ENTER. Choose French through a gamepad hat and its South button.
+    q.key("home", "up", "right", "ret", "left", "down", "down", "right")
+    q.key(*["down"] * 8)  # Keyboard layout is always the last row
+    input_bin = os.path.join(OUT, "input-fixture")
+    subprocess.run([os.path.join(HOST, "..", "bin", "x86_64-linux-gcc"),
+                    "-Wall", "-Wextra", "-Werror", "-Os", "-s",
+                    os.path.join(os.path.dirname(__file__), "qemu-input.c"), "-o", input_bin], check=True)
+    # Send the fixture as a raw, read-only USB disk. The guest console
+    # only has to copy and run it.
+    with open(input_bin, "r+b") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.truncate((size + 511) // 512 * 512)
+    q.cmd("blockdev-add", **{"driver": "raw", "node-name": "input-fixture",
+                             "file": {"driver": "file", "filename": input_bin, "read-only": True}, "read-only": True})
+    r = q.cmd("device_add", driver="usb-storage", id="input0", drive="input-fixture")
+    check("error" not in r, "input fixture disk attached")
+    at = mark()
+    qemu.stdin.write(b"\nfor i in 1 2 3 4 5; do [ -b /dev/sda ] && break; sleep 1; done\n"
+                     b"dd if=/dev/sda of=/run/input-fixture && chmod +x /run/input-fixture\n"
+                     b"/run/input-fixture remote && /run/input-fixture gamepad && echo 'input fixture' 'done'\n")
+    qemu.stdin.flush()
+    check(wait_for("Smoke Bluetooth remote, Remote)", 10, at), "the shell opens a remote with KEY_OK and no Enter")
+    check(wait_for("Smoke gamepad, Gamepad)", 10, at), "the shell opens a gamepad with a hat")
+    check(wait_for("input fixture done", 10, at), "the guest sent remote and gamepad events through evdev")
+    q.cmd("device_del", id="input0")
+    at = mark()
+    qemu.stdin.write(b"grep 'keyboard_layout' /data/settings.toml\n")
+    qemu.stdin.flush()
+    check(wait_for('keyboard_layout = "french"', 5, at), "remote OK and gamepad hat and OK selected French AZERTY")
+    q.key("esc", "home")
+
+    # The speaker is still the active output. Its Name field shows that
+    # the physical position for Q now types A, and the number row types é.
+    q.key("up", "right", "ret", "left", "down", "right")  # Settings > Sound
+    q.key("down", "ret", "down", "ret")  # active output > Name
+    q.key("c", "q", "f", "2", "caps_lock", "2", "caps_lock")
+    q.chord("ctrl", "h")  # emits neither text nor the Home shortcut
+    q.chord("ctrl", "alt", "0")  # AltGr+0 types @ in AZERTY
+    q.key("ret")
+    q.shot("09l-azerty-device-name")
+    q.key("home")
+
     # Files: hot-plug a USB stick (FAT32 "MOVIES" + exFAT "TRIP").
     stick = os.path.join(OUT, "stick.img")
     subprocess.run([os.path.join(os.path.dirname(__file__), "make-test-drive.sh"), stick], check=True)
@@ -503,8 +552,11 @@ r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "cat /settings.toml", D
                    capture_output=True, text=True)
 check('match_frame_rate = "off"' in r.stdout, "setting persisted on the data partition")
 check("ui_refresh_hz = 50.0" in r.stdout, "kept refresh rate persisted, the unanswered one not")
+check('keyboard_layout = "french"' in r.stdout, "keyboard layout persisted on the data partition")
 check(re.search(r'\[audio_devices\."usb:[0-9a-f]{4}:[0-9a-f]{4}:[^"]*"\]\nname = "[^"]*"\ndisplay_name = "kitchen"\nsurround = "stereo"', r.stdout) is not None,
       "the USB audio device's own setting and name persisted (Stereo, kitchen)")
+check(re.search(r'\[audio_devices\."bt:[^"]*"\]\nname = "[^"]*"\ndisplay_name = "caféÉ@"', r.stdout) is not None,
+      "the speaker's AZERTY name persisted with Caps Lock, Ctrl and AltGr (caféÉ@)")
 r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "ls -l /iwd", DATA], capture_output=True, text=True)
 check("TVOS-Test.psk" in r.stdout, "iwd saved the network on the data partition")
 

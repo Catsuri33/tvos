@@ -213,24 +213,27 @@ impl Shell {
 
     pub(super) fn bt_rows(&self, ui: &AppWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
-        let usb = |rows: &mut Rows| {
+        let accessories = |rows: &mut Rows| {
             let r = rows.info("USB remotes, keyboards and controllers", "Plug and play");
             r.header = "USB".into();
-            r.description = "They work as soon as they're plugged in. Buttons are mapped by policy/keymaps/evdev.toml.".into();
+            r.description = "They work as soon as they're plugged in. Button mappings are in policy/keymaps/.".into();
+            let r = rows.push(RowId::Choice(ChoiceKind::KeyboardLayout), "Keyboard layout", self.keyboard_layout().label());
+            r.header = "KEYBOARD".into();
+            r.description = "Layout for physical USB and Bluetooth keyboards.".into();
         };
         let Some(bt) = &self.bt else {
             let r = rows.info("Bluetooth", "Service not running");
             r.header = "BLUETOOTH".into();
             r.tone = tone::DANGER;
             r.description = "btd isn't reachable, so Bluetooth devices can't be paired.".into();
-            usb(&mut rows);
+            accessories(&mut rows);
             return rows.finish();
         };
         let Some(adapter) = &bt.adapter else {
             let r = rows.info("Bluetooth", "No adapter");
             r.header = "BLUETOOTH".into();
             r.description = "This box has no Bluetooth adapter that TV OS supports.".into();
-            usb(&mut rows);
+            accessories(&mut rows);
             return rows.finish();
         };
         // The switch first; off, nothing else of Bluetooth.
@@ -251,7 +254,7 @@ impl Shell {
         }
         .into();
         if !(want && adapter.powered) {
-            usb(&mut rows);
+            accessories(&mut rows);
             return rows.finish();
         }
         if let Some(p) = &bt.prompt {
@@ -320,7 +323,7 @@ impl Shell {
         let r = rows.info("This box", adapter.name.as_str());
         r.header = "ABOUT".into();
         r.description = format!("Bluetooth address {}", adapter.address).into();
-        usb(&mut rows);
+        accessories(&mut rows);
         rows.finish()
     }
 

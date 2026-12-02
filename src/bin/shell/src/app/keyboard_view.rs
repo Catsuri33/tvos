@@ -105,6 +105,10 @@ impl Shell {
 impl Shell {
     // -------------------------------------------------------- keyboard ----
 
+    pub fn keyboard_layout(&self) -> KeyboardLayout {
+        self.store.get().keyboard_layout
+    }
+
     /// A key event from a device backend: on the keyboard screen, keys that
     /// type characters type them; everything else is a remote action.
     pub fn input(&mut self, ev: tvos_input::InputEvent) {

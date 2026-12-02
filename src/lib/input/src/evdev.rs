@@ -1,18 +1,35 @@
-use crate::{InputEvent, Repeater};
+use crate::{InputEvent, KeyboardKey, Repeater};
+use std::collections::HashMap;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tvos_policy::{Keymap, TextMap};
+use tvos_ipc::Action;
+use tvos_policy::Keymap;
 
 const EV_SYN: u16 = 0x00;
 const SYN_REPORT: u16 = 0;
 const SYN_DROPPED: u16 = 3;
 const EV_KEY: u16 = 0x01;
 const EV_ABS: u16 = 0x03;
-const KEY_UP: usize = 103;
-const KEY_ENTER: usize = 28;
+const EV_LED: u16 = 0x11;
+const LED_CAPSL: u16 = 1;
+const KEY_Q: u16 = 16;
+const KEY_A: u16 = 30;
+const KEY_Z: u16 = 44;
+const KEY_SPACE: u16 = 57;
+const KEY_LEFTSHIFT: u16 = 42;
+const KEY_RIGHTSHIFT: u16 = 54;
+const KEY_CAPSLOCK: u16 = 58;
+const KEY_LEFTCTRL: u16 = 29;
+const KEY_RIGHTCTRL: u16 = 97;
+const KEY_LEFTALT: u16 = 56;
+const KEY_RIGHTALT: u16 = 100;
+const MODIFIER_KEYS: [u16; 6] = [
+    KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTALT, KEY_RIGHTALT,
+];
+const KEY_POWER: u16 = 116;
 const BTN_TRIGGER: u16 = 0x120;
 const BTN_SOUTH: u16 = 0x130;
 const BTN_DPAD_UP: u16 = 0x220;
@@ -80,6 +97,7 @@ const KEY_NAMES: &[(u16, &str)] = &[
     (14, "KEY_BACKSPACE"),
     (28, "KEY_ENTER"),
     (57, "KEY_SPACE"),
+    (86, "KEY_102ND"),
     (96, "KEY_KPENTER"),
     (102, "KEY_HOME"),
     (103, "KEY_UP"),
@@ -130,6 +148,19 @@ pub fn key_name(code: u16) -> Option<&'static str> {
     KEY_NAMES.iter().find(|(c, _)| *c == code).map(|(_, n)| *n)
 }
 
+/// Resolve policy once at startup. Numeric entries can add any kernel
+/// code and take precedence over a name for the same key.
+fn evdev_actions(map: &Keymap) -> HashMap<u16, Action> {
+    let mut actions: HashMap<_, _> = KEY_NAMES.iter()
+        .filter_map(|&(code, name)| map.lookup(name).map(|action| (code, action)))
+        .collect();
+    actions.extend(map.keys.iter().filter_map(|(key, &action)| {
+        let code: u16 = key.parse().ok()?;
+        (usize::from(code) <= KEY_MAX).then_some((code, action))
+    }));
+    actions
+}
+
 /// `struct input_event` on 64-bit Linux.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -156,31 +187,97 @@ fn device_name(f: &File) -> String {
     String::from_utf8_lossy(&buf[..end]).into_owned()
 }
 
-/// What an input device is, from the keys it declares. Anything else
-/// (mice, touchpads, lid switches, power buttons' own nodes) is ignored.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The role of one evdev node, even when a physical device has several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// Remotes and keyboards: arrows and Enter.
-    Keys,
-    /// Game controllers: face buttons, D-pad as buttons, a hat or a stick.
-    Pad,
+    Keyboard,
+    Gamepad,
+    Remote,
 }
 
-fn kind(f: &File) -> Option<Kind> {
-    let mut bits = [0u8; KEY_MAX / 8 + 1];
-    // EVIOCGBIT(EV_KEY, len)
-    let r = unsafe { libc::ioctl(f.as_raw_fd(), ioc_read(0x20 + EV_KEY as u8, bits.len()), bits.as_mut_ptr()) };
-    if r < 0 {
-        return None;
-    }
-    let has = |code: usize| bits[code / 8] & (1 << (code % 8)) != 0;
-    if has(KEY_UP) && has(KEY_ENTER) {
-        Some(Kind::Keys)
-    } else if has(BTN_SOUTH as usize) || has(BTN_TRIGGER as usize) || has(BTN_DPAD_UP as usize) {
-        Some(Kind::Pad)
+fn classify(has: impl Fn(u16) -> bool, has_hat: bool, remote: &HashMap<u16, Action>) -> Option<Kind> {
+    if [KEY_Q, KEY_A, KEY_Z, KEY_SPACE].into_iter().all(&has) {
+        Some(Kind::Keyboard)
+    } else if has_hat || [BTN_SOUTH, BTN_TRIGGER, BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT].into_iter().any(&has) {
+        Some(Kind::Gamepad)
+    } else if remote.keys().any(|&code| code != KEY_POWER && has(code)) {
+        Some(Kind::Remote)
     } else {
         None
     }
+}
+
+fn bits<const N: usize>(file: &File, nr: u8) -> std::io::Result<[u8; N]> {
+    let mut bits = [0; N];
+    let r = unsafe { libc::ioctl(file.as_raw_fd(), ioc_read(nr, N), bits.as_mut_ptr()) };
+    if r < 0 { Err(std::io::Error::last_os_error()) } else { Ok(bits) }
+}
+
+fn has_bit(bits: &[u8], code: u16) -> bool {
+    bits[usize::from(code) / 8] & (1 << (code % 8)) != 0
+}
+
+fn kind(f: &File, remote: &HashMap<u16, Action>) -> std::io::Result<Option<Kind>> {
+    // EVIOCGBIT(EV_KEY, len)
+    let keys = bits::<{ KEY_MAX / 8 + 1 }>(f, 0x20 + EV_KEY as u8)?;
+    let has_hat = abs_range(f, ABS_HAT0X).is_some() || abs_range(f, ABS_HAT0Y).is_some();
+    Ok(classify(|code| has_bit(&keys, code), has_hat, remote))
+}
+
+#[derive(Default)]
+struct Modifiers {
+    held: [bool; MODIFIER_KEYS.len()],
+    caps_lock: bool,
+}
+
+impl Modifiers {
+    fn key(&mut self, code: u16, pressed: bool) -> bool {
+        if code == KEY_CAPSLOCK {
+            self.caps_lock ^= pressed;
+        } else if let Some(i) = MODIFIER_KEYS.iter().position(|&key| key == code) {
+            self.held[i] = pressed;
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn resync(&mut self, keys: Option<&[u8]>, caps_led: Option<bool>) {
+        self.held = MODIFIER_KEYS.map(|code| keys.is_some_and(|bits| has_bit(bits, code)));
+        self.caps_lock = caps_led.unwrap_or(self.caps_lock);
+    }
+
+    fn stroke(&self, name: &'static str) -> KeyboardKey {
+        let [left_shift, right_shift, left_ctrl, right_ctrl, left_alt, right_alt] = self.held;
+        let ctrl = left_ctrl || right_ctrl;
+        KeyboardKey {
+            name,
+            shift: left_shift || right_shift,
+            alt_gr: right_alt || ctrl && left_alt,
+            ctrl,
+            caps_lock: self.caps_lock,
+        }
+    }
+}
+
+fn resync_keyboard(file: &File, keys: &mut Modifiers, caps_led: bool) {
+    // EVIOCGKEY and EVIOCGLED. The lock state is ours on devices without
+    // a writable Caps Lock LED.
+    let held = bits::<{ KEY_MAX / 8 + 1 }>(file, 0x18).ok();
+    let caps = caps_led.then(|| bits::<1>(file, 0x19).ok()).flatten()
+        .map(|leds| has_bit(&leds, LED_CAPSL));
+    keys.resync(held.as_ref().map(|bits| bits.as_slice()), caps);
+}
+
+fn set_caps_led(mut file: &File, enabled: bool) -> std::io::Result<()> {
+    let events = [
+        RawEvent { kind: EV_LED, code: LED_CAPSL, value: i32::from(enabled), ..Default::default() },
+        RawEvent { kind: EV_SYN, code: SYN_REPORT, ..Default::default() },
+    ];
+    let bytes = unsafe {
+        std::slice::from_raw_parts(events.as_ptr().cast::<u8>(), std::mem::size_of_val(&events))
+    };
+    file.write_all(bytes)
 }
 
 /// An axis' range (EVIOCGABS), or None if the device has no such axis.
@@ -210,7 +307,7 @@ impl Pad {
                 let Some((min, max)) = self.stick[i] else { return vec![] };
                 // -1..1 from the centre. Pressed past 60%, released under
                 // 30%: a stick resting near the threshold doesn't chatter.
-                let v = (2.0 * (value - min) as f32 / (max - min) as f32) - 1.0;
+                let v = (2.0 * (i64::from(value) - i64::from(min)) as f32 / (i64::from(max) - i64::from(min)) as f32) - 1.0;
                 let old = self.dir[i];
                 let new = if v > 0.6 {
                     1
@@ -252,6 +349,8 @@ struct Device {
     path: PathBuf,
     file: File,
     pad: Option<Pad>,
+    keyboard: Option<Modifiers>,
+    caps_led: bool,
     /// The kernel dropped events (SYN_DROPPED): ignore the rest of that
     /// packet, up to the next SYN_REPORT.
     dropping: bool,
@@ -293,28 +392,27 @@ impl DirWatch {
 /// Reads every remote, keyboard and game controller under a directory.
 pub struct EvdevReader {
     dir: PathBuf,
-    keymap: Keymap,
+    keymap: HashMap<u16, Action>,
+    gamepad: HashMap<u16, Action>,
     devices: Vec<Device>,
     /// Nodes that aren't remotes, keyboards or controllers, with their
     /// inode: a node recreated for another device has a new one.
     ignored: Vec<(PathBuf, u64)>,
     repeater: Repeater,
-    /// The device whose key the repeater repeats: when it goes away or
-    /// loses events, the key is let go of (its release may never come).
-    repeat_from: Option<u64>,
+    /// A release must match the control that started the repeat.
+    repeat_from: Option<(u64, u16, u16)>, // device, event type, physical code
     next_id: u64,
     last_scan: Option<Instant>,
     watch: Option<DirWatch>,
-    text: Option<TextMap>,
-    shift: bool,
 }
 
 impl EvdevReader {
-    pub fn new(dir: impl AsRef<Path>, keymap: Keymap) -> Self {
+    pub fn new(dir: impl AsRef<Path>, keymap: Keymap, gamepad: Keymap) -> Self {
         let (delay, rate) = keymap.repeat.as_ref().map(|r| (r.delay_ms, r.rate_hz)).unwrap_or((400, 8));
         Self {
             dir: dir.as_ref().into(),
-            keymap,
+            keymap: evdev_actions(&keymap),
+            gamepad: evdev_actions(&gamepad),
             devices: Vec::new(),
             ignored: Vec::new(),
             repeater: Repeater::new(delay, rate),
@@ -322,15 +420,7 @@ impl EvdevReader {
             next_id: 0,
             last_scan: None,
             watch: DirWatch::new(dir.as_ref()),
-            text: None,
-            shift: false,
         }
-    }
-
-    /// Also report the characters keys type (keyboards, for text fields).
-    pub fn with_text(mut self, text: TextMap) -> Self {
-        self.text = Some(text);
-        self
     }
 
     /// Pick up devices plugged in since the last scan. Cheap; called when
@@ -348,24 +438,47 @@ impl EvdevReader {
             if !is_event || self.devices.iter().any(|d| d.path == path) || self.ignored.iter().any(|(p, _)| *p == path) {
                 continue;
             }
-            let opened = std::fs::OpenOptions::new().read(true).custom_flags_nonblock().open(&path);
-            match opened.map(|f| (kind(&f), f)) {
-                Ok((Some(k), file)) => {
-                    log::info!("input: using {} ({}, {k:?})", path.display(), device_name(&file));
-                    let pad = (k == Kind::Pad).then(|| Pad {
-                        stick: [abs_range(&file, ABS_X), abs_range(&file, ABS_Y)],
-                        ..Default::default()
-                    });
-                    self.next_id += 1;
-                    self.devices.push(Device { id: self.next_id, path, file, pad, dropping: false });
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true).custom_flags_nonblock();
+            let opened = options.write(true).open(&path).map(|file| (file, true))
+                .or_else(|_| options.write(false).open(&path).map(|file| (file, false)));
+            let (file, writable) = match opened {
+                Ok(opened) => opened,
+                Err(e) => {
+                    log::debug!("input: cannot open {}: {e}", path.display());
+                    continue;
                 }
-                Ok((None, file)) => {
-                    log::debug!("input: ignoring {} ({})", path.display(), device_name(&file));
-                    if let Some(i) = ino(&path) {
-                        self.ignored.push((path, i));
-                    }
+            };
+            let name = device_name(&file);
+            let kind = match kind(&file, &self.keymap) {
+                Ok(kind) => kind,
+                Err(e) => {
+                    log::debug!("input: cannot read capabilities of {}: {e}", path.display());
+                    None
                 }
-                Err(e) => log::debug!("input: cannot open {}: {e}", path.display()),
+            };
+            if let Some(kind) = kind {
+                log::info!("input: using {} ({name}, {kind:?})", path.display());
+                let pad = (kind == Kind::Gamepad).then(|| Pad {
+                    stick: [abs_range(&file, ABS_X), abs_range(&file, ABS_Y)],
+                    ..Default::default()
+                });
+                let caps_led = kind == Kind::Keyboard && writable
+                    && bits::<1>(&file, 0x20 + EV_LED as u8).is_ok_and(|leds| has_bit(&leds, LED_CAPSL));
+                let keyboard = (kind == Kind::Keyboard).then(|| {
+                    let mut keys = Modifiers::default();
+                    resync_keyboard(&file, &mut keys, caps_led);
+                    keys
+                });
+                self.next_id += 1;
+                self.devices.push(Device {
+                    id: self.next_id, path, file, pad, keyboard, caps_led, dropping: false,
+                });
+            } else {
+                log::debug!("input: ignoring {} ({name})", path.display());
+                if let Ok(metadata) = file.metadata() {
+                    self.ignored.push((path, metadata.ino()));
+                }
             }
         }
     }
@@ -406,7 +519,8 @@ impl EvdevReader {
                     std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, std::mem::size_of_val(&buf))
                 };
                 match (&self.devices[i].file).read(bytes) {
-                    Ok(n) => self.feed(i, &buf[..n / std::mem::size_of::<RawEvent>()], &mut out),
+                    Ok(0) => dead.push(i),
+                    Ok(n) => self.feed(i, &buf[..n / std::mem::size_of::<RawEvent>()], Instant::now(), &mut out),
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                     Err(_) => dead.push(i),
                 }
@@ -428,7 +542,7 @@ impl EvdevReader {
     }
 
     /// Events read from device `i`.
-    fn feed(&mut self, i: usize, events: &[RawEvent], out: &mut Vec<InputEvent>) {
+    fn feed(&mut self, i: usize, events: &[RawEvent], now: Instant, out: &mut Vec<InputEvent>) {
         let id = self.devices[i].id;
         for ev in events {
             let dev = &mut self.devices[i];
@@ -447,19 +561,55 @@ impl EvdevReader {
             if dev.dropping {
                 if ev.kind == EV_SYN && ev.code == SYN_REPORT {
                     dev.dropping = false;
+                    if let Some(keys) = &mut dev.keyboard {
+                        resync_keyboard(&dev.file, keys, dev.caps_led);
+                    }
                 }
                 continue;
             }
-            if ev.kind == EV_ABS {
-                let keys = match &mut dev.pad {
-                    Some(pad) => pad.axis(ev.code, ev.value),
-                    None => vec![],
-                };
-                for (code, value) in keys {
-                    self.handle(id, &RawEvent { kind: EV_KEY, code, value, ..*ev }, out);
+            let source = (id, ev.kind, ev.code);
+            let keys = match ev.kind {
+                EV_ABS => dev.pad.as_mut().map_or_else(Vec::new, |pad| pad.axis(ev.code, ev.value)),
+                EV_KEY if matches!(ev.value, 0 | 1) => vec![(ev.code, ev.value)],
+                _ => continue, // kernel autorepeat is ignored
+            };
+            for (code, value) in keys {
+                if value == 0 && self.repeat_from == Some(source) {
+                    self.repeater.release_all();
+                    self.repeat_from = None;
                 }
-            } else {
-                self.handle(id, ev, out);
+                let keyboard = if let Some(modifiers) = &mut dev.keyboard {
+                    if modifiers.key(code, value == 1) {
+                        if code == KEY_CAPSLOCK && value == 1 && dev.caps_led {
+                            if let Err(e) = set_caps_led(&dev.file, modifiers.caps_lock) {
+                                log::debug!("input: cannot set Caps Lock LED on {}: {e}", dev.path.display());
+                                dev.caps_led = false;
+                            }
+                        }
+                        continue;
+                    }
+                    key_name(code).map(|name| modifiers.stroke(name))
+                } else {
+                    None
+                };
+                if value != 1 {
+                    continue;
+                }
+                let action = dev.pad.as_ref().and_then(|_| self.gamepad.get(&code))
+                    .or_else(|| self.keymap.get(&code)).copied();
+                if let Some(action) = action {
+                    self.repeater.press(action, now);
+                    self.repeat_from = action.repeats().then_some(source);
+                }
+                if action.is_some() || keyboard.is_some() {
+                    out.push(InputEvent {
+                        action,
+                        keyboard,
+                        erase: keyboard.is_some_and(|key| key.name == "KEY_BACKSPACE"),
+                        submit: keyboard.is_some_and(|key| matches!(key.name, "KEY_ENTER" | "KEY_KPENTER")),
+                        ..Default::default()
+                    });
+                }
             }
         }
     }
@@ -471,48 +621,10 @@ impl EvdevReader {
         self.let_go(d.id);
     }
 
-    /// Stop repeating a key held on this device, and forget Shift.
     fn let_go(&mut self, id: u64) {
-        if self.repeat_from == Some(id) {
+        if self.repeat_from.is_some_and(|(device, _, _)| device == id) {
             self.repeater.release_all();
             self.repeat_from = None;
-        }
-        self.shift = false;
-    }
-
-    fn handle(&mut self, device: u64, ev: &RawEvent, out: &mut Vec<InputEvent>) {
-        if ev.kind != EV_KEY {
-            return;
-        }
-        let Some(name) = key_name(ev.code) else { return };
-        if matches!(name, "KEY_LEFTSHIFT" | "KEY_RIGHTSHIFT") {
-            self.shift = ev.value != 0;
-            return;
-        }
-        let action = self.keymap.lookup(name);
-        match ev.value {
-            1 => {
-                if let Some(a) = action {
-                    self.repeater.press(a, Instant::now());
-                    self.repeat_from = Some(device);
-                }
-                let e = InputEvent {
-                    action,
-                    text: self.text.as_ref().and_then(|t| t.lookup(name, self.shift)),
-                    erase: name == "KEY_BACKSPACE",
-                    submit: matches!(name, "KEY_ENTER" | "KEY_KPENTER"),
-                    repeat: false,
-                };
-                if e.action.is_some() || e.text.is_some() || e.erase {
-                    out.push(e);
-                }
-            }
-            0 => {
-                if let Some(a) = action {
-                    self.repeater.release(a);
-                }
-            }
-            _ => {} // kernel autorepeat: ignored, we repeat ourselves
         }
     }
 }
@@ -549,12 +661,12 @@ mod tests {
         assert_eq!(Pad::default().axis(ABS_Y, 30000), vec![]);
     }
 
-    fn reader_with_one_device() -> EvdevReader {
+    fn reader_with_two_keyboards() -> EvdevReader {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/keymaps/evdev.toml");
-        let mut r = EvdevReader::new("/nonexistent", Keymap::load_from(&path).unwrap());
+        let mut r = EvdevReader::new("/nonexistent", Keymap::load_from(&path).unwrap(), Keymap::load_from(&path.with_file_name("gamepad.toml")).unwrap());
         for id in [1, 2] {
             let file = File::open("/dev/null").unwrap();
-            r.devices.push(Device { id, path: format!("/dev/input/event{id}").into(), file, pad: None, dropping: false });
+            r.devices.push(Device { id, path: format!("/dev/input/event{id}").into(), file, pad: None, keyboard: Some(Modifiers::default()), caps_led: false, dropping: false });
         }
         r
     }
@@ -569,9 +681,9 @@ mod tests {
 
     #[test]
     fn unplugging_a_held_key_stops_its_repeat() {
-        let mut r = reader_with_one_device();
+        let mut r = reader_with_two_keyboards();
         let mut out = vec![];
-        r.feed(0, &[key(KEY_UP as u16, 1), syn(SYN_REPORT)], &mut out);
+        r.feed(0, &[key(103, 1), syn(SYN_REPORT)], Instant::now(), &mut out);
         assert_eq!(out[0].action, Some(tvos_ipc::Action::Up));
         assert!(r.repeater.timeout(Instant::now()).is_some(), "Up repeats while held");
         // Another device going away changes nothing.
@@ -585,17 +697,132 @@ mod tests {
 
     #[test]
     fn dropped_events_release_held_keys() {
-        let mut r = reader_with_one_device();
+        let mut r = reader_with_two_keyboards();
         let mut out = vec![];
-        r.feed(0, &[key(KEY_UP as u16, 1), syn(SYN_REPORT)], &mut out);
+        r.feed(0, &[key(103, 1), syn(SYN_REPORT)], Instant::now(), &mut out);
         // The release was among the events the kernel dropped.
-        r.feed(0, &[syn(SYN_DROPPED), key(KEY_UP as u16, 1), syn(SYN_REPORT)], &mut out);
+        r.feed(0, &[syn(SYN_DROPPED), key(103, 1), syn(SYN_REPORT)], Instant::now(), &mut out);
         assert_eq!(r.repeater.timeout(Instant::now()), None, "nothing repeats after SYN_DROPPED");
         assert_eq!(out.len(), 1, "the rest of the dropped packet is ignored");
         // Keys count again after the SYN_REPORT.
-        r.feed(0, &[key(KEY_UP as u16, 0), key(KEY_UP as u16, 1), syn(SYN_REPORT)], &mut out);
+        r.feed(0, &[key(103, 0), key(103, 1), syn(SYN_REPORT)], Instant::now(), &mut out);
         assert_eq!(out.len(), 2);
         assert!(r.repeater.timeout(Instant::now()).is_some());
+    }
+
+    #[test]
+    fn classifies_event_nodes_by_their_controls() {
+        let r = reader_with_two_keyboards();
+        let kind = |keys: &[u16], hat| classify(|code| keys.contains(&code), hat, &r.keymap);
+        assert_eq!(kind(&[KEY_Q, KEY_A, KEY_Z, KEY_SPACE, 103, 28], false), Some(Kind::Keyboard));
+        assert_eq!(kind(&[103, 0x160], false), Some(Kind::Remote)); // KEY_OK, no Enter
+        assert_eq!(kind(&[0x161], false), Some(Kind::Remote)); // KEY_SELECT
+        assert_eq!(kind(&[115], false), Some(Kind::Remote)); // separate volume node
+        assert_eq!(kind(&[BTN_SOUTH, 103, 28], false), Some(Kind::Gamepad));
+        assert_eq!(kind(&[BTN_DPAD_RIGHT], false), Some(Kind::Gamepad));
+        assert_eq!(kind(&[], true), Some(Kind::Gamepad));
+        assert_eq!(kind(&[KEY_POWER], false), None);
+        assert_eq!(kind(&[0x110, 0x145], false), None); // mouse and touchpad
+    }
+
+    #[test]
+    fn numeric_policy_codes_work_without_a_built_in_key_name() {
+        let map = Keymap::parse(Path::new("remote.toml"), r#"
+[keys]
+"398" = "menu"
+"#).unwrap();
+        let mut reader = EvdevReader::new("/nonexistent", map.clone(), map);
+        let mut devices = reader_with_two_keyboards().devices;
+        devices[0].keyboard = None;
+        reader.devices = devices;
+        assert_eq!(key_name(398), None); // KEY_RED is outside our name table
+        assert_eq!(classify(|code| code == 398, false, &reader.keymap), Some(Kind::Remote));
+        let mut out = vec![];
+        reader.feed(0, &[key(398, 1)], Instant::now(), &mut out);
+        assert_eq!(out.first().and_then(|event| event.action), Some(tvos_ipc::Action::Menu));
+    }
+
+    #[test]
+    fn releasing_another_control_mapped_to_the_same_action_keeps_repeat() {
+        let mut r = reader_with_two_keyboards();
+        let mut out = vec![];
+        let now = Instant::now();
+        r.feed(0, &[key(103, 1)], now, &mut out);
+        r.feed(1, &[key(103, 0)], now, &mut out);
+        assert_eq!(r.repeater.poll(now + Duration::from_secs(1)), Some(tvos_ipc::Action::Up));
+
+        r.devices[1].pad = Some(Pad { stick: [None, Some((-100, 100))], ..Default::default() });
+        r.devices[1].keyboard = None;
+        let axis = |code, value| RawEvent { kind: EV_ABS, code, value, ..Default::default() };
+        r.feed(1, &[axis(ABS_HAT0Y, -1), axis(ABS_Y, -100), axis(ABS_HAT0Y, 0)], now, &mut out);
+        assert_eq!(r.repeater.poll(now + Duration::from_secs(1)), Some(tvos_ipc::Action::Up));
+        r.feed(1, &[axis(ABS_Y, 0)], now, &mut out);
+        assert_eq!(r.repeater.timeout(now), None);
+    }
+
+    #[test]
+    fn keyboard_modifiers_are_local_to_each_node() {
+        let mut r = reader_with_two_keyboards();
+        let now = Instant::now();
+        let mut out = vec![];
+        r.feed(0, &[key(KEY_LEFTSHIFT, 1), key(KEY_RIGHTSHIFT, 1), key(KEY_LEFTSHIFT, 0)], now, &mut out);
+        r.feed(1, &[key(KEY_A, 1), syn(SYN_DROPPED), syn(SYN_REPORT)], now, &mut out);
+        r.feed(0, &[key(KEY_A, 1), syn(SYN_DROPPED), syn(SYN_REPORT), key(KEY_A, 1)], now, &mut out);
+        assert_eq!(
+            out.iter().map(|ev| ev.keyboard.unwrap().shift).collect::<Vec<_>>(),
+            [false, true, false],
+        );
+    }
+
+    #[test]
+    fn dropped_events_keep_caps_lock_when_the_keyboard_has_no_led_state() {
+        let mut r = reader_with_two_keyboards();
+        let now = Instant::now();
+        let mut out = vec![];
+        r.feed(0, &[key(KEY_CAPSLOCK, 1), syn(SYN_DROPPED), syn(SYN_REPORT), key(KEY_A, 1)], now, &mut out);
+        assert!(out[0].keyboard.unwrap().caps_lock);
+    }
+
+    #[test]
+    fn recovers_held_shift_and_lock_state_from_evdev_bits() {
+        let mut mods = Modifiers::default();
+        mods.key(KEY_LEFTCTRL, true);
+        let mut held = [0; KEY_MAX / 8 + 1];
+        held[usize::from(KEY_RIGHTSHIFT) / 8] |= 1 << (KEY_RIGHTSHIFT % 8);
+        mods.resync(Some(&held), Some(true));
+        let key = mods.stroke("KEY_A");
+        assert!(key.shift && key.caps_lock && !key.ctrl);
+    }
+
+    #[test]
+    fn ctrl_and_alt_gr_are_tracked_across_both_ctrl_keys() {
+        let mut mods = Modifiers::default();
+        mods.key(KEY_LEFTCTRL, true);
+        mods.key(KEY_RIGHTCTRL, true);
+        mods.key(KEY_LEFTCTRL, false);
+        assert!(mods.stroke("KEY_A").ctrl && !mods.stroke("KEY_A").alt_gr);
+        mods.key(KEY_LEFTALT, true);
+        assert!(mods.stroke("KEY_A").alt_gr);
+        mods.key(KEY_RIGHTCTRL, false);
+        assert!(!mods.stroke("KEY_A").alt_gr);
+        mods.key(KEY_RIGHTALT, true);
+        assert!(mods.stroke("KEY_A").alt_gr);
+    }
+
+    #[test]
+    fn remote_and_gamepad_ok_navigate_even_when_a_keyboard_can_submit() {
+        let mut r = reader_with_two_keyboards();
+        r.devices[1].keyboard = None;
+        let now = Instant::now();
+        let mut out = vec![];
+        r.feed(0, &[key(28, 1)], now, &mut out);
+        r.feed(1, &[key(0x160, 1), key(28, 1)], now, &mut out);
+        r.devices[1].pad = Some(Pad::default());
+        r.feed(1, &[key(BTN_SOUTH, 1)], now, &mut out);
+        assert_eq!(out.len(), 4);
+        assert!(out.iter().all(|ev| ev.action == Some(tvos_ipc::Action::Ok)));
+        assert!(out[0].submit);
+        assert!(out[1..].iter().all(|ev| ev.keyboard.is_none() && !ev.submit));
     }
 
     #[test]
@@ -605,13 +832,20 @@ mod tests {
 
     #[test]
     fn every_name_in_shipped_keymap_is_known() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/keymaps/evdev.toml");
-        let km = Keymap::load_from(&path).unwrap();
-        for k in km.keys.keys() {
-            assert!(
-                KEY_NAMES.iter().any(|(_, n)| n.eq_ignore_ascii_case(k)),
-                "keymap refers to {k}, which input does not know"
-            );
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/keymaps");
+        for file in ["evdev.toml", "gamepad.toml"] {
+            let map = Keymap::load_from(&dir.join(file)).unwrap();
+            assert_known_keys(map.keys.keys().filter(|key| key.parse::<usize>().is_err()));
+        }
+        for file in ["text.toml", "text-fr.toml", "text-de.toml"] {
+            let map = tvos_policy::TextMap::load_from(&dir.join(file)).unwrap();
+            assert_known_keys(map.keys.keys());
+        }
+    }
+
+    fn assert_known_keys<'a>(keys: impl Iterator<Item = &'a String>) {
+        for key in keys {
+            assert!(KEY_NAMES.iter().any(|(_, name)| name.eq_ignore_ascii_case(key)), "unknown key {key}");
         }
     }
 }

@@ -9,7 +9,11 @@
 "04" = "right"
 "09" = "home"        # Root Menu
 "0a" = "menu"        # Setup Menu
-"0d" = "back"        # Exit
+"0b" = "menu"        # Contents Menu
+"0d" = "back"        # Back
+"10" = "menu"        # Media Top Menu
+"11" = "menu"        # Media Context Sensitive Menu
+"2b" = "ok"          # Enter
 "35" = "info"        # Display Information
 "41" = "volume-up"
 "42" = "volume-down"
@@ -19,4 +23,7 @@
 "46" = "pause"
 "48" = "rewind"
 "49" = "fast-forward"
+"51" = "tracks"      # Sub Picture
+"60" = "play"        # Play Function
 "61" = "play-pause"  # Pause-Play Function
+"64" = "stop"        # Stop Function

@@ -80,26 +80,6 @@ pub fn start(ui: &AppWindow, services: services::Services, host: Rc<dyn app::Hos
     SHELL.with(|s| *s.borrow_mut() = Some(shell));
     with_shell(|s| s.sync());
 
-    ui.on_key(|text, repeat| {
-        // On the keyboard screen, printable characters type.
-        let printable = text.chars().count() == 1 && text.chars().all(|c| !c.is_control() && !('\u{e000}'..='\u{f8ff}').contains(&c));
-        if printable && !repeat && with_shell(|s| s.type_text(&text)).unwrap_or(false) {
-            return true;
-        }
-        if text.as_str() == "\u{8}" && with_shell(|s| { let on = s.nav.screen == nav::Screen::Keyboard; if on { s.input(tvos_input::InputEvent { erase: true, ..Default::default() }); } on }).unwrap_or(false) {
-            return true;
-        }
-        match keys::desktop_key(&text) {
-        Some(action) => {
-            if !repeat || action.repeats() {
-                with_shell(|s| s.action(action));
-            }
-            true
-        }
-        None => false,
-        }
-    });
-
     let tick = slint::Timer::default();
     tick.start(slint::TimerMode::Repeated, Duration::from_millis(250), || {
         with_shell(|s| s.tick());
@@ -126,6 +106,13 @@ pub fn service_sink() -> services::Sink {
 fn run_desktop() {
     let ui = AppWindow::new().expect("create window");
     start(&ui, services::Services::start(service_sink()), Rc::new(app::NoHost), Some(Duration::from_millis(1200)));
+    let shortcuts = keys::load_optional_keymap("keyboard");
+    ui.on_key(move |text, repeat| {
+        let ev = keys::desktop_key(&text, repeat, &shortcuts);
+        let handled = ev.action.is_some() || ev.text.is_some() || ev.erase || ev.submit;
+        with_shell(|s| s.input(ev));
+        handled
+    });
     ui.run().expect("event loop");
     with_shell(|s| s.flush_settings());
 }

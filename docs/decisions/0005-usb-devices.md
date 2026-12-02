@@ -11,9 +11,9 @@ modules, so a device works only if its driver is in the board's
 `linux.fragment`. Besides generic HID, that is xpad (Xbox and XInput
 pads), sony / playstation (PS3, PS4, PS5), nintendo (Switch Pro), and the
 Apple, Logitech and Microsoft HID drivers for keyboards with quirks. What
-the buttons do is `policy/keymaps/evdev.toml`; the shell reads any input
-device that has arrows and Enter (remotes, keyboards) or game controller
-buttons. A controller's D-pad, hat and left stick all move the focus.
+the buttons do is in `policy/keymaps/`. The shell detects keyboards,
+remotes and gamepads from each node's capabilities (decision 0018). A
+controller's D-pad, hat and left stick all move the focus.
 
 **Why.** The user wants to plug in any keyboard or controller. An allowlist
 (the first version of this decision: `authorized_default=0` on every root

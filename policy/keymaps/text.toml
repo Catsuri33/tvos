@@ -52,3 +52,5 @@ KEY_COMMA = [",", "<"]
 KEY_DOT = [".", ">"]
 KEY_SLASH = ["/", "?"]
 KEY_SPACE = [" ", " "]
+
+KEY_102ND = ["<", ">"]

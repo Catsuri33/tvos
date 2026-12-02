@@ -4,8 +4,8 @@
 //! answers the core housekeeping messages (physical address, CEC version,
 //! vendor ID, OSD name). Everything else that we react to is listed in
 //! `handle_message`; any other message is ignored. We never switch the TV's
-//! input or power on our own: only when the shell asks (One Touch Play,
-//! Standby, volume keys).
+//! input or power on our own. The shell asks for One Touch Play, Standby
+//! and volume keys. When the TV selects our path, we announce Active Source.
 //!
 //! PCs have no CEC on their HDMI ports; a Pulse-Eight USB adapter adds it.
 //! It is a USB serial device: `attach_pulse8` hands its tty to the kernel's
@@ -17,16 +17,18 @@ mod tx;
 
 use msg::*;
 use std::fs::{File, OpenOptions};
+use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tvos_ipc::*;
 use tvos_policy::Keymap;
 
 const CEC_ADAP_G_CAPS: libc::c_ulong = 0xc04c6100;
 const CEC_ADAP_G_PHYS_ADDR: libc::c_ulong = 0x80026101;
+const CEC_ADAP_S_PHYS_ADDR: libc::c_ulong = 0x40026102;
 const CEC_ADAP_G_LOG_ADDRS: libc::c_ulong = 0x805c6103;
 const CEC_ADAP_S_LOG_ADDRS: libc::c_ulong = 0xc05c6104;
 const CEC_TRANSMIT: libc::c_ulong = 0xc0386105;
@@ -87,7 +89,7 @@ const _: () = assert!(std::mem::size_of::<CecMsg>() == 56);
 struct Adapter {
     file: File,
     name: String,
-    logical: Option<u8>,
+    pulse8: bool,
 }
 
 impl Adapter {
@@ -100,17 +102,19 @@ impl Adapter {
 
     fn open(path: &str) -> std::io::Result<Self> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
-        let mut a = Self { file, name: String::new(), logical: None };
+        let mut a = Self { file, name: String::new(), pulse8: false };
         let mut caps: CecCaps = unsafe { std::mem::zeroed() };
         a.ioctl(CEC_ADAP_G_CAPS, &mut caps)?;
         let cstr = |b: &[u8]| String::from_utf8_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]).into_owned();
-        a.name = format!("{} ({})", cstr(&caps.name), cstr(&caps.driver));
+        let driver = cstr(&caps.driver);
+        a.name = format!("{} ({driver})", cstr(&caps.name));
+        a.pulse8 = driver == "pulse8-cec";
         let mut mode = CEC_MODE_INITIATOR | CEC_MODE_FOLLOWER;
         a.ioctl(CEC_S_MODE, &mut mode)?;
         Ok(a)
     }
 
-    fn claim_playback(&mut self) -> std::io::Result<()> {
+    fn claim_playback(&self) -> std::io::Result<()> {
         let mut la: CecLogAddrs = unsafe { std::mem::zeroed() };
         la.cec_version = 6; // CEC 2.0
         la.num_log_addrs = 1;
@@ -119,17 +123,40 @@ impl Adapter {
         la.primary_device_type[0] = 4; // playback
         la.log_addr_type[0] = 3; // playback
         la.all_device_types[0] = 0x10; // playback
-        self.ioctl(CEC_ADAP_S_LOG_ADDRS, &mut la)?;
+        self.ioctl(CEC_ADAP_S_LOG_ADDRS, &mut la)
+    }
+
+    fn logical_address(&self) -> Option<u8> {
         let mut got: CecLogAddrs = unsafe { std::mem::zeroed() };
-        self.ioctl(CEC_ADAP_G_LOG_ADDRS, &mut got)?;
-        self.logical = (got.num_log_addrs > 0 && got.log_addr[0] != 0xff).then_some(got.log_addr[0]);
-        Ok(())
+        self.ioctl(CEC_ADAP_G_LOG_ADDRS, &mut got).ok()?;
+        (got.num_log_addrs > 0 && got.log_addr[0] != 0xff).then_some(got.log_addr[0])
     }
 
     fn physical_address(&self) -> Option<u16> {
         let mut pa: u16 = 0xffff;
         self.ioctl(CEC_ADAP_G_PHYS_ADDR, &mut pa).ok()?;
         (pa != 0xffff).then_some(pa)
+    }
+
+    fn configure_pulse8_address(&self) {
+        if !self.pulse8 {
+            return;
+        }
+        let Ok(connectors) = std::fs::read_dir("/sys/class/drm") else { return };
+        let addresses = connectors.flatten().filter_map(|entry| {
+            let path = entry.path();
+            let status = std::fs::read_to_string(path.join("status")).ok()?;
+            if status.trim() != "connected" {
+                return None;
+            }
+            address_from_edid(&std::fs::read(path.join("edid")).ok()?)
+        });
+        if let Some(mut address) = changed_address(self.physical_address(), addresses) {
+            match self.ioctl(CEC_ADAP_S_PHYS_ADDR, &mut address) {
+                Ok(()) => log::info!("{}: physical address {}", self.name, format_pa(address)),
+                Err(e) => log::warn!("{}: cannot set physical address: {e}", self.name),
+            }
+        }
     }
 
     fn transmit(&self, bytes: &[u8]) -> std::io::Result<()> {
@@ -143,12 +170,27 @@ impl Adapter {
         Ok(())
     }
 
-    /// The next message; blocks until there is one (timeout 0: none).
+    /// The next message. Check the display again after timeouts in case
+    /// its EDID wasn't available when the USB adapter was first opened.
     fn receive(&self) -> std::io::Result<Vec<u8>> {
-        let mut m = CecMsg { timeout: 0, ..Default::default() };
+        let mut m = CecMsg { timeout: 5000, ..Default::default() };
         self.ioctl(CEC_RECEIVE, &mut m)?;
         Ok(m.msg[..(m.len as usize).min(16)].to_vec())
     }
+}
+
+/// Keep the last address while the TV is off or several outputs could
+/// be the one connected to the adapter.
+fn changed_address(current: Option<u16>, mut displays: impl Iterator<Item = u16>) -> Option<u16> {
+    let address = displays.next()?;
+    (current != Some(address) && displays.next().is_none()).then_some(address)
+}
+
+fn address_from_edid(bytes: &[u8]) -> Option<u16> {
+    let edid = tvos_display::edid::parse(bytes).ok()?;
+    let digits = edid.cta?.hdmi?.physical_address;
+    let address = digits.into_iter().fold(0, |address, digit| (address << 4) | u16::from(digit));
+    (!matches!(address, 0 | 0xffff)).then_some(address)
 }
 
 fn find_adapter() -> Option<String> {
@@ -163,8 +205,10 @@ fn find_adapter() -> Option<String> {
     v.into_iter().next()
 }
 
-/// Pulse-Eight USB-CEC adapter: a USB serial device (2548:1002).
-const PULSE8: (&str, &str) = ("2548", "1002");
+/// Pulse-Eight's USB serial adapters, as listed in the kernel CEC guide.
+fn is_pulse8(vendor: &str, product: &str) -> bool {
+    vendor == "2548" && matches!(product, "1001" | "1002")
+}
 /// The serio line discipline (N_MOUSE, which serport registers).
 const N_SERIO: libc::c_int = 2;
 /// _IOW('q', 0x01, unsigned long) and the serio type of the pulse8-cec driver.
@@ -180,17 +224,18 @@ fn pulse8_ttys() -> Vec<String> {
     v.retain(|n| {
         // device: the USB interface; its parent: the USB device.
         let usb = Path::new("/sys/class/tty").join(n).join("device/..");
-        (read(&usb, "idVendor"), read(&usb, "idProduct")) == (Some(PULSE8.0.into()), Some(PULSE8.1.into()))
+        read(&usb, "idVendor").zip(read(&usb, "idProduct"))
+            .is_some_and(|(vendor, product)| is_pulse8(&vendor, &product))
     });
     v.sort();
     v
 }
 
 /// Hand a Pulse-Eight's tty to the kernel's pulse8-cec driver: raw 9600
-/// 8N1, serio line discipline, serio type. The driver stays bound while
-/// the returned file is open.
-fn attach_pulse8(tty: &str) -> std::io::Result<File> {
-    let f = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY).open(format!("/dev/{tty}"))?;
+/// 8N1, serio line discipline, serio type. The line discipline registers
+/// the port during read() and keeps it registered until USB disconnect.
+fn attach_pulse8(tty: &str) -> std::io::Result<()> {
+    let mut f = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY).open(format!("/dev/{tty}"))?;
     let fd = f.as_raw_fd();
     let check = |r: libc::c_int| if r < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) };
     unsafe {
@@ -203,7 +248,8 @@ fn attach_pulse8(tty: &str) -> std::io::Result<File> {
         check(libc::ioctl(fd, libc::TIOCSETD, &N_SERIO))?;
         check(libc::ioctl(fd, SPIOCSTYPE as _, &SERIO_PULSE8_CEC))?;
     }
-    Ok(f)
+    log::info!("{tty}: registering Pulse-Eight USB-CEC port");
+    f.read(&mut [0]).map(|_| ())
 }
 
 struct Shared {
@@ -211,6 +257,8 @@ struct Shared {
     /// frame can take a second).
     adapter: Option<Arc<Adapter>>,
     tv_power_on: Option<bool>,
+    /// The physical address at which we announced ourselves or the TV selected us.
+    active_source: Option<u16>,
 }
 
 fn status(s: &Shared) -> CecStatus {
@@ -218,7 +266,7 @@ fn status(s: &Shared) -> CecStatus {
     CecStatus {
         adapter: a.map(|a| a.name.clone()),
         physical_address: a.and_then(|a| a.physical_address()).map(format_pa),
-        logical_address: a.and_then(|a| a.logical),
+        logical_address: a.and_then(|a| a.logical_address()),
         tv_power_on: s.tv_power_on,
     }
 }
@@ -251,7 +299,15 @@ impl ToShell {
 
 /// React to one received message. Returns replies to transmit (queued
 /// with everything else, see `tx`).
-fn handle_message(m: &[u8], me: u8, keymap: &Keymap, shell: &mut ToShell, shared: &Mutex<Shared>) -> Vec<Vec<u8>> {
+fn handle_message(
+    m: &[u8],
+    logical_address: Option<u8>,
+    physical_address: impl FnOnce() -> Option<u16>,
+    keymap: &Keymap,
+    shell: &mut ToShell,
+    shared: &Mutex<Shared>,
+) -> Vec<Vec<u8>> {
+    let me = logical_address.unwrap_or(4);
     let Some(parsed) = parse(m) else { return vec![] };
     match parsed {
         Message::UserControlPressed { operand, .. } => {
@@ -267,7 +323,29 @@ fn handle_message(m: &[u8], me: u8, keymap: &Keymap, shell: &mut ToShell, shared
             shared.lock().unwrap().tv_power_on = Some(on);
             vec![]
         }
-        Message::RequestActiveSource => vec![], // we never claim active source unasked
+        Message::SetStreamPath { address } => {
+            let selected = logical_address.filter(|_| physical_address() == Some(address));
+            shared.lock().unwrap().active_source = selected.map(|_| address);
+            selected.map(|me| active_source(me, address)).into_iter().collect()
+        }
+        Message::RequestActiveSource => {
+            let selected = shared.lock().unwrap().active_source;
+            match (selected, logical_address) {
+                (Some(address), Some(me)) if physical_address() == Some(address) => vec![active_source(me, address)],
+                _ => vec![],
+            }
+        }
+        Message::ActiveSource { address } | Message::Routing { address } => {
+            let mut s = shared.lock().unwrap();
+            if s.active_source != Some(address) {
+                s.active_source = None;
+            }
+            vec![]
+        }
+        Message::Standby { .. } => {
+            shared.lock().unwrap().active_source = None;
+            vec![]
+        }
         Message::Other { opcode, from } => {
             log::debug!("ignored opcode {opcode:#04x} from {from}");
             vec![]
@@ -285,7 +363,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let shared = Arc::new(Mutex::new(Shared { adapter: None, tv_power_on: None }));
+    let shared = Arc::new(Mutex::new(Shared { adapter: None, tv_power_on: None, active_source: None }));
     let queue = Arc::new(tx::Queue::default());
 
     // Transmit thread: every frame we send, one request after the other.
@@ -300,12 +378,24 @@ fn main() {
                     let Some(a) = adapter else {
                         return CecResponse::Error { message: "No HDMI-CEC adapter".into() };
                     };
-                    let frames = match tx::frames(what, a.logical.unwrap_or(4), a.physical_address()) {
+                    let physical_address = a.physical_address();
+                    let frames = match tx::frames(what, a.logical_address().unwrap_or(4), physical_address) {
                         Ok(f) => f,
                         Err(message) => return CecResponse::Error { message },
                     };
                     match frames.iter().try_for_each(|f| a.transmit(f)) {
-                        Ok(()) => CecResponse::Ok,
+                        Ok(()) => {
+                            if matches!(what, tx::What::ActiveSource | tx::What::Standby) {
+                                let mut s = shared.lock().unwrap();
+                                if s.adapter.as_ref().is_some_and(|adapter| Arc::ptr_eq(&a, adapter)) {
+                                    s.active_source = match what {
+                                        tx::What::ActiveSource => physical_address,
+                                        _ => None,
+                                    };
+                                }
+                            }
+                            CecResponse::Ok
+                        }
                         Err(e) => CecResponse::Error { message: format!("CEC: {e}") },
                     }
                 })
@@ -318,19 +408,21 @@ fn main() {
         let shared = shared.clone();
         let queue = queue.clone();
         let mut shell = ToShell::default();
-        // Pulse-Eight ttys handed to the kernel (closed once they're gone).
-        let mut attached: Vec<(String, File)> = Vec::new();
+        // Each blocking read lasts until the tty hangs up.
+        let mut attached: Vec<(String, std::thread::JoinHandle<()>)> = Vec::new();
         std::thread::spawn(move || loop {
             let ttys = pulse8_ttys();
-            attached.retain(|(t, _)| ttys.contains(t));
+            attached.retain(|(_, worker)| !worker.is_finished());
             for tty in ttys {
                 if !attached.iter().any(|(t, _)| *t == tty) {
-                    match attach_pulse8(&tty) {
-                        Ok(f) => {
-                            log::info!("{tty}: Pulse-Eight USB-CEC adapter attached");
-                            attached.push((tty, f));
+                    let name = tty.clone();
+                    match std::thread::Builder::new().name(tty.clone()).spawn(move || {
+                        if let Err(e) = attach_pulse8(&name) {
+                            log::warn!("{name}: can't attach the Pulse-Eight adapter: {e}");
                         }
-                        Err(e) => log::warn!("{tty}: can't attach the Pulse-Eight adapter: {e}"),
+                    }) {
+                        Ok(worker) => attached.push((tty, worker)),
+                        Err(e) => log::warn!("{tty}: can't start the Pulse-Eight reader: {e}"),
                     }
                 }
             }
@@ -338,7 +430,7 @@ fn main() {
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             };
-            let mut a = match Adapter::open(&path) {
+            let a = match Adapter::open(&path) {
                 Ok(a) => a,
                 Err(e) => {
                     log::warn!("{path}: {e}");
@@ -346,27 +438,41 @@ fn main() {
                     continue;
                 }
             };
+            a.configure_pulse8_address();
             if let Err(e) = a.claim_playback() {
                 log::warn!("{path}: cannot claim a logical address: {e}");
             }
-            log::info!("{path}: {} logical address {:?}", a.name, a.logical);
+            log::info!("{path}: {} logical address {:?}", a.name, a.logical_address());
             let rx = match a.file.try_clone() {
-                Ok(f) => Adapter { file: f, name: a.name.clone(), logical: a.logical },
+                Ok(f) => Adapter { file: f, name: a.name.clone(), pulse8: a.pulse8 },
                 Err(_) => continue,
             };
             shared.lock().unwrap().adapter = Some(Arc::new(a));
+            let mut checked_address = Instant::now();
             loop {
+                if rx.pulse8 && checked_address.elapsed() >= Duration::from_secs(5) {
+                    rx.configure_pulse8_address();
+                    let current = rx.physical_address();
+                    let mut s = shared.lock().unwrap();
+                    if s.active_source != current {
+                        s.active_source = None;
+                    }
+                    checked_address = Instant::now();
+                }
                 match rx.receive() {
                     Ok(m) => {
-                        let me = rx.logical.unwrap_or(4);
-                        for reply in handle_message(&m, me, &keymap, &mut shell, &shared) {
+                        for reply in handle_message(
+                            &m, rx.logical_address(), || rx.physical_address(), &keymap, &mut shell, &shared,
+                        ) {
                             queue.push(tx::What::Reply(reply), None);
                         }
                     }
                     Err(e) if e.raw_os_error() == Some(libc::ETIMEDOUT) => {}
                     Err(e) => {
                         log::warn!("receive: {e}");
-                        shared.lock().unwrap().adapter = None;
+                        let mut s = shared.lock().unwrap();
+                        s.adapter = None;
+                        s.active_source = None;
                         break;
                     }
                 }
@@ -405,4 +511,62 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn announces_active_source_when_the_tv_selects_our_path() {
+        let map = Keymap::parse(Path::new("cec.toml"), "[keys]").unwrap();
+        let shared = Mutex::new(Shared { adapter: None, tv_power_on: None, active_source: None });
+        let reply = |frame: &[u8], logical, physical| {
+            handle_message(frame, logical, || physical, &map, &mut ToShell::default(), &shared)
+        };
+        let selected = [0x0f, 0x86, 0x10, 0];
+        assert_eq!(reply(&selected, Some(8), Some(0x1000)), vec![vec![0x8f, 0x82, 0x10, 0]]);
+        assert_eq!(reply(&[0x0f, 0x85], Some(8), Some(0x1000)), vec![vec![0x8f, 0x82, 0x10, 0]]);
+        assert!(reply(&selected, Some(8), Some(0x2000)).is_empty());
+        assert!(reply(&selected, Some(8), None).is_empty());
+        assert!(reply(&selected, None, Some(0x1000)).is_empty());
+        assert!(reply(&[0x0f, 0x85], Some(8), Some(0x1000)).is_empty());
+    }
+
+    #[test]
+    fn refreshes_only_unambiguous_changed_addresses() {
+        assert_eq!(changed_address(None, [0x1000].into_iter()), Some(0x1000));
+        assert_eq!(changed_address(Some(0x1000), [0x2000].into_iter()), Some(0x2000));
+        assert_eq!(changed_address(Some(0x1000), [0x1000].into_iter()), None);
+        assert_eq!(changed_address(Some(0x1000), [].into_iter()), None);
+        assert_eq!(changed_address(Some(0x1000), [0x2000, 0x3000].into_iter()), None);
+    }
+
+    #[test]
+    fn answers_for_the_selected_address_until_another_source_or_standby() {
+        let map = Keymap::parse(Path::new("cec.toml"), "[keys]").unwrap();
+        let shared = Mutex::new(Shared { adapter: None, tv_power_on: None, active_source: Some(0x1000) });
+        let reply = |frame: &[u8], address| {
+            handle_message(frame, Some(4), || Some(address), &map, &mut ToShell::default(), &shared)
+        };
+        let request = [0x0f, 0x85];
+        assert!(!reply(&request, 0x1000).is_empty());
+        assert!(reply(&request, 0x2000).is_empty());
+        assert!(reply(&[0x1f, 0x82, 0x20, 0], 0x1000).is_empty());
+        assert!(reply(&request, 0x1000).is_empty());
+
+        for frame in [&[0x0f, 0x36][..], &[0x0f, 0x80, 0x10, 0, 0x20, 0][..]] {
+            reply(&[0x0f, 0x86, 0x10, 0], 0x1000);
+            reply(frame, 0x1000);
+            assert!(reply(&request, 0x1000).is_empty());
+        }
+    }
+
+    #[test]
+    fn reads_physical_address_from_hdmi_edid() {
+        let edid = include_bytes!("../../../../external/board/qemu/firmware/edid/tvos-tv.bin");
+        assert_eq!(address_from_edid(edid), Some(0x1000));
+        assert_eq!(address_from_edid(&edid[..128]), None);
+        assert_eq!(address_from_edid(&[]), None);
+    }
 }

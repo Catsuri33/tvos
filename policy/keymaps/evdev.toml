@@ -1,5 +1,5 @@
-# Linux input event codes -> remote actions.
-# Codes are the KEY_* names from linux/input-event-codes.h.
+# Navigation and media keys shared by evdev devices.
+# Keys are names from linux/input-event-codes.h or quoted decimal codes.
 # A key that is not listed does nothing.
 
 [keys]
@@ -14,9 +14,11 @@ KEY_OK = "ok"
 KEY_ESC = "back"
 KEY_BACKSPACE = "back"
 KEY_BACK = "back"
+"174" = "back" # KEY_EXIT
 KEY_HOME = "home"
 KEY_HOMEPAGE = "home"
 KEY_MENU = "menu"
+"438" = "menu" # KEY_CONTEXT_MENU
 KEY_COMPOSE = "menu"
 KEY_PLAYPAUSE = "play-pause"
 KEY_SPACE = "play-pause"
@@ -33,35 +35,6 @@ KEY_INFO = "info"
 KEY_SUBTITLE = "tracks"
 KEY_AUDIO = "tracks"
 KEY_LANGUAGE = "tracks"
-
-# Keyboard shortcuts, as in the desktop build: any keyboard (and QEMU's
-# window) gets them. On the typing screen a letter types instead; none of
-# these repeat when held.
-KEY_H = "home"
-KEY_M = "menu"
-KEY_P = "power"
-KEY_I = "info"
-KEY_T = "tracks"
-
-# Game controllers (Xbox, PlayStation, Switch Pro, generic USB pads). The
-# D-pad, the hat and the left stick all arrive as BTN_DPAD_*. Names are
-# positional: SOUTH is the bottom face button (A / Cross).
-BTN_DPAD_UP = "up"
-BTN_DPAD_DOWN = "down"
-BTN_DPAD_LEFT = "left"
-BTN_DPAD_RIGHT = "right"
-BTN_SOUTH = "ok"
-BTN_EAST = "back"
-BTN_WEST = "play-pause"
-BTN_NORTH = "info"
-BTN_TL = "rewind"
-BTN_TR = "fast-forward"
-BTN_SELECT = "back"
-BTN_START = "menu"
-BTN_MODE = "home"
-# Generic HID joysticks number their buttons instead: 1 and 2.
-BTN_TRIGGER = "ok"
-BTN_THUMB = "back"
 
 [repeat]
 # Held keys repeat at 8 steps per second after this delay.

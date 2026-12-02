@@ -15,6 +15,7 @@ pub(super) enum ChoiceKind {
     /// Which device sound goes to.
     AudioOutput,
     ScreenSaver,
+    KeyboardLayout,
     Resolution,
     RefreshRate,
     /// What to do with a saved or connected Wi-Fi network.
@@ -35,6 +36,7 @@ pub(super) enum ChoiceValue {
     /// None = Auto; else an index in `audio_device_list()`.
     AudioOutput(Option<usize>),
     ScreenSaver(u32),
+    KeyboardLayout(KeyboardLayout),
     /// The UI mode: the settings to save (None = Auto) and the TV's mode
     /// they give.
     UiMode { size: Option<(u32, u32)>, hz: Option<f64>, mode: Mode },
@@ -412,6 +414,13 @@ impl Shell {
                     })
                     .collect(),
             ),
+            ChoiceKind::KeyboardLayout => (
+                "Keyboard layout",
+                "Layout for physical USB and Bluetooth keyboards.",
+                KeyboardLayout::ALL.into_iter()
+                    .map(|layout| opt(layout.label(), String::new(), None, ChoiceValue::KeyboardLayout(layout)))
+                    .collect(),
+            ),
             ChoiceKind::Wifi(_) => unreachable!("handled above"),
             ChoiceKind::Resolution => (
                 "Resolution",
@@ -439,6 +448,7 @@ impl Shell {
                 s.audio_output.as_ref().and_then(|p| audio_list.iter().position(|d| &d.0 == p)),
             )),
             ChoiceKind::ScreenSaver => Some(ChoiceValue::ScreenSaver(s.screen_saver_minutes)),
+            ChoiceKind::KeyboardLayout => Some(ChoiceValue::KeyboardLayout(s.keyboard_layout)),
             ChoiceKind::Resolution | ChoiceKind::RefreshRate | ChoiceKind::Wifi(_) => None, // below / above
         };
         let current = match kind {
@@ -489,6 +499,7 @@ impl Shell {
             ChoiceValue::PcmChannels(v) => self.update_audio_device(|d| d.pcm_channels = v),
             ChoiceValue::AudioOutput(dev) => self.set_audio_output(dev),
             ChoiceValue::ScreenSaver(v) => self.store.update(|s| s.screen_saver_minutes = v),
+            ChoiceValue::KeyboardLayout(v) => self.store.update(|s| s.keyboard_layout = v),
             ChoiceValue::UiMode { size, hz, mode } => {
                 if i != page.current {
                     self.pick_mode(size, hz, mode);

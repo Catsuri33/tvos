@@ -79,6 +79,33 @@ Backends (`src/bin/shell/src/platform/`):
 * `headless`: renders PNGs from a scripted key sequence with simulated
   time; used for screenshots and UI regression checks.
 
+## Input
+
+The shell watches `/dev/input` for devtmpfs nodes and reads their evdev
+capabilities. `tvos-input` identifies keyboards by their letter keys,
+gamepads by their buttons or hat axes, and remotes by their navigation,
+selection and media keys. The type is per node, so a separate media-key
+node works even when it has no arrows or Enter. BlueZ and uhid supply
+Bluetooth HID nodes. USB devices use the same path.
+
+`policy/keymaps/evdev.toml` maps dedicated navigation and media keys
+by name or kernel key code. `gamepad.toml` maps gamepad buttons, including D-pad presses synthesized
+from hats and sticks. Only a keyboard supplies physical keys and its own
+modifier state for text entry. The shell uses the saved layout's table
+when it handles a key, so changes apply immediately. `keyboard.toml`
+maps letter shortcuts in both the device and desktop backends. Missing
+or invalid shortcut and gamepad maps are treated as empty. After dropped
+events, the shell reads the keyboard's held modifiers and lock state
+again. Repeat
+belongs to the device and control that started it and stops when the
+device goes away or drops events.
+
+HDMI-CEC stays in cecd. It brings up Pulse-Eight serial adapters, reads
+`/dev/cec*` and maps received operands through `cec.toml` to the same
+shell actions. It checks the Pulse-Eight physical address against the
+display's EDID every 5 s and answers Request Active Source while the
+box is selected. See [decision 0018](decisions/0018-input-devices.md).
+
 ## What this build does not do yet
 
 Stated plainly so nothing pretends otherwise:

@@ -62,6 +62,13 @@ arrows, Enter = OK, Esc/Backspace = Back, H = Home, M = Menu (quick
 settings; in the player, audio & subtitles), Space = play/pause, P = power,
 I = playback information, T = audio & subtitles.
 
+Choose the physical keyboard layout in Settings > Bluetooth & accessories:
+US QWERTY (default), French AZERTY or German QWERTZ. The desktop window
+uses the host's layout. Remotes use their navigation and media buttons,
+and controllers can navigate with the D-pad, hat or left stick. A TV
+remote that uses HDMI-CEC needs CEC enabled on the TV and a CEC adapter
+on the box, such as a Pulse-Eight USB adapter.
+
 ## State
 
 Working:
@@ -72,7 +79,7 @@ Working:
   power off and reboot;
 - input: any USB keyboard, remote or game controller (no allowlist), and
   Bluetooth controllers, keyboards and remotes paired from Settings
-  (docs/decisions/0005-usb-devices.md, 0011-bluetooth.md); CEC remote keys
+  (docs/decisions/0005-usb-devices.md, 0011-bluetooth.md, 0018-input-devices.md); CEC remote keys
   and One Touch Play where the kernel exposes a CEC device;
 - display: the TV's modes, refresh-rate matching for content, VRR where the
   GPU drives it (docs/decisions/0004-refresh-rate.md);

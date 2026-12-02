@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 use tvos_display::kms::KmsDisplay;
 use tvos_display::Mode;
 use tvos_input::{EvdevReader, InputEvent};
-use tvos_policy::{DisplayPolicy, Keymap};
+use tvos_policy::{DisplayPolicy, Keymap, TextMap};
+use tvos_settings::KeyboardLayout;
 
 enum Event {
     Input(InputEvent),
@@ -54,6 +55,8 @@ struct Kms {
     redraw_all: Rc<Cell<bool>>,
     /// The display refused the video plane for this title.
     planes_refused: Rc<Cell<bool>>,
+    layouts: [Option<TextMap>; 3],
+    shortcuts: Keymap,
     start: Instant,
     tx: Sender<Event>,
     rx: RefCell<Option<Receiver<Event>>>,
@@ -208,8 +211,18 @@ impl Platform for Kms {
             };
             for ev in first.into_iter().chain(rx.try_iter()) {
                 match ev {
-                    Event::Input(i) => {
-                        with_shell(|s| s.input(i));
+                    Event::Input(mut i) => {
+                        with_shell(|s| {
+                            let index = match s.keyboard_layout() {
+                                KeyboardLayout::Us => 0,
+                                KeyboardLayout::French => 1,
+                                KeyboardLayout::German => 2,
+                            };
+                            if let Some(layout) = self.layouts[index].as_ref().or(self.layouts[0].as_ref()) {
+                                i.translate_keyboard(layout, &self.shortcuts);
+                            }
+                            s.input(i);
+                        });
                     }
                     Event::Invoke(f) => f(),
                     Event::Quit => return Ok(()),
@@ -385,6 +398,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let video: Rc<RefCell<Option<VideoLayer>>> = Rc::new(RefCell::new(None));
     let redraw_all = Rc::new(Cell::new(false));
     let planes_refused = Rc::new(Cell::new(false));
+    let layouts = ["text", "text-fr", "text-de"].map(|name| match TextMap::load(name) {
+        Ok(map) => Some(map),
+        Err(e) => {
+            log::warn!("input: {e}");
+            None
+        }
+    });
+    let shortcuts = crate::keys::load_optional_keymap("keyboard");
+    let keymap = Keymap::load("evdev")?;
+    let gamepad = crate::keys::load_optional_keymap("gamepad");
     slint::platform::set_platform(Box::new(Kms {
         window: window.clone(),
         display: display.clone(),
@@ -394,6 +417,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         video: video.clone(),
         redraw_all: redraw_all.clone(),
         planes_refused: planes_refused.clone(),
+        layouts,
+        shortcuts,
         start: Instant::now(),
         tx: tx.clone(),
         rx: RefCell::new(Some(rx)),
@@ -403,14 +428,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     fit_window(&window, (w, h));
 
     // Input thread: evdev -> actions.
-    let keymap = Keymap::load("evdev")?;
     let input_tx = tx.clone();
     std::thread::Builder::new().name("input".into()).spawn(move || {
-        let mut reader = EvdevReader::new("/dev/input", keymap);
-        match tvos_policy::TextMap::load() {
-            Ok(t) => reader = reader.with_text(t),
-            Err(e) => log::warn!("{e}; keyboards won't type into text fields"),
-        }
+        let mut reader = EvdevReader::new("/dev/input", keymap, gamepad);
         loop {
             for ev in reader.next_events() {
                 if input_tx.send(Event::Input(ev)).is_err() {
