@@ -40,7 +40,10 @@ impl Shell {
     pub(super) fn net_request(&self, req: NetRequest) {
         self.request("netd", req, |r| match r {
             Ok(NetResponse::Error { message }) => Some((message, 2)),
-            Err(e) => Some((format!("Network service unavailable: {e}"), 2)),
+            Err(e) => {
+                log::warn!("netd unreachable: {e}");
+                Some(("The network service isn't responding. Try again.".to_string(), 2))
+            }
             _ => None,
         });
     }
@@ -55,7 +58,10 @@ impl Shell {
         self.request("btd", req, move |r| match r {
             _ if quiet => None,
             Ok(BtResponse::Error { message }) => Some((message, 2)),
-            Err(e) => Some((format!("Bluetooth service unavailable: {e}"), 2)),
+            Err(e) => {
+                log::warn!("btd unreachable: {e}");
+                Some(("The Bluetooth service isn't responding. Try again.".to_string(), 2))
+            }
             _ => None,
         });
     }

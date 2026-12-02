@@ -180,7 +180,7 @@ impl Shell {
                     s.audio_devices.insert(id.clone(), d);
                 });
                 if let Err(e) = r {
-                    self.toast(format!("Couldn't save settings: {e}"), 2);
+                    self.save_failed(e);
                 }
             }
             Key::Done => {

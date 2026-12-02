@@ -26,6 +26,9 @@ enum Event {
 
 struct Proxy(Sender<Event>);
 
+/// How often the loop looks at a paused video's ring for a new frame.
+const PAUSED_POLL: Duration = Duration::from_millis(40);
+
 impl EventLoopProxy for Proxy {
     fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
         self.0.send(Event::Quit).map_err(|_| slint::EventLoopError::EventLoopTerminated)
@@ -181,10 +184,18 @@ impl Platform for Kms {
 
             let timeout = if self.window.has_active_animations() && !self.blanked.get() {
                 Duration::ZERO
-            } else if playing_video {
+            } else if playing_video && self.video.borrow().as_ref().is_some_and(|v| v.running()) {
                 // Frames are due every few milliseconds; presenting waits
                 // for the refresh.
                 Duration::from_millis(3)
+            } else if playing_video {
+                // Paused (or not started): no frame falls due with time.
+                // Still look now and then for one the player publishes
+                // without a word (a seek while paused); its messages wake
+                // the loop anyway.
+                slint::platform::duration_until_next_timer_update()
+                    .unwrap_or(PAUSED_POLL)
+                    .min(PAUSED_POLL)
             } else {
                 slint::platform::duration_until_next_timer_update()
                     .unwrap_or(Duration::from_secs(1))
@@ -215,6 +226,8 @@ struct KmsHost {
     planes_refused: Rc<Cell<bool>>,
     blanked: Rc<Cell<bool>>,
     window: Rc<MinimalSoftwareWindow>,
+    /// The last title's video buffers, for the next one.
+    spare: RefCell<Option<crate::platform::video::Spare>>,
 }
 
 impl Host for KmsHost {
@@ -309,18 +322,22 @@ impl Host for KmsHost {
             let d = self.display.borrow();
             (d.size(), d.hdr())
         };
-        let layer = path.and_then(|p| match VideoLayer::open(std::path::Path::new(p), size, hdr) {
+        // The old frames' plane and framebuffers go first; its buffers are
+        // kept for the next title.
+        let old = self.video.borrow_mut().take();
+        let had = old.is_some();
+        if let Some(mut old) = old {
+            old.close(&mut self.display.borrow_mut());
+            *self.spare.borrow_mut() = Some(old.into_spare());
+        }
+        let layer = path.and_then(|p| match VideoLayer::open(std::path::Path::new(p), size, hdr, &mut self.spare.borrow_mut()) {
             Ok(v) => Some(v),
             Err(e) => {
                 log::error!("video: can't show {p}: {e}");
                 None
             }
         });
-        let stopped = layer.is_none() && self.video.borrow().is_some();
-        // The old frames' plane and framebuffers go first.
-        if let Some(mut old) = self.video.borrow_mut().take() {
-            old.close(&mut self.display.borrow_mut());
-        }
+        let stopped = layer.is_none() && had;
         *self.video.borrow_mut() = layer;
         if stopped {
             self.redraw_all.set(true);
@@ -405,8 +422,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let ui = AppWindow::new()?;
     ui.show()?;
-    let host = Rc::new(KmsHost { display, video, redraw_all, planes_refused, blanked, window: window.clone() });
+    let host = Rc::new(KmsHost { display, video, redraw_all, planes_refused, blanked, window: window.clone(), spare: RefCell::new(None) });
     crate::start(&ui, services::Services::start(crate::service_sink()), host, Some(Duration::from_millis(1200)));
-    ui.run()?;
+    let r = ui.run();
+    crate::with_shell(|s| s.flush_settings());
+    r?;
     Ok(())
 }

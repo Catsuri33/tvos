@@ -77,23 +77,35 @@ pub fn dir() -> PathBuf {
 
 /// Every title in `dir` whose backdrop loads, in the file's order. No
 /// folder or no file: none (Home shows its apps alone).
+#[cfg(test)]
 pub fn load(dir: &Path) -> Vec<Featured> {
+    let mut all = Vec::new();
+    load_each(dir, |f| all.push(f));
+    all
+}
+
+/// Like `load`, handing each title to `f` as soon as its pictures are
+/// decoded (Home shows the first one without waiting for the others).
+/// How many there were.
+pub fn load_each(dir: &Path, mut f: impl FnMut(Featured)) -> usize {
     let path = dir.join("featured.toml");
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => {
             log::info!("featured: {}: {e}; none shown", path.display());
-            return vec![];
+            return 0;
         }
     };
     let file: File = match toml::from_str(&text) {
         Ok(f) => f,
         Err(e) => {
             log::warn!("featured: {}: {e}", path.display());
-            return vec![];
+            return 0;
         }
     };
-    file.item
+    let mut count = 0;
+    let titles = file
+        .item
         .into_iter()
         .filter_map(|item| {
             let backdrop = match backdrop(&dir.join(&item.backdrop)) {
@@ -111,8 +123,12 @@ pub fn load(dir: &Path) -> Vec<Featured> {
                 }
             });
             Some(Featured { item, backdrop, logo })
-        })
-        .collect()
+        });
+    for t in titles {
+        count += 1;
+        f(t);
+    }
+    count
 }
 
 fn decode(path: &Path) -> Result<image::DynamicImage, String> {
@@ -155,8 +171,84 @@ fn backdrop(path: &Path) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
     let scale = (sw as f64 / w as f64).max(sh as f64 / h as f64);
     let (tw, th) = (((w as f64 * scale).round() as u32).max(sw), ((h as f64 * scale).round() as u32).max(sh));
     let scaled = if (tw, th) == (w, h) { img } else { image::imageops::thumbnail(&img, tw, th) };
-    let cropped = image::imageops::crop_imm(&scaled, (tw - sw) / 2, (th - sh) / 2, sw, sh).to_image();
+    let mut cropped = image::imageops::crop_imm(&scaled, (tw - sw) / 2, (th - sh) / 2, sw, sh).to_image();
+    shade(&mut cropped);
     Ok(SharedPixelBuffer::clone_from_slice(cropped.as_raw(), sw, sh))
+}
+
+/// The shades Home draws over a backdrop so its text and apps read on any
+/// picture, computed into the picture once instead of blended over it at
+/// every redraw: one along the left (where the title and overview are),
+/// one up from the bottom (the apps), a lighter one down from the top (the
+/// top bar). All are the ground colour (`Theme.ground`, also what's behind
+/// the pictures, so the dissolve between two shaded pictures looks as it
+/// did with the shades over both). The stops are the gradients home.slint
+/// had; positions are taken at pixel centres, as Slint does.
+const SHADES: [Shade; 3] = [
+    // @linear-gradient(90deg, #0B0D10E6 0%, #0B0D10A6 30%, #0B0D1000 62%), full stage
+    Shade { length: STAGE.0, stops: &[(0.0, 0xE6), (0.30, 0xA6), (0.62, 0x00)] },
+    // @linear-gradient(0deg, #0B0D10 0%, #0B0D10E0 22%, #0B0D1000 52%), full stage, from the bottom
+    Shade { length: STAGE.1, stops: &[(0.0, 0xFF), (0.22, 0xE0), (0.52, 0x00)] },
+    // @linear-gradient(180deg, #0B0D1099 0%, #0B0D1000 100%), the top 200 px
+    Shade { length: 200, stops: &[(0.0, 0x99), (1.0, 0x00)] },
+];
+
+/// `Theme.ground`.
+const GROUND: [f32; 3] = [11.0, 13.0, 16.0];
+
+/// A gradient of the ground colour, its alpha going through `stops`
+/// (position along the gradient, alpha).
+struct Shade {
+    /// Pixels the gradient spans.
+    length: u32,
+    stops: &'static [(f32, u8)],
+}
+
+impl Shade {
+    /// Alpha (0..=1) at position `t` along the gradient.
+    fn alpha(&self, t: f32) -> f32 {
+        let s = self.stops;
+        if t <= s[0].0 {
+            return s[0].1 as f32 / 255.0;
+        }
+        for w in s.windows(2) {
+            let ((p0, a0), (p1, a1)) = (w[0], w[1]);
+            if t <= p1 {
+                let f = if p1 > p0 { (t - p0) / (p1 - p0) } else { 1.0 };
+                return (a0 as f32 + (a1 as f32 - a0 as f32) * f) / 255.0;
+            }
+        }
+        s[s.len() - 1].1 as f32 / 255.0
+    }
+}
+
+/// Lay the shades into a stage-sized backdrop, in drawing order: the
+/// ground over the picture with the shade's alpha, then the next shade
+/// over that. Over is linear in the colour under it, so together they come
+/// to `ground * (1 - keep) + pixel * keep`, where `keep` is the product of
+/// each shade's `1 - alpha`: a factor per column (the horizontal shade)
+/// times a factor per row (the other two).
+fn shade(img: &mut image::RgbImage) {
+    let (w, h) = img.dimensions();
+    let at = |s: &Shade, i: u32| s.alpha((i as f32 + 0.5) / s.length as f32);
+    let cols: Vec<f32> = (0..w).map(|x| 1.0 - at(&SHADES[0], x)).collect();
+    let rows: Vec<f32> = (0..h)
+        .map(|y| {
+            // 0deg: from the bottom edge up; 180deg: from the top down,
+            // over its own height only.
+            let bottom = 1.0 - at(&SHADES[1], h - 1 - y);
+            let top = if y < SHADES[2].length { 1.0 - at(&SHADES[2], y) } else { 1.0 };
+            bottom * top
+        })
+        .collect();
+    for (y, row) in img.rows_mut().enumerate() {
+        for (x, p) in row.enumerate() {
+            let keep = cols[x] * rows[y];
+            for c in 0..3 {
+                p[c] = (GROUND[c] * (1.0 - keep) + p[c] as f32 * keep).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
 }
 
 /// The line under the title: "2026 · Film · Adventure, Action · 2h 52m · 12".
@@ -217,6 +309,24 @@ mod tests {
         image::RgbaImage::new(10, 10).save(&clear).unwrap();
         assert!(logo(&clear).is_err());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn shades_are_laid_into_the_backdrop() {
+        let mut img = image::RgbImage::from_pixel(STAGE.0, STAGE.1, image::Rgb([200, 100, 50]));
+        shade(&mut img);
+        // The bottom row is all ground; right of the left shade and between
+        // the top and bottom ones, the picture is as it was.
+        assert_eq!(img.get_pixel(1900, STAGE.1 - 1).0, [11, 13, 16]);
+        assert_eq!(img.get_pixel(1900, 400).0, [200, 100, 50]);
+        // The left edge, halfway down: 0xE6 of ground over the picture.
+        let k = 0xE6 as f32 / 255.0;
+        let want = |g: f32, p: f32| (g * k + p * (1.0 - k)).round() as u8;
+        let p = img.get_pixel(0, 400).0;
+        assert!((p[0] as i32 - want(11.0, 200.0) as i32).abs() <= 1, "{p:?}");
+        // Under the top bar: 0x99 at the very top, fading out by 200 px.
+        assert!(img.get_pixel(1900, 0).0[0] < 130);
+        assert_eq!(img.get_pixel(1900, 200).0, [200, 100, 50]);
     }
 
     #[test]

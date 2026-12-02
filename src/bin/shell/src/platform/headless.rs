@@ -474,6 +474,7 @@ pub fn run(script: &str, connect: bool) {
             std::process::exit(2);
         }
     }
+    with_shell(|s| s.flush_settings());
     drop(ui);
 }
 

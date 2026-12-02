@@ -49,7 +49,8 @@ impl Shell {
             return self.cec(CecRequest::Volume { up: steps > 0 }, "");
         };
         let Some(policy) = &self.volume.policy else {
-            return self.toast("No volume control: audio-formats.toml has no [volume]", 2);
+            log::error!("volume: audio-formats.toml has no [volume]");
+            return self.toast("The volume can't be changed on this device", 2);
         };
         // Up from Mute goes back to where it was muted from.
         let to = match self.volume.before_mute.take() {
@@ -81,13 +82,13 @@ impl Shell {
         if percent == v.percent {
             return;
         }
-        let r = self.store.update(|s| {
+        // Written a moment after the last step (the shell's tick), not at
+        // each of the 8 steps a second of a held key; the player hears of
+        // it at once.
+        self.store.update_later(|s| {
             let fresh = s.new_audio_device(&v.name);
             s.audio_devices.entry(v.id.clone()).or_insert(fresh).volume_percent = Some(percent);
         });
-        if let Err(e) = r {
-            return self.toast(format!("Couldn't save settings: {e}"), 2);
-        }
         if self.player.state.is_some_and(|s| s != PlaybackState::Idle) {
             self.services.player(PlayerCommand::Volume { output: v.id.clone(), percent });
         }

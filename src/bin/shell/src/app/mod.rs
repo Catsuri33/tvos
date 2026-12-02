@@ -229,6 +229,12 @@ pub struct Shell {
     notifications_version: u64,
     notifications_shown: Option<(u64, i64)>,
     asleep: bool,
+    /// The box sent the TV to standby when it went to sleep: waking wakes
+    /// the TV again.
+    tv_standby: bool,
+    /// Writing the settings failed and the user was told; cleared when a
+    /// write works again.
+    save_error_shown: bool,
     last_input: Instant,
     /// "Linux 7.1.13" (Settings > System), read once.
     kernel: String,
@@ -239,6 +245,9 @@ pub struct Shell {
     supported_formats: String,
 
     rows: Vec<RowId>,
+    /// The Settings rows and Choice pages built for the coming `sync`
+    /// (see `ViewCache`).
+    cache: Option<ViewCache>,
     m_quick: Rc<VecModel<QuickTileData>>,
     m_quick_audio: Rc<VecModel<ChoiceRow>>,
     m_notifications: Rc<VecModel<NotificationRow>>,
@@ -250,6 +259,22 @@ pub struct Shell {
     m_keys: Rc<VecModel<KeyCap>>,
     m_player_info: Rc<VecModel<InfoRow>>,
     m_player_tracks: Rc<VecModel<TrackRow>>,
+}
+
+/// What `counts` and `sync` both need and is slow to build (the Settings
+/// rows read every service's state; the audio output page lists every
+/// device): built once by `fill_cache` after an action or an update has
+/// changed the state, read by the `counts` that clamps focus and by the
+/// `sync` right after (nothing changes in between but focus indices,
+/// which none of it depends on), and dropped by that `sync`. Anywhere
+/// else they are built afresh, as without it.
+struct ViewCache {
+    /// The open Settings category's (title, rows, ids), on the Settings screen.
+    rows: Option<(String, Vec<SettingRow>, Vec<RowId>)>,
+    /// The Choice screen's page, on the Choice screen.
+    choice: Option<(ChoiceKind, ChoicePage)>,
+    /// The audio outputs, while quick settings are open.
+    quick_audio: Option<ChoicePage>,
 }
 
 fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
@@ -372,6 +397,8 @@ impl Shell {
             notifications_version: 0,
             notifications_shown: None,
             asleep: false,
+            tv_standby: false,
+            save_error_shown: false,
             last_input: Instant::now(),
             kernel: kernel_version(),
             files: FilesView::default(),
@@ -380,6 +407,7 @@ impl Shell {
                 .map(|p| p.filesystem.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", "))
                 .unwrap_or_default(),
             rows: Vec::new(),
+            cache: None,
             m_quick: Rc::new(VecModel::default()),
             m_quick_audio: Rc::new(VecModel::default()),
             m_notifications: Rc::new(VecModel::default()),
@@ -421,14 +449,33 @@ impl Shell {
         s
     }
 
+    /// Build what `counts` and `sync` share, for the state as it is now
+    /// (see `ViewCache`).
+    fn fill_cache(&mut self) {
+        self.cache = None;
+        let rows = (self.nav.screen == Screen::Settings).then(|| self.build_rows(self.nav.settings_cat));
+        let choice = match self.choice.clone() {
+            Some(k) if self.nav.screen == Screen::Choice => Some((k.clone(), self.choice_page(k))),
+            _ => None,
+        };
+        let quick_audio =
+            (self.nav.quick_open || self.nav.quick_audio.is_some()).then(|| self.choice_page(ChoiceKind::AudioOutput));
+        self.cache = Some(ViewCache { rows, choice, quick_audio });
+    }
+
     fn counts(&self) -> Counts {
+        let cache = self.cache.as_ref();
+        let enabled = |p: &ChoicePage| p.options.iter().map(|o| o.unavailable.is_none()).collect::<Vec<_>>();
         Counts {
             home_apps: data::APPS.len() + 1,
             all_apps: data::APPS.len(),
             // Off the Settings screen (a Choice or the keyboard over it, or
             // elsewhere) its rows are the ones last shown.
             setting_rows: if self.nav.screen == Screen::Settings {
-                self.build_rows(self.nav.settings_cat).2.len()
+                match cache.and_then(|c| c.rows.as_ref()) {
+                    Some(r) => r.2.len(),
+                    None => self.build_rows(self.nav.settings_cat).2.len(),
+                }
             } else {
                 self.rows.len()
             },
@@ -436,13 +483,17 @@ impl Shell {
             files_rows: self.files.entries.len(),
             files_depth: self.files.path.len(),
             choice_enabled: match self.choice.clone() {
-                Some(k) if self.nav.screen == Screen::Choice => {
-                    self.choice_page(k).options.iter().map(|o| o.unavailable.is_none()).collect()
-                }
+                Some(k) if self.nav.screen == Screen::Choice => match cache.and_then(|c| c.choice.as_ref()).filter(|c| c.0 == k) {
+                    Some((_, page)) => enabled(page),
+                    None => enabled(&self.choice_page(k)),
+                },
                 _ => vec![],
             },
             quick_audio: match self.nav.quick_audio {
-                Some(_) => self.choice_page(ChoiceKind::AudioOutput).options.iter().map(|o| o.unavailable.is_none()).collect(),
+                Some(_) => match cache.and_then(|c| c.quick_audio.as_ref()) {
+                    Some(page) => enabled(page),
+                    None => enabled(&self.choice_page(ChoiceKind::AudioOutput)),
+                },
                 None => vec![],
             },
             notifications: self.notifications.len(),
@@ -541,10 +592,11 @@ impl Shell {
 
     fn action_inner(&mut self, action: Action) {
         self.last_input = Instant::now();
+        // Whatever was built for the last sync is out of date by now.
+        self.cache = None;
         if self.asleep {
             // The first key only wakes the screen.
-            self.asleep = false;
-            self.host.set_blank(false);
+            self.wake();
             self.sync();
             return;
         }
@@ -564,12 +616,15 @@ impl Shell {
         if self.mode_confirm.is_some() && !matches!(self.nav.dialog, Some(d) if d.kind == DialogKind::ConfirmMode) {
             self.mode_revert("Refresh rate not kept");
         }
+        self.fill_cache();
         let counts = self.counts();
         self.nav.clamp(&counts);
         self.sync();
     }
 
     fn apply(&mut self, effect: Effect) {
+        // Effects change what the rows and pages show.
+        self.cache = None;
         match effect {
             Effect::Moved => {}
             Effect::LaunchApp(i) => match data::APPS[i].builtin {
@@ -592,7 +647,7 @@ impl Shell {
                 let page = self.choice_page(ChoiceKind::AudioOutput);
                 if let Some(ChoiceOption { value: ChoiceValue::AudioOutput(dev), unavailable: None, .. }) = page.options.get(i) {
                     if let Err(e) = self.set_audio_output(*dev) {
-                        self.toast(format!("Couldn't save settings: {e}"), 2);
+                        self.save_failed(e);
                     }
                 }
             }
@@ -606,11 +661,23 @@ impl Shell {
                 self.services.player(cmd);
                 self.show_controls();
             }
+            Effect::Play => {
+                self.services.player(PlayerCommand::Play);
+                self.show_controls();
+            }
+            Effect::Pause => {
+                self.services.player(PlayerCommand::Pause);
+                self.show_controls();
+            }
             Effect::Seek(delta) => {
-                let dur = self.player.info.as_ref().map(|i| i.duration_ms).unwrap_or(u64::MAX);
-                let to = (self.player.position_ms as i64 + delta).clamp(0, dur as i64) as u64;
-                self.player.position_ms = to;
-                self.services.player(PlayerCommand::Seek { position_ms: to });
+                // Nothing to seek in until the title has opened.
+                if let Some(info) = &self.player.info {
+                    let to = (self.player.position_ms as i64).saturating_add(delta).max(0) as u64;
+                    // A length of 0 is unknown (a stream): no end to stop at.
+                    let to = if info.duration_ms > 0 { to.min(info.duration_ms) } else { to };
+                    self.player.position_ms = to;
+                    self.services.player(PlayerCommand::Seek { position_ms: to });
+                }
                 self.show_controls();
             }
             Effect::PlayerControls => self.show_controls(),
@@ -618,8 +685,14 @@ impl Shell {
             Effect::PickTrack(i) => self.pick_track(i),
             Effect::StopPlayback => self.stop_playback(),
             Effect::Sleep => self.sleep(true),
-            Effect::Restart => self.init_request(InitRequest::Reboot),
-            Effect::Poweroff => self.init_request(InitRequest::Poweroff),
+            Effect::Restart => {
+                self.flush_settings();
+                self.init_request(InitRequest::Reboot)
+            }
+            Effect::Poweroff => {
+                self.flush_settings();
+                self.init_request(InitRequest::Poweroff)
+            }
             Effect::Volume(d) => self.volume_key(d),
             Effect::Mute => self.mute_key(),
             Effect::FilesOpen(i) => self.files_open(i),
@@ -644,7 +717,7 @@ impl Shell {
                     });
                     match saved {
                         Ok(()) => self.toast(format!("Now {}", mode_change_label(c.previous, c.new_mode)), 0),
-                        Err(e) => self.toast(format!("Couldn't save settings: {e}"), 2),
+                        Err(e) => self.save_failed(e),
                     }
                 }
             }
@@ -682,12 +755,57 @@ impl Shell {
         }
     }
 
+    /// Screen off (`cec_standby`: the TV too, Power > Sleep; not for the
+    /// screen saver). What plays pauses: nobody is watching.
     fn sleep(&mut self, cec_standby: bool) {
+        if self.player.state == Some(PlaybackState::Playing) {
+            self.services.player(PlayerCommand::Pause);
+        }
+        self.flush_settings();
         self.asleep = true;
         self.host.set_blank(true);
         if cec_standby {
             self.cec(CecRequest::Standby, "");
+            self.tv_standby = true;
         }
+    }
+
+    /// Screen on again, and the TV over HDMI-CEC:
+    /// - if sleeping sent the TV to standby, One Touch Play (Image View On
+    ///   and Active Source) wakes it and shows our input, as it was when it
+    ///   went: always, whatever the setting.
+    /// - otherwise (the screen saver leaves the TV alone) the TV is on, and
+    ///   perhaps on another input: "Wake switches TV input"
+    ///   (`cec_take_over_input`) decides whether we take it.
+    fn wake(&mut self) {
+        self.asleep = false;
+        self.host.set_blank(false);
+        let standby = std::mem::take(&mut self.tv_standby);
+        if standby || self.store.get().cec_take_over_input {
+            // Quiet: a box without CEC (or a desktop) wakes all the same.
+            self.request("cecd", CecRequest::ActiveSource, |r: Result<CecResponse, String>| {
+                match r {
+                    Ok(CecResponse::Error { message }) => log::warn!("cec: can't wake the TV: {message}"),
+                    Err(e) => log::info!("cec: can't wake the TV: {e}"),
+                    Ok(_) => {}
+                }
+                None
+            });
+        }
+    }
+
+    /// Settings changed and not written yet go to disk now (before sleep,
+    /// restart, power off, and when the shell exits).
+    pub fn flush_settings(&mut self) {
+        if let Err(e) = self.store.flush() {
+            log::error!("settings: can't save: {e}");
+        }
+    }
+
+    /// Saving a setting failed: in words for the user, in full in the log.
+    pub(super) fn save_failed(&mut self, e: impl std::fmt::Display) {
+        log::error!("settings: can't save: {e}");
+        self.toast("Couldn't save the change. Try again.", 2);
     }
 
     fn cec(&mut self, req: CecRequest, ok_text: &'static str) {
@@ -695,15 +813,29 @@ impl Shell {
             Ok(CecResponse::Ok) if !ok_text.is_empty() => Some((ok_text.to_string(), 0)),
             Ok(CecResponse::Error { message }) => Some((message, 2)),
             Ok(_) => None,
-            Err(_) => Some(("No HDMI-CEC connection to the TV".to_string(), 2)),
+            Err(e) => {
+                log::warn!("cec: cecd unreachable: {e}");
+                Some(("No HDMI-CEC connection to the TV".to_string(), 2))
+            }
         });
     }
 
     fn init_request(&mut self, req: InitRequest) {
-        self.request("init", req, |r| match r {
-            Ok(InitResponse::Error { message }) => Some((message, 2)),
+        let what = match req {
+            InitRequest::Reboot => "restart",
+            InitRequest::Poweroff => "power off",
+            _ => "do that",
+        };
+        self.request("init", req, move |r| match r {
+            Ok(InitResponse::Error { message }) => {
+                log::error!("init: can't {what}: {message}");
+                Some((format!("The box couldn't {what}. Try again."), 2))
+            }
             Ok(_) => None,
-            Err(_) => Some(("init isn't reachable (desktop mode?)".to_string(), 2)),
+            Err(e) => {
+                log::error!("init: unreachable, can't {what}: {e}");
+                Some((format!("The box couldn't {what}. Try again."), 2))
+            }
         });
     }
 
@@ -728,6 +860,22 @@ impl Shell {
 
     /// Updates from other processes.
     pub fn update(&mut self, u: Update) {
+        // The player's position (4/s) and figures (1/s) only change the
+        // player screen: no rebuilding the rest.
+        let u = match u {
+            Update::Player(ev) => match *ev {
+                PlayerEvent::Position { position_ms } => {
+                    self.player.position_ms = position_ms;
+                    return self.sync_player_light();
+                }
+                PlayerEvent::Stats { stats } => {
+                    self.player.stats = Some(stats);
+                    return self.sync_player_light();
+                }
+                ev => Update::Player(Box::new(ev)),
+            },
+            u => u,
+        };
         // Rows above the focused one may appear or vanish (a network joins,
         // an interface gets an address): keep focus on the same item.
         let focused = self
@@ -737,7 +885,12 @@ impl Shell {
             .filter(|id| *id != RowId::Info && self.nav.screen == Screen::Settings);
         self.update_inner(u);
         if let Some(id) = focused {
-            let (_, _, ids) = self.build_rows(self.nav.settings_cat);
+            // `sync` just built them, on the Settings screen.
+            let ids = if self.nav.screen == Screen::Settings {
+                self.rows.clone()
+            } else {
+                self.build_rows(self.nav.settings_cat).2
+            };
             if let Some(i) = ids.iter().position(|x| *x == id) {
                 if i != self.nav.settings_row {
                     self.nav.settings_row = i;
@@ -748,6 +901,7 @@ impl Shell {
     }
 
     fn update_inner(&mut self, u: Update) {
+        self.cache = None;
         match u {
             Update::Net(n) => {
                 // A link became usable (address obtained): say which.
@@ -796,6 +950,7 @@ impl Shell {
             }
             Update::Player(ev) => self.player_event(*ev),
         }
+        self.fill_cache();
         let c = self.counts();
         self.nav.clamp(&c);
         self.sync();
@@ -805,6 +960,17 @@ impl Shell {
     pub fn tick(&mut self) {
         let now = Instant::now();
         self.display_changed();
+        // Changes made many times a second (volume) are written a moment later.
+        match self.store.flush_due() {
+            Ok(()) if !self.store.pending() => self.save_error_shown = false,
+            Ok(()) => {}
+            Err(e) if !self.save_error_shown => {
+                // Tried again every tick; said once.
+                self.save_error_shown = true;
+                self.save_failed(e);
+            }
+            Err(_) => {}
+        }
         // Look for devices to pair while the Bluetooth page is on screen
         // (and Bluetooth is on; not on a device's page: scanning slows its
         // connection down).
@@ -942,18 +1108,72 @@ impl Shell {
         }
     }
 
-    fn sync_player_controls(&self, ui: &AppWindow) {
+    /// The player controls are up.
+    fn player_controls_shown(&self) -> bool {
         let p = &self.player;
         let info_open = self.nav.player_info && self.nav.screen == Screen::Player;
-        ui.set_player_controls(
-            !info_open && (p.state != Some(PlaybackState::Playing) || p.controls_until.is_some_and(|t| Instant::now() < t)),
-        );
+        !info_open && (p.state != Some(PlaybackState::Playing) || p.controls_until.is_some_and(|t| Instant::now() < t))
+    }
+
+    fn sync_player_controls(&self, ui: &AppWindow) {
+        let shown = self.player_controls_shown();
+        ui.set_player_controls(shown);
+        self.sync_player_time(ui, shown);
+    }
+
+    /// The time and progress bar, only while the controls show them
+    /// (hidden, they'd be redrawn for nothing; they're set again when the
+    /// controls come up).
+    fn sync_player_time(&self, ui: &AppWindow, shown: bool) {
+        let p = &self.player;
+        let Some(_) = &p.now else { return };
+        if !shown || self.nav.screen != Screen::Player {
+            return;
+        }
+        let dur = p.info.as_ref().map(|i| i.duration_ms).unwrap_or(0).max(1);
+        ui.set_player_elapsed(data::fmt_duration(p.position_ms).into());
+        ui.set_player_remaining(format!("-{}", data::fmt_duration(dur.saturating_sub(p.position_ms))).into());
+        ui.set_player_progress((p.position_ms as f32 / dur as f32).clamp(0.0, 1.0));
+    }
+
+    /// After the player's position or figures: its controls and its
+    /// information panel, nothing else.
+    fn sync_player_light(&mut self) {
+        if self.asleep {
+            return;
+        }
+        let Some(ui) = self.ui.upgrade() else { return };
+        self.sync_player_controls(&ui);
+        if self.nav.player_info && self.nav.screen == Screen::Player {
+            self.sync_player_info();
+        }
+    }
+
+    /// The information panel's rows (the model the window already has).
+    fn sync_player_info(&self) {
+        let mut last = "";
+        let rows: Vec<InfoRow> = self
+            .player_info_lines()
+            .into_iter()
+            .map(|l| {
+                let header = if l.header != last { l.header } else { "" };
+                last = l.header;
+                InfoRow { header: header.into(), label: l.label.into(), value: l.value.into(), warn: l.warn }
+            })
+            .collect();
+        update_model(&self.m_player_info, rows);
     }
 
     /// Push the state into the window: everything that can be on screen
     /// now (lists of screens that aren't shown keep what they had).
     pub fn sync(&mut self) {
+        // Built for this sync by `fill_cache`, or nothing: never kept past it.
+        let cache = self.cache.take();
         let Some(ui) = self.ui.upgrade() else { return };
+        let (cached_rows, cached_choice, cached_quick) = match cache {
+            Some(c) => (c.rows, c.choice, c.quick_audio),
+            None => (None, None, None),
+        };
         let n = &self.nav;
         ui.set_reduce_motion(self.store.get().reduce_motion);
         ui.set_screen(n.screen.index());
@@ -989,7 +1209,7 @@ impl Shell {
         ui.set_quick_audio_focus(n.quick_audio.map(|i| i as i32).unwrap_or(-1));
         ui.set_quick_notif_focus(n.quick_notif.map(|i| i as i32).unwrap_or(-1));
         if n.quick_open {
-            let page = self.choice_page(ChoiceKind::AudioOutput);
+            let page = cached_quick.unwrap_or_else(|| self.choice_page(ChoiceKind::AudioOutput));
             update_model(&self.m_quick, self.quick_tiles(&ui, &page));
             update_model(&self.m_quick_audio, choice_rows(&page, false));
         }
@@ -1001,7 +1221,7 @@ impl Shell {
         ui.set_settings_in_detail(n.settings_in_detail);
         ui.set_settings_row(n.settings_row as i32);
         if screen == Screen::Settings {
-            let (title, rows, ids) = self.build_rows(self.nav.settings_cat);
+            let (title, rows, ids) = cached_rows.unwrap_or_else(|| self.build_rows(self.nav.settings_cat));
             ui.set_detail_title(title.into());
             update_model(&self.m_rows, rows);
             self.rows = ids;
@@ -1010,14 +1230,13 @@ impl Shell {
         match screen {
             Screen::Files => self.sync_files(&ui),
             Screen::Keyboard => self.sync_keyboard(&ui),
-            Screen::Choice => self.sync_choice(&ui),
+            Screen::Choice => self.sync_choice(&ui, cached_choice),
             _ => {}
         }
 
         // Player
         let p = &self.player;
         if let Some(now) = &p.now {
-            let dur = p.info.as_ref().map(|i| i.duration_ms).unwrap_or(0).max(1);
             ui.set_player_title(now.title.as_str().into());
             let fps = p
                 .info
@@ -1026,9 +1245,6 @@ impl Shell {
                 .map(|i| format!(" · {:.3} fps", i.frame_rate()).replace(".000", ""))
                 .unwrap_or_default();
             ui.set_player_subtitle(format!("{}{fps}", now.subtitle).into());
-            ui.set_player_elapsed(data::fmt_duration(p.position_ms).into());
-            ui.set_player_remaining(format!("-{}", data::fmt_duration(dur.saturating_sub(p.position_ms))).into());
-            ui.set_player_progress((p.position_ms as f32 / dur as f32).clamp(0.0, 1.0));
         }
         ui.set_player_video(p.video && screen == Screen::Player);
         ui.set_player_playing(p.state == Some(PlaybackState::Playing));
@@ -1037,17 +1253,7 @@ impl Shell {
         ui.set_player_info_open(info_open);
         ui.set_player_info_scroll(self.nav.player_info_scroll as i32);
         if info_open {
-            let mut last = "";
-            let rows: Vec<InfoRow> = self
-                .player_info_lines()
-                .into_iter()
-                .map(|l| {
-                    let header = if l.header != last { l.header } else { "" };
-                    last = l.header;
-                    InfoRow { header: header.into(), label: l.label.into(), value: l.value.into(), warn: l.warn }
-                })
-                .collect();
-            update_model(&self.m_player_info, rows);
+            self.sync_player_info();
         }
         let tracks_open = self.nav.player_tracks.is_some() && screen == Screen::Player;
         ui.set_player_tracks_open(tracks_open);
@@ -1075,9 +1281,12 @@ impl Shell {
     }
 
     /// The Choice screen's title, options and scroll.
-    fn sync_choice(&mut self, ui: &AppWindow) {
+    fn sync_choice(&mut self, ui: &AppWindow, cached: Option<(ChoiceKind, ChoicePage)>) {
         let Some(kind) = self.choice.clone() else { return };
-        let page = self.choice_page(kind);
+        let page = match cached.filter(|c| c.0 == kind) {
+            Some((_, page)) => page,
+            None => self.choice_page(kind),
+        };
         // Keep the focused option in view (fixed row heights, 8px apart).
         let focus = self.nav.choice_focus.min(page.options.len().saturating_sub(1));
         let mut top = 0.0;

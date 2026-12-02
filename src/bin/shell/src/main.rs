@@ -127,6 +127,7 @@ fn run_desktop() {
     let ui = AppWindow::new().expect("create window");
     start(&ui, services::Services::start(service_sink()), Rc::new(app::NoHost), Some(Duration::from_millis(1200)));
     ui.run().expect("event loop");
+    with_shell(|s| s.flush_settings());
 }
 
 #[cfg(not(feature = "desktop"))]

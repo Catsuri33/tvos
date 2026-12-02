@@ -96,8 +96,20 @@ pub struct FrameTotals {
     pub late_us_sum: u64,
 }
 
+/// A finished layer's big buffers (the UI at the screen's size, and in
+/// the HDR signal), kept for the next title: at 4K each is 33 MB to
+/// allocate and clear again.
+#[derive(Default)]
+pub struct Spare {
+    overlay: Vec<PremultipliedRgbaColor>,
+    ui_hdr: Vec<u32>,
+}
+
 impl VideoLayer {
-    pub fn open(path: &Path, (w, h): (u32, u32), hdr: Option<Eotf>) -> std::io::Result<Self> {
+    /// Show the ring at `path`, reusing `spare`'s buffers when they are of
+    /// the screen's size (their old contents don't matter: the layer
+    /// starts `fresh`, so all of the UI is drawn again before it is read).
+    pub fn open(path: &Path, (w, h): (u32, u32), hdr: Option<Eotf>, spare: &mut Option<Spare>) -> std::io::Result<Self> {
         let ring = Ring::open(path)?;
         // The player's DMA-BUFs are taken from its process.
         let pidfd = match ring.kind() {
@@ -118,9 +130,20 @@ impl VideoLayer {
             ring.size(),
             hdr.map(|e| format!(", {e:?} signal")).unwrap_or_default()
         );
+        let n = w as usize * h as usize;
+        let Spare { overlay, ui_hdr } = spare.take().unwrap_or_default();
+        let overlay = if overlay.len() == n { overlay } else { vec![CLEAR; n] };
+        // Kept while SDR too (unused then), for the next HDR title.
+        let ui_hdr = if ui_hdr.len() == n || (hdr.is_none() && !ui_hdr.is_empty()) {
+            ui_hdr
+        } else if hdr.is_some() {
+            vec![0; n]
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             ring,
-            overlay: vec![CLEAR; w as usize * h as usize],
+            overlay,
             rows: vec![false; h as usize],
             width: w as usize,
             height: h as usize,
@@ -129,7 +152,7 @@ impl VideoLayer {
             fresh: true,
             stats: (0, 0, Instant::now()),
             totals: FrameTotals::default(),
-            ui_hdr: if hdr.is_some() { vec![0; w as usize * h as usize] } else { Vec::new() },
+            ui_hdr,
             colours: ColourCache::new(),
             hdr: hdr.map(SdrInHdr::new),
             pidfd,
@@ -144,11 +167,22 @@ impl VideoLayer {
         })
     }
 
+    /// The big buffers, for the next title (after `close`).
+    pub fn into_spare(mut self) -> Spare {
+        Spare { overlay: std::mem::take(&mut self.overlay), ui_hdr: std::mem::take(&mut self.ui_hdr) }
+    }
+
     /// The display was reset (mode, signal, blanking): the video plane went
     /// back to the UI, and the UI plane's buffers are new.
     pub fn display_reset(&mut self) {
         self.fresh = true;
         self.on_plane = false;
+    }
+
+    /// The media clock runs: frames fall due with time (not paused, not
+    /// waiting for the first frame).
+    pub fn running(&self) -> bool {
+        self.ring.clock().rate != 0
     }
 
     /// Frames go on the video plane (a plane ring the display hasn't refused).
@@ -539,7 +573,7 @@ mod tests {
         let i = ring.acquire().unwrap();
         ring.frame_mut(i).chunks_mut(4).for_each(|p| p.copy_from_slice(&[0x40, 0x80, 0xC0, 0])); // B G R X
         ring.publish(i, 0, 0);
-        let mut v = VideoLayer::open(&path, (4, 2), None).unwrap();
+        let mut v = VideoLayer::open(&path, (4, 2), None, &mut None).unwrap();
         assert!(v.tick(Duration::ZERO));
         // Row 1, pixel 0: half-transparent white (premultiplied 128).
         v.overlay[4] = PremultipliedRgbaColor { red: 128, green: 128, blue: 128, alpha: 128 };
@@ -586,7 +620,7 @@ mod tests {
         let i = ring.acquire().unwrap();
         ring.frame_mut(i).fill(0x40);
         ring.publish(i, 0, 0);
-        let mut v = VideoLayer::open(&path, (w, h), Some(Eotf::Pq)).unwrap();
+        let mut v = VideoLayer::open(&path, (w, h), Some(Eotf::Pq), &mut None).unwrap();
         v.tick(Duration::ZERO);
         // A panel over the right third: varied colours, partly transparent.
         for y in 0..h as usize {
@@ -624,7 +658,7 @@ mod tests {
         let i = ring.acquire().unwrap();
         ring.frame_mut(i).fill(0);
         ring.publish(i, 0, 0);
-        let mut v = VideoLayer::open(&path, (2, 1), Some(Eotf::Pq)).unwrap();
+        let mut v = VideoLayer::open(&path, (2, 1), Some(Eotf::Pq), &mut None).unwrap();
         assert!(v.tick(Duration::ZERO));
         v.overlay[0] = PremultipliedRgbaColor { red: 255, green: 255, blue: 255, alpha: 255 };
         v.overlay[1] = PremultipliedRgbaColor { red: 128, green: 128, blue: 128, alpha: 128 };
@@ -666,7 +700,7 @@ mod tests {
             0,
             0,
         );
-        let mut v = VideoLayer::open(&path, (4, 2), None).unwrap();
+        let mut v = VideoLayer::open(&path, (4, 2), None, &mut None).unwrap();
         assert!(v.planes() && !v.on_plane());
         assert!(v.tick(Duration::ZERO));
         let mut dst = vec![0xDEAD_BEEFu32; 4 * 2];

@@ -151,7 +151,12 @@ pub enum Effect {
     QuickAudioChoose(usize),
     /// "Clear all" in the quick settings' notifications.
     ClearNotifications,
+    /// Play if paused, pause if playing (OK, the Play/Pause key).
     PlayPause,
+    /// The Play key: play (never pauses).
+    Play,
+    /// The Pause key: pause (never plays).
+    Pause,
     Seek(i64),
     StopPlayback,
     Sleep,
@@ -396,8 +401,10 @@ impl Nav {
         // Global keys first.
         match action {
             Action::Home => {
+                // Leaving the player stops what plays, as Back does.
+                let playing = self.screen == Screen::Player;
                 self.go_home();
-                return vec![Effect::Moved];
+                return vec![if playing { Effect::StopPlayback } else { Effect::Moved }];
             }
             Action::VolumeUp => return vec![Effect::Volume(1)],
             Action::VolumeDown => return vec![Effect::Volume(-1)],
@@ -856,7 +863,9 @@ impl Nav {
                     self.player_tracks = None;
                     return vec![Effect::Moved];
                 }
-                Action::PlayPause | Action::Play | Action::Pause => return vec![Effect::PlayPause],
+                Action::PlayPause => return vec![Effect::PlayPause],
+                Action::Play => return vec![Effect::Play],
+                Action::Pause => return vec![Effect::Pause],
                 _ => return vec![],
             }
         }
@@ -886,7 +895,9 @@ impl Nav {
                 vec![Effect::Moved]
             }
             Action::Back | Action::Stop => vec![Effect::StopPlayback],
-            Action::Ok | Action::PlayPause | Action::Play | Action::Pause => vec![Effect::PlayPause],
+            Action::Ok | Action::PlayPause => vec![Effect::PlayPause],
+            Action::Play => vec![Effect::Play],
+            Action::Pause => vec![Effect::Pause],
             Action::Left | Action::Rewind => vec![Effect::Seek(-10_000)],
             Action::Right | Action::FastForward => vec![Effect::Seek(30_000)],
             Action::Menu | Action::Tracks => vec![Effect::PlayerTracks],
@@ -1132,6 +1143,26 @@ mod tests {
         assert_eq!(n.handle(Action::Back, &c), vec![Effect::StopPlayback]);
         n.leave_player();
         assert_eq!(n.screen, Screen::Home);
+        // Play plays and Pause pauses; only Play/Pause (and OK) toggle.
+        n.open_player();
+        assert_eq!(n.handle(Action::Play, &c), vec![Effect::Play]);
+        assert_eq!(n.handle(Action::Pause, &c), vec![Effect::Pause]);
+        assert_eq!(n.handle(Action::PlayPause, &c), vec![Effect::PlayPause]);
+        n.open_player_tracks(0);
+        assert_eq!(n.handle(Action::Pause, &c), vec![Effect::Pause]);
+        assert_eq!(n.handle(Action::Play, &c), vec![Effect::Play]);
+    }
+
+    #[test]
+    fn home_from_the_player_stops_playback() {
+        let c = counts();
+        let mut n = booted();
+        n.open_player();
+        assert_eq!(n.handle(Action::Home, &c), vec![Effect::StopPlayback]);
+        assert_eq!(n.screen, Screen::Home);
+        // Elsewhere, Home only goes home.
+        n.open_settings(CAT_SYSTEM);
+        assert_eq!(n.handle(Action::Home, &c), vec![Effect::Moved]);
     }
 
     #[test]

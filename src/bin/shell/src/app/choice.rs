@@ -511,7 +511,7 @@ impl Shell {
             }
         };
         if let Err(e) = res {
-            self.toast(format!("Couldn't save settings: {e}"), 2);
+            self.save_failed(e);
         }
     }
 
@@ -527,7 +527,7 @@ impl Shell {
                 s.ui_refresh_hz = hz;
             });
             if let Err(e) = saved {
-                self.toast(format!("Couldn't save settings: {e}"), 2);
+                self.save_failed(e);
             }
             return;
         }
@@ -546,7 +546,10 @@ impl Shell {
                 });
                 self.nav.dialog = Some(Dialog { kind: DialogKind::ConfirmMode, focus: CONFIRM_REVERT });
             }
-            Err(e) => self.toast(format!("The TV refused {}: {e}", mode_change_label(previous, mode)), 2),
+            Err(e) => {
+                log::warn!("display: can't switch to {}: {e}", mode.label());
+                self.toast(format!("The TV couldn't switch to {}", mode_change_label(previous, mode)), 2)
+            }
         }
     }
 
@@ -561,7 +564,10 @@ impl Shell {
                 log::info!("display: back to {} ({why})", c.previous.label());
                 self.toast(format!("Back to {}", mode_change_label(c.new_mode, c.previous)), 1);
             }
-            Err(e) => self.toast(format!("Couldn't go back to {}: {e}", mode_change_label(c.new_mode, c.previous)), 2),
+            Err(e) => {
+                log::warn!("display: can't go back to {} ({why}): {e}", c.previous.label());
+                self.toast(format!("Couldn't go back to {}", mode_change_label(c.new_mode, c.previous)), 2)
+            }
         }
     }
 }

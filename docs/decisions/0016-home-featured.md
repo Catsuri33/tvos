@@ -23,7 +23,13 @@ apps on the plain ground.
 
 **Pictures.** Decoded once at start, off the UI thread (WebP, JPEG, PNG),
 scaled to fill the 1920x1080 stage and cropped in the middle, so drawing
-one is a copy. A logo (transparent around the title) is trimmed of its
+one is a copy. The three shades that keep the text readable (from the
+left, the bottom and the top, into the ground colour) are laid into the
+picture's pixels when it is decoded, not drawn over it on every frame:
+the same look, a third of the work per redraw, and the dissolve is
+unchanged (shading by a constant colour commutes with the cross-fade).
+Each title is handed to Home as soon as it is decoded, so the first one
+shows without waiting for the others. A logo (transparent around the title) is trimmed of its
 clear margins and scaled down to fit 540x240, from the left where the
 text title would start; a text title wraps within the same 540 px, so
 every title is about as wide. A picture that would take more than 96 MB to

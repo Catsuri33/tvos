@@ -440,7 +440,7 @@ impl Shell {
             }
             RowId::Resolution | RowId::RefreshRate => {
                 if self.display().is_none() {
-                    self.toast("No display is owned in this mode", 1);
+                    self.toast("Display settings aren't available here", 1);
                 } else if id == RowId::Resolution {
                     self.open_choice(ChoiceKind::Resolution);
                 } else {
@@ -463,7 +463,7 @@ impl Shell {
             }
         };
         if let Err(e) = res {
-            self.toast(format!("Couldn't save settings: {e}"), 2);
+            self.save_failed(e);
         }
     }
 

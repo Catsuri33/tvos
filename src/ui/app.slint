@@ -331,6 +331,7 @@ export component AppWindow inherits Window {
             width: self.w;
             height: toast.preferred-height;
             opacity: root.toast-visible ? 1 : 0;
+            visible: self.opacity > 0;
             animate opacity, x, y { duration: Theme.toast; easing: Theme.ease; }
             border-radius: Theme.radius-tile;
             background: Theme.surface-3;

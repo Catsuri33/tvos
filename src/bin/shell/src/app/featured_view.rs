@@ -24,9 +24,10 @@ impl Shell {
         self.featured.loading = std::thread::Builder::new()
             .name("featured".into())
             .spawn(move || {
-                let items = featured::load(&dir);
-                log::info!("featured: {} titles from {}", items.len(), dir.display());
-                on_ui(move |s| s.featured_loaded(items));
+                // Each title goes up as soon as it is decoded: Home shows
+                // the first while the others are still decoding.
+                let n = featured::load_each(&dir, |f| on_ui(move |s| s.featured_loaded(f)));
+                log::info!("featured: {n} titles from {}", dir.display());
             })
             .ok();
     }
@@ -43,22 +44,22 @@ impl Shell {
         self.featured_tick(Instant::now());
     }
 
-    fn featured_loaded(&mut self, items: Vec<Featured>) {
-        let rows: Vec<FeaturedItem> = items
-            .into_iter()
-            .map(|f| FeaturedItem {
-                title: f.item.title.as_str().into(),
-                has_logo: f.logo.is_some(),
-                logo: f.logo.map(slint::Image::from_rgba8).unwrap_or_default(),
-                details: featured::details(&f.item).into(),
-                overview: f.item.overview.as_str().into(),
-                backdrop: slint::Image::from_rgb8(f.backdrop),
-            })
-            .collect();
-        self.featured.count = rows.len();
-        self.featured.index = 0;
-        self.featured.next_at = Some(Instant::now() + EVERY);
-        self.m_featured.set_vec(rows);
+    /// One more title, after those already shown.
+    fn featured_loaded(&mut self, f: Featured) {
+        let row = FeaturedItem {
+            title: f.item.title.as_str().into(),
+            has_logo: f.logo.is_some(),
+            logo: f.logo.map(slint::Image::from_rgba8).unwrap_or_default(),
+            details: featured::details(&f.item).into(),
+            overview: f.item.overview.as_str().into(),
+            backdrop: slint::Image::from_rgb8(f.backdrop),
+        };
+        self.m_featured.push(row);
+        self.featured.count = self.m_featured.row_count();
+        if self.featured.count == 1 {
+            self.featured.index = 0;
+            self.featured.next_at = Some(Instant::now() + EVERY);
+        }
     }
 
     /// Next title when its time is up, only while Home is what's on

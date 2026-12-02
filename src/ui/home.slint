@@ -40,19 +40,10 @@ export component HomeScreen {
         visible: self.opacity > 0;
         animate opacity { duration: Theme.featured-fade; easing: ease-in-out; }
     }
-    // Shade where the text and the apps sit, so they read on any picture;
-    // the top bar gets a lighter one.
-    if root.featured.length > 0: Rectangle {
-        background: @linear-gradient(90deg, #0B0D10E6 0%, #0B0D10A6 30%, #0B0D1000 62%);
-    }
-    if root.featured.length > 0: Rectangle {
-        background: @linear-gradient(0deg, #0B0D10 0%, #0B0D10E0 22%, #0B0D1000 52%);
-    }
-    if root.featured.length > 0: Rectangle {
-        height: 200px;
-        y: 0;
-        background: @linear-gradient(180deg, #0B0D1099 0%, #0B0D1000 100%);
-    }
+    // The shades where the text and the apps sit (so they read on any
+    // picture) and under the top bar are in the backdrops' pixels, laid in
+    // when they're decoded (featured.rs, `SHADES`): drawn here, three
+    // full-screen gradients were blended over the picture at every redraw.
 
     // The featured title's name and details, bottom-left above the apps.
     for f[i] in root.featured: Rectangle {

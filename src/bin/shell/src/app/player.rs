@@ -184,6 +184,13 @@ impl Shell {
             PlayerEvent::Notice { message } => self.toast(message, 1),
             PlayerEvent::Stats { stats } => self.player.stats = Some(stats),
             PlayerEvent::Opened { info } => {
+                // Only for the title being opened: one the user already
+                // left (Back or Home while it opened) must not switch the
+                // TV's refresh rate or HDR under the menus, nor play.
+                if self.player.state != Some(PlaybackState::Opening) || self.nav.screen != Screen::Player {
+                    log::info!("player: {} opened after it was left; ignored", info.uri);
+                    return;
+                }
                 if info.width > 0 {
                     // The content's frame rate and HDR decide the output;
                     // both change together, so the TV resyncs once. Frames
