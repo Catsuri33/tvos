@@ -18,6 +18,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
+use std::time::{Duration, Instant};
 use tvos_policy::DisplayPolicy;
 
 mod planes;
@@ -137,8 +138,12 @@ pub struct KmsDisplay {
     buffers: [DumbBuffer; 2],
     maps: [Mapping; 2],
     fbs: [framebuffer::Handle; 2],
-    /// When the last page flip reached the screen (vblank pacing).
+    /// When the last page flip reached the screen (vblank pacing): the
+    /// kernel's timestamp of the flip, not when we read its event.
     last_flip: Option<std::time::Instant>,
+    /// A flip whose event didn't come in time (see `wait_flip`): read
+    /// before anything else is committed.
+    flip_pending: bool,
     back: usize,
     present: Present,
     /// Rectangles copied into the scanout buffers last frame: with two
@@ -170,6 +175,29 @@ pub struct KmsDisplay {
     /// Video framebuffers let go of: destroyed after the next flip (taking
     /// one away while the screen shows it would turn its plane off).
     retired: Vec<VideoFb>,
+}
+
+/// How long one wait for a page flip event lasts, and how many are made
+/// before the flip is given up on (a 24 Hz refresh is 42 ms).
+const FLIP_WAIT: Duration = Duration::from_millis(100);
+const FLIP_TRIES: u32 = 3;
+
+/// CLOCK_MONOTONIC now, the clock of DRM event timestamps.
+fn monotonic_now() -> Duration {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+}
+
+/// The `Instant` of a flip from its event's timestamp (`stamp`, on
+/// CLOCK_MONOTONIC like `Instant` on Linux): `now` minus how long ago it
+/// was. A timestamp that doesn't make sense (none, in the future, more than
+/// a second old: a driver on another clock) gives `now`, when it was read.
+fn flip_instant(stamp: Duration, mono_now: Duration, now: Instant) -> Instant {
+    match mono_now.checked_sub(stamp) {
+        Some(age) if !stamp.is_zero() && age < Duration::from_secs(1) => now.checked_sub(age).unwrap_or(now),
+        _ => now,
+    }
 }
 
 /// Scanout buffers, their framebuffers and their mappings.
@@ -294,6 +322,7 @@ impl KmsDisplay {
             maps: [m0, m1],
             fbs: [f0, f1],
             last_flip: None,
+            flip_pending: false,
             // Damage mode draws into the buffer on screen.
             back: if present == Present::Flip { 1 } else { 0 },
             present,
@@ -443,9 +472,13 @@ impl KmsDisplay {
             // A blocking commit: returns once the frame is on screen.
             return self.card.dirty_framebuffer(self.fbs[self.back], &clips);
         }
+        self.settle_flip();
         let fb = self.fbs[self.back];
         match self.card.page_flip(self.crtc, fb, PageFlipFlags::EVENT, None) {
             Ok(()) => self.wait_flip()?,
+            // The late flip still hasn't happened: skip this frame rather
+            // than wait (the UI keeps running; the next frame tries again).
+            Err(e) if self.flip_pending && e.raw_os_error() == Some(libc::EBUSY) => return Ok(()),
             // Drivers without page flip support: fall back to a mode set.
             Err(_) => {
                 let mode = self.card.get_crtc(self.crtc)?.mode();
@@ -456,14 +489,57 @@ impl KmsDisplay {
         Ok(())
     }
 
-    /// Block until the flip event arrives (vblank-paced).
+    /// Wait for the flip event (vblank-paced), but not forever: a driver or
+    /// TV that never completes a flip must not freeze the UI. After
+    /// `FLIP_TRIES` waits of `FLIP_WAIT` the flip is taken as done and its
+    /// event read later (`settle_flip`).
     fn wait_flip(&mut self) -> io::Result<()> {
+        for _ in 0..FLIP_TRIES {
+            if self.read_flip(FLIP_WAIT)? {
+                return Ok(());
+            }
+        }
+        log::warn!("display: no page flip event after {:?}; going on without it", FLIP_WAIT * FLIP_TRIES);
+        self.flip_pending = true;
+        self.last_flip = None;
+        Ok(())
+    }
+
+    /// Before the next commit: read the event of a flip that was late, so
+    /// the commit isn't refused as busy (and that event isn't taken for the
+    /// next flip's).
+    fn settle_flip(&mut self) {
+        if self.flip_pending && !self.read_flip(FLIP_WAIT).unwrap_or(false) {
+            log::debug!("display: the late page flip is still pending");
+        }
+    }
+
+    /// Wait up to `timeout` for a page flip event. Did it come?
+    fn read_flip(&mut self, timeout: Duration) -> io::Result<bool> {
+        use std::os::fd::AsRawFd;
+        let deadline = Instant::now() + timeout;
         loop {
-            for ev in self.card.receive_events()? {
-                if let drm::control::Event::PageFlip(_) = ev {
-                    self.last_flip = Some(std::time::Instant::now());
-                    return Ok(());
+            let left = deadline.saturating_duration_since(Instant::now());
+            let mut pfd = libc::pollfd { fd: self.card.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            let r = unsafe { libc::poll(&mut pfd, 1, left.as_millis().min(i32::MAX as u128) as i32) };
+            if r < 0 {
+                let e = io::Error::last_os_error();
+                if e.kind() == io::ErrorKind::Interrupted {
+                    continue;
                 }
+                return Err(e);
+            }
+            if r > 0 {
+                for ev in self.card.receive_events()? {
+                    if let drm::control::Event::PageFlip(f) = ev {
+                        self.last_flip = Some(flip_instant(f.duration, monotonic_now(), Instant::now()));
+                        self.flip_pending = false;
+                        return Ok(true);
+                    }
+                }
+            }
+            if left.is_zero() || r == 0 {
+                return Ok(false);
             }
         }
     }
@@ -848,6 +924,7 @@ impl KmsDisplay {
     pub fn present_planes(&mut self, video: &Placement, ui: UiPlane) -> io::Result<()> {
         use drm::control::AtomicCommitFlags;
         let req = self.plane_request(video, ui).ok_or_else(|| io::Error::other("no video planes"))?;
+        self.settle_flip();
         self.card.atomic_commit(AtomicCommitFlags::PAGE_FLIP_EVENT | AtomicCommitFlags::NONBLOCK, req)?;
         self.wait_flip()?;
         self.in_planes = true;
@@ -869,6 +946,8 @@ impl KmsDisplay {
     /// drawn again: the caller redraws everything), the UI plane off, its
     /// buffers and every video framebuffer let go of.
     pub fn leave_planes(&mut self) -> io::Result<()> {
+        // Every mode or HDR change comes through here first.
+        self.settle_flip();
         if !self.in_planes {
             self.drop_plane_buffers();
             return Ok(());
@@ -1079,6 +1158,22 @@ pub fn find_card(policy: &DisplayPolicy) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flip_time_comes_from_the_kernel_timestamp() {
+        let now = Instant::now();
+        let mono = Duration::from_secs(1000);
+        // Flipped 7 ms before the event was read.
+        assert_eq!(flip_instant(mono - Duration::from_millis(7), mono, now), now - Duration::from_millis(7));
+        // Nonsense timestamps: when the event was read.
+        assert_eq!(flip_instant(Duration::ZERO, mono, now), now);
+        assert_eq!(flip_instant(mono + Duration::from_millis(5), mono, now), now);
+        assert_eq!(flip_instant(mono - Duration::from_secs(5), mono, now), now);
+        // Same clock as Instant: a stamp taken now lands within a millisecond.
+        let stamp = monotonic_now();
+        let t = flip_instant(stamp, monotonic_now(), Instant::now());
+        assert!(Instant::now().duration_since(t) < Duration::from_millis(5));
+    }
 
     /// Two scanout buffers flipped every frame, a shadow frame changed in
     /// random rectangles: after every flip, the buffer on screen must equal

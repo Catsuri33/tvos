@@ -23,3 +23,12 @@ at 1080p, rendering averages ~3 ms and frames hold 60 Hz.
 
 Rendering 4K in the VM was also wasted: the host window is about 1080p, so
 the viewer scaled every frame down again, which made text shimmer.
+
+## Flip events (added later)
+
+A flip's event is waited for 100 ms at a time, three times at most; then
+the flip is taken as done (logged) and its event read before the next
+commit, so a driver or TV that never completes a flip can't freeze the UI.
+A next flip refused as busy meanwhile skips that frame. Frame pacing
+(`next_vblank`) uses the event's kernel timestamp (CLOCK_MONOTONIC, the
+clock of `Instant`), not the time the event was read.

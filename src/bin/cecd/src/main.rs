@@ -13,6 +13,7 @@
 //! /dev/cec*.
 
 mod msg;
+mod tx;
 
 use msg::*;
 use std::fs::{File, OpenOptions};
@@ -206,8 +207,8 @@ fn attach_pulse8(tty: &str) -> std::io::Result<File> {
 }
 
 struct Shared {
-    /// Shared with transmits, which run without the lock (a frame can
-    /// take a second).
+    /// Shared with the transmit thread, which sends without the lock (a
+    /// frame can take a second).
     adapter: Option<Arc<Adapter>>,
     tv_power_on: Option<bool>,
 }
@@ -248,7 +249,8 @@ impl ToShell {
     }
 }
 
-/// React to one received message. Returns replies to transmit.
+/// React to one received message. Returns replies to transmit (queued
+/// with everything else, see `tx`).
 fn handle_message(m: &[u8], me: u8, keymap: &Keymap, shell: &mut ToShell, shared: &Mutex<Shared>) -> Vec<Vec<u8>> {
     let Some(parsed) = parse(m) else { return vec![] };
     match parsed {
@@ -284,10 +286,37 @@ fn main() {
         }
     };
     let shared = Arc::new(Mutex::new(Shared { adapter: None, tv_power_on: None }));
+    let queue = Arc::new(tx::Queue::default());
+
+    // Transmit thread: every frame we send, one request after the other.
+    {
+        let shared = shared.clone();
+        let queue = queue.clone();
+        std::thread::Builder::new()
+            .name("cec-tx".into())
+            .spawn(move || {
+                tx::run(&queue, |what| {
+                    let adapter = shared.lock().unwrap().adapter.clone();
+                    let Some(a) = adapter else {
+                        return CecResponse::Error { message: "No HDMI-CEC adapter".into() };
+                    };
+                    let frames = match tx::frames(what, a.logical.unwrap_or(4), a.physical_address()) {
+                        Ok(f) => f,
+                        Err(message) => return CecResponse::Error { message },
+                    };
+                    match frames.iter().try_for_each(|f| a.transmit(f)) {
+                        Ok(()) => CecResponse::Ok,
+                        Err(e) => CecResponse::Error { message: format!("CEC: {e}") },
+                    }
+                })
+            })
+            .expect("spawn the transmit thread");
+    }
 
     // Adapter thread: open, claim an address, read messages.
     {
         let shared = shared.clone();
+        let queue = queue.clone();
         let mut shell = ToShell::default();
         // Pulse-Eight ttys handed to the kernel (closed once they're gone).
         let mut attached: Vec<(String, File)> = Vec::new();
@@ -331,7 +360,7 @@ fn main() {
                     Ok(m) => {
                         let me = rx.logical.unwrap_or(4);
                         for reply in handle_message(&m, me, &keymap, &mut shell, &shared) {
-                            let _ = rx.transmit(&reply);
+                            queue.push(tx::What::Reply(reply), None);
                         }
                     }
                     Err(e) if e.raw_os_error() == Some(libc::ETIMEDOUT) => {}
@@ -354,40 +383,23 @@ fn main() {
     };
     server.serve(move |mut c| {
         while let Ok(Some(req)) = c.recv::<CecRequest>() {
-            // Transmits block up to a second per frame: not under the lock.
-            let (adapter, st) = {
-                let s = shared.lock().unwrap();
-                (s.adapter.clone(), matches!(req, CecRequest::Status).then(|| status(&s)))
-            };
-            let resp = match (&req, &adapter) {
-                (CecRequest::Status, _) => CecResponse::Status(st.unwrap()),
-                (_, None) => CecResponse::Error { message: "No HDMI-CEC adapter".into() },
-                (_, Some(a)) => {
-                    let me = a.logical.unwrap_or(4);
-                    let frames = match req {
-                        CecRequest::ActiveSource => match a.physical_address() {
-                            Some(pa) => vec![image_view_on(me), active_source(me, pa)],
-                            None => vec![],
-                        },
-                        CecRequest::Standby => vec![standby(me, 0)],
-                        // Volume goes to the audio system if there is one, else the TV.
-                        CecRequest::Volume { up } => {
-                            let key = if up { 0x41 } else { 0x42 };
-                            vec![user_control_pressed(me, 5, key), user_control_released(me, 5)]
-                        }
-                        CecRequest::Mute => vec![user_control_pressed(me, 5, 0x43), user_control_released(me, 5)],
-                        CecRequest::Status => unreachable!(),
-                    };
-                    if frames.is_empty() {
-                        CecResponse::Error { message: "No physical address (is the TV connected?)".into() }
-                    } else {
-                        match frames.iter().try_for_each(|f| a.transmit(f)) {
-                            Ok(()) => CecResponse::Ok,
-                            Err(e) => CecResponse::Error { message: format!("CEC: {e}") },
-                        }
+            let what = match req {
+                CecRequest::Status => {
+                    let st = status(&shared.lock().unwrap());
+                    if c.send(&CecResponse::Status(st)).is_err() {
+                        return;
                     }
+                    continue;
                 }
+                CecRequest::ActiveSource => tx::What::ActiveSource,
+                CecRequest::Standby => tx::What::Standby,
+                CecRequest::Volume { up } => tx::What::Volume { up },
+                CecRequest::Mute => tx::What::Mute,
             };
+            // Sent by the transmit thread, after what was asked before.
+            let (done, outcome) = std::sync::mpsc::channel();
+            queue.push(what, Some(done));
+            let resp = outcome.recv().unwrap_or(CecResponse::Error { message: "CEC: not sent".into() });
             if c.send(&resp).is_err() {
                 return;
             }

@@ -99,6 +99,12 @@ impl Connection {
         self.writer.set_write_timeout(t)
     }
 
+    /// Close both directions: the peer sees the end of the stream and a
+    /// write blocked on this socket returns.
+    pub(crate) fn shutdown(&self) {
+        let _ = self.writer.shutdown(std::net::Shutdown::Both);
+    }
+
     /// A second handle on the same socket, for a writer thread.
     pub fn try_clone(&self) -> io::Result<Self> {
         Self::new(self.writer.try_clone()?)
@@ -133,10 +139,17 @@ impl Server {
             match self.listener.accept() {
                 Ok((stream, _)) => {
                     let handler = handler.clone();
-                    std::thread::spawn(move || match Connection::new(stream) {
+                    // `thread::spawn` panics when no thread can be made (and
+                    // panics abort in release builds, PID 1 included): the
+                    // connection is closed instead and the peer can retry.
+                    let spawned = std::thread::Builder::new().spawn(move || match Connection::new(stream) {
                         Ok(conn) => handler(conn),
                         Err(e) => log::warn!("connection setup failed: {e}"),
                     });
+                    if let Err(e) = spawned {
+                        log::warn!("no thread for a new connection: {e}");
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
                 }
                 Err(e) => {
                     log::warn!("accept failed: {e}");

@@ -2,11 +2,13 @@
 //!
 //! `publish` only serializes the message and queues it for every
 //! subscriber, so it is cheap and safe to call while holding a service's
-//! own lock. One thread per publisher writes the queues out, each with a
-//! write timeout: a client that stops reading is dropped instead of
-//! stalling the service. Every subscriber gets every message, in order
-//! (device events aren't coalesced), starting with the snapshot it was
-//! subscribed with.
+//! own lock. Each subscriber has its own bounded queue and its own writer
+//! thread, so a client that reads slowly (or not at all) only ever delays
+//! itself. A write that blocks longer than `WRITE_TIMEOUT`, or a queue
+//! that reaches `MAX_QUEUED`, drops that subscriber: its socket is closed,
+//! and the client reconnects and gets a fresh snapshot. Every other
+//! subscriber gets every message, in order (device events aren't
+//! coalesced), starting with the snapshot it was subscribed with.
 
 use crate::Connection;
 use serde::Serialize;
@@ -17,28 +19,35 @@ use std::time::Duration;
 /// How long one write to a subscriber may block before it is dropped.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 
-struct Subscriber {
-    id: u64,
-    /// Only the writer thread uses the connection.
-    conn: Arc<Mutex<Connection>>,
-    backlog: VecDeque<Arc<Vec<u8>>>,
-}
+/// Messages queued for one subscriber before it is dropped as stuck.
+const MAX_QUEUED: usize = 256;
 
 #[derive(Default)]
-struct Inner {
-    subs: Vec<Subscriber>,
-    next_id: u64,
+struct Queue {
+    msgs: VecDeque<Arc<Vec<u8>>>,
+    /// Dropped (full queue, failed write): the writer thread stops.
+    closed: bool,
 }
 
-#[derive(Clone)]
-pub struct Publisher {
-    shared: Arc<(Mutex<Inner>, Condvar)>,
+struct Subscriber {
+    queue: Mutex<Queue>,
+    ready: Condvar,
+    /// Used for writing by its writer thread only; `shutdown` from here.
+    conn: Connection,
 }
 
-impl Default for Publisher {
-    fn default() -> Self {
-        Self::new()
+impl Subscriber {
+    fn close(&self, q: &mut Queue) {
+        q.closed = true;
+        q.msgs.clear();
+        self.conn.shutdown();
+        self.ready.notify_one();
     }
+}
+
+#[derive(Clone, Default)]
+pub struct Publisher {
+    subs: Arc<Mutex<Vec<Arc<Subscriber>>>>,
 }
 
 fn encode<T: Serialize>(msg: &T) -> Option<Arc<Vec<u8>>> {
@@ -56,24 +65,30 @@ fn encode<T: Serialize>(msg: &T) -> Option<Arc<Vec<u8>>> {
 
 impl Publisher {
     pub fn new() -> Self {
-        let shared: Arc<(Mutex<Inner>, Condvar)> = Arc::default();
-        let s = shared.clone();
-        std::thread::Builder::new().name("publisher".into()).spawn(move || writer(s)).expect("spawn publisher");
-        Self { shared }
+        Self::default()
     }
 
     /// Queue `msg` for every subscriber.
     pub fn publish<T: Serialize>(&self, msg: &T) {
-        let Some(bytes) = encode(msg) else { return };
-        let (lock, cv) = &*self.shared;
-        let mut inner = lock.lock().unwrap();
-        if inner.subs.is_empty() {
+        let mut subs = self.subs.lock().unwrap();
+        if subs.is_empty() {
             return;
         }
-        for s in &mut inner.subs {
-            s.backlog.push_back(bytes.clone());
-        }
-        cv.notify_one();
+        let Some(bytes) = encode(msg) else { return };
+        subs.retain(|s| {
+            let mut q = s.queue.lock().unwrap();
+            if q.closed {
+                return false;
+            }
+            if q.msgs.len() >= MAX_QUEUED {
+                log::warn!("publish: a subscriber stopped reading ({MAX_QUEUED} messages queued); dropped");
+                s.close(&mut q);
+                return false;
+            }
+            q.msgs.push_back(bytes.clone());
+            s.ready.notify_one();
+            true
+        });
     }
 
     /// Add a subscriber (a clone of `conn` is kept): it gets `first` (the
@@ -82,48 +97,51 @@ impl Publisher {
         let Some(bytes) = encode(first) else { return };
         let Ok(c) = conn.try_clone() else { return };
         let _ = c.set_write_timeout(Some(WRITE_TIMEOUT));
-        let (lock, cv) = &*self.shared;
-        let mut inner = lock.lock().unwrap();
-        inner.next_id += 1;
-        let id = inner.next_id;
-        inner.subs.push(Subscriber { id, conn: Arc::new(Mutex::new(c)), backlog: VecDeque::from([bytes]) });
-        cv.notify_one();
+        let sub = Arc::new(Subscriber {
+            queue: Mutex::new(Queue { msgs: VecDeque::from([bytes]), closed: false }),
+            ready: Condvar::new(),
+            conn: c,
+        });
+        // Under the lock, so nothing published meanwhile is missed.
+        let mut subs = self.subs.lock().unwrap();
+        let s = sub.clone();
+        match std::thread::Builder::new().name("publisher".into()).spawn(move || writer(&s)) {
+            Ok(_) => subs.push(sub),
+            Err(e) => {
+                log::warn!("publish: no thread for a new subscriber: {e}");
+                sub.conn.shutdown();
+            }
+        }
     }
 
     #[cfg(test)]
     fn subscribers(&self) -> usize {
-        self.shared.0.lock().unwrap().subs.len()
+        self.subs.lock().unwrap().iter().filter(|s| !s.queue.lock().unwrap().closed).count()
     }
 }
 
-/// One subscriber's queued messages, taken out to be written.
-type Batch = (u64, Arc<Mutex<Connection>>, Vec<Arc<Vec<u8>>>);
-
-fn writer(shared: Arc<(Mutex<Inner>, Condvar)>) {
-    let (lock, cv) = &*shared;
+/// One subscriber's writer: sends its queue out in order, until the
+/// subscriber is dropped or a write fails.
+fn writer(sub: &Subscriber) {
+    // Its own handle for writing: `conn` stays shared for `shutdown`.
+    let Ok(mut conn) = sub.conn.try_clone() else {
+        sub.close(&mut sub.queue.lock().unwrap());
+        return;
+    };
     loop {
-        // Take every queued message, then write without holding the lock.
-        let work: Vec<Batch> = {
-            let mut inner = lock.lock().unwrap();
-            while inner.subs.iter().all(|s| s.backlog.is_empty()) {
-                inner = cv.wait(inner).unwrap();
+        let batch: Vec<Arc<Vec<u8>>> = {
+            let mut q = sub.queue.lock().unwrap();
+            while q.msgs.is_empty() && !q.closed {
+                q = sub.ready.wait(q).unwrap();
             }
-            inner
-                .subs
-                .iter_mut()
-                .filter(|s| !s.backlog.is_empty())
-                .map(|s| (s.id, s.conn.clone(), s.backlog.drain(..).collect()))
-                .collect()
+            if q.closed {
+                return;
+            }
+            q.msgs.drain(..).collect()
         };
-        let mut dead = Vec::new();
-        for (id, conn, msgs) in work {
-            let mut c = conn.lock().unwrap();
-            if msgs.iter().any(|m| c.send_raw(m).is_err()) {
-                dead.push(id);
-            }
-        }
-        if !dead.is_empty() {
-            lock.lock().unwrap().subs.retain(|s| !dead.contains(&s.id));
+        if batch.iter().any(|m| conn.send_raw(m).is_err()) {
+            sub.close(&mut sub.queue.lock().unwrap());
+            return;
         }
     }
 }
@@ -132,6 +150,7 @@ fn writer(shared: Arc<(Mutex<Inner>, Condvar)>) {
 mod tests {
     use super::*;
     use std::os::unix::net::UnixStream;
+    use std::time::Instant;
 
     #[test]
     fn subscribers_get_snapshot_then_updates_in_order() {
@@ -163,5 +182,29 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("a closed subscriber stayed");
+    }
+
+    #[test]
+    fn a_stuck_subscriber_does_not_delay_the_others() {
+        let p = Publisher::new();
+        // One client never reads; its socket buffer fills up.
+        let (a, _stuck) = UnixStream::pair().unwrap();
+        p.subscribe(&Connection::new(a).unwrap(), &String::new());
+        let (a, b) = UnixStream::pair().unwrap();
+        p.subscribe(&Connection::new(a).unwrap(), &String::new());
+        let mut client = Connection::new(b).unwrap();
+        client.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+
+        let big = "x".repeat(16 * 1024);
+        let start = Instant::now();
+        assert_eq!(client.recv::<String>().unwrap().as_deref(), Some(""));
+        for _ in 0..2 * MAX_QUEUED {
+            p.publish(&big);
+            // The reading client gets each message well within the stuck
+            // one's write timeout.
+            assert_eq!(client.recv::<String>().unwrap().as_ref(), Some(&big));
+        }
+        assert!(start.elapsed() < WRITE_TIMEOUT * 4, "took {:?}", start.elapsed());
+        assert_eq!(p.subscribers(), 1, "the stuck subscriber was dropped");
     }
 }

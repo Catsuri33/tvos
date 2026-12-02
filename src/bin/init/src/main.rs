@@ -13,11 +13,15 @@
 //! Not running as PID 1 (development), it only supervises; poweroff/reboot
 //! make it exit.
 
+mod console;
 mod devlog;
 
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::io::BufRead;
+use console::Console;
+use std::fs::File;
+use std::io::{BufRead, Read};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -116,6 +120,15 @@ struct ServiceSpec {
     /// Or for this absolute path to exist (e.g. a D-Bus socket).
     #[serde(default)]
     ready_path: Option<String>,
+    /// Start only once the services before it are ready (their
+    /// `ready_socket`/`ready_path`), the default. `false`: start right
+    /// after the previous one, for a service that needs none of them.
+    #[serde(default = "yes")]
+    after_ready: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 struct Service {
@@ -141,8 +154,8 @@ fn is_pid1() -> bool {
 
 fn mount(source: &str, target: &str, fstype: &str, flags: libc::c_ulong, data: &str) -> std::io::Result<()> {
     let _ = std::fs::create_dir_all(target);
-    let c = |s: &str| std::ffi::CString::new(s).unwrap();
-    let (s, t, f, d) = (c(source), c(target), c(fstype), c(data));
+    let c = |s: &str| std::ffi::CString::new(s).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    let (s, t, f, d) = (c(source)?, c(target)?, c(fstype)?, c(data)?);
     let r = unsafe { libc::mount(s.as_ptr(), t.as_ptr(), f.as_ptr(), flags, d.as_ptr() as *const _) };
     if r != 0 {
         let e = std::io::Error::last_os_error();
@@ -268,16 +281,38 @@ fn set_hostname(name: &str) {
 /// sockets, and a chatty service must not fill it.
 const LOG_MAX_BYTES: u64 = 1 << 20;
 
-/// Copy a child's output to the console (our stderr) and its log file.
-fn pump(name: String, pipe: impl std::io::Read + Send + 'static, log_dir: PathBuf) {
-    std::thread::spawn(move || {
+/// Longest line kept whole; a longer one is cut into pieces.
+const MAX_LINE: u64 = 8192;
+
+/// Copy a child's output (stdout and stderr: one pipe) to its log file and
+/// the console. One thread per service owns the file, so rotation can't
+/// leave another writer behind in the renamed file. Fails only if no
+/// thread can be made.
+fn pump(name: String, pipe: File, log_dir: PathBuf, console: Arc<Console>) -> std::io::Result<()> {
+    let thread = format!("log-{name}");
+    std::thread::Builder::new().name(thread).spawn(move || {
         // On a development build this directory is on the data partition;
         // devlog's syncer thread makes it durable.
         let path = log_dir.join(format!("{name}.log"));
         let mut file = devlog::SyncedFile::create(&path);
         let mut size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
-            eprintln!("{line}");
+        let mut reader = std::io::BufReader::new(pipe);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            // Bytes, not `lines()`: output that isn't UTF-8 must not stop
+            // the pump (the pipe would fill and block the service).
+            match (&mut reader).take(MAX_LINE).read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+            if buf.last() == Some(&b'\n') {
+                buf.pop();
+            }
+            let line = String::from_utf8_lossy(&buf);
+            console.line(&line);
             if size >= LOG_MAX_BYTES {
                 let _ = std::fs::rename(&path, path.with_extension("log.1"));
                 file = devlog::SyncedFile::create(&path);
@@ -288,7 +323,32 @@ fn pump(name: String, pipe: impl std::io::Read + Send + 'static, log_dir: PathBu
                 size += line.len() as u64 + 1;
             }
         }
+    })?;
+    Ok(())
+}
+
+/// A pipe for a child's stdout and stderr, both ends close-on-exec (the
+/// child gets its end as fd 1 and 2, where close-on-exec is cleared).
+fn log_pipe() -> std::io::Result<(File, OwnedFd)> {
+    let mut fds = [0; 2];
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(unsafe { (File::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+}
+
+/// The child's stdout and stderr: one pipe, read by a pump thread. Without
+/// a pipe or a thread, /dev/null (the service still runs, unlogged).
+fn log_output(name: &str, log_dir: &Path, console: &Arc<Console>) -> (Stdio, Stdio) {
+    let made = log_pipe().and_then(|(r, w)| {
+        let w2 = w.try_clone()?;
+        pump(name.to_string(), r, log_dir.into(), console.clone())?;
+        Ok((Stdio::from(w), Stdio::from(w2)))
     });
+    made.unwrap_or_else(|e| {
+        log::error!("{name}: no log pipe ({e}); its output is lost");
+        (Stdio::null(), Stdio::null())
+    })
 }
 
 /// Sent to ourselves by the control thread so the main loop picks up a
@@ -308,14 +368,11 @@ fn signal_mask() -> libc::sigset_t {
     }
 }
 
-fn spawn(svc: &mut Service, log_dir: &Path) {
+fn spawn(svc: &mut Service, log_dir: &Path, console: &Arc<Console>) {
     let s = &svc.spec;
+    let (stdout, stderr) = log_output(&s.name, log_dir, console);
     let mut cmd = Command::new(&s.exec[0]);
-    cmd.args(&s.exec[1..])
-        .envs(&s.env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.args(&s.exec[1..]).envs(&s.env).stdin(Stdio::null()).stdout(stdout).stderr(stderr);
     unsafe {
         cmd.pre_exec(|| {
             // Children start with a clean signal mask and their own session.
@@ -326,14 +383,8 @@ fn spawn(svc: &mut Service, log_dir: &Path) {
         });
     }
     match cmd.spawn() {
-        Ok(mut child) => {
+        Ok(child) => {
             let pid = child.id();
-            if let Some(out) = child.stdout.take() {
-                pump(s.name.clone(), out, log_dir.into());
-            }
-            if let Some(err) = child.stderr.take() {
-                pump(s.name.clone(), err, log_dir.into());
-            }
             log::info!("started {} (pid {pid})", s.name);
             svc.pid = Some(pid);
             std::mem::forget(child); // reaped by waitpid(-1) below
@@ -356,30 +407,125 @@ fn schedule_restart(svc: &mut Service) {
     log::warn!("{} will restart in {:?} ({} failures in the last minute)", svc.spec.name, delay, n);
 }
 
-fn wait_socket(name: &str, timeout: Duration) {
-    let path = socket_path(name);
-    let start = Instant::now();
-    while start.elapsed() < timeout {
-        if std::os::unix::net::UnixStream::connect(&path).is_ok() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
+/// What a service's readiness is, if it has one.
+fn ready_target(spec: &ServiceSpec) -> Option<(PathBuf, bool)> {
+    match (&spec.ready_socket, &spec.ready_path) {
+        (Some(sock), _) => Some((socket_path(sock), true)),
+        (None, Some(p)) => Some((PathBuf::from(p), false)),
+        (None, None) => None,
     }
-    log::warn!("{name}.sock not ready after {timeout:?}; continuing");
 }
 
-fn wait_path(path: &str, timeout: Duration) {
-    let start = Instant::now();
-    while start.elapsed() < timeout {
-        if Path::new(path).exists() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    log::warn!("{path} not there after {timeout:?}; continuing");
+/// Has this child exited? Leaves it to be reaped by the main loop
+/// (`WNOWAIT`), which then restarts it as usual.
+fn has_exited(pid: u32) -> bool {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let r = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+    // ECHILD (not ours, already reaped) counts as gone too.
+    r != 0 || unsafe { info.si_pid() } != 0
 }
 
-fn shutdown(services: &mut [Service], reboot: bool) -> ! {
+/// inotify on one directory: wakes the ready wait when something appears
+/// in it, instead of polling.
+struct DirWatch(OwnedFd);
+
+impl DirWatch {
+    fn new(dir: &Path) -> Option<Self> {
+        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        if fd < 0 {
+            return None;
+        }
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        let c = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
+        let mask = libc::IN_CREATE | libc::IN_MOVED_TO | libc::IN_ATTRIB;
+        (unsafe { libc::inotify_add_watch(fd.as_raw_fd(), c.as_ptr(), mask) } >= 0).then_some(Self(fd))
+    }
+
+    /// Wait up to `timeout` for an event, then forget the events read.
+    fn wait(&self, timeout: Duration) {
+        let mut pfd = libc::pollfd { fd: self.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        unsafe { libc::poll(&mut pfd, 1, timeout.as_millis().max(1) as libc::c_int) };
+        let mut buf = [0u8; 4096];
+        while unsafe { libc::read(self.0.as_raw_fd(), buf.as_mut_ptr() as *mut _, buf.len()) } > 0 {}
+    }
+}
+
+/// How a ready wait ended.
+#[derive(Debug, PartialEq)]
+enum Readiness {
+    Ready,
+    Exited,
+    TimedOut,
+}
+
+/// Wait until `target` is there (a socket: accepts a connection), for at
+/// most `timeout`, and no longer than `alive` says the service runs: a
+/// service that died won't become ready (it is restarted with backoff by
+/// the main loop, which reaps it).
+fn wait_ready(target: &Path, socket: bool, timeout: Duration, alive: impl Fn() -> bool) -> Readiness {
+    let ready = || if socket { std::os::unix::net::UnixStream::connect(target).is_ok() } else { target.exists() };
+    let watch = target.parent().and_then(DirWatch::new);
+    let start = Instant::now();
+    loop {
+        if ready() {
+            return Readiness::Ready;
+        }
+        if !alive() {
+            return Readiness::Exited;
+        }
+        let left = timeout.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Readiness::TimedOut;
+        }
+        // inotify wakes us when the file appears; still look every 50 ms
+        // whether the service died (and for a socket bound but not yet
+        // listening). Without inotify: poll every 20 ms.
+        match &watch {
+            Some(w) => w.wait(left.min(Duration::from_millis(50))),
+            None => std::thread::sleep(left.min(Duration::from_millis(20))),
+        }
+    }
+}
+
+/// Boot: wait for a started service to be ready, as its `ready_*` says.
+fn wait_service(svc: &Service, timeout: Duration) {
+    let (Some((target, socket)), Some(pid)) = (ready_target(&svc.spec), svc.pid) else { return };
+    let name = &svc.spec.name;
+    let start = Instant::now();
+    match wait_ready(&target, socket, timeout, || !has_exited(pid)) {
+        Readiness::Ready => log::info!("{name} ready after {:?}", start.elapsed()),
+        Readiness::Exited => log::warn!("{name} exited before it was ready; continuing"),
+        Readiness::TimedOut => log::warn!("{} not ready after {timeout:?}; continuing", target.display()),
+    }
+}
+
+/// Boot order: which services to start next, and which earlier ones to
+/// wait for first. Services start in file order; one with `after_ready`
+/// (the default) first waits for every earlier service with a `ready_*`
+/// not waited for yet. Returns, per service, the indices to wait for
+/// before starting it.
+fn boot_plan(specs: &[ServiceSpec]) -> Vec<Vec<usize>> {
+    let mut pending = Vec::new();
+    specs
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let wait = if s.after_ready { std::mem::take(&mut pending) } else { Vec::new() };
+            if ready_target(s).is_some() {
+                pending.push(i);
+            }
+            wait
+        })
+        .collect()
+}
+
+/// Mount points to remount read-only at shutdown: every configured mount,
+/// the last mounted first (a mount inside another goes before it).
+fn remount_order(mounts: &[MountSpec]) -> Vec<&str> {
+    mounts.iter().rev().map(|m| m.target.as_str()).collect()
+}
+
+fn shutdown(services: &mut [Service], mounts: &[MountSpec], reboot: bool) -> ! {
     log::info!("{}", if reboot { "rebooting" } else { "powering off" });
     // Each service leads its own session (setsid): its whole process group
     // is asked to stop, children included.
@@ -438,11 +584,13 @@ fn shutdown(services: &mut [Service], reboot: bool) -> ! {
     reap_all(Duration::from_secs(1));
     unsafe {
         libc::sync();
-        // Remount read-only so the data partition is clean.
-        let data = std::ffi::CString::new("/data").unwrap();
-        let none = std::ffi::CString::new("").unwrap();
-        if libc::mount(none.as_ptr(), data.as_ptr(), none.as_ptr(), libc::MS_REMOUNT | libc::MS_RDONLY, std::ptr::null()) != 0 {
-            log::warn!("/data stays writable: {}", std::io::Error::last_os_error());
+        // Remount every configured filesystem read-only so each is clean.
+        for target in remount_order(mounts) {
+            let Ok(t) = std::ffi::CString::new(target) else { continue };
+            let none = c"";
+            if libc::mount(none.as_ptr(), t.as_ptr(), none.as_ptr(), libc::MS_REMOUNT | libc::MS_RDONLY, std::ptr::null()) != 0 {
+                log::warn!("{target} stays writable: {}", std::io::Error::last_os_error());
+            }
         }
         libc::sync();
         libc::reboot(if reboot { libc::RB_AUTOBOOT } else { libc::RB_POWER_OFF });
@@ -453,7 +601,7 @@ fn shutdown(services: &mut [Service], reboot: bool) -> ! {
 }
 
 fn control_server(tx: mpsc::Sender<Control>, status: Arc<Mutex<Vec<ServiceStatus>>>) {
-    std::thread::spawn(move || {
+    let spawned = std::thread::Builder::new().name("init.sock".into()).spawn(move || {
         let server = match Server::bind("init") {
             Ok(s) => s,
             Err(e) => return log::error!("cannot bind init.sock: {e}"),
@@ -491,6 +639,9 @@ fn control_server(tx: mpsc::Sender<Control>, status: Arc<Mutex<Vec<ServiceStatus
             }
         });
     });
+    if let Err(e) = spawned {
+        log::error!("no thread for init.sock: {e}; status and restart requests are not answered");
+    }
 }
 
 fn main() {
@@ -539,6 +690,7 @@ fn main() {
     let _ = std::fs::create_dir_all(&log_dir);
     let _ = std::fs::create_dir_all(run_dir());
 
+    let console = Arc::new(Console::open(is_pid1()));
     let mut services: Vec<Service> = cfg
         .service
         .iter()
@@ -549,14 +701,11 @@ fn main() {
     let (tx, rx) = mpsc::channel();
     control_server(tx, status.clone());
 
-    for svc in services.iter_mut() {
-        spawn(svc, &log_dir);
-        if let Some(sock) = svc.spec.ready_socket.clone() {
-            wait_socket(&sock, Duration::from_secs(5));
+    for (i, wait_for) in boot_plan(&cfg.service).into_iter().enumerate() {
+        for j in wait_for {
+            wait_service(&services[j], Duration::from_secs(5));
         }
-        if let Some(p) = svc.spec.ready_path.clone() {
-            wait_path(&p, Duration::from_secs(5));
-        }
+        spawn(&mut services[i], &log_dir, &console);
     }
 
     loop {
@@ -568,8 +717,8 @@ fn main() {
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         let sig = unsafe { libc::sigtimedwait(&mask, &mut info, &timeout) };
         match sig {
-            libc::SIGTERM | libc::SIGUSR2 | libc::SIGPWR => shutdown(&mut services, false),
-            libc::SIGINT | libc::SIGUSR1 => shutdown(&mut services, true),
+            libc::SIGTERM | libc::SIGUSR2 | libc::SIGPWR => shutdown(&mut services, &cfg.mount, false),
+            libc::SIGINT | libc::SIGUSR1 => shutdown(&mut services, &cfg.mount, true),
             _ => {}
         }
 
@@ -602,8 +751,8 @@ fn main() {
 
         for c in rx.try_iter() {
             match c {
-                Control::Poweroff => shutdown(&mut services, false),
-                Control::Reboot => shutdown(&mut services, true),
+                Control::Poweroff => shutdown(&mut services, &cfg.mount, false),
+                Control::Reboot => shutdown(&mut services, &cfg.mount, true),
                 Control::Restart(name) => {
                     if let Some(svc) = services.iter_mut().find(|s| s.spec.name == name) {
                         match svc.pid {
@@ -624,7 +773,7 @@ fn main() {
         for svc in services.iter_mut() {
             if svc.pid.is_none() && svc.restart_at.is_some_and(|t| now >= t) {
                 svc.restart_at = None;
-                spawn(svc, &log_dir);
+                spawn(svc, &log_dir, &console);
             }
             // Asked to restart, ignored SIGTERM: killed.
             if let (Some(pid), Some(t)) = (svc.pid, svc.kill_at) {
@@ -671,6 +820,139 @@ mod tests {
         let pos = |n: &str| cfg.service.iter().position(|s| s.name == n).unwrap();
         assert!(pos("dbus") < pos("iwd") && pos("iwd") < pos("netd"), "dbus, then iwd, then netd");
         assert!(cfg.dir.iter().any(|d| d.path == "/run/dbus"));
+    }
+
+    fn temp_dir(what: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tvos-init-{what}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn spec(name: &str, ready: bool, after_ready: bool) -> ServiceSpec {
+        ServiceSpec {
+            name: name.into(),
+            exec: vec!["/bin/true".into()],
+            env: HashMap::new(),
+            ready_socket: ready.then(|| name.into()),
+            ready_path: None,
+            after_ready,
+        }
+    }
+
+    #[test]
+    fn boot_waits_only_where_asked() {
+        // shell (ready), dbus (ready, starts at once), iwd, netd.
+        let specs = [spec("shell", true, true), spec("dbus", true, false), spec("iwd", false, true), spec("netd", false, true)];
+        assert_eq!(boot_plan(&specs), vec![vec![], vec![], vec![0, 1], vec![]]);
+        // Default: each waits for the one before it, if that one has a ready_*.
+        let specs = [spec("shell", true, true), spec("a", false, true), spec("b", true, true), spec("c", false, true)];
+        assert_eq!(boot_plan(&specs), vec![vec![], vec![0], vec![], vec![2]]);
+    }
+
+    #[test]
+    fn shipped_config_starts_the_shell_alone() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../external/board/common/rootfs-overlay/etc/tvos/services.toml");
+        let cfg: Config = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let plan = boot_plan(&cfg.service);
+        let pos = |n: &str| cfg.service.iter().position(|s| s.name == n).unwrap();
+        // Everything but dbus waits for the shell's socket, so the splash
+        // has the machine to itself; iwd also waits for D-Bus.
+        assert!(plan[pos("iwd")].contains(&pos("shell")) && plan[pos("iwd")].contains(&pos("dbus")));
+        for (i, s) in cfg.service.iter().enumerate().skip(1) {
+            assert!(s.name == "dbus" || plan[..=i].iter().flatten().any(|&j| j == pos("shell")), "{}", s.name);
+        }
+    }
+
+    #[test]
+    fn shutdown_remounts_every_mount_last_first() {
+        let m = |t: &str| MountSpec { source: "x".into(), target: t.into(), fstype: "ext4".into(), options: String::new(), fallback_tmpfs: false };
+        assert_eq!(remount_order(&[m("/data"), m("/data/media"), m("/var")]), vec!["/var", "/data/media", "/data"]);
+    }
+
+    #[test]
+    fn ready_wait_ends_on_the_socket_or_the_death() {
+        let dir = temp_dir("ready");
+        let sock = dir.join("svc.sock");
+        // Appears after 100 ms: found through inotify, long before the timeout.
+        let s = sock.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            std::os::unix::net::UnixListener::bind(&s).unwrap()
+        });
+        let start = Instant::now();
+        assert_eq!(wait_ready(&sock, true, Duration::from_secs(5), || true), Readiness::Ready);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        drop(t.join());
+        // A path that never comes, from a service that died: no 5 s wait.
+        let start = Instant::now();
+        assert_eq!(wait_ready(&dir.join("never"), false, Duration::from_secs(5), || false), Readiness::Exited);
+        assert!(start.elapsed() < Duration::from_millis(500));
+        assert_eq!(wait_ready(&dir.join("never"), false, Duration::from_millis(100), || true), Readiness::TimedOut);
+        // Without inotify (no such directory): polled.
+        assert_eq!(wait_ready(&dir.join("no/dir"), false, Duration::from_millis(60), || true), Readiness::TimedOut);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(clippy::zombie_processes)] // reaped with waitpid, like init does
+    fn exit_is_seen_without_reaping() {
+        let child = Command::new("/bin/sh").args(["-c", "exit 3"]).spawn().unwrap();
+        let pid = child.id();
+        let start = Instant::now();
+        while !has_exited(pid) {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Still there to be reaped, with its status.
+        let mut status = 0;
+        assert_eq!(unsafe { libc::waitpid(pid as i32, &mut status, 0) }, pid as i32);
+        assert_eq!(libc::WEXITSTATUS(status), 3);
+    }
+
+    #[test]
+    fn stdout_and_stderr_share_one_log_and_one_rotation() {
+        let dir = temp_dir("pump");
+        let console = Arc::new(Console::silent());
+        let mut svc = Service {
+            spec: ServiceSpec {
+                exec: vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    // Over LOG_MAX_BYTES on both streams, then one last line each.
+                    "i=0; while [ $i -lt 1200 ]; do echo \"out $i $(printf %0900d 0)\"; echo \"err $i\" >&2; i=$((i+1)); done; \
+                     echo last-out; echo last-err >&2"
+                        .into(),
+                ],
+                ..spec("svc", false, true)
+            },
+            pid: None,
+            restarts: 0,
+            recent_failures: vec![],
+            restart_at: None,
+            stopping: false,
+            kill_at: None,
+        };
+        spawn(&mut svc, &dir, &console);
+        let pid = svc.pid.unwrap() as i32;
+        assert_eq!(unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) }, pid);
+        // The pump ends at the end of the pipe; give it a moment.
+        let log = dir.join("svc.log");
+        let start = Instant::now();
+        while !std::fs::read_to_string(&log).unwrap_or_default().contains("last-err") {
+            assert!(start.elapsed() < Duration::from_secs(5), "pump never finished");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let current = std::fs::read_to_string(&log).unwrap();
+        let old = std::fs::read_to_string(dir.join("svc.log.1")).unwrap();
+        // Rotated once; nothing went to the renamed file after that.
+        assert!(old.len() as u64 >= LOG_MAX_BYTES && old.len() as u64 <= LOG_MAX_BYTES + 1000);
+        assert!(current.ends_with("last-err\n") || current.ends_with("last-out\n"), "{}", &current[current.len() - 40..]);
+        let lines = old.lines().count() + current.lines().count();
+        assert_eq!(lines, 2 * 1200 + 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

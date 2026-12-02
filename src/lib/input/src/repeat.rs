@@ -30,6 +30,12 @@ impl Repeater {
         }
     }
 
+    /// Whatever is held is let go of (its device went away, or the kernel
+    /// dropped its events, the release possibly among them).
+    pub fn release_all(&mut self) {
+        self.held = None;
+    }
+
     /// How long until the next repeat is due, if a key is held.
     pub fn timeout(&self, now: Instant) -> Option<Duration> {
         self.held.map(|(_, due)| due.saturating_duration_since(now))

@@ -1,5 +1,13 @@
 # Everything TV OS runs, in start order. Nothing else is started.
 # init restarts a service that exits, with backoff (100 ms doubling to 10 s).
+#
+# A service with `ready_socket` (under /run/tvos) or `ready_path` is waited
+# for (up to 5 s, less if it exits) before the services after it start. A
+# service with `after_ready = false` doesn't wait: it starts right after the
+# one before it, and the next one that waits also waits for its readiness.
+# Output (stdout and stderr) goes to /run/log/<name>.log; the console only
+# shows warnings and errors unless this is a development build
+# (`tvos.dev`) or the kernel command line has `tvos.console=all`.
 
 hostname = "tvos"
 
@@ -34,11 +42,14 @@ name = "shell"
 exec = ["/usr/bin/tvos-shell", "--backend", "kms"]
 ready_socket = "shell"
 
-# D-Bus only because iwd, BlueZ and bluez-alsa speak nothing else.
+# D-Bus only because iwd, BlueZ and bluez-alsa speak nothing else. It
+# needs nothing from the shell, so it starts while the shell draws the
+# splash (it is small); everything after it waits for both.
 [[service]]
 name = "dbus"
 exec = ["/usr/bin/dbus-daemon", "--system", "--nofork", "--nopidfile", "--nosyslog"]
 ready_path = "/run/dbus/system_bus_socket"
+after_ready = false
 
 # Wi-Fi association (WPA2/WPA3), see /etc/iwd/main.conf. Saved networks
 # live in /data/iwd.

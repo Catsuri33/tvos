@@ -88,11 +88,16 @@ pub fn start(root: &Path) -> Option<PathBuf> {
 
     // Every second, write everything to the disk: a quiet log must reach
     // it too, not only one that keeps getting new lines.
+    // (Threads made with a Builder: `thread::spawn` panics when it can't,
+    // and a panic aborts PID 1.)
     if let Ok(d) = File::open(&dir) {
-        std::thread::spawn(move || loop {
+        let syncer = std::thread::Builder::new().name("devlog-sync".into()).spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));
             unsafe { libc::syncfs(d.as_raw_fd()) };
         });
+        if let Err(e) = syncer {
+            log::warn!("devlog: no syncer thread ({e}); logs reach the disk later");
+        }
     }
 
     // Kernel log: /dev/kmsg replays the whole buffer from boot, then follows
@@ -100,7 +105,7 @@ pub fn start(root: &Path) -> Option<PathBuf> {
     let kernel_log = SyncedFile::create(&dir.join("kernel.log"));
     STAMP.store(true, std::sync::atomic::Ordering::Relaxed);
     if let (Ok(kmsg), Some(mut out)) = (File::open("/dev/kmsg"), kernel_log) {
-        std::thread::spawn(move || {
+        let _ = std::thread::Builder::new().name("devlog-kmsg".into()).spawn(move || {
             for rec in BufReader::new(kmsg).lines() {
                 match rec {
                     Ok(r) => out.line(&format_kmsg(&r)),
@@ -116,18 +121,34 @@ pub fn start(root: &Path) -> Option<PathBuf> {
     // the console and to init.log.
     if let Some(mut out) = SyncedFile::create(&dir.join("init.log")) {
         let mut fds = [0; 2];
-        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == 0 {
-            let console = unsafe { libc::dup(2) };
-            unsafe { libc::dup2(fds[1], 2) };
-            unsafe { libc::close(fds[1]) };
+        let console = unsafe { libc::fcntl(2, libc::F_DUPFD_CLOEXEC, 3) };
+        if console >= 0 && unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == 0 {
             let reader = unsafe { File::from_raw_fd(fds[0]) };
             let mut console = unsafe { File::from_raw_fd(console) };
-            std::thread::spawn(move || {
-                for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            let copier = std::thread::Builder::new().name("devlog-init".into()).spawn(move || {
+                let mut reader = BufReader::new(reader);
+                let mut buf = Vec::new();
+                // Bytes, not `lines()`: one line that isn't UTF-8 must not
+                // stop the copy (init would then block on a full pipe).
+                while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
+                    let line = String::from_utf8_lossy(&buf);
+                    let line = line.trim_end_matches('\n');
                     let _ = writeln!(console, "{line}");
-                    out.line(&line);
+                    out.line(line);
+                    buf.clear();
                 }
             });
+            // Only with a thread to read the pipe: unread, it would fill
+            // and block every log line of PID 1.
+            match copier {
+                Ok(_) => unsafe {
+                    libc::dup2(fds[1], 2);
+                },
+                Err(e) => log::warn!("devlog: no thread for init.log: {e}"),
+            }
+            unsafe { libc::close(fds[1]) };
+        } else if console >= 0 {
+            unsafe { libc::close(console) };
         }
     }
     Some(dir)

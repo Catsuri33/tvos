@@ -1,11 +1,14 @@
 use crate::{InputEvent, Repeater};
 use std::fs::File;
 use std::io::Read;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tvos_policy::{Keymap, TextMap};
 
+const EV_SYN: u16 = 0x00;
+const SYN_REPORT: u16 = 0;
+const SYN_DROPPED: u16 = 3;
 const EV_KEY: u16 = 0x01;
 const EV_ABS: u16 = 0x03;
 const KEY_UP: usize = 103;
@@ -245,9 +248,46 @@ impl Pad {
 }
 
 struct Device {
+    id: u64,
     path: PathBuf,
     file: File,
     pad: Option<Pad>,
+    /// The kernel dropped events (SYN_DROPPED): ignore the rest of that
+    /// packet, up to the next SYN_REPORT.
+    dropping: bool,
+}
+
+/// How often /dev/input is read again anyway: every 2 s without inotify,
+/// rarely with it (a missed event can't hide a device for long).
+const RESCAN_POLLING: Duration = Duration::from_secs(2);
+const RESCAN_WATCHED: Duration = Duration::from_secs(30);
+
+/// inotify on the input directory: a new device is seen at once, not at
+/// the next rescan.
+struct DirWatch(OwnedFd);
+
+impl DirWatch {
+    fn new(dir: &Path) -> Option<Self> {
+        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        if fd < 0 {
+            return None;
+        }
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        let c = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
+        // ATTRIB: devtmpfs creates the node, then its mode may change.
+        let mask = libc::IN_CREATE | libc::IN_ATTRIB | libc::IN_DELETE | libc::IN_MOVED_TO;
+        (unsafe { libc::inotify_add_watch(fd.as_raw_fd(), c.as_ptr(), mask) } >= 0).then_some(Self(fd))
+    }
+
+    /// Read every pending event; were there any?
+    fn drain(&self) -> bool {
+        let mut buf = [0u8; 4096];
+        let mut any = false;
+        while unsafe { libc::read(self.0.as_raw_fd(), buf.as_mut_ptr() as *mut _, buf.len()) } > 0 {
+            any = true;
+        }
+        any
+    }
 }
 
 /// Reads every remote, keyboard and game controller under a directory.
@@ -259,7 +299,12 @@ pub struct EvdevReader {
     /// inode: a node recreated for another device has a new one.
     ignored: Vec<(PathBuf, u64)>,
     repeater: Repeater,
+    /// The device whose key the repeater repeats: when it goes away or
+    /// loses events, the key is let go of (its release may never come).
+    repeat_from: Option<u64>,
+    next_id: u64,
     last_scan: Option<Instant>,
+    watch: Option<DirWatch>,
     text: Option<TextMap>,
     shift: bool,
 }
@@ -273,7 +318,10 @@ impl EvdevReader {
             devices: Vec::new(),
             ignored: Vec::new(),
             repeater: Repeater::new(delay, rate),
+            repeat_from: None,
+            next_id: 0,
             last_scan: None,
+            watch: DirWatch::new(dir.as_ref()),
             text: None,
             shift: false,
         }
@@ -285,7 +333,8 @@ impl EvdevReader {
         self
     }
 
-    /// Pick up devices plugged in since the last scan. Cheap; called every 2 s.
+    /// Pick up devices plugged in since the last scan. Cheap; called when
+    /// inotify says the directory changed, and every so often anyway.
     fn rescan(&mut self) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
         use std::os::unix::fs::MetadataExt;
@@ -307,7 +356,8 @@ impl EvdevReader {
                         stick: [abs_range(&file, ABS_X), abs_range(&file, ABS_Y)],
                         ..Default::default()
                     });
-                    self.devices.push(Device { path, file, pad });
+                    self.next_id += 1;
+                    self.devices.push(Device { id: self.next_id, path, file, pad, dropping: false });
                 }
                 Ok((None, file)) => {
                     log::debug!("input: ignoring {} ({})", path.display(), device_name(&file));
@@ -324,21 +374,26 @@ impl EvdevReader {
     pub fn next_events(&mut self) -> Vec<InputEvent> {
         loop {
             let now = Instant::now();
-            if self.last_scan.is_none_or(|t| now.duration_since(t) > Duration::from_secs(2)) {
+            let every = if self.watch.is_some() { RESCAN_WATCHED } else { RESCAN_POLLING };
+            if self.last_scan.is_none_or(|t| now.duration_since(t) > every) {
                 self.rescan();
                 self.last_scan = Some(now);
             }
-            let timeout = self.repeater.timeout(now).unwrap_or(Duration::from_secs(2)).min(Duration::from_secs(2));
+            let timeout = self.repeater.timeout(now).unwrap_or(every).min(every);
             let mut fds: Vec<libc::pollfd> = self
                 .devices
                 .iter()
                 .map(|d| libc::pollfd { fd: d.file.as_raw_fd(), events: libc::POLLIN, revents: 0 })
                 .collect();
+            // The directory watch goes last.
+            if let Some(w) = &self.watch {
+                fds.push(libc::pollfd { fd: w.0.as_raw_fd(), events: libc::POLLIN, revents: 0 });
+            }
             unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout.as_millis() as i32) };
 
             let mut out = Vec::new();
             let mut dead = Vec::new();
-            for (i, pfd) in fds.iter().enumerate() {
+            for (i, pfd) in fds.iter().take(self.devices.len()).enumerate() {
                 if pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
                     dead.push(i);
                     continue;
@@ -351,28 +406,17 @@ impl EvdevReader {
                     std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, std::mem::size_of_val(&buf))
                 };
                 match (&self.devices[i].file).read(bytes) {
-                    Ok(n) => {
-                        for ev in &buf[..n / std::mem::size_of::<RawEvent>()] {
-                            if ev.kind == EV_ABS {
-                                let keys = match &mut self.devices[i].pad {
-                                    Some(pad) => pad.axis(ev.code, ev.value),
-                                    None => vec![],
-                                };
-                                for (code, value) in keys {
-                                    self.handle(&RawEvent { kind: EV_KEY, code, value, ..*ev }, &mut out);
-                                }
-                            } else {
-                                self.handle(ev, &mut out);
-                            }
-                        }
-                    }
+                    Ok(n) => self.feed(i, &buf[..n / std::mem::size_of::<RawEvent>()], &mut out),
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                     Err(_) => dead.push(i),
                 }
             }
             for i in dead.into_iter().rev() {
-                let d = self.devices.remove(i);
-                log::info!("input: {} went away", d.path.display());
+                self.remove(i);
+            }
+            if self.watch.as_ref().is_some_and(|w| w.drain()) {
+                self.rescan();
+                self.last_scan = Some(Instant::now());
             }
             if let Some(action) = self.repeater.poll(Instant::now()) {
                 out.push(InputEvent { action: Some(action), repeat: true, ..Default::default() });
@@ -383,7 +427,60 @@ impl EvdevReader {
         }
     }
 
-    fn handle(&mut self, ev: &RawEvent, out: &mut Vec<InputEvent>) {
+    /// Events read from device `i`.
+    fn feed(&mut self, i: usize, events: &[RawEvent], out: &mut Vec<InputEvent>) {
+        let id = self.devices[i].id;
+        for ev in events {
+            let dev = &mut self.devices[i];
+            if ev.kind == EV_SYN && ev.code == SYN_DROPPED {
+                // The kernel's buffer overflowed: releases may be lost.
+                // Forget what this device holds; keys pressed from now on
+                // count again after the next SYN_REPORT.
+                log::debug!("input: {} dropped events", dev.path.display());
+                dev.dropping = true;
+                if let Some(pad) = &mut dev.pad {
+                    pad.dir = [0; 4];
+                }
+                self.let_go(id);
+                continue;
+            }
+            if dev.dropping {
+                if ev.kind == EV_SYN && ev.code == SYN_REPORT {
+                    dev.dropping = false;
+                }
+                continue;
+            }
+            if ev.kind == EV_ABS {
+                let keys = match &mut dev.pad {
+                    Some(pad) => pad.axis(ev.code, ev.value),
+                    None => vec![],
+                };
+                for (code, value) in keys {
+                    self.handle(id, &RawEvent { kind: EV_KEY, code, value, ..*ev }, out);
+                }
+            } else {
+                self.handle(id, ev, out);
+            }
+        }
+    }
+
+    /// Device `i` went away (unplugged, or an error reading it).
+    fn remove(&mut self, i: usize) {
+        let d = self.devices.remove(i);
+        log::info!("input: {} went away", d.path.display());
+        self.let_go(d.id);
+    }
+
+    /// Stop repeating a key held on this device, and forget Shift.
+    fn let_go(&mut self, id: u64) {
+        if self.repeat_from == Some(id) {
+            self.repeater.release_all();
+            self.repeat_from = None;
+        }
+        self.shift = false;
+    }
+
+    fn handle(&mut self, device: u64, ev: &RawEvent, out: &mut Vec<InputEvent>) {
         if ev.kind != EV_KEY {
             return;
         }
@@ -397,6 +494,7 @@ impl EvdevReader {
             1 => {
                 if let Some(a) = action {
                     self.repeater.press(a, Instant::now());
+                    self.repeat_from = Some(device);
                 }
                 let e = InputEvent {
                     action,
@@ -449,6 +547,55 @@ mod tests {
         assert_eq!(pad.axis(ABS_HAT0Y, 0), vec![(BTN_DPAD_UP, 0)]);
         // A controller without a stick ignores stick axes.
         assert_eq!(Pad::default().axis(ABS_Y, 30000), vec![]);
+    }
+
+    fn reader_with_one_device() -> EvdevReader {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/keymaps/evdev.toml");
+        let mut r = EvdevReader::new("/nonexistent", Keymap::load_from(&path).unwrap());
+        for id in [1, 2] {
+            let file = File::open("/dev/null").unwrap();
+            r.devices.push(Device { id, path: format!("/dev/input/event{id}").into(), file, pad: None, dropping: false });
+        }
+        r
+    }
+
+    fn key(code: u16, value: i32) -> RawEvent {
+        RawEvent { kind: EV_KEY, code, value, ..Default::default() }
+    }
+
+    fn syn(code: u16) -> RawEvent {
+        RawEvent { kind: EV_SYN, code, ..Default::default() }
+    }
+
+    #[test]
+    fn unplugging_a_held_key_stops_its_repeat() {
+        let mut r = reader_with_one_device();
+        let mut out = vec![];
+        r.feed(0, &[key(KEY_UP as u16, 1), syn(SYN_REPORT)], &mut out);
+        assert_eq!(out[0].action, Some(tvos_ipc::Action::Up));
+        assert!(r.repeater.timeout(Instant::now()).is_some(), "Up repeats while held");
+        // Another device going away changes nothing.
+        r.remove(1);
+        assert!(r.repeater.timeout(Instant::now()).is_some());
+        // The keyboard holding Up is unplugged: no release will ever come.
+        r.remove(0);
+        assert_eq!(r.repeater.timeout(Instant::now()), None);
+        assert_eq!(r.repeater.poll(Instant::now() + Duration::from_secs(5)), None);
+    }
+
+    #[test]
+    fn dropped_events_release_held_keys() {
+        let mut r = reader_with_one_device();
+        let mut out = vec![];
+        r.feed(0, &[key(KEY_UP as u16, 1), syn(SYN_REPORT)], &mut out);
+        // The release was among the events the kernel dropped.
+        r.feed(0, &[syn(SYN_DROPPED), key(KEY_UP as u16, 1), syn(SYN_REPORT)], &mut out);
+        assert_eq!(r.repeater.timeout(Instant::now()), None, "nothing repeats after SYN_DROPPED");
+        assert_eq!(out.len(), 1, "the rest of the dropped packet is ignored");
+        // Keys count again after the SYN_REPORT.
+        r.feed(0, &[key(KEY_UP as u16, 0), key(KEY_UP as u16, 1), syn(SYN_REPORT)], &mut out);
+        assert_eq!(out.len(), 2);
+        assert!(r.repeater.timeout(Instant::now()).is_some());
     }
 
     #[test]

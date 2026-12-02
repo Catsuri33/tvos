@@ -1,8 +1,10 @@
 //! Minimal logger: `<service> <level> message` on stderr.
 //!
-//! On the box, init collects each service's stderr: it goes to the console
-//! and to `/run/log/<service>.log` (development builds: the boot's folder in
-//! `/data/log`), so there is exactly one place logs go.
+//! On the box, init collects each service's stdout and stderr: every line
+//! goes to `/run/log/<service>.log` (development builds: the boot's folder
+//! in `/data/log`), so there is exactly one place logs go. The serial
+//! console only shows warnings and errors in release builds (everything in
+//! development builds), and drops lines rather than wait when it is busy.
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
@@ -27,7 +29,13 @@ impl Log for Logger {
             Level::Debug => "debug",
             Level::Trace => "trace",
         };
-        eprintln!("{} {}: {}", self.service, level, record.args());
+        // Never `eprintln!`: it panics when the write fails (a closed or
+        // full pipe, a console gone away), and release builds abort on a
+        // panic, PID 1 included. One write per line, so lines from several
+        // threads don't interleave; a line that can't be written is lost.
+        use std::io::Write;
+        let line = format!("{} {}: {}\n", self.service, level, record.args());
+        let _ = std::io::stderr().lock().write_all(line.as_bytes());
     }
 
     fn flush(&self) {}
