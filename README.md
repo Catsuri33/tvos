@@ -50,6 +50,13 @@ The QEMU image and the development builds (`just image intel-dev`,
 `amd-dev`) have a root shell on the serial port: the terminal `just run-qemu`
 runs in, or `ttyS0` at 115200 on a PC. Release images have no shell at all.
 
+Pushing a tag builds the release images of every board on GitHub Actions
+(`.github/workflows/release.yml`) and attaches them to a release named after
+the tag: `tvos-<tag>-intel.img.xz` and `tvos-<tag>-amd.img.xz` (decompress
+with `xz -d`, then `tools/flash.sh <img> /dev/sdX`), and
+`tvos-<tag>-qemu.tar.zst` (unpack, then `run-qemu.sh`), each with a
+`.sha256`.
+
 Keyboard keys (desktop, the QEMU window, any USB or Bluetooth keyboard):
 arrows, Enter = OK, Esc/Backspace = Back, H = Home, M = Menu (quick
 settings; in the player, audio & subtitles), Space = play/pause, P = power,
