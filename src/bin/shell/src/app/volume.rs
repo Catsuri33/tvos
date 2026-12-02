@@ -40,7 +40,7 @@ impl Shell {
             Some(p) => p.percent(saved, o.kind),
             None => saved.or(o.volume_percent)?,
         };
-        Some(LocalVolume { id: id.clone(), name: o.name.clone(), percent })
+        Some(LocalVolume { id: id.clone(), name: self.store.get().audio_name(id, &o.name), percent })
     }
 
     /// A volume key: `steps` up or down.

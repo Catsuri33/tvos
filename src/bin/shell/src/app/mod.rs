@@ -1090,7 +1090,7 @@ impl Shell {
         let bottom = tops.get(focus).copied().unwrap_or(0.0) + page.options.get(focus).map_or(0.0, choice_row_height);
         let scroll = (bottom + 120.0 - CHOICE_VIEWPORT).clamp(0.0, (content - CHOICE_VIEWPORT).max(0.0));
         let parent = match self.sub_page_device() {
-            Some(id) => self.store.get().audio_device(&id).name,
+            Some(id) => self.store.get().audio_name(&id, ""),
             None => CATEGORIES[self.nav.settings_cat].0.to_string(),
         };
         ui.set_choice_parent(parent.into());

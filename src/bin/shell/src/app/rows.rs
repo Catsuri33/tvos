@@ -28,6 +28,8 @@ pub(super) enum RowId {
     AudioDevice(String),
     DevicePassthrough(String),
     DeviceForget,
+    /// The open audio device's name: opens the keyboard.
+    DeviceRename,
     WifiNetwork(String),
     WifiScan,
     /// A paired Bluetooth device (its address): opens its page.
@@ -350,9 +352,21 @@ impl Shell {
                     })
                 }
             }
+            RowId::DeviceRename => {
+                let Some(id) = self.audio_page.clone() else { return };
+                let reported = self.audio_reported_name(&id);
+                let given = self.store.get().audio_device(&id).display_name;
+                self.keyboard = KeyboardView {
+                    purpose: KeyboardFor::AudioName { id, reported },
+                    text: given.unwrap_or_default(),
+                    ..Default::default()
+                };
+                self.nav.open_keyboard();
+                Ok(())
+            }
             RowId::DeviceForget => {
                 let Some(id) = self.audio_page.take() else { return };
-                let name = self.store.get().audio_device(&id).name;
+                let name = self.store.get().audio_name(&id, "");
                 let r = self.store.update(|s| {
                     s.audio_devices.remove(&id);
                     if s.audio_output.as_ref() == Some(&id) {
@@ -685,14 +699,14 @@ impl Shell {
             let mut outs: Vec<&AudioOutput> = a.outputs.iter().collect();
             outs.sort_by_key(|o| a.active.as_ref() != Some(&o.id));
             for o in outs {
-                out.push((o.id.clone(), o.name.clone(), Some(o)));
+                out.push((o.id.clone(), s.audio_name(&o.id, &o.name), Some(o)));
             }
         }
         let mut unplugged: Vec<(String, String, Option<&AudioOutput>)> = s
             .audio_devices
             .iter()
             .filter(|(id, _)| !out.iter().any(|o| &o.0 == *id))
-            .map(|(id, d)| (id.clone(), d.name.clone(), None))
+            .map(|(id, d)| (id.clone(), d.display_name.clone().unwrap_or_else(|| d.name.clone()), None))
             .collect();
         unplugged.sort_by(|a, b| a.1.cmp(&b.1));
         out.extend(unplugged);
@@ -713,6 +727,15 @@ impl Shell {
             }
         }
         self.store.update(|s| s.audio_output = dev.map(|d| d.0))
+    }
+
+    /// The name audio device `id` gives itself: what it reports while
+    /// connected, else what it last reported.
+    pub(super) fn audio_reported_name(&self, id: &str) -> String {
+        match self.audio.as_ref().and_then(|a| a.outputs.iter().find(|o| o.id == id)) {
+            Some(o) => o.name.clone(),
+            None => self.store.get().audio_device(id).name,
+        }
     }
 
     /// Change the open device's settings.
@@ -750,7 +773,8 @@ impl Shell {
         }
         if before.is_some() && st.active != before {
             if let Some(o) = st.active.as_ref().and_then(|id| st.outputs.iter().find(|o| &o.id == id)) {
-                self.toast(format!("Sound on {}", o.name), 0);
+                let name = self.store.get().audio_name(&o.id, &o.name);
+                self.toast(format!("Sound on {name}"), 0);
             }
         }
     }
@@ -840,6 +864,13 @@ impl Shell {
         rows.info("Connection", value).description = match out {
             Some(o) => format!("Takes up to {} channels of PCM.", o.device_max_channels),
             None => "These settings apply when it's plugged in again.".into(),
+        }
+        .into();
+        let reported = self.audio_reported_name(id);
+        let r = rows.push(RowId::DeviceRename, "Name", s.audio_name(id, &reported));
+        r.description = match &dev.display_name {
+            Some(_) => format!("Its own name: {reported}"),
+            None => "Give it a name of your own.".into(),
         }
         .into();
 
@@ -998,7 +1029,7 @@ impl Shell {
     /// Title, rows and row actions for a category.
     pub(super) fn build_rows(&self, cat: usize) -> (String, Vec<SettingRow>, Vec<RowId>) {
         let title = match (self.sub_page_device().filter(|_| cat == CAT_SOUND), self.bt_sub_page().filter(|_| cat == CAT_REMOTES)) {
-            (Some(id), _) => self.store.get().audio_device(&id).name,
+            (Some(id), _) => self.store.get().audio_name(&id, ""),
             (_, Some(address)) => self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address),
             _ => CATEGORIES[cat].0.to_string(),
         };

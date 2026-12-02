@@ -13,7 +13,8 @@ Checks, in order:
   5. any USB keyboard and mouse hot-plugged over QMP is accepted (no
      allowlist): the keyboard drives the shell, the mouse is ignored,
   6. audio: the analog output, a USB audio device with its own setting
-     (Stereo), Quick settings' audio output list, back to analog when
+     (Stereo) and a name typed for it, Quick settings' audio output list,
+     back to analog when
      unplugged,
   7. Bluetooth: the virtual speaker (services.d/bt-testbed.toml) found,
      paired and connected through the UI, and used as the audio output;
@@ -286,7 +287,13 @@ try:
     q.key("down", "ret")  # the device's page (in use: first in the list)
     time.sleep(0.4)
     q.shot("09d-sound-device")
-    q.key("down", "ret", "down", "down", "ret")  # Surround sound: Auto, PCM, [Stereo]
+    # Its name: typed on the keyboard, saved with Enter; shown everywhere.
+    q.key("down", "ret")  # Connection, [Name]: the keyboard screen
+    time.sleep(0.4)
+    q.key(*list("kitchen"), "ret")
+    time.sleep(0.4)
+    q.shot("09d2-sound-device-renamed")
+    q.key("down", "ret", "down", "down", "ret")  # Name, [Surround sound]: Auto, PCM, [Stereo]
     time.sleep(0.4)
     q.shot("09e-sound-device-stereo")
     q.key("compose", "right", "ret")  # Quick settings > Audio output: the device list
@@ -496,8 +503,8 @@ r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "cat /settings.toml", D
                    capture_output=True, text=True)
 check('match_frame_rate = "off"' in r.stdout, "setting persisted on the data partition")
 check("ui_refresh_hz = 50.0" in r.stdout, "kept refresh rate persisted, the unanswered one not")
-check(re.search(r'\[audio_devices\."usb:[0-9a-f]{4}:[0-9a-f]{4}:[^"]*"\]\nname = "[^"]*"\nsurround = "stereo"', r.stdout) is not None,
-      "the USB audio device's own setting persisted (Stereo)")
+check(re.search(r'\[audio_devices\."usb:[0-9a-f]{4}:[0-9a-f]{4}:[^"]*"\]\nname = "[^"]*"\ndisplay_name = "kitchen"\nsurround = "stereo"', r.stdout) is not None,
+      "the USB audio device's own setting and name persisted (Stereo, kitchen)")
 r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "ls -l /iwd", DATA], capture_output=True, text=True)
 check("TVOS-Test.psk" in r.stdout, "iwd saved the network on the data partition")
 

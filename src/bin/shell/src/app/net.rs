@@ -160,7 +160,7 @@ impl Shell {
                 self.toast(format!("Connecting to {ssid}…"), 1);
             }
             WifiSecurity::Psk => {
-                self.keyboard = KeyboardView { ssid: ssid.into(), ..Default::default() };
+                self.keyboard = KeyboardView { purpose: KeyboardFor::WifiPassword { ssid: ssid.into() }, ..Default::default() };
                 self.nav.open_keyboard();
             }
             WifiSecurity::Enterprise => self.toast("Enterprise (802.1X) networks aren't supported yet", 1),

@@ -4,6 +4,11 @@
 audio setting is per output device: a TV or AV receiver on HDMI, a USB
 headset, DAC or speaker. Each device keeps its own
 
+- **name**: the one it gives itself (from its ELD, USB descriptors or
+  Bluetooth), or one the user types on its page (`display_name`), shown
+  wherever the device is named (lists, Audio output, "Sound on", the
+  volume, the player's information panel); clearing it brings its own
+  back. Diagnostics shows the device's own;
 - **Surround sound**: Auto (pass through the formats it decodes, decode
   the rest), Decode to PCM (multichannel PCM, never a bitstream), Stereo;
 - **passthrough formats**: each format the device advertises (and

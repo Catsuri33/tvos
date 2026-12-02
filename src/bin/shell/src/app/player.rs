@@ -503,7 +503,10 @@ impl Shell {
                 line("AUDIO", "Track", t.join(" · "), false);
                 let out = self.audio.as_ref().and_then(|s| s.outputs.iter().find(|o| o.pcm.is_some() && o.pcm == a.device));
                 match (&a.device, out) {
-                    (Some(dev), Some(o)) => line("AUDIO", "Device", format!("{} · {} · {dev}", o.name, crate::labels::output_kind(o.kind)), false),
+                    (Some(dev), Some(o)) => {
+                        let name = self.store.get().audio_name(&o.id, &o.name);
+                        line("AUDIO", "Device", format!("{name} · {} · {dev}", crate::labels::output_kind(o.kind)), false)
+                    }
                     (Some(dev), None) => line("AUDIO", "Device", dev.clone(), false),
                     (None, _) => line("AUDIO", "Device", "None".into(), true),
                 }

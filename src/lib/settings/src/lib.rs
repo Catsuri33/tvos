@@ -130,6 +130,9 @@ impl SurroundMode {
 pub struct AudioDevice {
     /// Name it last reported, to list it while unplugged.
     pub name: String,
+    /// The name the user gave it, shown instead of `name` (None: its own).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub surround: SurroundMode,
     /// Compressed formats the user turned off for passthrough on this
     /// device (policy names: ac3, eac3, dts, truehd, dtshd-ma). Everything
@@ -163,6 +166,7 @@ impl Default for AudioDevice {
     fn default() -> Self {
         Self {
             name: String::new(),
+            display_name: None,
             surround: SurroundMode::Auto,
             passthrough_off: Vec::new(),
             delay_ms: 0,
@@ -256,6 +260,17 @@ impl Settings {
     /// device never seen before.
     pub fn audio_device(&self, id: &str) -> AudioDevice {
         self.audio_devices.get(id).cloned().unwrap_or_else(|| self.new_audio_device(""))
+    }
+
+    /// What device `id` is called on screen: the name the user gave it, else
+    /// `reported` (what it says now), else the name it last reported.
+    pub fn audio_name(&self, id: &str, reported: &str) -> String {
+        match self.audio_devices.get(id) {
+            Some(AudioDevice { display_name: Some(n), .. }) => n.clone(),
+            _ if !reported.is_empty() => reported.into(),
+            Some(d) => d.name.clone(),
+            None => String::new(),
+        }
     }
 
     /// Defaults for a newly seen device named `name`.
@@ -401,6 +416,19 @@ mod tests {
         std::fs::write(&path, "not = [toml").unwrap();
         assert_eq!(r.get(), &Settings::default());
         assert!(path.exists(), "a reader leaves a bad file to its owner");
+    }
+
+    #[test]
+    fn audio_device_names() {
+        let mut s = Settings::default();
+        assert_eq!(s.audio_name("usb:1", "Headset"), "Headset", "unknown: what it reports");
+        s.audio_devices.insert("usb:1".into(), AudioDevice { name: "Headset".into(), ..Default::default() });
+        assert_eq!(s.audio_name("usb:1", ""), "Headset", "unplugged: what it last reported");
+        s.audio_devices.get_mut("usb:1").unwrap().display_name = Some("Kitchen".into());
+        assert_eq!(s.audio_name("usb:1", "Headset"), "Kitchen", "the user's name wins");
+        let text = toml::to_string(&s).unwrap();
+        assert!(text.contains("display_name = \"Kitchen\""));
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap(), s);
     }
 
     #[test]

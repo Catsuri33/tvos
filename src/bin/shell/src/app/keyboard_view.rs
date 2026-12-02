@@ -1,9 +1,28 @@
 use super::*;
 
-/// The keyboard screen's text field (a Wi-Fi password for `ssid`).
+/// What the keyboard screen's text is for.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum KeyboardFor {
+    /// The password of Wi-Fi network `ssid`.
+    WifiPassword { ssid: String },
+    /// A name for audio device `id` (empty: its own name again), shown
+    /// instead of `reported`, the one it gives itself.
+    AudioName { id: String, reported: String },
+}
+
+impl Default for KeyboardFor {
+    fn default() -> Self {
+        KeyboardFor::WifiPassword { ssid: String::new() }
+    }
+}
+
+/// Longest name a user can give a device.
+pub(super) const MAX_NAME: usize = 40;
+
+/// The keyboard screen's text field.
 #[derive(Debug, Default)]
 pub(super) struct KeyboardView {
-    pub(super) ssid: String,
+    pub(super) purpose: KeyboardFor,
     pub(super) text: String,
     pub(super) symbols: bool,
     pub(super) shift: bool,
@@ -15,6 +34,13 @@ impl KeyboardView {
     pub(super) fn page(&self) -> Page {
         if self.symbols { Page::Symbols } else { Page::Letters }
     }
+
+    fn max_len(&self) -> usize {
+        match self.purpose {
+            KeyboardFor::WifiPassword { .. } => keyboard::MAX_PASSPHRASE,
+            KeyboardFor::AudioName { .. } => MAX_NAME,
+        }
+    }
 }
 
 impl Shell {
@@ -22,6 +48,7 @@ impl Shell {
         let kb = &self.keyboard;
         let rows = keyboard::rows(kb.page(), kb.shift);
         let n = kb.text.chars().count();
+        let password = matches!(kb.purpose, KeyboardFor::WifiPassword { .. });
         let mut caps = Vec::new();
         let mut focus = 0;
         for (r, row) in rows.iter().enumerate() {
@@ -36,8 +63,10 @@ impl Shell {
                     Key::Page => (if kb.symbols { "ABC" } else { "?123" }.into(), 1),
                     Key::Space => ("space".into(), 1),
                     Key::Erase => (String::new(), 3),
+                    // A name is always shown: that key clears it instead.
+                    Key::Reveal if !password => ("Clear".into(), 1),
                     Key::Reveal => (if kb.reveal { "Hide" } else { "Show" }.into(), 1),
-                    Key::Done => ("Join".into(), 2),
+                    Key::Done => (if password { "Join" } else { "Save" }.into(), 2),
                 };
                 caps.push(KeyCap {
                     label: label.into(),
@@ -46,21 +75,27 @@ impl Shell {
                     w: w as i32,
                     kind,
                     active: key == Key::Shift && kb.shift,
-                    enabled: key != Key::Done || n >= keyboard::MIN_PASSPHRASE,
+                    enabled: key != Key::Done || !password || n >= keyboard::MIN_PASSPHRASE,
                 });
                 x += w as u32;
             }
         }
         update_model(&self.m_keys, caps);
         ui.set_kb_focus(focus);
-        ui.set_kb_title("Wi-Fi password".into());
-        ui.set_kb_subtitle(format!("for {}", kb.ssid).into());
-        let shown: String = if kb.reveal { kb.text.clone() } else { "•".repeat(n) };
+        let (title, subtitle) = match &kb.purpose {
+            KeyboardFor::WifiPassword { ssid } => ("Wi-Fi password".to_string(), format!("for {ssid}")),
+            KeyboardFor::AudioName { reported, .. } => ("Name".to_string(), format!("for {reported}")),
+        };
+        ui.set_kb_title(title.into());
+        ui.set_kb_subtitle(subtitle.into());
+        let shown: String = if kb.reveal || !password { kb.text.clone() } else { "•".repeat(n) };
         ui.set_kb_text(shown.into());
-        let (hint, warn) = match &kb.error {
-            Some(e) => (e.clone(), true),
-            None if n == 0 => (format!("At least {} characters", keyboard::MIN_PASSPHRASE), false),
-            None => (format!("{n} characters"), false),
+        let (hint, warn) = match (&kb.error, &kb.purpose) {
+            (Some(e), _) => (e.clone(), true),
+            (None, KeyboardFor::AudioName { reported, .. }) if n == 0 => (format!("Empty: called {reported} again"), false),
+            (None, KeyboardFor::AudioName { .. }) => (format!("{n} of {MAX_NAME} characters"), false),
+            (None, _) if n == 0 => (format!("At least {} characters", keyboard::MIN_PASSPHRASE), false),
+            (None, _) => (format!("{n} characters"), false),
         };
         ui.set_kb_hint(hint.into());
         ui.set_kb_hint_warn(warn);
@@ -106,7 +141,7 @@ impl Shell {
         self.last_input = Instant::now();
         let kb = &mut self.keyboard;
         kb.error = None;
-        let full = kb.text.chars().count() >= keyboard::MAX_PASSPHRASE;
+        let full = kb.text.chars().count() >= kb.max_len();
         match key {
             Key::Char(c) => {
                 if !full {
@@ -127,12 +162,32 @@ impl Shell {
                 kb.symbols = !kb.symbols;
                 kb.shift = false;
             }
+            Key::Reveal if matches!(kb.purpose, KeyboardFor::AudioName { .. }) => kb.text.clear(),
             Key::Reveal => kb.reveal = !kb.reveal,
+            Key::Done if matches!(kb.purpose, KeyboardFor::AudioName { .. }) => {
+                let KeyboardFor::AudioName { id, reported } = kb.purpose.clone() else { unreachable!() };
+                let name = kb.text.trim().to_string();
+                self.keyboard = KeyboardView::default();
+                self.nav.close_keyboard();
+                // Its own name typed again is no name of the user's.
+                let given = (!name.is_empty() && name != reported).then_some(name);
+                let r = self.store.update(|s| {
+                    let mut d = s.audio_device(&id);
+                    if d.name.is_empty() {
+                        d.name = reported.clone();
+                    }
+                    d.display_name = given;
+                    s.audio_devices.insert(id.clone(), d);
+                });
+                if let Err(e) = r {
+                    self.toast(format!("Couldn't save settings: {e}"), 2);
+                }
+            }
             Key::Done => {
                 if kb.text.chars().count() < keyboard::MIN_PASSPHRASE {
                     kb.error = Some(format!("Wi-Fi passwords have at least {} characters.", keyboard::MIN_PASSPHRASE));
                 } else {
-                    let ssid = kb.ssid.clone();
+                    let KeyboardFor::WifiPassword { ssid } = kb.purpose.clone() else { unreachable!() };
                     let passphrase = std::mem::take(&mut kb.text);
                     self.keyboard = KeyboardView::default();
                     self.nav.close_keyboard();
