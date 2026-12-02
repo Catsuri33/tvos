@@ -126,7 +126,7 @@ impl SurroundMode {
 /// identity as audiod reports it (`AudioOutput::id`), not by the port it is
 /// plugged into.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct AudioDevice {
     /// Name it last reported, to list it while unplugged.
     pub name: String,
@@ -156,6 +156,10 @@ pub struct AudioDevice {
     /// not set yet, the level audio-formats.toml starts its kind at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume_percent: Option<u32>,
+    /// Keys this build doesn't know (written by a newer one): kept as they
+    /// are, so going back to an older build loses nothing.
+    #[serde(flatten)]
+    pub unknown: toml::Table,
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -174,6 +178,7 @@ impl Default for AudioDevice {
             pcm_bits: 0,
             pcm_channels: 0,
             volume_percent: None,
+            unknown: toml::Table::new(),
         }
     }
 }
@@ -184,7 +189,7 @@ pub const AUDIO_DELAY_MAX_MS: i32 = 300;
 pub const AUDIO_DELAY_STEP_MS: i32 = 10;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Settings {
     pub match_frame_rate: FrameRateMatching,
     pub hdr: HdrMode,
@@ -231,6 +236,11 @@ pub struct Settings {
     /// connects by itself when in range.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bt_auto_connect_off: Vec<String>,
+    /// Keys this build doesn't know (written by a newer one, before a
+    /// rollback): kept as they are and written back, never a reason to
+    /// throw the file away.
+    #[serde(flatten)]
+    pub unknown: toml::Table,
 }
 
 impl Default for Settings {
@@ -251,6 +261,7 @@ impl Default for Settings {
             wifi_enabled: true,
             bluetooth_enabled: true,
             bt_auto_connect_off: Vec::new(),
+            unknown: toml::Table::new(),
         }
     }
 }
@@ -289,7 +300,13 @@ pub fn data_dir() -> PathBuf {
 pub struct Store {
     path: PathBuf,
     settings: Settings,
+    /// Changed in memory (`update_later`) and not written yet: since when.
+    dirty_since: Option<std::time::Instant>,
 }
+
+/// How long `update_later` waits before writing: a held key (volume) makes
+/// one write, not one per step.
+pub const DEFERRED_WRITE: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Store {
     /// Open the default settings file. A missing file means defaults; a
@@ -315,23 +332,61 @@ impl Store {
                 Settings::default()
             }
         };
-        Self { path, settings }
+        Self { path, settings, dirty_since: None }
     }
 
     pub fn get(&self) -> &Settings {
         &self.settings
     }
 
-    /// Change settings and persist them.
+    /// Change settings and persist them (with any change still pending).
     pub fn update(&mut self, f: impl FnOnce(&mut Settings)) -> std::io::Result<()> {
         let mut next = self.settings.clone();
         f(&mut next);
-        if next == self.settings {
+        if next == self.settings && self.dirty_since.is_none() {
             return Ok(());
         }
         write_atomic(&self.path, toml::to_string_pretty(&next).map_err(std::io::Error::other)?.as_bytes())?;
         self.settings = next;
+        self.dirty_since = None;
         Ok(())
+    }
+
+    /// Change settings in memory now, write them `DEFERRED_WRITE` after
+    /// the first unwritten change (`flush_due`): for changes made many
+    /// times a second, each write being two fsyncs. Other processes see
+    /// the change once written.
+    pub fn update_later(&mut self, f: impl FnOnce(&mut Settings)) {
+        let mut next = self.settings.clone();
+        f(&mut next);
+        if next != self.settings {
+            self.settings = next;
+            self.dirty_since.get_or_insert_with(std::time::Instant::now);
+        }
+    }
+
+    /// Write pending changes if they have waited long enough. Call it
+    /// regularly (every tick).
+    pub fn flush_due(&mut self) -> std::io::Result<()> {
+        match self.dirty_since {
+            Some(t) if t.elapsed() >= DEFERRED_WRITE => self.flush(),
+            _ => Ok(()),
+        }
+    }
+
+    /// Write pending changes now (before sleep, power off, restart).
+    pub fn flush(&mut self) -> std::io::Result<()> {
+        if self.dirty_since.is_none() {
+            return Ok(());
+        }
+        write_atomic(&self.path, toml::to_string_pretty(&self.settings).map_err(std::io::Error::other)?.as_bytes())?;
+        self.dirty_since = None;
+        Ok(())
+    }
+
+    /// Changes are waiting to be written.
+    pub fn pending(&self) -> bool {
+        self.dirty_since.is_some()
     }
 }
 
@@ -416,6 +471,43 @@ mod tests {
         std::fs::write(&path, "not = [toml").unwrap();
         assert_eq!(r.get(), &Settings::default());
         assert!(path.exists(), "a reader leaves a bad file to its owner");
+    }
+
+    #[test]
+    fn unknown_keys_are_kept_not_fatal() {
+        let path = tmp("unknown");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "reduce_motion = true\nfuture_flag = 3\n\n[future_table]\nx = 1\n\n[audio_devices.\"usb:1\"]\nname = \"H\"\nfuture_eq = \"on\"\n",
+        )
+        .unwrap();
+        let mut s = Store::open_at(path.clone());
+        assert!(s.get().reduce_motion, "known keys still read");
+        assert!(!path.with_extension("toml.bad").exists(), "the file isn't thrown away");
+        s.update(|s| s.screen_saver_minutes = 5).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("future_flag = 3") && text.contains("[future_table]") && text.contains("future_eq"), "{text}");
+        assert_eq!(Reader::at(path).get().screen_saver_minutes, 5);
+    }
+
+    #[test]
+    fn deferred_writes_wait_then_land() {
+        let path = tmp("later");
+        let mut s = Store::open_at(path.clone());
+        s.update_later(|s| s.screen_saver_minutes = 20);
+        assert_eq!(s.get().screen_saver_minutes, 20, "in memory at once");
+        assert!(!path.exists(), "not written yet");
+        s.flush_due().unwrap();
+        assert!(!path.exists(), "not due yet");
+        s.flush().unwrap();
+        assert_eq!(Reader::at(path.clone()).get().screen_saver_minutes, 20);
+        assert!(!s.pending());
+        // A plain update also writes what was pending.
+        s.update_later(|s| s.reduce_motion = true);
+        s.update(|s| s.screen_saver_minutes = 30).unwrap();
+        let r = Reader::at(path).get().clone();
+        assert!(r.reduce_motion && r.screen_saver_minutes == 30);
     }
 
     #[test]
