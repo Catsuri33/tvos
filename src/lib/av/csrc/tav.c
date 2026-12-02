@@ -24,6 +24,7 @@
 #include <libavutil/hwcontext_vaapi.h>
 #include <va/va.h>
 #include <va/va_drmcommon.h>
+#include <va/va_vpp.h>
 #else
 typedef unsigned int VASurfaceID;
 #endif
@@ -33,6 +34,7 @@ typedef unsigned int VASurfaceID;
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <libavutil/pixdesc.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -106,6 +108,18 @@ struct tav {
     const void *gpool;
     uint64_t ggen;
     AVFrame *held[TAV_MAX_HELD];
+    /* HDR frames for an SDR screen tone-mapped on the GPU (VA-API video
+     * processing) into surfaces of `vpp_frames` (NV12, BT.709), which go
+     * on the plane instead of the decoder's. `vpp_state`: 0 not tried yet,
+     * 1 ready for `vpp_w` x `vpp_h`, -1 the GPU can't (`vpp_why`). The
+     * HDR10 metadata the driver reads while processing is `vpp_md`. */
+    int vpp_state, vpp_w, vpp_h;
+    unsigned int vpp_config, vpp_context; /* VAConfigID, VAContextID */
+    AVBufferRef *vpp_frames;
+    char vpp_why[96];
+#ifdef TAV_VAAPI
+    VAHdrMetaDataHDR10 vpp_md;
+#endif
     /* Output buffers whose black bars are already drawn for the current
      * picture geometry (the bars never change while it stays the same). */
     uint8_t *barred[16];
@@ -156,6 +170,8 @@ static void err_str(int e, char *err, int len) {
     if (err && len > 0)
         av_strerror(e, err, len);
 }
+
+static void vpp_free(tav *t);
 
 static enum AVPixelFormat get_hw_format(AVCodecContext *ctx, const enum AVPixelFormat *fmts) {
     for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++)
@@ -478,6 +494,7 @@ void tav_close(tav *t) {
         return;
     tav_plane_release(t);
     gsurf_clear(t);
+    vpp_free(t);
     if (t->fmt)
         sub_off(t);
     if (t->assr)
@@ -1079,6 +1096,10 @@ void tav_set_tone_mapping(tav *t, int profile) {
 
 void tav_set_hdr_output(tav *t, int transfer) {
     t->out_transfer = transfer == TONE_PQ || transfer == TONE_HLG ? transfer : 0;
+    /* In HDR, nothing to tone-map: the GPU's surfaces for it can go (those
+     * still on screen are kept by their frames). */
+    if (t->out_transfer)
+        vpp_free(t);
 }
 
 static void no_free(void *opaque, uint8_t *data) {
@@ -1154,6 +1175,279 @@ static int plane_surface(tav *t, const AVFrame *f, char *why, int whylen) {
 }
 #endif
 
+/* ------------------------------------------ tone mapping on the GPU ---- */
+
+static const char *tone_names[] = {"Natural", "Bright", "Filmic", "Reference"};
+
+static int tone_profile(const tav *t) {
+    return t->tone_profile >= 0 && t->tone_profile <= 3 ? t->tone_profile : TONE_NATURAL;
+}
+
+static void vpp_free(tav *t) {
+#ifdef TAV_VAAPI
+    if (t->vpp_state == 1 && t->hw) {
+        VADisplay dpy = ((AVVAAPIDeviceContext *)((AVHWDeviceContext *)t->hw->data)->hwctx)->display;
+        vaDestroyContext(dpy, t->vpp_context);
+        vaDestroyConfig(dpy, t->vpp_config);
+    }
+#endif
+    av_buffer_unref(&t->vpp_frames);
+    if (t->vpp_state == 1)
+        t->vpp_state = 0;
+}
+
+#ifdef TAV_VAAPI
+/* The GPU gives up on tone mapping for the rest of the title: frames are
+ * tone-mapped by the CPU from now on, and the information panel says why. */
+static int vpp_fail(tav *t, const char *what, VAStatus st) {
+    vpp_free(t);
+    t->vpp_state = -1;
+    if (st != VA_STATUS_SUCCESS)
+        snprintf(t->vpp_why, sizeof t->vpp_why, "the GPU can't tone-map: %s (%s)", what, vaErrorStr(st));
+    else
+        snprintf(t->vpp_why, sizeof t->vpp_why, "the GPU can't tone-map: %s", what);
+    return -1;
+}
+
+/* A video processing context for w x h frames, with the driver's HDR to
+ * SDR tone mapping (Intel's iHD has it; Mesa's drivers don't), and a pool
+ * of NV12 surfaces for what it makes. 0 when ready. */
+static int vpp_setup(tav *t, const AVFrame *f, int w, int h) {
+    if (t->vpp_state == -1)
+        return -1;
+    if (t->vpp_state == 1 && t->vpp_w == w && t->vpp_h == h)
+        return 0;
+    vpp_free(t);
+    AVHWFramesContext *fc = (AVHWFramesContext *)f->hw_frames_ctx->data;
+    VADisplay dpy = ((AVVAAPIDeviceContext *)fc->device_ctx->hwctx)->display;
+    VAConfigID config;
+    VAContextID context;
+    VAStatus st = vaCreateConfig(dpy, VAProfileNone, VAEntrypointVideoProc, NULL, 0, &config);
+    if (st != VA_STATUS_SUCCESS)
+        return vpp_fail(t, "no video processing", st);
+    st = vaCreateContext(dpy, config, w, h, VA_PROGRESSIVE, NULL, 0, &context);
+    if (st != VA_STATUS_SUCCESS) {
+        vaDestroyConfig(dpy, config);
+        return vpp_fail(t, "no video processing", st);
+    }
+    t->vpp_config = config;
+    t->vpp_context = context;
+    t->vpp_state = 1; /* so that vpp_free destroys them from here on */
+    VAProcFilterType filters[VAProcFilterCount];
+    unsigned int nf = VAProcFilterCount;
+    st = vaQueryVideoProcFilters(dpy, context, filters, &nf);
+    int has = 0;
+    for (unsigned int i = 0; st == VA_STATUS_SUCCESS && i < nf; i++)
+        has |= filters[i] == VAProcFilterHighDynamicRangeToneMapping;
+    if (!has)
+        return vpp_fail(t, "the driver has no HDR tone mapping", VA_STATUS_SUCCESS);
+    VAProcFilterCapHighDynamicRange caps[VAProcHighDynamicRangeMetadataTypeCount];
+    unsigned int nc = VAProcHighDynamicRangeMetadataTypeCount;
+    st = vaQueryVideoProcFilterCaps(dpy, context, VAProcFilterHighDynamicRangeToneMapping, caps, &nc);
+    has = 0;
+    for (unsigned int i = 0; st == VA_STATUS_SUCCESS && i < nc; i++)
+        has |= caps[i].metadata_type == VAProcHighDynamicRangeMetadataHDR10 && (caps[i].caps_flag & VA_TONE_MAPPING_HDR_TO_SDR);
+    if (!has)
+        return vpp_fail(t, "the driver has no HDR10 to SDR tone mapping", st);
+    /* Surfaces made as needed and reused (a pool that grows to what the
+     * plane holds at once), each exported once like the decoder's. */
+    t->vpp_frames = av_hwframe_ctx_alloc(fc->device_ref);
+    if (!t->vpp_frames)
+        return vpp_fail(t, "out of memory", VA_STATUS_SUCCESS);
+    AVHWFramesContext *out = (AVHWFramesContext *)t->vpp_frames->data;
+    out->format = AV_PIX_FMT_VAAPI;
+    out->sw_format = AV_PIX_FMT_NV12;
+    out->width = w;
+    out->height = h;
+    out->initial_pool_size = 0;
+    if (av_hwframe_ctx_init(t->vpp_frames) < 0)
+        return vpp_fail(t, "no NV12 surfaces", VA_STATUS_SUCCESS);
+    t->vpp_w = w;
+    t->vpp_h = h;
+    return 0;
+}
+
+/* The content's mastering display: from the frame (HEVC SEI), the stream
+ * (Matroska, MP4) or the first frame's SEI; NULL if none. */
+static const AVMasteringDisplayMetadata *mastering(const tav *t, const AVFrame *f) {
+    const AVFrameSideData *sd = av_frame_get_side_data(f, AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
+    if (sd)
+        return (const void *)sd->data;
+    const AVCodecParameters *p = t->fmt->streams[t->vi]->codecpar;
+    const AVPacketSideData *psd = av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_MASTERING_DISPLAY_METADATA);
+    if (psd)
+        return (const void *)psd->data;
+    return t->has_first_md ? &t->first_md : NULL;
+}
+
+/* VA-API's chroma siting for a frame's. */
+static uint8_t va_siting(enum AVChromaLocation loc) {
+    switch (loc) {
+    case AVCHROMA_LOC_LEFT:
+        return VA_CHROMA_SITING_VERTICAL_CENTER | VA_CHROMA_SITING_HORIZONTAL_LEFT;
+    case AVCHROMA_LOC_CENTER:
+        return VA_CHROMA_SITING_VERTICAL_CENTER | VA_CHROMA_SITING_HORIZONTAL_CENTER;
+    case AVCHROMA_LOC_TOPLEFT:
+        return VA_CHROMA_SITING_VERTICAL_TOP | VA_CHROMA_SITING_HORIZONTAL_LEFT;
+    case AVCHROMA_LOC_TOP:
+        return VA_CHROMA_SITING_VERTICAL_TOP | VA_CHROMA_SITING_HORIZONTAL_CENTER;
+    default:
+        return VA_CHROMA_SITING_UNKNOWN;
+    }
+}
+
+/* The last frame (HDR10, on the GPU) tone-mapped into a new NV12 BT.709
+ * surface by the GPU: a frame of `vpp_frames`, or NULL (`why` says why;
+ * the GPU is then given up on, see vpp_fail). The driver's curve maps the
+ * content's peak brightness (content_peak, as the CPU's curves) to SDR
+ * white; it is told through the frame's HDR10 metadata. */
+static AVFrame *vpp_tone_map(tav *t, const AVFrame *f, double peak, char *why, int whylen) {
+    int w = f->width - (int)(f->crop_left + f->crop_right);
+    int h = f->height - (int)(f->crop_top + f->crop_bottom);
+    AVFrame *out = NULL;
+    if (vpp_setup(t, f, w, h) < 0)
+        goto fail;
+    out = av_frame_alloc();
+    if (!out || av_hwframe_get_buffer(t->vpp_frames, out, 0) < 0) {
+        vpp_fail(t, "no free NV12 surface", VA_STATUS_SUCCESS);
+        goto fail;
+    }
+    av_frame_copy_props(out, f);
+    out->crop_left = out->crop_right = out->crop_top = out->crop_bottom = 0;
+    out->color_primaries = AVCOL_PRI_BT709;
+    out->color_trc = AVCOL_TRC_BT709;
+    out->colorspace = AVCOL_SPC_BT709;
+    out->color_range = AVCOL_RANGE_MPEG;
+    av_frame_remove_side_data(out, AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
+    av_frame_remove_side_data(out, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
+
+    /* HDR10 metadata in VA-API's units: chromaticity in 0.00002, mastering
+     * luminance in 0.0001 nits, primaries in G, B, R order (as HEVC's SEI).
+     * The peak is the content's, as the CPU's curves take it. */
+    VAHdrMetaDataHDR10 *md = &t->vpp_md;
+    memset(md, 0, sizeof *md);
+    const AVMasteringDisplayMetadata *m = mastering(t, f);
+    if (m && m->has_primaries) {
+        static const int order[3] = {1, 2, 0};
+        for (int i = 0; i < 3; i++) {
+            md->display_primaries_x[i] = (uint16_t)FFMIN(lrint(50000 * av_q2d(m->display_primaries[order[i]][0])), 50000);
+            md->display_primaries_y[i] = (uint16_t)FFMIN(lrint(50000 * av_q2d(m->display_primaries[order[i]][1])), 50000);
+        }
+        md->white_point_x = (uint16_t)FFMIN(lrint(50000 * av_q2d(m->white_point[0])), 50000);
+        md->white_point_y = (uint16_t)FFMIN(lrint(50000 * av_q2d(m->white_point[1])), 50000);
+    } else {
+        /* BT.2020 primaries, D65: what HDR10 is mastered in. */
+        static const uint16_t x[3] = {8500, 6550, 35400}, y[3] = {39850, 2300, 14600};
+        memcpy(md->display_primaries_x, x, sizeof x);
+        memcpy(md->display_primaries_y, y, sizeof y);
+        md->white_point_x = 15635;
+        md->white_point_y = 16450;
+    }
+    md->max_display_mastering_luminance = (uint32_t)lrint(peak * 10000);
+    md->min_display_mastering_luminance = m && m->has_luminance ? (uint32_t)FFMIN(lrint(av_q2d(m->min_luminance) * 10000), md->max_display_mastering_luminance) : 50;
+    md->max_content_light_level = (uint16_t)FFMIN(lrint(peak), 65535);
+    const AVFrameSideData *sd = av_frame_get_side_data(f, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
+    if (sd)
+        md->max_pic_average_light_level = (uint16_t)((const AVContentLightMetadata *)sd->data)->MaxFALL;
+    else if (t->has_first_cll)
+        md->max_pic_average_light_level = (uint16_t)t->first_cll.MaxFALL;
+
+    AVHWFramesContext *fc = (AVHWFramesContext *)f->hw_frames_ctx->data;
+    VADisplay dpy = ((AVVAAPIDeviceContext *)fc->device_ctx->hwctx)->display;
+    VAProcFilterParameterBufferHDRToneMapping tm = {
+        .type = VAProcFilterHighDynamicRangeToneMapping,
+        .data = {.metadata_type = VAProcHighDynamicRangeMetadataHDR10, .metadata = md, .metadata_size = sizeof *md},
+    };
+    VABufferID bufs[2] = {VA_INVALID_ID, VA_INVALID_ID};
+    VAStatus st = vaCreateBuffer(dpy, t->vpp_context, VAProcFilterParameterBufferType, sizeof tm, 1, &tm, &bufs[0]);
+    if (st != VA_STATUS_SUCCESS) {
+        vpp_fail(t, "filter parameters", st);
+        goto fail;
+    }
+    VARectangle region = {(int16_t)f->crop_left, (int16_t)f->crop_top, (uint16_t)w, (uint16_t)h};
+    int bt709 = f->color_primaries == AVCOL_PRI_BT709;
+    VAProcPipelineParameterBuffer pp = {
+        .surface = (VASurfaceID)(uintptr_t)f->data[3],
+        .surface_region = &region,
+        .surface_color_standard = VAProcColorStandardExplicit,
+        .output_region = NULL,
+        .output_background_color = 0xff000000,
+        .output_color_standard = VAProcColorStandardExplicit,
+        .filter_flags = VA_FRAME_PICTURE,
+        .filters = &bufs[0],
+        .num_filters = 1,
+        .input_color_properties = {
+            .chroma_sample_location = va_siting(f->chroma_location),
+            .color_range = f->color_range == AVCOL_RANGE_JPEG ? VA_SOURCE_RANGE_FULL : VA_SOURCE_RANGE_REDUCED,
+            .colour_primaries = bt709 ? AVCOL_PRI_BT709 : AVCOL_PRI_BT2020,
+            .transfer_characteristics = AVCOL_TRC_SMPTE2084,
+            .matrix_coefficients = f->colorspace == AVCOL_SPC_BT709 ? AVCOL_SPC_BT709 : AVCOL_SPC_BT2020_NCL,
+        },
+        .output_color_properties = {
+            .chroma_sample_location = VA_CHROMA_SITING_VERTICAL_CENTER | VA_CHROMA_SITING_HORIZONTAL_LEFT,
+            .color_range = VA_SOURCE_RANGE_REDUCED,
+            .colour_primaries = AVCOL_PRI_BT709,
+            .transfer_characteristics = AVCOL_TRC_BT709,
+            .matrix_coefficients = AVCOL_SPC_BT709,
+        },
+    };
+    st = vaCreateBuffer(dpy, t->vpp_context, VAProcPipelineParameterBufferType, sizeof pp, 1, &pp, &bufs[1]);
+    if (st != VA_STATUS_SUCCESS) {
+        vaDestroyBuffer(dpy, bufs[0]);
+        vpp_fail(t, "pipeline parameters", st);
+        goto fail;
+    }
+    VASurfaceID target = (VASurfaceID)(uintptr_t)out->data[3];
+    st = vaBeginPicture(dpy, t->vpp_context, target);
+    if (st == VA_STATUS_SUCCESS) {
+        VAStatus rs = vaRenderPicture(dpy, t->vpp_context, &bufs[1], 1);
+        st = vaEndPicture(dpy, t->vpp_context);
+        if (rs != VA_STATUS_SUCCESS)
+            st = rs;
+    }
+    vaDestroyBuffer(dpy, bufs[1]);
+    vaDestroyBuffer(dpy, bufs[0]);
+    if (st != VA_STATUS_SUCCESS) {
+        vpp_fail(t, "processing failed", st);
+        goto fail;
+    }
+    return out;
+fail:
+    av_frame_free(&out);
+    snprintf(why, whylen, "%s", t->vpp_why);
+    return NULL;
+}
+#endif
+
+/* HDR frame `f` for an SDR screen: 0 if the GPU tone-maps it (so it can go
+ * on a plane), else 1 and why the CPU must. */
+static int gpu_tone_blocker(tav *t, const AVFrame *f, int transfer, char *why, int whylen) {
+    (void)f;
+    if (transfer != TONE_PQ) {
+        snprintf(why, whylen, "HLG tone-mapped by the CPU");
+        return 1;
+    }
+    /* The driver has one curve, close to Natural (BT.2390); the others are
+     * the CPU's own. */
+    if (tone_profile(t) != TONE_NATURAL) {
+        snprintf(why, whylen, "%s tone mapping is done by the CPU", tone_names[tone_profile(t)]);
+        return 1;
+    }
+    if (t->vpp_state == -1) {
+        snprintf(why, whylen, "%s", t->vpp_why);
+        return 1;
+    }
+#ifdef TAV_VAAPI
+    int w = f->width - (int)(f->crop_left + f->crop_right);
+    int h = f->height - (int)(f->crop_top + f->crop_bottom);
+    if (vpp_setup(t, f, w, h) < 0) {
+        snprintf(why, whylen, "%s", t->vpp_why);
+        return 1;
+    }
+#endif
+    return 0;
+}
+
 int tav_plane_blocker(tav *t, char *why, int whylen) {
     const AVFrame *f = t->vlast;
 #ifndef TAV_VAAPI
@@ -1166,10 +1460,8 @@ int tav_plane_blocker(tav *t, char *why, int whylen) {
         return 1;
     }
     int transfer = frame_transfer(t, f);
-    if (transfer && transfer != t->out_transfer) {
-        snprintf(why, whylen, "HDR tone-mapped for an SDR screen");
-        return 1;
-    }
+    if (transfer && transfer != t->out_transfer)
+        return gpu_tone_blocker(t, f, transfer, why, whylen);
     return 0;
 }
 
@@ -1191,16 +1483,34 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
     return 0;
 #else
     int transfer = frame_transfer(t, f);
+    /* HDR for an SDR screen: tone-mapped by the GPU into a surface of its
+     * own, which goes on the plane instead (NV12, BT.709). */
+    const AVFrame *dec = f;
+    AVFrame *mapped = NULL;
+    double peak = 0;
+    if (transfer && transfer != t->out_transfer) {
+        peak = content_peak(t, f);
+        if (!(mapped = vpp_tone_map(t, f, peak, why, whylen)))
+            return 0;
+        f = mapped;
+    }
     int i = plane_surface(t, f, why, whylen);
-    if (i < 0)
+    if (i < 0) {
+        av_frame_free(&mapped);
         return 0;
-    /* Decoding is done before the screen reads it. */
+    }
+    /* Decoding (and tone mapping) is done before the screen reads it. */
     VADisplay dpy = ((AVVAAPIDeviceContext *)((AVHWFramesContext *)f->hw_frames_ctx->data)->device_ctx->hwctx)->display;
     vaSyncSurface(dpy, t->gid[i]);
-    if (!t->held[hold] && !(t->held[hold] = av_frame_alloc()))
+    if (!t->held[hold] && !(t->held[hold] = av_frame_alloc())) {
+        av_frame_free(&mapped);
         return AVERROR(ENOMEM);
+    }
     av_frame_unref(t->held[hold]);
     int r = av_frame_ref(t->held[hold], f);
+    if (r >= 0)
+        f = t->held[hold];
+    av_frame_free(&mapped);
     if (r < 0)
         return r;
     memset(pf, 0, sizeof *pf);
@@ -1226,10 +1536,13 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
         pf->encoding = transfer ? 2 : f->height >= 720 ? 1 : 0;
     }
     pf->full_range = f->color_range == AVCOL_RANGE_JPEG;
-    t->last_sw_format = ((AVHWFramesContext *)f->hw_frames_ctx->data)->sw_format;
-    /* As it is: no tone mapping (the frames before may have had some,
-     * converted while the TV was still in SDR). */
-    t->tone_desc[0] = 0;
+    t->last_sw_format = ((AVHWFramesContext *)dec->hw_frames_ctx->data)->sw_format;
+    if (peak > 0)
+        snprintf(t->tone_desc, sizeof t->tone_desc, "%s · PQ peak %.0f nits, on the GPU", tone_names[TONE_NATURAL], peak);
+    else
+        /* As it is: no tone mapping (the frames before may have had some,
+         * converted while the TV was still in SDR). */
+        t->tone_desc[0] = 0;
     return 1;
 #endif
 }
@@ -1380,14 +1693,13 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     if (deep) {
         t->tone_desc[0] = 0;
     } else if (transfer) {
-        static const char *names[] = {"Natural", "Bright", "Filmic", "Reference"};
-        int profile = t->tone_profile >= 0 && t->tone_profile <= 3 ? t->tone_profile : 0;
+        int profile = tone_profile(t);
         double peak = transfer == TONE_HLG ? 1000 : content_peak(t, f);
         int bt2020 = f->color_primaries == AVCOL_PRI_BT2020 ||
                      (f->color_primaries == AVCOL_PRI_UNSPECIFIED && t->fmt->streams[t->vi]->codecpar->color_primaries != AVCOL_PRI_BT709);
         tone_setup(t->tm, profile, transfer, peak, bt2020);
         tone_apply(t->tm, t->hdr_buf, w * 3, pic, stride, w, h);
-        snprintf(t->tone_desc, sizeof t->tone_desc, "%s · %s peak %.0f nits", names[profile], transfer == TONE_HLG ? "HLG" : "PQ", peak);
+        snprintf(t->tone_desc, sizeof t->tone_desc, "%s · %s peak %.0f nits", tone_names[profile], transfer == TONE_HLG ? "HLG" : "PQ", peak);
     } else {
         t->tone_desc[0] = 0;
     }

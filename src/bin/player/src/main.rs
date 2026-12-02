@@ -397,6 +397,13 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                     }
                     continue;
                 }
+                // The curve first: HDR for an SDR screen is tone-mapped on
+                // the GPU (and goes on a plane) only with the GPU's curve.
+                let t = sh.tone_mapping.load(Ordering::Relaxed);
+                if t != tone {
+                    tone = t;
+                    media.set_tone_mapping(tone_mapping_from(t));
+                }
                 // A display plane when the shell takes one and nothing about
                 // this frame needs the CPU; else pixels. The ring follows.
                 if let Some(out) = out_size {
@@ -405,7 +412,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                     *sh.plane.lock().unwrap() = (want_kind == Kind::Planes, blocker.clone().unwrap_or_default());
                     if want_kind != kind {
                         log::info!("video: {}", match &blocker {
-                            None => "frames go on a display plane as decoded".to_string(),
+                            None => "frames go on a display plane".to_string(),
                             Some(why) => format!("frames converted by the CPU: {why}"),
                         });
                         if kind == Kind::Planes {
@@ -520,11 +527,6 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                     continue;
                 }
                 let stride = ring.stride();
-                let t = sh.tone_mapping.load(Ordering::Relaxed);
-                if t != tone {
-                    tone = t;
-                    media.set_tone_mapping(tone_mapping_from(t));
-                }
                 match media.video(ring.frame_mut(slot), stride) {
                     Ok(()) => {
                         ring.publish(slot, pts * 1000, gen);

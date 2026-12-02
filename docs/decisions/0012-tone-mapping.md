@@ -1,9 +1,11 @@
-# 0012: HDR video on an SDR screen is tone-mapped on the CPU
+# 0012: HDR video on an SDR screen is tone-mapped, on the GPU when it can
 
 **Decision.** HDR video (PQ / HDR10, HLG) shown while the TV isn't in HDR
 (HDR Off, or a TV or GPU that can't take it, decision 0013) is
-tone-mapped into SDR by the player, in `src/lib/av/csrc/tonemap.c`, with
-a curve the user picks: Settings > Display > Tone mapping.
+tone-mapped into SDR by the player, with a curve the user picks: Settings
+> Display > Tone mapping. HDR10 decoded on the GPU with the Natural curve
+is tone-mapped by the GPU and stays there (see *On the GPU*); everything
+else by the CPU, in `src/lib/av/csrc/tonemap.c`.
 
 **The curves.** Each maps the content's brightness, up to its peak, onto
 the SDR screen, whose 100% stands for diffuse white (203 nits, ITU-R
@@ -21,7 +23,7 @@ The content's peak is its MaxCLL, else its mastering display's peak
 (frame side data, else the container's), else 1000 nits; HLG is always
 1000 nits (its reference display) with its system gamma (OOTF) applied.
 
-**How.** swscale scales and converts each HDR frame to RGB48, still in
+**How, on the CPU.** swscale scales and converts each HDR frame to RGB48, still in
 the source's transfer. Per pixel: each channel to linear light, the curve
 on the brightest channel (one gain for all three, so hues hold while
 highlights are compressed), BT.2020 to BT.709 primaries, then encoded for
@@ -34,6 +36,34 @@ The player reads the setting at open and every second while playing; a
 change applies from the next frame. The information panel shows the curve,
 the transfer and the peak in use.
 
+**On the GPU.** Taking a GPU-decoded 4K frame to the CPU to tone-map it
+costs more than the tone mapping (decision 0017: copying it out of GPU
+memory alone is 18 ms), so where the frame could otherwise go on a display
+plane, the GPU does it: VA-API video processing (`vpp_tone_map` in
+`tav.c`) with the driver's HDR to SDR tone mapping filter, from the
+decoder's surface into an NV12 BT.709 (limited range) surface of a pool of
+its own, which goes on the plane in place of the decoder's. Nothing is
+copied and the CPU does nothing per frame. The driver is told the content's
+peak (as above) as the HDR10 metadata's MaxCLL and mastering peak, and the
+mastering display's primaries.
+
+Only some of it can be done there:
+
+- *The driver's curve.* VA-API offers a tone mapping filter, not a curve:
+  the driver picks it (Intel's iHD: a roll-off to the peak it is told,
+  close to Natural). So Natural goes to the GPU, and Bright, Filmic and
+  Reference stay on the CPU, exact but costly; the information panel says
+  so ("Filmic tone mapping is done by the CPU").
+- *HDR10 only.* VA-API's tone mapping takes HDR10 metadata; HLG stays on
+  the CPU.
+- *Drivers that have it.* The filter (with HDR to SDR in its caps) is
+  looked for once per title; Mesa's drivers (AMD) have none. If it is
+  missing, or the driver fails a frame, the title is tone-mapped by the CPU
+  from then on and the panel says why.
+
+The panel shows "Natural · PQ peak N nits, on the GPU". The driver's curve
+hasn't been compared against the CPU's yet.
+
 **Not done.** Dolby Vision's dynamic metadata is ignored (its HDR10 base
-layer is what plays). Tone mapping on the GPU (libplacebo) comes with the
-plane path.
+layer is what plays). The CPU's other curves on the GPU (a VA-API 3D LUT,
+or shaders).

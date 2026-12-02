@@ -49,9 +49,11 @@ frames, 0.4 s on planes.
 
 **Which path.** Planes when the shell offers them (a real GPU, the atomic
 API, the two planes) and the frame was decoded on the GPU and needs no
-tone mapping (SDR video, or HDR video in the TV's own HDR signal).
-Otherwise the CPU, and the information panel says why ("HDR tone-mapped
-for an SDR screen", "decoded in software", or what the display refused).
+tone mapping on the CPU: SDR video, HDR video in the TV's own HDR signal,
+or HDR10 the GPU tone-maps for an SDR screen (decision 0012; it goes up as
+the NV12 surface the GPU made). Otherwise the CPU, and the information
+panel says why ("Filmic tone mapping is done by the CPU", "decoded in
+software", or what the display refused).
 On the CPU path, the UI is converted into the HDR signal once when it is
 drawn, not on every frame: a 4K HDR frame under a large panel went from
 70 ms of blending to 14 ms for the whole frame.
@@ -61,7 +63,8 @@ it on the CPU path, played smoothly until the UI showed (the shell blended
 it into every frame and dropped half of them). That is what moved
 subtitles onto the UI plane and the UI conversion out of the frame loop.
 
-**Not done yet.** HDR tone mapping for SDR TVs on the GPU. The UI is
+**Not done yet.** Tone mapping curves other than the driver's on the GPU
+(decision 0012). The UI is
 drawn at the screen's size (4K) by the CPU, which an animation over video
 still feels. The QEMU board has neither VA-API nor planes and stays on the
 CPU path.

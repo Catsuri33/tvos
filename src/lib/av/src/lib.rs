@@ -446,7 +446,8 @@ impl Media {
 
     /// The last video frame for a display plane, kept alive in `hold`
     /// (letting go of the one held there before): `Ok(Err(why))` if it
-    /// can't go on one (then [`Media::video`] converts it).
+    /// can't go on one (then [`Media::video`] converts it). HDR for an SDR
+    /// screen is tone-mapped by the GPU first, into an NV12 BT.709 surface.
     pub fn video_plane(&mut self, hold: usize) -> Result<Result<PlaneFrame, String>, String> {
         let mut pf = RawPlaneFrame::default();
         let mut why = [0 as c_char; 128];
@@ -517,7 +518,8 @@ impl Media {
     }
 
     /// Why the last video frame can't go on a display plane (software
-    /// decoding, subtitles drawn into it, HDR to tone-map), or None.
+    /// decoding, HDR the GPU can't tone-map: HLG, a curve other than
+    /// Natural, a driver without it), or None.
     pub fn plane_blocker(&mut self) -> Option<String> {
         let mut why = [0 as c_char; 128];
         let r = unsafe { tav_plane_blocker(self.t, why.as_mut_ptr(), why.len() as c_int) };
@@ -1242,20 +1244,39 @@ mod gpu {
         assert!(s.size.0 >= 3840 && s.size.1 >= 1608 && s.planes == 2, "{s:?}");
         assert!(unsafe { libc::fcntl(s.fd, libc::F_GETFD) } >= 0, "the DMA-BUF fd is open");
         println!("surface {s:?}, modifier {:#x}", s.modifier);
-        // An SDR screen: HDR needs tone mapping, which a plane doesn't do.
+        // An SDR screen: HDR is tone-mapped by the GPU into a surface of its
+        // own (NV12, BT.709), where the driver can (Intel's iHD); else the
+        // CPU does it.
         m.set_hdr_output(Transfer::Sdr);
-        assert!(m.video_plane(1).unwrap().is_err());
+        m.set_tone_mapping(ToneMapping::Filmic);
+        assert!(m.plane_blocker().is_some_and(|why| why.contains("Filmic")), "only Natural on the GPU");
+        m.set_tone_mapping(ToneMapping::Natural);
+        match m.video_plane(1).unwrap() {
+            Ok(pf) => {
+                assert_eq!(pf.src, [0, 0, 3840, 1608]);
+                assert_eq!(pf.dst, (0, 138, 1920, 804));
+                assert_eq!((pf.encoding, pf.full_range), (YcbcrEncoding::Bt709, false));
+                let (surfaces, gen_sdr) = m.plane_surfaces();
+                assert_ne!(gen, gen_sdr, "a pool of its own");
+                assert_eq!(surfaces[pf.surface].fourcc, u32::from_le_bytes(*b"NV12"));
+                let tm = m.info().details.tone_map;
+                assert!(tm.starts_with("Natural") && tm.ends_with("on the GPU"), "{tm}");
+            }
+            Err(why) => eprintln!("HDR for SDR not on a plane ({why})"),
+        }
         m.set_hdr_output(Transfer::Pq);
         // More frames: surfaces come from a fixed pool, each exported once.
         let mut seen = std::collections::BTreeSet::new();
+        let mut gen = None;
         for i in 0..20 {
             if let Frame::Video(_) = m.next_frame().unwrap() {
                 let pf = m.video_plane(i % 4).unwrap().unwrap();
                 seen.insert(pf.surface);
+                gen.get_or_insert(m.plane_surfaces().1);
             }
         }
         let (surfaces, gen2) = m.plane_surfaces();
-        assert_eq!(gen, gen2);
+        assert_eq!(gen, Some(gen2));
         assert!(seen.iter().all(|&i| i < surfaces.len()) && surfaces.len() <= 64);
         m.plane_release();
     }

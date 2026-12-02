@@ -83,7 +83,8 @@ typedef struct tav_plane_frame {
 /* The last video frame for a plane: 1 and `pf` filled, the frame kept
  * alive in `hold` (0..TAV_MAX_HELD-1; the frame held there before is let
  * go); 0 if it can't go on a plane, `why` says why (then use tav_video);
- * <0 on error. */
+ * <0 on error. HDR10 for an SDR screen is tone-mapped by the GPU (VA-API
+ * video processing) into an NV12 BT.709 surface, which goes up instead. */
 int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen);
 /* The surfaces exported so far; `generation` changes when the decoder's
  * surfaces do (the fds of the older ones are closed). */
@@ -93,7 +94,9 @@ void tav_plane_release(tav *t);
 /* Let the frame held in `hold` go. */
 void tav_plane_release_one(tav *t, int hold);
 /* Why the last video frame can't go on a plane (1, `why` filled), or 0 if
- * it can, as far as can be known without exporting it. */
+ * it can, as far as can be known without exporting it: decoded in
+ * software, or HDR for an SDR screen that the GPU can't tone-map (HLG, a
+ * curve other than Natural, a driver without HDR to SDR tone mapping). */
 int tav_plane_blocker(tav *t, char *why, int whylen);
 
 /* Subtitles of the last video frame as a layer of their own (for frames on

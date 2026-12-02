@@ -51,11 +51,12 @@ exactly the part we want to own.
 ## Limits of this version
 
 - Frames decoded on the GPU go on a display plane as they are, the UI on
-  a plane above (decision 0017). The rest (software decoding, subtitles
-  shown, HDR tone-mapped for an SDR TV) is copied and converted by the CPU:
+  a plane above (decision 0017), HDR10 for an SDR TV tone-mapped by the
+  GPU first. The rest (software decoding, HLG or a tone mapping curve
+  other than Natural for an SDR TV) is copied and converted by the CPU:
   fine at 1080p, heavy at 2160p.
 - HDR video switches the TV to HDR (decision 0013), or is tone-mapped to
-  SDR on the CPU (decision 0012).
+  SDR, on the GPU where it can, else the CPU (decision 0012).
 - Sound is decoded to PCM (2, 6 or 8 channels as the output and its
   settings allow), or passed through to a receiver that decodes it
   (decision 0014).
