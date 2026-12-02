@@ -30,6 +30,13 @@ CONFIG_RTC_DRV_CMOS=y
 CONFIG_HW_RANDOM=y
 CONFIG_WATCHDOG=y
 # CONFIG_MODULES is not set
+# The kernel image compressed with zstd: faster to decompress at boot than
+# xz (tinyconfig's choice) or gzip, and smaller than gzip. Buildroot forces
+# the format it is told whatever this says (BR2_LINUX_KERNEL_ZSTD in
+# configs/common.fragment, which also builds host-zstd; left to its
+# default, it was gzip).
+# CONFIG_KERNEL_XZ is not set
+CONFIG_KERNEL_ZSTD=y
 
 # Memory types: without MTRR and PAT the kernel can't map memory
 # write-combined, and GPU drivers fall back to uncached mappings for the

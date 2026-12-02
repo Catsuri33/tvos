@@ -10,16 +10,21 @@
 //!     the shell sent for that attempt (held in memory only until the
 //!     attempt ends, never logged);
 //!   - runs DHCP on the station interface once iwd reports it, like on
-//!     Ethernet (`manage_link`). Interfaces iwd runs as an access point
-//!     never get a DHCP client;
+//!     Ethernet (`manage_link`, through `links::adopt_wifi`). Interfaces
+//!     iwd runs as an access point never get a DHCP client. When the
+//!     station joins another network, the link drops its lease and runs
+//!     DHCP again (`links::rejoin`): carrier alone can't tell, iwd may
+//!     switch networks faster than the link reports it down;
+//!   - registers its agent again whenever iwd's bus name changes (iwd
+//!     restarted, however fast);
 //!   - keeps the radio on or off as the `wifi_enabled` setting says (iwd
 //!     doesn't remember it, so it is applied at every poll).
 
-use crate::{manage_link, Shared};
+use crate::{links, Shared};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use tvos_dbus::{managed_objects, prop, Objects, Props, SystemBus};
+use tvos_dbus::{bus_owner, managed_objects, prop, Objects, Props, SystemBus};
 use tvos_ipc::*;
 use zbus::blocking::Connection;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
@@ -115,6 +120,12 @@ fn station(objs: &Objects) -> Option<(String, String, bool)> {
     v.into_iter().next()
 }
 
+/// The station's ConnectedNetwork (set while connecting, too).
+fn connected_network(objs: &Objects, dev: &str) -> Option<String> {
+    let st = objs.get(&OwnedObjectPath::try_from(dev.to_string()).ok()?)?.get("net.connman.iwd.Station")?;
+    prop_path(st, "ConnectedNetwork")
+}
+
 fn security(kind: &str) -> WifiSecurity {
     match kind {
         "open" => WifiSecurity::Open,
@@ -196,8 +207,10 @@ pub fn run(shared: Shared) {
     let agent_pending = pending.clone();
     let bus = SystemBus::new(move |b| b.object_server().at(AGENT_PATH, Agent { pending: agent_pending.clone() }).map(|_| ()));
     let ctl = CTL.get_or_init(|| Ctl { bus, pending, errors: Mutex::new(0) });
-    let mut agent_registered = false;
-    let mut managed: HashSet<String> = HashSet::new();
+    // iwd's unique bus name and ours when the agent was registered.
+    let mut agent_owner: Option<(String, String)> = None;
+    // The network the station is (or was last) on: (interface, network path).
+    let mut joined: Option<(String, String)> = None;
     let mut announced = false;
     let mut in_range: Vec<String> = Vec::new();
     let mut settings = tvos_settings::Reader::new();
@@ -222,15 +235,28 @@ pub fn run(shared: Shared) {
                         }
                     }
                 }
-                if !agent_registered {
+                if let Some(owner) = bus_owner(&conn, IWD).filter(|o| agent_owner.as_ref() != Some(o)) {
                     let path = ObjectPath::try_from(AGENT_PATH).unwrap();
                     match conn.call_method(Some(IWD), "/net/connman/iwd", Some("net.connman.iwd.AgentManager"), "RegisterAgent", &(path,)) {
                         Ok(_) => {
-                            log::info!("wifi: connected to iwd");
-                            agent_registered = true;
+                            if agent_owner.as_ref().is_some_and(|(i, _)| *i != owner.0) {
+                                log::info!("wifi: iwd restarted; agent registered again");
+                            } else {
+                                log::info!("wifi: connected to iwd");
+                            }
+                            agent_owner = Some(owner);
                         }
                         Err(e) => log::warn!("wifi: cannot register the agent: {e}"),
                     }
+                }
+                // Another network than the last one: the lease from there
+                // isn't valid here.
+                if let Some((name, net)) = station(&objs).and_then(|(dev, name, _)| Some((name, connected_network(&objs, &dev)?))) {
+                    if joined.as_ref().is_some_and(|(n, old)| *n == name && *old != net) {
+                        log::info!("wifi: {name} changed networks");
+                        links::rejoin(&name);
+                    }
+                    joined = Some((name, net));
                 }
                 let st = status(&conn, &objs);
                 if let Some(s) = &st {
@@ -245,10 +271,7 @@ pub fn run(shared: Shared) {
                         log::info!("wifi: in range: {}", if names.is_empty() { "none".into() } else { names.join(", ") });
                         in_range = names;
                     }
-                    if managed.insert(s.device.clone()) {
-                        let (name, shared) = (s.device.clone(), shared.clone());
-                        std::thread::spawn(move || manage_link(name, LinkKind::Wifi, shared));
-                    }
+                    links::adopt_wifi(&s.device);
                 }
                 shared.lock().unwrap().set_wifi(st);
             }
@@ -257,10 +280,9 @@ pub fn run(shared: Shared) {
                 // went away: no Wi-Fi to show. A new connection registers
                 // the agent again.
                 ctl.bus.check(&e);
-                if agent_registered {
+                if agent_owner.take().is_some() {
                     log::warn!("wifi: lost iwd ({e})");
                 }
-                agent_registered = false;
                 shared.lock().unwrap().set_wifi(None);
             }
         }

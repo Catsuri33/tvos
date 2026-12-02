@@ -47,6 +47,26 @@ pub fn get_prop<T: TryFrom<OwnedValue>>(bus: &Connection, service: &str, path: &
     T::try_from(v).ok()
 }
 
+/// The unique bus name (":1.42") that currently owns `service`, or `None`
+/// while nobody does. A service that restarts gets a new one, which tells
+/// its clients to register their agents again even when the restart was
+/// faster than their polling.
+pub fn name_owner(bus: &Connection, service: &str) -> zbus::Result<Option<String>> {
+    match bus.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetNameOwner", &(service,)) {
+        Ok(r) => Ok(Some(r.body().deserialize::<String>()?)),
+        // org.freedesktop.DBus.Error.NameHasNoOwner
+        Err(zbus::Error::MethodError(..) | zbus::Error::FDO(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// `service`'s owner and our own unique name on `bus`: an agent registered
+/// with `service` is still registered as long as this pair is the same.
+pub fn bus_owner(bus: &Connection, service: &str) -> Option<(String, String)> {
+    let owner = name_owner(bus, service).ok()??;
+    Some((owner, bus.unique_name()?.to_string()))
+}
+
 /// The connection itself failed (the bus went away), as opposed to the
 /// call being refused or the service being absent.
 pub fn is_disconnect(e: &zbus::Error) -> bool {

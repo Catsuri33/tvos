@@ -23,6 +23,10 @@ BR2_LINUX_KERNEL=y
 BR2_LINUX_KERNEL_LATEST_VERSION=y
 BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
 BR2_LINUX_KERNEL_BZIMAGE=y
+# zstd: the fastest to decompress at boot of the formats x86 offers (lz4
+# aside, which makes a much larger image). Buildroot sets the kernel's
+# CONFIG_KERNEL_* from this, whatever linux.config says.
+BR2_LINUX_KERNEL_ZSTD=y
 BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
 BR2_PACKAGE_LINUX_FIRMWARE=y
 
@@ -46,3 +50,20 @@ BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HID=y
 BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HOG=y
 # BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_NETWORK is not set
 BR2_PACKAGE_BLUEZ_ALSA=y
+
+# FFmpeg: only what the player (src/lib/av) uses: every decoder, demuxer,
+# parser and bitstream filter, the spdif muxer (IEC 61937 passthrough),
+# local files, swscale and swresample. No encoders, filters, devices,
+# network, nor the command line programs (nothing on the box runs them).
+# avfilter and avdevice aren't built: nothing links them. Hardware
+# decoding (VA-API) follows libva as before.
+# BR2_PACKAGE_FFMPEG_FFMPEG is not set
+# BR2_PACKAGE_FFMPEG_FFPROBE is not set
+BR2_PACKAGE_FFMPEG_SWSCALE=y
+BR2_PACKAGE_FFMPEG_ENCODERS=""
+BR2_PACKAGE_FFMPEG_MUXERS="spdif"
+BR2_PACKAGE_FFMPEG_PROTOCOLS="file"
+BR2_PACKAGE_FFMPEG_FILTERS=""
+# BR2_PACKAGE_FFMPEG_INDEVS is not set
+# BR2_PACKAGE_FFMPEG_OUTDEVS is not set
+BR2_PACKAGE_FFMPEG_EXTRACONF="--disable-avfilter --disable-avdevice --disable-network"

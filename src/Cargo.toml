@@ -45,7 +45,30 @@ log = "0.4"
 
 [profile.release]
 opt-level = 3
-lto = "thin"
-codegen-units = 4
+# Whole-program: smaller and faster binaries, for a slower release build.
+lto = "fat"
+codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+# Daemons that wait on events most of the time: optimized for size. With
+# fat LTO the binary crate's level is the one the whole program is
+# optimized at. The shell and the player (and the libraries they spend
+# their time in: tvos-av, tvos-media, tvos-display, slint) stay at 3.
+[profile.release.package.tvos-netd]
+opt-level = "s"
+
+[profile.release.package.tvos-btd]
+opt-level = "s"
+
+[profile.release.package.tvos-devd]
+opt-level = "s"
+
+[profile.release.package.tvos-cecd]
+opt-level = "s"
+
+[profile.release.package.tvos-audiod]
+opt-level = "s"
+
+[profile.release.package.tvos-init]
+opt-level = "s"

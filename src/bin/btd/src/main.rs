@@ -28,7 +28,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tvos_dbus::{get_prop, managed_objects, prop, prop_strings, Objects, Props, SystemBus};
+use tvos_dbus::{bus_owner, get_prop, managed_objects, prop, prop_strings, Objects, Props, SystemBus};
 use tvos_ipc::*;
 use zbus::blocking::Connection as Bus;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
@@ -641,8 +641,10 @@ fn run(shared: Shared) {
             Ok(())
         })
     });
-    // Observing only: nothing to register.
-    let mut agent_registered = !managing();
+    // bluetoothd's unique bus name and ours when the agent was registered:
+    // a new one (bluetoothd restarted, however fast, or we reconnected to
+    // the bus) means registering again.
+    let mut agent_owner: Option<(String, String)> = None;
     let mut adapter_seen: Option<String> = None;
     // When each paired device is next tried (Auto connect); empty at boot
     // and when Bluetooth is switched on, so they are tried at once.
@@ -653,15 +655,24 @@ fn run(shared: Shared) {
         let bus = system.wait();
         match objects(&bus) {
             Ok(objs) => {
-                if !agent_registered {
+                // Observing only: nothing to register.
+                let owner = if managing() { bus_owner(&bus, BLUEZ) } else { None };
+                if let Some(owner) = owner.filter(|o| agent_owner.as_ref() != Some(o)) {
                     let path = ObjectPath::try_from(AGENT_PATH).unwrap();
                     let r = bus
                         .call_method(Some(BLUEZ), "/org/bluez", Some("org.bluez.AgentManager1"), "RegisterAgent", &(path.clone(), "KeyboardDisplay"))
                         .and_then(|_| bus.call_method(Some(BLUEZ), "/org/bluez", Some("org.bluez.AgentManager1"), "RequestDefaultAgent", &(path,)));
                     match r {
                         Ok(_) => {
-                            log::info!("bt: connected to bluetoothd");
-                            agent_registered = true;
+                            if agent_owner.as_ref().is_some_and(|(b, _)| *b != owner.0) {
+                                // A new bluetoothd: paired headphones are
+                                // asked back at once, as at boot.
+                                log::info!("bt: bluetoothd restarted; agent registered again");
+                                next_try.clear();
+                            } else {
+                                log::info!("bt: connected to bluetoothd");
+                            }
+                            agent_owner = Some(owner);
                         }
                         Err(e) => log::warn!("bt: cannot register the agent: {e}"),
                     }
@@ -731,13 +742,11 @@ fn run(shared: Shared) {
                 shared.lock().unwrap().set_status(st);
             }
             Err(e) => {
-                // A new connection must register the agent again.
-                let reconnect = system.check(&e);
-                if agent_registered && managing() {
+                // A new connection or a new bluetoothd must register the
+                // agent again.
+                system.check(&e);
+                if agent_owner.take().is_some() {
                     log::warn!("bt: lost bluetoothd ({e})");
-                    agent_registered = false;
-                } else if reconnect {
-                    agent_registered = !managing();
                 }
                 let mut s = shared.lock().unwrap();
                 let last_error = s.last_error.clone();

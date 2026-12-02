@@ -2,7 +2,11 @@
 //!
 //! Policy (all of it is here):
 //! - Ethernet interfaces are brought up and configured with DHCPv4 when a
-//!   cable is present. Address removed when the cable goes away.
+//!   cable is present. Address removed when the cable goes away. Links
+//!   are followed through the kernel's link events (links.rs): adapters
+//!   plugged in later are managed, unplugged ones forgotten.
+//! - Leases are renewed (unicast at T1), rebound (broadcast at T2) and
+//!   dropped when they expire (RFC 2131).
 //! - Wi-Fi: iwd associates (see wifi.rs); once the link is up netd
 //!   configures it with DHCPv4 exactly like Ethernet.
 //! - With both up, Ethernet wins: its default route has the lower metric
@@ -14,10 +18,12 @@
 //! development) it observes the host's interfaces read-only.
 
 mod dhcp;
+mod links;
 mod testbed;
 mod wifi;
 
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tvos_ipc::*;
@@ -88,6 +94,14 @@ impl State {
         self.wifi_error = Some(e);
         let wifi = self.status.wifi.clone();
         self.set_wifi(wifi);
+    }
+
+    fn remove_iface(&mut self, name: &str) {
+        let before = self.status.interfaces.len();
+        self.status.interfaces.retain(|i| i.name != name);
+        if self.status.interfaces.len() != before {
+            self.notify();
+        }
     }
 
     fn notify(&mut self) {
@@ -265,9 +279,11 @@ fn udp_on(iface: &str, port: u16) -> std::io::Result<UdpSocket> {
     Ok(sock)
 }
 
-fn exchange(sock: &UdpSocket, msg: &[u8], xid: u32, mac: [u8; 6], want: u8) -> Option<dhcp::Reply> {
-    let dest = SocketAddrV4::new(Ipv4Addr::BROADCAST, 67);
-    for attempt in 0..4u32 {
+/// Send `msg` to `dest` and wait for the reply to `xid` of kind `want`
+/// (or a NAK), sending again up to `tries` times (2, 4, 8, 8 s apart).
+fn exchange(sock: &UdpSocket, msg: &[u8], dest: Ipv4Addr, tries: u32, xid: u32, mac: [u8; 6], want: u8) -> Option<dhcp::Reply> {
+    let dest = SocketAddrV4::new(dest, 67);
+    for attempt in 0..tries {
         let _ = sock.send_to(msg, dest);
         let deadline = Instant::now() + Duration::from_secs(2 << attempt.min(2));
         let mut buf = [0u8; 1500];
@@ -284,21 +300,31 @@ fn exchange(sock: &UdpSocket, msg: &[u8], xid: u32, mac: [u8; 6], want: u8) -> O
     None
 }
 
-fn acquire(iface: &str, mac: [u8; 6]) -> Result<dhcp::Lease, String> {
-    let sock = dhcp_socket(iface).map_err(|e| format!("socket: {e}"))?;
-    // A fresh random transaction id: a late reply to an earlier exchange
-    // must not match this one.
+/// A fresh random transaction id: a late reply to an earlier exchange must
+/// not match this one.
+fn new_xid(mac: [u8; 6]) -> u32 {
     let mut b = [0u8; 4];
     unsafe { libc::getrandom(b.as_mut_ptr().cast(), b.len(), 0) };
-    let xid = u32::from_ne_bytes(b) ^ u32::from_be_bytes([mac[2], mac[3], mac[4], mac[5]]);
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    let host = host.trim();
-    let offer = exchange(&sock, &dhcp::build(dhcp::DISCOVER, xid, mac, None, None, host), xid, mac, dhcp::OFFER)
+    u32::from_ne_bytes(b) ^ u32::from_be_bytes([mac[2], mac[3], mac[4], mac[5]])
+}
+
+fn hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string()
+}
+
+/// INIT: DISCOVER, then REQUEST the offered address (broadcast).
+fn acquire(iface: &str, mac: [u8; 6]) -> Result<dhcp::Lease, String> {
+    let sock = dhcp_socket(iface).map_err(|e| format!("socket: {e}"))?;
+    let xid = new_xid(mac);
+    let host = hostname();
+    let offer = exchange(&sock, &dhcp::discover(xid, mac, &host), Ipv4Addr::BROADCAST, 4, xid, mac, dhcp::OFFER)
         .ok_or("no DHCP offer")?;
     let server = offer.server.ok_or("offer without server id")?;
     let ack = exchange(
         &sock,
-        &dhcp::build(dhcp::REQUEST, xid, mac, Some(offer.yiaddr), Some(server), host),
+        &dhcp::request_offer(xid, mac, offer.yiaddr, server, &host),
+        Ipv4Addr::BROADCAST,
+        4,
         xid,
         mac,
         dhcp::ACK,
@@ -307,14 +333,35 @@ fn acquire(iface: &str, mac: [u8; 6]) -> Result<dhcp::Lease, String> {
     if ack.kind == dhcp::NAK {
         return Err("DHCP server refused the address".into());
     }
-    Ok(dhcp::Lease {
-        address: ack.yiaddr,
-        netmask: ack.netmask.unwrap_or(Ipv4Addr::new(255, 255, 255, 0)),
-        router: ack.router,
-        dns: ack.dns,
-        server,
-        lease_secs: ack.lease_secs.unwrap_or(3600),
-    })
+    Ok(dhcp::Lease::from_ack(&ack, server))
+}
+
+/// What renewing or rebinding got.
+enum Renewal {
+    Extended(dhcp::Lease),
+    /// NAK: the address is no longer ours.
+    Refused,
+    /// No answer: try again later.
+    NoAnswer,
+}
+
+/// RENEWING (unicast to the lease's server) or REBINDING (broadcast).
+fn renew(iface: &str, mac: [u8; 6], lease: &dhcp::Lease, phase: dhcp::Phase) -> Renewal {
+    let Ok(sock) = dhcp_socket(iface) else { return Renewal::NoAnswer };
+    let xid = new_xid(mac);
+    let dest = if phase == dhcp::Phase::Renewing { lease.server } else { Ipv4Addr::BROADCAST };
+    // Two sends (2 s, then 4 s): RFC 2131's retransmission is the next
+    // attempt, scheduled by `Lease::retry_in`.
+    match exchange(&sock, &dhcp::request_renew(xid, mac, lease.address, &hostname()), dest, 2, xid, mac, dhcp::ACK) {
+        Some(r) if r.kind == dhcp::NAK => Renewal::Refused,
+        // An ACK for another address isn't an extension of this lease.
+        Some(r) if r.yiaddr != lease.address && !r.yiaddr.is_unspecified() => Renewal::Refused,
+        Some(mut r) => {
+            r.yiaddr = lease.address;
+            Renewal::Extended(dhcp::Lease::from_ack(&r, lease.server))
+        }
+        None => Renewal::NoAnswer,
+    }
 }
 
 fn write_resolv(dns: &[Ipv4Addr]) {
@@ -342,91 +389,271 @@ fn iface_status(name: &str, kind: LinkKind, state: LinkState, lease: Option<&dhc
     }
 }
 
-/// Manage one interface forever: DHCP while the link is up (cable in, or
-/// Wi-Fi associated), nothing while it's down.
-pub fn manage_link(name: String, kind: LinkKind, shared: Shared) {
+/// One managed link: DHCP while it is up (cable in, or Wi-Fi associated),
+/// nothing while it's down, until it goes away. Fed by the kernel's link
+/// events (links.rs) and, for Wi-Fi, by iwd changing networks.
+struct Link<'a> {
+    name: String,
+    kind: LinkKind,
+    mac: [u8; 6],
+    ctl: Ctl,
+    shared: &'a Shared,
+    /// IFF_LOWER_UP: carrier, or Wi-Fi associated.
+    up: bool,
+    /// The lease and when it was granted.
+    lease: Option<(dhcp::Lease, Instant)>,
+    /// When the link last went down.
+    last_down: Option<Instant>,
+    /// When to act next (start DHCP, renew, rebind, give up the lease).
+    next: Instant,
+}
+
+/// What a link event asks of the thread.
+enum After {
+    Continue,
+    /// What was underway (a DHCP exchange) is out of date.
+    Restart,
+    Exit,
+}
+
+impl Link<'_> {
+    fn metric(&self) -> u16 {
+        route_metric(self.kind)
+    }
+
+    fn set(&self, state: LinkState) {
+        let lease = self.lease.as_ref().map(|(l, _)| l);
+        self.shared.lock().unwrap().set_iface(iface_status(&self.name, self.kind, state, lease));
+    }
+
+    fn drop_lease(&mut self, why: &str) {
+        if let Some((l, _)) = self.lease.take() {
+            log::info!("{}: {why}, address {} removed", self.name, l.address);
+            if let Some(gw) = l.router {
+                self.ctl.del_default_route(&self.name, gw, self.metric());
+            }
+            let _ = self.ctl.set_addr(&self.name, Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED);
+            self.shared.lock().unwrap().set_dns(&self.name, self.kind, vec![]);
+        }
+    }
+
+    /// Configure the interface for `new`, changing only what differs from
+    /// the lease it replaces (address and netmask, route, DNS servers).
+    fn apply(&mut self, new: dhcp::Lease) {
+        let old = self.lease.take().map(|(l, _)| l);
+        let metric = self.metric();
+        let addr_changed = old.as_ref().is_none_or(|o| o.address != new.address || o.netmask != new.netmask);
+        let route_changed = addr_changed || old.as_ref().is_some_and(|o| o.router != new.router);
+        if let Some(o) = &old {
+            if route_changed {
+                if let Some(gw) = o.router {
+                    self.ctl.del_default_route(&self.name, gw, metric);
+                }
+            }
+            if addr_changed {
+                let _ = self.ctl.set_addr(&self.name, Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED);
+            }
+        }
+        if addr_changed {
+            if let Err(e) = self.ctl.set_addr(&self.name, new.address, new.netmask) {
+                log::error!("{}: cannot set address: {e}", self.name);
+            }
+        }
+        if route_changed {
+            if let Some(gw) = new.router {
+                if let Err(e) = self.ctl.add_default_route(&self.name, gw, metric) {
+                    log::error!("{}: cannot add route: {e}", self.name);
+                }
+            }
+        }
+        if old.as_ref().is_none_or(|o| o.dns != new.dns) {
+            self.shared.lock().unwrap().set_dns(&self.name, self.kind, new.dns.clone());
+        }
+        if old.as_ref().is_none_or(|o| !o.same_config(&new)) {
+            log::info!(
+                "{}: {}/{} via {} (lease {} s from {})",
+                self.name,
+                new.address,
+                new.prefix_len(),
+                new.router.map(|r| r.to_string()).unwrap_or_else(|| "-".into()),
+                new.lease_secs,
+                new.server
+            );
+        } else {
+            log::debug!("{}: lease renewed ({} s)", self.name, new.lease_secs);
+        }
+        self.next = Instant::now() + new.t1();
+        self.lease = Some((new, Instant::now()));
+        self.set(LinkState::Connected);
+    }
+
+    fn on(&mut self, ev: links::Event) -> After {
+        match ev {
+            links::Event::Gone => After::Exit,
+            links::Event::Rejoin => {
+                // Wi-Fi polls iwd every second: a link that went down since
+                // already dropped the old network's lease (one held now is
+                // from the new network).
+                if self.last_down.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+                    return After::Continue;
+                }
+                if self.lease.is_some() {
+                    self.drop_lease("joined another network");
+                }
+                self.next = Instant::now();
+                if self.up {
+                    self.set(LinkState::Configuring);
+                }
+                After::Restart
+            }
+            links::Event::Flags(f) => {
+                // Ethernet is ours to bring up; Wi-Fi's iwd's (it powers
+                // the radio off by taking the interface down).
+                if self.kind == LinkKind::Ethernet && f & links::IFF_UP == 0 {
+                    log::info!("{}: was down, bringing it up", self.name);
+                    if let Err(e) = self.ctl.set_up(&self.name) {
+                        log::error!("{}: cannot bring up: {e}", self.name);
+                    }
+                }
+                let up = f & links::IFF_LOWER_UP != 0;
+                if up == self.up {
+                    return After::Continue;
+                }
+                self.up = up;
+                if up {
+                    self.next = Instant::now();
+                    self.set(LinkState::Configuring);
+                } else {
+                    self.last_down = Some(Instant::now());
+                    self.drop_lease("link down");
+                    self.set(LinkState::NoCarrier);
+                }
+                After::Restart
+            }
+        }
+    }
+
+    /// Events that came while DHCP ran: whether its result still stands.
+    fn drain(&mut self, rx: &Receiver<links::Event>) -> After {
+        let mut after = After::Continue;
+        loop {
+            match rx.try_recv() {
+                Ok(ev) => match self.on(ev) {
+                    After::Exit => return After::Exit,
+                    After::Restart => after = After::Restart,
+                    After::Continue => {}
+                },
+                Err(TryRecvError::Empty) => return after,
+                Err(TryRecvError::Disconnected) => return After::Exit,
+            }
+        }
+    }
+
+    /// The DHCP step that is due.
+    fn act(&mut self, rx: &Receiver<links::Event>) -> After {
+        let Some((lease, got)) = self.lease.clone() else {
+            self.set(LinkState::Configuring);
+            let r = acquire(&self.name, self.mac);
+            let after = self.drain(rx);
+            if !matches!(after, After::Continue) {
+                return after;
+            }
+            match r {
+                Ok(l) => self.apply(l),
+                Err(e) => {
+                    log::warn!("{}: {e}", self.name);
+                    self.set(LinkState::Failed);
+                    self.next = Instant::now() + Duration::from_secs(10);
+                }
+            }
+            return After::Continue;
+        };
+        let phase = lease.phase(got.elapsed());
+        match phase {
+            dhcp::Phase::Bound => self.next = got + lease.t1(),
+            dhcp::Phase::Expired => {
+                self.drop_lease("lease expired");
+                self.next = Instant::now();
+            }
+            dhcp::Phase::Renewing | dhcp::Phase::Rebinding => {
+                let r = renew(&self.name, self.mac, &lease, phase);
+                let after = self.drain(rx);
+                if !matches!(after, After::Continue) {
+                    return after;
+                }
+                match r {
+                    Renewal::Extended(l) => self.apply(l),
+                    Renewal::Refused => {
+                        self.drop_lease("the DHCP server refused to extend the lease");
+                        self.next = Instant::now();
+                    }
+                    Renewal::NoAnswer => {
+                        // Keep the address until the lease really expires.
+                        let wait = lease.retry_in(got.elapsed());
+                        log::warn!(
+                            "{}: no answer {} the lease; next try in {} s",
+                            self.name,
+                            if phase == dhcp::Phase::Renewing { "renewing" } else { "rebinding" },
+                            wait.as_secs()
+                        );
+                        self.next = Instant::now() + wait;
+                    }
+                }
+            }
+        }
+        After::Continue
+    }
+}
+
+/// Manage one interface until it goes away (`flags`: its flags when it
+/// was found).
+pub fn manage_link(name: String, kind: LinkKind, flags: u32, rx: Receiver<links::Event>, shared: Shared) {
     let ctl = match Ctl::new() {
         Ok(c) => c,
         Err(e) => return log::error!("{name}: {e}"),
     };
-    if let Err(e) = ctl.set_up(&name) {
-        log::error!("{name}: cannot bring up: {e}");
-    }
-    let mac = mac_of(&name);
-    let set = |state, lease: Option<&dhcp::Lease>| {
-        shared.lock().unwrap().set_iface(iface_status(&name, kind, state, lease));
-    };
-    let metric = route_metric(kind);
-    let drop_lease = |l: &dhcp::Lease| {
-        if let Some(gw) = l.router {
-            ctl.del_default_route(&name, gw, metric);
+    if flags & links::IFF_UP == 0 {
+        if let Err(e) = ctl.set_up(&name) {
+            log::error!("{name}: cannot bring up: {e}");
         }
-        let _ = ctl.set_addr(&name, Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED);
-        shared.lock().unwrap().set_dns(&name, kind, vec![]);
+    }
+    let mut link = Link {
+        mac: mac_of(&name),
+        name,
+        kind,
+        ctl,
+        shared: &shared,
+        up: flags & links::IFF_LOWER_UP != 0,
+        lease: None,
+        last_down: None,
+        next: Instant::now(),
     };
-    let mut lease: Option<(dhcp::Lease, Instant)> = None;
-    let mut retry_at = Instant::now();
+    link.set(if link.up { LinkState::Configuring } else { LinkState::NoCarrier });
     loop {
-        if !carrier(&name) {
-            if let Some((l, _)) = lease.take() {
-                log::info!("{name}: link down, address removed");
-                drop_lease(&l);
+        let ev = if link.up {
+            match rx.recv_timeout(link.next.saturating_duration_since(Instant::now())) {
+                Ok(ev) => Some(ev),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
             }
-            set(LinkState::NoCarrier, None);
-            std::thread::sleep(Duration::from_secs(1));
-            continue;
+        } else {
+            match rx.recv() {
+                Ok(ev) => Some(ev),
+                Err(_) => break,
+            }
+        };
+        let after = match ev {
+            Some(ev) => link.on(ev),
+            None => link.act(&rx),
+        };
+        if matches!(after, After::Exit) {
+            break;
         }
-        let renew_due = lease.as_ref().is_some_and(|(l, t)| t.elapsed() >= Duration::from_secs(l.lease_secs as u64 / 2));
-        if (lease.is_none() && Instant::now() >= retry_at) || renew_due {
-            if lease.is_none() {
-                set(LinkState::Configuring, None);
-            }
-            match acquire(&name, mac) {
-                Ok(l) => {
-                    let changed = lease.as_ref().map(|(old, _)| old.address != l.address).unwrap_or(true);
-                    if changed {
-                        if let Some((old, _)) = &lease {
-                            drop_lease(old);
-                        }
-                        if let Err(e) = ctl.set_addr(&name, l.address, l.netmask) {
-                            log::error!("{name}: cannot set address: {e}");
-                        }
-                        if let Some(gw) = l.router {
-                            if let Err(e) = ctl.add_default_route(&name, gw, metric) {
-                                log::error!("{name}: cannot add route: {e}");
-                            }
-                        }
-                        shared.lock().unwrap().set_dns(&name, kind, l.dns.clone());
-                        log::info!(
-                            "{name}: {}/{} via {} (lease {} s from {})",
-                            l.address,
-                            l.prefix_len(),
-                            l.router.map(|r| r.to_string()).unwrap_or_else(|| "-".into()),
-                            l.lease_secs,
-                            l.server
-                        );
-                    }
-                    set(LinkState::Connected, Some(&l));
-                    lease = Some((l, Instant::now()));
-                }
-                Err(e) => {
-                    log::warn!("{name}: {e}");
-                    match &lease {
-                        // Keep the address until the lease really expires.
-                        Some((l, t)) if t.elapsed() < Duration::from_secs(l.lease_secs as u64) => {}
-                        _ => {
-                            if let Some((old, _)) = lease.take() {
-                                drop_lease(&old);
-                            }
-                            set(LinkState::Failed, None);
-                            retry_at = Instant::now() + Duration::from_secs(10);
-                        }
-                    }
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_secs(1));
     }
+    // Gone: its address and route went with it, its DNS servers and
+    // status must go too.
+    link.drop_lease("gone");
+    shared.lock().unwrap().remove_iface(&link.name);
 }
 
 /// Read-only view of the host's network (desktop development).
@@ -509,27 +736,12 @@ fn main() {
             let _ = ctl.set_addr("lo", Ipv4Addr::LOCALHOST, Ipv4Addr::new(255, 0, 0, 0));
             let _ = ctl.set_up("lo");
         }
-        if interfaces().is_empty() {
-            log::warn!("no supported network interfaces");
-        }
-        // Ethernet links, including USB adapters plugged in later: looked
-        // for every 5 s. Wi-Fi interfaces are taken on when iwd reports them
-        // as stations (wifi.rs): an interface iwd runs as an access point
-        // must not get a DHCP client.
+        // Links as the kernel reports them: Ethernet ones, including USB
+        // adapters plugged in later, are managed at once; Wi-Fi ones when
+        // iwd reports them as stations (wifi.rs). See links.rs.
         {
             let shared = shared.clone();
-            std::thread::spawn(move || {
-                let mut managed = std::collections::HashSet::new();
-                loop {
-                    for (name, kind) in interfaces() {
-                        if kind == LinkKind::Ethernet && managed.insert(name.clone()) {
-                            let shared = shared.clone();
-                            std::thread::spawn(move || manage_link(name, kind, shared));
-                        }
-                    }
-                    std::thread::sleep(Duration::from_secs(5));
-                }
-            });
+            std::thread::spawn(move || links::run(shared));
         }
         let shared = shared.clone();
         std::thread::spawn(move || wifi::run(shared));
