@@ -19,8 +19,6 @@ pub(super) enum ChoiceKind {
     RefreshRate,
     /// What to do with a saved or connected Wi-Fi network.
     Wifi(String),
-    /// What to do with a paired Bluetooth device (its address).
-    Bt(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,9 +41,6 @@ pub(super) enum ChoiceValue {
     WifiConnect,
     WifiDisconnect,
     WifiForget,
-    BtConnect,
-    BtDisconnect,
-    BtForget,
 }
 
 #[derive(Debug, Clone)]
@@ -269,9 +264,6 @@ impl Shell {
         if let ChoiceKind::Wifi(ssid) = &kind {
             return self.wifi_choice_page(ssid);
         }
-        if let ChoiceKind::Bt(address) = &kind {
-            return self.bt_choice_page(address);
-        }
         let s = self.store.get();
         let at = self.display().map(|d| d.ui_mode.rate_label()).unwrap_or_else(|| "the Refresh rate setting".into());
         let opt = |label: &str, description: String, unavailable: Option<String>, value: ChoiceValue| ChoiceOption {
@@ -415,7 +407,7 @@ impl Shell {
                     })
                     .collect(),
             ),
-            ChoiceKind::Wifi(_) | ChoiceKind::Bt(_) => unreachable!("handled above"),
+            ChoiceKind::Wifi(_) => unreachable!("handled above"),
             ChoiceKind::Resolution => (
                 "Resolution",
                 "What the box and its menus run at, from the resolutions your TV offers. The menus are scaled to fit. You'll be asked to confirm a new resolution; if the screen stays black, it comes back by itself.",
@@ -442,7 +434,7 @@ impl Shell {
                 s.audio_output.as_ref().and_then(|p| audio_list.iter().position(|d| &d.0 == p)),
             )),
             ChoiceKind::ScreenSaver => Some(ChoiceValue::ScreenSaver(s.screen_saver_minutes)),
-            ChoiceKind::Resolution | ChoiceKind::RefreshRate | ChoiceKind::Wifi(_) | ChoiceKind::Bt(_) => None, // below / above
+            ChoiceKind::Resolution | ChoiceKind::RefreshRate | ChoiceKind::Wifi(_) => None, // below / above
         };
         let current = match kind {
             // Auto (first) unless a setting is saved; then the option giving
@@ -471,9 +463,9 @@ impl Shell {
 
     pub(super) fn choose(&mut self, i: usize) {
         let Some(kind) = self.choice.clone() else { return };
-        // The network's SSID or the Bluetooth device's address.
+        // The network's SSID.
         let target = match &kind {
-            ChoiceKind::Wifi(s) | ChoiceKind::Bt(s) => s.clone(),
+            ChoiceKind::Wifi(s) => s.clone(),
             _ => String::new(),
         };
         let page = self.choice_page(kind);
@@ -505,20 +497,6 @@ impl Shell {
             }
             ChoiceValue::WifiDisconnect => {
                 self.net_request(NetRequest::WifiDisconnect);
-                Ok(())
-            }
-            ChoiceValue::BtConnect => {
-                self.bt_request(BtRequest::Connect { address: target.clone() });
-                Ok(())
-            }
-            ChoiceValue::BtDisconnect => {
-                self.bt_request(BtRequest::Disconnect { address: target.clone() });
-                Ok(())
-            }
-            ChoiceValue::BtForget => {
-                let name = self.bt_device(&target).map(|d| d.name.clone()).unwrap_or(target.clone());
-                self.bt_request(BtRequest::Forget { address: target.clone() });
-                self.toast(format!("{name} forgotten"), 1);
                 Ok(())
             }
             ChoiceValue::WifiForget => {

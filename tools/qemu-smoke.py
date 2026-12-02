@@ -18,7 +18,7 @@ Checks, in order:
   7. Bluetooth: the virtual speaker (services.d/bt-testbed.toml) found,
      paired and connected through the UI, and used as the audio output;
      the Bluetooth switch turns the adapter off and on, and the speaker
-     comes back,
+     comes back; with its Auto connect off it doesn't, until Connect,
   8. a USB stick hot-plugged over QMP has its partitions mounted read-only
      and Files lists them, while the system disks (root, data) are never
      offered; a video on it plays to the end (frames on screen, sound on
@@ -332,6 +332,34 @@ try:
     check(wait_for("bt: adapter on", 5, at), "Bluetooth switched on")
     check(wait_for("bt: reconnected TVOS Test Speaker", 30, at), "back on, the speaker reconnected")
     check(wait_for("PROFILE=a2dp) [active]", 15, at), "and it is the audio output again")
+    time.sleep(1.0)
+    # Auto connect, on the speaker's page: off, it stays connected, but
+    # Bluetooth off and on doesn't bring it back; Connect does; on again.
+    q.key("down", "ret")           # the speaker's row: its page
+    time.sleep(0.5)
+    at = mark()
+    q.key("down", "ret")           # Status, [Auto connect]
+    check(wait_for("bt: TVOS Test Speaker: auto connect off", 5, at), "auto connect off")
+    time.sleep(2.0)
+    check("disconnected" not in serial_text()[at:], "the speaker stays connected")
+    q.shot("09j-bluetooth-device")
+    q.key("left", "up")            # back to the list, the Bluetooth switch
+    at = mark()
+    q.key("ret")
+    check(wait_for(") not connected", 10, at), "Bluetooth off: the speaker disconnected")
+    q.key("ret")
+    check(wait_for("bt: adapter on", 5, at), "Bluetooth on again")
+    time.sleep(10)
+    check("bt: reconnected TVOS Test Speaker" not in serial_text()[at:], "auto connect off: the speaker isn't brought back")
+    q.key("down", "ret")           # the speaker's page
+    time.sleep(0.5)
+    at = mark()
+    q.key("down", "down", "ret")   # Status, Auto connect, [Connect]
+    check(wait_for(") connected", 30, at), "Connect brings it back")
+    check("connected by itself" not in serial_text()[at:], "and btd lets that connection stand")
+    q.key("up", "ret")             # [Auto connect] on again
+    check(wait_for("bt: TVOS Test Speaker: auto connect on", 5, at), "auto connect on")
+    check(wait_for("PROFILE=a2dp) [active]", 15, at), "the speaker is the audio output again")
     time.sleep(1.0)
     q.key("home")
 

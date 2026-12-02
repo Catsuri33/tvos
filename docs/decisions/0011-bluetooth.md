@@ -16,11 +16,25 @@
   Bluetooth link, so the audio clock stays right.
 - **btd** is our side, the way netd is for iwd (decision 0009): it polls
   BlueZ over D-Bus every second and gives the shell a `BtStatus`; it scans,
-  pairs, trusts (so a device may reconnect by itself) and connects on the
-  shell's request; its agent answers BlueZ's pairing questions only for
+  pairs and connects on the shell's request; its agent answers BlueZ's pairing questions only for
   pairings the user started from Settings, and sends the code a keyboard
   must type to the shell. A scan the shell stops renewing ends after two
-  minutes. At boot it asks paired headphones to reconnect.
+  minutes.
+- **Auto connect**, per paired device (on by default; the addresses with
+  it off are the setting `bt_auto_connect_off`), says whether the box
+  connects to it by itself when it's in range. btd applies it at every
+  poll:
+  - *On*: the device is trusted, so BlueZ takes its connections without
+    asking (controllers, keyboards and most headphones connect by
+    themselves when switched on). Headphones and speakers are also asked to
+    connect: at boot, when Bluetooth is switched on, then every minute while
+    they aren't connected. Not while another one is connected (paging the
+    radio would stutter its sound), nor during a scan or a pairing, nor
+    after the user disconnected one (until it has connected again).
+  - *Off*: not trusted. A connection the device starts goes to the agent,
+    which refuses it unless the user picked Connect; one that gets through
+    anyway (BlueZ connects bonded LE devices when they advertise) is
+    disconnected. Turning it off doesn't end the connection there is.
 - **audiod** lists each connected A2DP device (bluez-alsa's PCM objects on
   D-Bus) as an output of kind Bluetooth, with the codec, rate and delay in
   its details. Like any output it gets its own settings, and Auto moves
@@ -35,9 +49,9 @@
   reconnect, as at boot. Requests other than stopping a scan are refused
   while it is off ("Bluetooth is off").
 - **The shell**: Settings > Bluetooth & accessories starts with the
-  switch. While Bluetooth is on, it lists paired devices (connect,
-  disconnect, forget) and the devices a scan finds while the page is open;
-  OK pairs. Connections and failures are notifications.
+  switch. While Bluetooth is on, it lists paired devices and the devices a
+  scan finds while the page is open; OK pairs. A paired device opens its
+  own page: its status, Auto connect, Connect or Disconnect, Forget. Connections and failures are notifications.
 
 This revisits decision 0001 ("no alsa-lib plugins"), as it said to once
 Bluetooth audio was needed. bluez-alsa does only A2DP and the codec; no
@@ -62,7 +76,9 @@ accepts anything (`tvos-btd --testbed-peer hci1`, which is also BlueZ's
 default agent there). The smoke test opens Settings > Bluetooth, waits for
 the scan to find the speaker, pairs it with OK, checks it connects and
 becomes the active output, switches Bluetooth off (the speaker
-disconnects) and on again (btd brings it back), and plays a video to it.
+disconnects) and on again (btd brings it back), turns its Auto connect
+off (off and on again no longer brings it back, Connect does) and on, and
+plays a video to it.
 
 Controllers can't be emulated that way. `run-qemu.sh` takes
 `BT_HOST=vvvv:pppp` to pass the host's USB adapter to the VM (the QEMU

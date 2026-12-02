@@ -15,15 +15,6 @@ pub(super) fn bt_kind_label(k: BtDeviceKind) -> &'static str {
     }
 }
 
-/// "Game controller · Connected · battery 80%".
-pub(super) fn bt_device_summary(d: &BtDevice) -> String {
-    let mut parts = vec![bt_kind_label(d.kind).to_string(), if d.connected { "Connected" } else { "Paired" }.to_string()];
-    if let Some(b) = d.battery {
-        parts.push(format!("battery {b}%"));
-    }
-    parts.join(" · ")
-}
-
 /// Signal strength in words, from dBm.
 pub(super) fn signal_label(dbm: i16) -> &'static str {
     match dbm {
@@ -99,32 +90,6 @@ impl Shell {
             }
         }
         self.bt = new;
-    }
-
-    pub(super) fn bt_choice_page(&self, address: &str) -> ChoicePage {
-        let dev = self.bt_device(address);
-        let opt = |label: &str, description: &str, value: ChoiceValue| ChoiceOption {
-            label: label.into(),
-            description: description.into(),
-            unavailable: None,
-            value,
-        };
-        let mut options = Vec::new();
-        if dev.is_some_and(|d| d.connected) {
-            options.push(opt("Disconnect", "Stays paired: it connects again when switched on.", ChoiceValue::BtDisconnect));
-        } else {
-            options.push(opt("Connect", "Switch the device on first.", ChoiceValue::BtConnect));
-        }
-        options.push(opt(
-            "Forget this device",
-            "Removes the pairing. To use it again, pair it again from the list.",
-            ChoiceValue::BtForget,
-        ));
-        let (title, intro) = match dev {
-            Some(d) => (d.name.clone(), bt_device_summary(d)),
-            None => (address.to_string(), "Paired".into()),
-        };
-        ChoicePage { title, intro, options, current: usize::MAX }
     }
 
     pub(super) fn wifi(&self) -> Option<&WifiStatus> {

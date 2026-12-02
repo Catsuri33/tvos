@@ -191,6 +191,9 @@ pub struct Shell {
     audio: Option<AudioStatus>,
     /// Audio device whose settings page is open (Settings > Sound > device).
     audio_page: Option<String>,
+    /// Paired Bluetooth device whose page is open (Settings > Bluetooth &
+    /// accessories > device), by address.
+    bt_page: Option<String>,
     volume: VolumeView,
     featured: FeaturedView,
     m_featured: Rc<VecModel<crate::FeaturedItem>>,
@@ -337,6 +340,7 @@ impl Shell {
             net: None,
             audio: None,
             audio_page: None,
+            bt_page: None,
             volume: VolumeView {
                 policy: match tvos_policy::AudioPolicy::load() {
                     Ok(p) => Some(p.volume),
@@ -620,7 +624,10 @@ impl Shell {
             Effect::Mute => self.mute_key(),
             Effect::FilesOpen(i) => self.files_open(i),
             Effect::Choose(i) => self.choose(i),
-            Effect::CloseSubPage => self.audio_page = None,
+            Effect::CloseSubPage => {
+                self.audio_page = None;
+                self.bt_page = None;
+            }
             Effect::KeyPress(r, c) => {
                 let rows = keyboard::rows(self.keyboard.page(), self.keyboard.shift);
                 if let Some(&(key, _)) = rows.get(r).and_then(|row| row.get(c)) {
@@ -799,9 +806,11 @@ impl Shell {
         let now = Instant::now();
         self.display_changed();
         // Look for devices to pair while the Bluetooth page is on screen
-        // (and Bluetooth is on).
+        // (and Bluetooth is on; not on a device's page: scanning slows its
+        // connection down).
         let want_scan = self.nav.screen == Screen::Settings
             && self.nav.settings_cat == CAT_REMOTES
+            && self.bt_sub_page().is_none()
             && self.store.get().bluetooth_enabled
             && self.bt.as_ref().and_then(|b| b.adapter.as_ref()).is_some_and(|a| a.powered);
         match (want_scan, self.bt_scan) {

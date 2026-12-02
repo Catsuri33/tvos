@@ -222,6 +222,11 @@ pub struct Settings {
     /// Bluetooth on. Off powers the adapter down (btd tells BlueZ): devices
     /// disconnect and can't reconnect, paired devices are kept.
     pub bluetooth_enabled: bool,
+    /// Paired Bluetooth devices (addresses) with Auto connect off: they
+    /// connect only when the user picks Connect. Every other paired device
+    /// connects by itself when in range.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bt_auto_connect_off: Vec<String>,
 }
 
 impl Default for Settings {
@@ -241,6 +246,7 @@ impl Default for Settings {
             cec_take_over_input: false,
             wifi_enabled: true,
             bluetooth_enabled: true,
+            bt_auto_connect_off: Vec::new(),
         }
     }
 }

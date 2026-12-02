@@ -30,8 +30,13 @@ pub(super) enum RowId {
     DeviceForget,
     WifiNetwork(String),
     WifiScan,
-    /// A paired Bluetooth device (its address): opens its choices.
+    /// A paired Bluetooth device (its address): opens its page.
     BtDevice(String),
+    /// On the open device's page.
+    BtAutoConnect,
+    BtConnect,
+    BtDisconnect,
+    BtForget,
     /// A device found by the scan: pairs it.
     BtPair(String),
     BtScan,
@@ -148,6 +153,62 @@ impl Rows {
 }
 
 impl Shell {
+    /// A paired device's page: its state, Auto connect, connect or
+    /// disconnect, forget.
+    pub(super) fn bt_device_rows(&self, address: &str) -> (Vec<SettingRow>, Vec<RowId>) {
+        let mut rows = Rows::default();
+        let Some(d) = self.bt_device(address).filter(|d| d.paired) else {
+            let r = rows.info("Not paired", "");
+            r.description = "This device was forgotten. To use it again, pair it from the list.".into();
+            return rows.finish();
+        };
+        let state = if d.busy {
+            "Connecting…".to_string()
+        } else if d.connected {
+            match d.battery {
+                Some(b) => format!("Connected · battery {b}%"),
+                None => "Connected".into(),
+            }
+        } else {
+            "Not connected".into()
+        };
+        let r = rows.info("Status", state);
+        r.header = "DEVICE".into();
+        r.tone = if d.connected { tone::SUCCESS } else { tone::NORMAL };
+        r.description = format!("{} · {}", bt_kind_label(d.kind), d.address).into();
+
+        let auto = !self.store.get().bt_auto_connect_off.contains(&d.address);
+        let r = rows.push(RowId::BtAutoConnect, "Auto connect", "");
+        r.kind = kind::SWITCH;
+        r.on = auto;
+        r.header = "CONNECTION".into();
+        r.description = match (auto, d.audio) {
+            (true, true) => "Connects by itself when it's on and in range. Sound moves to it when it does.",
+            (true, false) => "Connects by itself when it's on and in range.",
+            (false, _) => "Connects only when you choose Connect here.",
+        }
+        .into();
+        if d.connected {
+            let r = rows.push(RowId::BtDisconnect, "Disconnect", "");
+            r.kind = kind::ACTION;
+            r.description = if auto {
+                "Stays paired. It connects again when it's switched on, or when you choose Connect."
+            } else {
+                "Stays paired. It connects again when you choose Connect."
+            }
+            .into();
+        } else {
+            let r = rows.push(RowId::BtConnect, "Connect", if d.busy { "Connecting…" } else { "" });
+            r.kind = kind::ACTION;
+            r.description = "Switch the device on first.".into();
+        }
+        let r = rows.push(RowId::BtForget, "Forget this device", "");
+        r.kind = kind::ACTION;
+        r.tone = tone::DANGER;
+        r.description = "Removes the pairing. To use it again, pair it again from the list.".into();
+        rows.finish()
+    }
+
     pub(super) fn bt_rows(&self, ui: &AppWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
         let usb = |rows: &mut Rows| {
@@ -302,6 +363,37 @@ impl Shell {
                 self.toast(format!("{name} forgotten"), 1);
                 r
             }
+            // btd applies it at its next poll (within a second).
+            RowId::BtAutoConnect => {
+                let Some(address) = self.bt_page.clone() else { return };
+                self.store.update(|s| {
+                    let off = &mut s.bt_auto_connect_off;
+                    match off.iter().position(|a| *a == address) {
+                        Some(i) => {
+                            off.remove(i);
+                        }
+                        None => off.push(address),
+                    }
+                })
+            }
+            RowId::BtConnect => {
+                let Some(address) = self.bt_page.clone() else { return };
+                self.bt_request(BtRequest::Connect { address });
+                Ok(())
+            }
+            RowId::BtDisconnect => {
+                let Some(address) = self.bt_page.clone() else { return };
+                self.bt_request(BtRequest::Disconnect { address });
+                Ok(())
+            }
+            RowId::BtForget => {
+                let Some(address) = self.bt_page.take() else { return };
+                let name = self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address.clone());
+                self.bt_request(BtRequest::Forget { address: address.clone() });
+                self.nav.settings_row = self.nav.settings_sub.take().unwrap_or(0);
+                self.toast(format!("{name} forgotten"), 1);
+                self.store.update(|s| s.bt_auto_connect_off.retain(|a| *a != address))
+            }
             RowId::ReduceMotion => self.store.update(|s| s.reduce_motion = !s.reduce_motion),
             // netd applies it at its next poll (within a second).
             RowId::WifiEnabled => self.store.update(|s| s.wifi_enabled = !s.wifi_enabled),
@@ -317,7 +409,8 @@ impl Shell {
                 Ok(())
             }
             RowId::BtDevice(address) => {
-                self.open_choice(ChoiceKind::Bt(address));
+                self.bt_page = Some(address);
+                self.nav.open_sub_page();
                 Ok(())
             }
             RowId::BtPair(address) => {
@@ -571,6 +664,11 @@ impl Shell {
     }
 
     // ----------------------------------------------------------- sound ----
+
+    /// The Bluetooth device whose page is open, while it is.
+    pub(super) fn bt_sub_page(&self) -> Option<String> {
+        self.nav.settings_sub.and(self.bt_page.clone()).filter(|_| self.nav.settings_cat == CAT_REMOTES)
+    }
 
     /// The audio device whose page is open, while it is.
     pub(super) fn sub_page_device(&self) -> Option<String> {
@@ -890,9 +988,10 @@ impl Shell {
 
     /// Title, rows and row actions for a category.
     pub(super) fn build_rows(&self, cat: usize) -> (String, Vec<SettingRow>, Vec<RowId>) {
-        let title = match self.sub_page_device().filter(|_| cat == CAT_SOUND) {
-            Some(id) => self.store.get().audio_device(&id).name,
-            None => CATEGORIES[cat].0.to_string(),
+        let title = match (self.sub_page_device().filter(|_| cat == CAT_SOUND), self.bt_sub_page().filter(|_| cat == CAT_REMOTES)) {
+            (Some(id), _) => self.store.get().audio_device(&id).name,
+            (_, Some(address)) => self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address),
+            _ => CATEGORIES[cat].0.to_string(),
         };
         let Some(ui) = self.ui.upgrade() else { return (title, vec![], vec![]) };
         let (rows, ids) = match cat {
@@ -902,7 +1001,10 @@ impl Shell {
                 Some(id) => self.audio_device_rows(&id),
                 None => self.sound_rows(&ui),
             },
-            CAT_REMOTES => self.bt_rows(&ui),
+            CAT_REMOTES => match self.bt_sub_page() {
+                Some(address) => self.bt_device_rows(&address),
+                None => self.bt_rows(&ui),
+            },
             CAT_ACCESSIBILITY => {
                 let mut rows = Rows::default();
                 let r = rows.push(RowId::ReduceMotion, "Reduce motion", "");

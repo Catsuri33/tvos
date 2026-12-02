@@ -9,8 +9,12 @@
 //!   - turns BlueZ's objects into `BtStatus` for the shell (polled every
 //!     second, like netd does with iwd);
 //!   - forwards the shell's scan / pair / connect / disconnect / forget
-//!     requests; a pair also trusts the device (so it may reconnect by
-//!     itself) and connects it;
+//!     requests; a pair also connects the device;
+//!   - applies each paired device's Auto connect setting
+//!     (`bt_auto_connect_off`): on, the device is trusted (it may connect
+//!     by itself) and btd connects headphones and speakers when they come
+//!     in range (`AUTO_RETRY`); off, it connects only when the user asks,
+//!     and a connection it makes by itself is refused or dropped;
 //!   - answers BlueZ's pairing questions through an agent: only for
 //!     pairings the user started from the TV; a code to type on a keyboard
 //!     goes to the shell (`BtStatus::prompt`);
@@ -33,6 +37,10 @@ const BLUEZ: &str = "org.bluez";
 const AGENT_PATH: &str = "/tvos/btd/agent";
 /// A scan stops this long after the shell last asked for it.
 const SCAN_LEASE: Duration = Duration::from_secs(120);
+/// How often btd tries to connect paired headphones and speakers with
+/// Auto connect on that aren't connected (each try pages the device: a few
+/// seconds of the radio when it isn't there).
+const AUTO_RETRY: Duration = Duration::from_secs(60);
 /// A2DP sink: the device plays sound sent to it.
 const A2DP_SINK: &str = "0000110b-0000-1000-8000-00805f9b34fb";
 
@@ -49,6 +57,15 @@ struct State {
     last_error: Option<BtError>,
     errors: u32,
     scan_until: Option<Instant>,
+    /// Devices the user connected (or paired) from the TV (addresses):
+    /// allowed to connect although Auto connect is off, until they
+    /// disconnect.
+    manual: HashSet<String>,
+    /// Devices the user disconnected: btd doesn't connect them by itself
+    /// until they have connected again.
+    held_off: HashSet<String>,
+    /// An automatic connection attempt is running.
+    auto_trying: bool,
 }
 
 impl State {
@@ -276,11 +293,12 @@ impl Agent {
         self.asked(&device)
     }
 
-    /// A profile connection from a device that isn't trusted: allowed for
-    /// paired devices (btd trusts them anyway) and pairings in progress.
+    /// A profile connection from a device that isn't trusted: a paired
+    /// device with Auto connect off (the others are trusted), allowed only
+    /// while the user is connecting it; or a pairing in progress.
     fn authorize_service(&self, device: OwnedObjectPath, _uuid: String) -> Result<(), AgentError> {
-        let paired: bool = bus().and_then(|b| device_prop(&b, &device, "Paired")).unwrap_or(false);
-        if paired {
+        let address: String = bus().and_then(|b| device_prop(&b, &device, "Address")).unwrap_or_default();
+        if self.shared.lock().unwrap().manual.contains(&address) {
             Ok(())
         } else {
             self.asked(&device)
@@ -381,7 +399,11 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
         BtRequest::Pair { address } => {
             let (path, name) = find(&address)?;
             log::info!("bt: pairing {name} ({address})");
-            shared.lock().unwrap().pairing.insert(path.clone());
+            {
+                let mut st = shared.lock().unwrap();
+                st.pairing.insert(path.clone());
+                st.manual.insert(address.clone());
+            }
             let s = shared.clone();
             spawn_device_call(shared, address.clone(), name.clone(), move |bus| {
                 // Discovery slows connections down: stop it for the pairing.
@@ -397,7 +419,7 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
                 }
                 r?;
                 log::info!("bt: paired {name}");
-                set_prop(bus, &path, "org.bluez.Device1", "Trusted", Value::from(true))?;
+                // Trusted or not (Auto connect) is set by the poll.
                 call(bus, &path, "org.bluez.Device1", "Connect")?;
                 log::info!("bt: connected {name}");
                 Ok(())
@@ -407,17 +429,32 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
         BtRequest::Connect { address } => {
             let (path, name) = find(&address)?;
             log::info!("bt: connecting {name}");
+            {
+                let mut st = shared.lock().unwrap();
+                st.manual.insert(address.clone());
+                st.held_off.remove(&address);
+            }
             spawn_device_call(shared, address, name, move |bus| call(bus, &path, "org.bluez.Device1", "Connect"));
             Ok(())
         }
         BtRequest::Disconnect { address } => {
             let (path, name) = find(&address)?;
             log::info!("bt: disconnecting {name}");
+            {
+                let mut st = shared.lock().unwrap();
+                st.manual.remove(&address);
+                st.held_off.insert(address.clone());
+            }
             call(bus, &path, "org.bluez.Device1", "Disconnect").map_err(|e| bluez_error(&e))
         }
         BtRequest::Forget { address } => {
             let (path, name) = find(&address)?;
             log::info!("bt: forgetting {name}");
+            {
+                let mut st = shared.lock().unwrap();
+                st.manual.remove(&address);
+                st.held_off.remove(&address);
+            }
             let p = ObjectPath::try_from(path.as_str()).map_err(|e| e.to_string())?;
             bus.call_method(Some(BLUEZ), apath.as_str(), Some("org.bluez.Adapter1"), "RemoveDevice", &(p,))
                 .map(|_| ())
@@ -493,6 +530,95 @@ fn testbed_peer(hci: &str) -> ! {
     }
 }
 
+// --------------------------------------------------------- auto connect ----
+
+/// Each paired device's Auto connect setting (`off`: the addresses with it
+/// off), applied once a poll:
+///   - on: trusted (BlueZ lets it connect by itself, no question asked);
+///     headphones and speakers that aren't connected are asked to connect
+///     at once (boot, Bluetooth switched on) and then every `AUTO_RETRY`,
+///     unless the user disconnected them, a scan or pairing is running, or
+///     another one is connected already (paging would stutter its sound);
+///   - off: not trusted, so a connection it starts goes to the agent, which
+///     refuses it unless the user is connecting it (`State::manual`); one
+///     that gets through anyway (LE devices: BlueZ connects them when they
+///     advertise) is disconnected.
+fn auto_connect(bus: &Bus, objs: &Objects, shared: &Shared, st: &BtStatus, off: &[String], next_try: &mut HashMap<String, Instant>) {
+    enum Do {
+        Trust(bool),
+        Drop,
+        Try,
+    }
+    let now = Instant::now();
+    let mut todo: Vec<(String, String, Do)> = Vec::new();
+    {
+        let mut s = shared.lock().unwrap();
+        let audio_connected = st.devices.iter().any(|d| d.paired && d.audio && d.connected);
+        let mut quiet = s.scan_until.is_none() && s.pairing.is_empty() && !s.auto_trying && !audio_connected;
+        for d in st.devices.iter().filter(|d| d.paired) {
+            let auto = !off.contains(&d.address);
+            let Some((path, name)) = device_path(objs, &d.address) else { continue };
+            let trusted = OwnedObjectPath::try_from(path.as_str())
+                .ok()
+                .and_then(|p| objs.get(&p)?.get("org.bluez.Device1").and_then(|p| prop::<bool>(p, "Trusted")))
+                .unwrap_or(false);
+            if trusted != auto {
+                todo.push((path.clone(), name.clone(), Do::Trust(auto)));
+                // Turned off while connected: that connection stands, the
+                // setting is for the next ones.
+                if !auto && d.connected {
+                    s.manual.insert(d.address.clone());
+                }
+            }
+            if d.connected {
+                s.held_off.remove(&d.address);
+                if !auto && !d.busy && !s.manual.contains(&d.address) {
+                    todo.push((path, name, Do::Drop));
+                }
+                continue;
+            }
+            if !d.busy {
+                // A connection the user made is over.
+                s.manual.remove(&d.address);
+            }
+            if !quiet || !auto || !d.audio || d.busy || s.held_off.contains(&d.address) {
+                continue;
+            }
+            if next_try.get(&d.address).is_some_and(|t| now < *t) {
+                continue;
+            }
+            // One device at a time: paging is one at a time anyway.
+            next_try.insert(d.address.clone(), now + AUTO_RETRY);
+            s.auto_trying = true;
+            quiet = false;
+            todo.push((path, name, Do::Try));
+        }
+    }
+    // Not under the lock: the agent and IPC requests need it.
+    for (path, name, what) in todo {
+        match what {
+            Do::Trust(auto) => match set_prop(bus, &path, "org.bluez.Device1", "Trusted", Value::from(auto)) {
+                Ok(()) => log::info!("bt: {name}: auto connect {}", if auto { "on" } else { "off" }),
+                Err(e) => log::warn!("bt: {name}: can't set Trusted: {e}"),
+            },
+            Do::Drop => {
+                log::info!("bt: {name} connected by itself, auto connect is off: disconnected");
+                let _ = call(bus, &path, "org.bluez.Device1", "Disconnect");
+            }
+            Do::Try => {
+                let (b, sh) = (bus.clone(), shared.clone());
+                std::thread::spawn(move || {
+                    match call(&b, &path, "org.bluez.Device1", "Connect") {
+                        Ok(()) => log::info!("bt: reconnected {name}"),
+                        Err(e) => log::debug!("bt: {name} didn't come back: {e}"),
+                    }
+                    sh.lock().unwrap().auto_trying = false;
+                });
+            }
+        }
+    }
+}
+
 // ----------------------------------------------------------------- main ----
 
 /// Bluetooth forever: wait for bluetoothd, register the agent, power the
@@ -510,7 +636,9 @@ fn run(shared: Shared) {
     // Observing only: nothing to register.
     let mut agent_registered = !managing();
     let mut adapter_seen: Option<String> = None;
-    let mut reconnected = false;
+    // When each paired device is next tried (Auto connect); empty at boot
+    // and when Bluetooth is switched on, so they are tried at once.
+    let mut next_try: HashMap<String, Instant> = HashMap::new();
     let mut known: HashMap<String, bool> = HashMap::new();
     let mut settings = tvos_settings::Reader::new();
     loop {
@@ -548,8 +676,8 @@ fn run(shared: Shared) {
                             }
                             if want {
                                 // Back on: ask paired headphones to come
-                                // back, as at boot.
-                                reconnected = false;
+                                // back at once, as at boot.
+                                next_try.clear();
                             } else {
                                 let mut s = shared.lock().unwrap();
                                 s.scan_until = None;
@@ -582,24 +710,15 @@ fn run(shared: Shared) {
                         log::info!("bt: found {} ({:?}, {})", d.name, d.kind, d.address);
                     }
                 }
-                // Log connections, and once per boot ask paired headphones
-                // to come back (most do by themselves when switched on).
+                // Log connections.
                 for d in st.devices.iter().filter(|d| d.paired) {
                     if known.insert(d.address.clone(), d.connected) != Some(d.connected) {
                         log::info!("bt: {} ({:?}, {}) {}", d.name, d.kind, d.address, if d.connected { "connected" } else { "not connected" });
                     }
                 }
-                if managing() && !reconnected && st.adapter.as_ref().is_some_and(|a| a.powered) {
-                    reconnected = true;
-                    for d in st.devices.iter().filter(|d| d.paired && d.audio && !d.connected) {
-                        if let Some((path, name)) = device_path(&objs, &d.address) {
-                            let b = bus.clone();
-                            std::thread::spawn(move || match call(&b, &path, "org.bluez.Device1", "Connect") {
-                                Ok(()) => log::info!("bt: reconnected {name}"),
-                                Err(e) => log::debug!("bt: {name} didn't come back: {e}"),
-                            });
-                        }
-                    }
+                if managing() && st.adapter.as_ref().is_some_and(|a| a.powered) {
+                    let off = settings.get().bt_auto_connect_off.clone();
+                    auto_connect(&bus, &objs, &shared, &st, &off, &mut next_try);
                 }
                 shared.lock().unwrap().set_status(st);
             }
