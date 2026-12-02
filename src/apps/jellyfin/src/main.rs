@@ -301,7 +301,13 @@ fn decode_poster(data: &[u8]) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
     limits.max_image_height = Some(8192);
     r.limits(limits);
     let img = r.decode().map_err(|e| e.to_string())?;
-    let img = img.resize_to_fill(POSTER.0, POSTER.1, image::imageops::FilterType::Triangle).into_rgb8();
+    // Cropped first: scaling a very long picture whole would take far more
+    // memory than decoding it.
+    let (w, h) = (img.width().max(1), img.height().max(1));
+    let cw = w.min((h * POSTER.0 / POSTER.1).max(1));
+    let ch = h.min((w * POSTER.1 / POSTER.0).max(1));
+    let img = img.crop_imm((w - cw) / 2, (h - ch) / 2, cw, ch);
+    let img = img.resize_exact(POSTER.0, POSTER.1, image::imageops::FilterType::Triangle).into_rgb8();
     Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
 
@@ -577,7 +583,12 @@ impl Jellyfin {
                 j.busy = false;
                 match (found, last) {
                     (Some(server), _) => j.connected(server),
-                    (None, Some(e)) => j.error = Some(format!("No Jellyfin server there. {}", explain(&e))),
+                    (None, Some(e)) => {
+                        j.error = Some(format!(
+                            "No Jellyfin server there. {} Without HTTPS, outside your home network, type http:// first.",
+                            explain(&e)
+                        ))
+                    }
                     (None, None) => {}
                 }
             });
@@ -1174,6 +1185,9 @@ mod tests {
         image::RgbImage::from_pixel(300, 100, image::Rgb([9, 8, 7])).write_to(&mut png, image::ImageFormat::Png).unwrap();
         let p = decode_poster(png.get_ref()).unwrap();
         assert_eq!((p.width(), p.height()), POSTER);
+        let mut thin = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(1, 8000).write_to(&mut thin, image::ImageFormat::Png).unwrap();
+        assert_eq!(decode_poster(thin.get_ref()).unwrap().height(), POSTER.1);
         assert!(decode_poster(b"not a picture").is_err());
     }
 

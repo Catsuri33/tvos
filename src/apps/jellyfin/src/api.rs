@@ -167,8 +167,32 @@ pub enum Report {
     Stopped,
 }
 
+/// A host of the home network, by its address or the kind of its name:
+/// the only ones tried over plain HTTP without the user asking for it.
+fn is_local(host: &str) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    let name = match host.rsplit_once(':') {
+        Some((h, p)) if !host.ends_with(']') && p.parse::<u16>().is_ok() => h,
+        _ => host,
+    };
+    let name = name.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    if let Ok(a) = name.parse::<Ipv4Addr>() {
+        return a.is_private() || a.is_loopback() || a.is_link_local();
+    }
+    if let Ok(a) = name.parse::<Ipv6Addr>() {
+        let s = a.segments()[0];
+        return a.is_loopback() || s & 0xfe00 == 0xfc00 || s & 0xffc0 == 0xfe80;
+    }
+    let last = name.rsplit('.').next().unwrap_or_default();
+    // A number in the last place is an address in an odd notation.
+    let number = last.is_empty() || last.starts_with("0x") || last.bytes().all(|b| b.is_ascii_digit());
+    !number && (!name.contains('.') || name.ends_with(".home.arpa") || matches!(last, "local" | "lan" | "home" | "internal"))
+}
+
 /// The addresses to try for what the user typed. Encrypted first; plain
-/// HTTP is how Jellyfin runs on most home networks.
+/// HTTP, how Jellyfin runs on most home networks, only for a host of the
+/// home network: anywhere else someone on the way could block HTTPS to be
+/// sent the password in the clear. There it takes a typed "http://".
 pub fn candidates(typed: &str) -> Vec<String> {
     let t = typed.trim().trim_end_matches('/');
     let lower = t.to_ascii_lowercase();
@@ -189,7 +213,9 @@ pub fn candidates(typed: &str) -> Vec<String> {
         Some((before, port)) => !before.ends_with(':') && port.parse::<u16>().is_ok(),
         None => false,
     };
-    if has_port {
+    if !is_local(host) {
+        vec![format!("https://{host}{path}")]
+    } else if has_port {
         vec![format!("https://{host}{path}"), format!("http://{host}{path}")]
     } else {
         vec![format!("https://{host}{path}"), format!("http://{host}:8096{path}"), format!("http://{host}{path}")]
@@ -420,7 +446,15 @@ mod tests {
         assert_eq!(candidates("nas"), ["https://nas", "http://nas:8096", "http://nas"]);
         assert_eq!(candidates(" 192.168.1.5:8096/ "), ["https://192.168.1.5:8096", "http://192.168.1.5:8096"]);
         assert_eq!(candidates("HTTP://nas/jelly/"), ["http://nas/jelly"]);
-        assert_eq!(candidates("a.example/jf"), ["https://a.example/jf", "http://a.example:8096/jf", "http://a.example/jf"]);
+        assert_eq!(candidates("a.example/jf"), ["https://a.example/jf"], "no plain HTTP outside the home network");
+        assert_eq!(candidates("8.8.8.8:8096"), ["https://8.8.8.8:8096"]);
+        assert_eq!(candidates("http://a.example"), ["http://a.example"], "unless asked for");
+        for local in ["jelly.local", "jellyfin.home:8096", "10.0.2.2:8096", "[fe80::1]:8096", "127.0.0.1"] {
+            assert!(candidates(local).len() > 1, "{local}");
+        }
+        for far in ["134744072", "172.32.0.1", "[2001:db8::1]:8096", "local.example.com"] {
+            assert_eq!(candidates(far).len(), 1, "{far}");
+        }
         for bad in ["", "  ", "a b", "ftp://x", "http://", "user@host", "x?y", "x#y"] {
             assert!(candidates(bad).is_empty(), "{bad}");
         }

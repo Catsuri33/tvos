@@ -30,8 +30,11 @@ films and shows with the system's player.
   which is typed on the system keyboard and only ever reaches the app.
   Signing out revokes the token on the server.
 - **Addresses.** One typed without a scheme is tried with HTTPS first, then
-  HTTP (8096 when no port was given). HTTP is allowed, since most home
-  servers have nothing else, and the sign-in page says "Not encrypted".
+  HTTP (8096 when no port was given), but HTTP only for a host of the home
+  network: elsewhere, blocking HTTPS would be enough to be sent the
+  password in the clear, so it takes a typed `http://`. HTTP is allowed,
+  since most home servers have nothing else, and the sign-in page says
+  "Not encrypted".
   The system keyboard offers its address keys (`.`, `:`, `/`, `_`) for it.
 - **Resuming** uses the server's position. The shell tells the app where
   playback is (`PlaybackProgress`: opened, played, paused, every 10 s) and

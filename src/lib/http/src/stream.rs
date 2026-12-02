@@ -123,11 +123,18 @@ impl Stream {
         let mut st = self.inner.state.lock().unwrap();
         let near = pos >= st.start && pos <= st.end() + SKIP && !matches!(st.done, Some(Err(_)));
         let past_end = st.len.is_some_and(|l| pos >= l);
-        if near || past_end {
+        if near {
             st.pos = pos;
-            if near {
-                st.trim();
-            }
+            st.trim();
+        } else if past_end {
+            // Nothing to read there: stop the connection, or it would see a
+            // reader far ahead and buffer the whole file. A seek back opens
+            // another.
+            st.buf.clear();
+            st.start = pos;
+            st.pos = pos;
+            st.generation += 1;
+            st.done = Some(Ok(()));
         } else {
             self.connect(&mut st, pos);
         }
@@ -278,8 +285,13 @@ impl Inner {
                     _ => Stop::End,
                 };
             }
-            st.buf.extend(&chunk[..n]);
+            // A server that sends more than it said is cut there.
+            let room = st.len.map_or(n as u64, |l| l.saturating_sub(st.end()));
+            st.buf.extend(&chunk[..n.min(room as usize)]);
             self.cv.notify_all();
+            if n as u64 >= room && st.len.is_some() {
+                return Stop::End;
+            }
             // Far enough ahead: let the player catch up.
             while st.end().saturating_sub(st.pos) > AHEAD {
                 st = self.cv.wait(st).unwrap();
@@ -403,6 +415,19 @@ mod tests {
         // Sequential reading far past the buffer sizes, trimming as it goes.
         s.seek(0);
         assert!(read_n(&mut s, 60 << 20) == d);
+    }
+
+    #[test]
+    fn a_seek_past_the_end_buffers_nothing() {
+        let d = data(60 << 20);
+        let (url, _) = serve(d.clone(), usize::MAX);
+        let mut s = Stream::open(&url, key(), never()).unwrap();
+        s.seek(100 << 20);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(s.inner.state.lock().unwrap().buf.is_empty());
+        assert_eq!(s.read(&mut [0; 10]).unwrap(), 0);
+        s.seek(7);
+        assert!(read_n(&mut s, 100) == d[7..107]);
     }
 
     #[test]
