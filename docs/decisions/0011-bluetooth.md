@@ -18,7 +18,9 @@
   BlueZ over D-Bus every second and gives the shell a `BtStatus`; it scans,
   pairs and connects on the shell's request; its agent answers BlueZ's pairing questions only for
   pairings the user started from Settings, and sends the code a keyboard
-  must type to the shell. A scan the shell stops renewing ends after two
+  must type to the shell. The agent is registered again whenever
+  bluetoothd's bus name changes (it restarted, however quickly), and
+  paired headphones are then asked back as at boot. A scan the shell stops renewing ends after two
   minutes.
 - **Auto connect**, per paired device (on by default; the addresses with
   it off are the setting `bt_auto_connect_off`), says whether the box
