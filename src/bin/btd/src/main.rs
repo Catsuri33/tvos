@@ -62,8 +62,10 @@ struct State {
     /// disconnect.
     manual: HashSet<String>,
     /// Devices the user disconnected: btd doesn't connect them by itself
-    /// until they have connected again.
-    held_off: HashSet<String>,
+    /// until they have connected again. The flag: seen disconnected since
+    /// (BlueZ takes a moment to say so; until then "connected" is still the
+    /// old connection).
+    held_off: HashMap<String, bool>,
     /// An automatic connection attempt is running.
     auto_trying: bool,
 }
@@ -443,7 +445,7 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
             {
                 let mut st = shared.lock().unwrap();
                 st.manual.remove(&address);
-                st.held_off.insert(address.clone());
+                st.held_off.insert(address.clone(), false);
             }
             call(bus, &path, "org.bluez.Device1", "Disconnect").map_err(|e| bluez_error(&e))
         }
@@ -571,7 +573,9 @@ fn auto_connect(bus: &Bus, objs: &Objects, shared: &Shared, st: &BtStatus, off: 
                 }
             }
             if d.connected {
-                s.held_off.remove(&d.address);
+                if s.held_off.get(&d.address) == Some(&true) {
+                    s.held_off.remove(&d.address);
+                }
                 if !auto && !d.busy && !s.manual.contains(&d.address) {
                     todo.push((path, name, Do::Drop));
                 }
@@ -581,7 +585,11 @@ fn auto_connect(bus: &Bus, objs: &Objects, shared: &Shared, st: &BtStatus, off: 
                 // A connection the user made is over.
                 s.manual.remove(&d.address);
             }
-            if !quiet || !auto || !d.audio || d.busy || s.held_off.contains(&d.address) {
+            if let Some(seen) = s.held_off.get_mut(&d.address) {
+                *seen = true;
+                continue;
+            }
+            if !quiet || !auto || !d.audio || d.busy {
                 continue;
             }
             if next_try.get(&d.address).is_some_and(|t| now < *t) {
