@@ -194,9 +194,12 @@ fn is_local(host: &str) -> bool {
 /// home network: anywhere else someone on the way could block HTTPS to be
 /// sent the password in the clear. There it takes a typed "http://".
 pub fn candidates(typed: &str) -> Vec<String> {
-    let t = typed.trim().trim_end_matches('/');
+    // As copied from a browser: "http://nas:8096/web/#/home".
+    let t = typed.trim().split(['#', '?']).next().unwrap_or_default();
+    let t = t.trim_end_matches("index.html").trim_end_matches('/');
+    let t = t.strip_suffix("/web").unwrap_or(t).trim_end_matches('/');
     let lower = t.to_ascii_lowercase();
-    if t.is_empty() || t.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '@' | '?' | '#')) {
+    if t.is_empty() || t.contains(|c: char| c.is_whitespace() || c.is_control() || c == '@') {
         return vec![];
     }
     for scheme in ["http://", "https://"] {
@@ -447,6 +450,10 @@ mod tests {
         assert_eq!(candidates(" 192.168.1.5:8096/ "), ["https://192.168.1.5:8096", "http://192.168.1.5:8096"]);
         assert_eq!(candidates("HTTP://nas/jelly/"), ["http://nas/jelly"]);
         assert_eq!(candidates("a.example/jf"), ["https://a.example/jf"], "no plain HTTP outside the home network");
+        for copied in ["/web/#/home", "/web/index.html#!/login.html?x=y", "/web", "/web/", "/#/home"] {
+            assert_eq!(candidates(&format!("http://10.0.0.9:8096{copied}")), ["http://10.0.0.9:8096"], "{copied}");
+        }
+        assert_eq!(candidates("http://nas/jelly/web/#/home"), ["http://nas/jelly"]);
         assert_eq!(candidates("8.8.8.8:8096"), ["https://8.8.8.8:8096"]);
         assert_eq!(candidates("http://a.example"), ["http://a.example"], "unless asked for");
         for local in ["jelly.local", "jellyfin.home:8096", "10.0.2.2:8096", "[fe80::1]:8096", "127.0.0.1"] {
@@ -455,7 +462,7 @@ mod tests {
         for far in ["134744072", "172.32.0.1", "[2001:db8::1]:8096", "local.example.com"] {
             assert_eq!(candidates(far).len(), 1, "{far}");
         }
-        for bad in ["", "  ", "a b", "ftp://x", "http://", "user@host", "x?y", "x#y"] {
+        for bad in ["", "  ", "a b", "ftp://x", "http://", "user@host", "#/home", "user@host/web/#x"] {
             assert!(candidates(bad).is_empty(), "{bad}");
         }
     }
