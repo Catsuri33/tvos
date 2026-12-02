@@ -344,11 +344,13 @@ impl Api {
     }
 
     /// Every film, or every show, by name, from the `start`th.
+    // Uncollapsed: a film in a collection is listed itself, where the server
+    // would put the collection, which can't be opened here.
     pub fn library(&self, kind: Kind, start: usize) -> Result<Items, Error> {
         let kind = if kind == Kind::Series { "Series" } else { "Movie" };
         self.items(&format!(
             "/Items?userId={}&includeItemTypes={kind}&recursive=true&sortBy=SortName&sortOrder=Ascending\
-             &startIndex={start}&limit={PAGE}&enableImageTypes=Primary&imageTypeLimit=1&fields=Overview",
+             &startIndex={start}&limit={PAGE}&enableImageTypes=Primary&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview",
             self.user_id()
         ))
     }
