@@ -236,7 +236,7 @@ try:
     check(wait_for("wlan0: 192.168.77.10", 30, at), "back on, it rejoined TVOS-Test and got its address")
     time.sleep(1.0)
     q.key("left")
-    for _ in range(6):
+    for _ in range(5):
         q.key("down")
     q.key("ret")
     time.sleep(0.5)

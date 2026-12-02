@@ -5,7 +5,6 @@ pub(super) const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Display", "monitor"),
     ("Sound", "volume"),
     ("Bluetooth & accessories", "bluetooth"),
-    ("Privacy", "shield"),
     ("Accessibility", "accessibility"),
     ("System", "info"),
     ("Diagnostics", "activity"),
@@ -889,14 +888,13 @@ impl Shell {
         rows.finish()
     }
 
-    /// Title, rows, row actions and the empty-state text for a category.
-    pub(super) fn build_rows(&self, cat: usize) -> (String, Vec<SettingRow>, Vec<RowId>, String) {
+    /// Title, rows and row actions for a category.
+    pub(super) fn build_rows(&self, cat: usize) -> (String, Vec<SettingRow>, Vec<RowId>) {
         let title = match self.sub_page_device().filter(|_| cat == CAT_SOUND) {
             Some(id) => self.store.get().audio_device(&id).name,
             None => CATEGORIES[cat].0.to_string(),
         };
-        let Some(ui) = self.ui.upgrade() else { return (title, vec![], vec![], String::new()) };
-        let mut empty = "";
+        let Some(ui) = self.ui.upgrade() else { return (title, vec![], vec![]) };
         let (rows, ids) = match cat {
             CAT_NETWORK => self.net_rows(&ui),
             CAT_DISPLAY => self.display_rows(),
@@ -905,11 +903,6 @@ impl Shell {
                 None => self.sound_rows(&ui),
             },
             CAT_REMOTES => self.bt_rows(&ui),
-            CAT_PRIVACY => {
-                empty = "TV OS has no accounts, no analytics and no telemetry. Nothing on this box sends data anywhere \
-                         except the DHCP requests needed to join your network.";
-                (vec![], vec![])
-            }
             CAT_ACCESSIBILITY => {
                 let mut rows = Rows::default();
                 let r = rows.push(RowId::ReduceMotion, "Reduce motion", "");
@@ -936,6 +929,6 @@ impl Shell {
             CAT_SYSTEM => self.system_rows(),
             _ => (vec![], vec![]),
         };
-        (title, rows, ids, empty.to_string())
+        (title, rows, ids)
     }
 }

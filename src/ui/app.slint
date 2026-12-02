@@ -84,7 +84,6 @@ export component AppWindow inherits Window {
     in property <int> settings-row;
     in property <string> detail-title;
     in property <[SettingRow]> detail-rows;
-    in property <string> detail-empty;
     in property <string> version;
 
     in property <string> player-title;
@@ -195,7 +194,6 @@ export component AppWindow inherits Window {
                 row-index: root.settings-row;
                 detail-title: root.detail-title;
                 rows: root.detail-rows;
-                empty-text: root.detail-empty;
                 version: root.version;
             }
         }

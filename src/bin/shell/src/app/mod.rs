@@ -281,7 +281,6 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "wifi" => i.get_wifi(),
         "monitor" => i.get_monitor(),
         "remote" => i.get_remote(),
-        "shield" => i.get_shield(),
         "accessibility" => i.get_accessibility(),
         "info" => i.get_info(),
         "activity" => i.get_activity(),
@@ -731,7 +730,7 @@ impl Shell {
             .filter(|id| *id != RowId::Info && self.nav.screen == Screen::Settings);
         self.update_inner(u);
         if let Some(id) = focused {
-            let (_, _, ids, _) = self.build_rows(self.nav.settings_cat);
+            let (_, _, ids) = self.build_rows(self.nav.settings_cat);
             if let Some(i) = ids.iter().position(|x| *x == id) {
                 if i != self.nav.settings_row {
                     self.nav.settings_row = i;
@@ -993,9 +992,8 @@ impl Shell {
         ui.set_settings_in_detail(n.settings_in_detail);
         ui.set_settings_row(n.settings_row as i32);
         if screen == Screen::Settings {
-            let (title, rows, ids, empty) = self.build_rows(self.nav.settings_cat);
+            let (title, rows, ids) = self.build_rows(self.nav.settings_cat);
             ui.set_detail_title(title.into());
-            ui.set_detail_empty(empty.into());
             update_model(&self.m_rows, rows);
             self.rows = ids;
         }

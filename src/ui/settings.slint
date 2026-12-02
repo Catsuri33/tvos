@@ -10,7 +10,6 @@ export component SettingsScreen {
     in property <bool> active;
     in property <string> detail-title;
     in property <[SettingRow]> rows;
-    in property <string> empty-text;
     in property <string> version;
     // Bottom of the focused row in the list, reported by the row itself
     // (rows wrap their descriptions, so only the layout knows heights).
@@ -136,13 +135,6 @@ export component SettingsScreen {
                         tone: r.tone;
                         focused: item.f;
                     }
-                }
-                if root.rows.length == 0: Text {
-                    text: root.empty-text;
-                    color: Theme.text-2;
-                    font-family: Theme.ui-font;
-                    font-size: 26px;
-                    wrap: word-wrap;
                 }
             }
         }

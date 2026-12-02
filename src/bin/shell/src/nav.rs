@@ -75,11 +75,10 @@ pub const CAT_NETWORK: usize = 0;
 pub const CAT_DISPLAY: usize = 1;
 pub const CAT_SOUND: usize = 2;
 pub const CAT_REMOTES: usize = 3;
-pub const CAT_PRIVACY: usize = 4;
-pub const CAT_ACCESSIBILITY: usize = 5;
-pub const CAT_SYSTEM: usize = 6;
-pub const CAT_DIAGNOSTICS: usize = 7;
-pub const CAT_COUNT: usize = 8;
+pub const CAT_ACCESSIBILITY: usize = 4;
+pub const CAT_SYSTEM: usize = 5;
+pub const CAT_DIAGNOSTICS: usize = 6;
+pub const CAT_COUNT: usize = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogKind {
@@ -1070,7 +1069,7 @@ mod tests {
         assert!(!n.settings_in_detail);
         // Opened straight on a category without rows: clamp hands focus to
         // the category list.
-        n.open_settings(CAT_PRIVACY);
+        n.open_settings(CAT_ACCESSIBILITY);
         n.clamp(&c);
         assert!(!n.settings_in_detail);
     }
