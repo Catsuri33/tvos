@@ -123,10 +123,54 @@ component Poster {
     }
 }
 
+// One step of the setup: done, current or to come.
+component Step {
+    in property <int> number;
+    in property <string> label;
+    in property <int> current;
+    property <bool> done: root.number < root.current;
+    property <bool> now: root.number == root.current;
+    width: 190px;
+    height: 40px;
+    Rectangle {
+        x: 0;
+        width: 40px;
+        height: 40px;
+        border-radius: 20px;
+        background: root.now ? Theme.accent : Theme.surface-3;
+        if root.done: Icon {
+            x: 9px;
+            y: 9px;
+            data: Icons.check;
+            size: 22px;
+            color: Theme.success;
+        }
+        if !root.done: Text {
+            text: root.number;
+            color: root.now ? Theme.ground : Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 20px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    Text {
+        x: 54px;
+        height: 40px;
+        text: root.label;
+        color: root.now ? Theme.text : Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 22px;
+        font-weight: root.now ? 600 : 500;
+        vertical-alignment: center;
+    }
+}
+
 export component JellyfinScreen {
     in property <bool> active;
     in property <string> back: "Home";
-    in property <int> place; // 0 setup, 1 library, 2 page
+    in property <int> place; // 0 setup, 1 library, 2 page, 3 the setup's code
     in property <[NavEntry]> sections;
     in property <int> section;
     in property <bool> in-content;
@@ -141,19 +185,90 @@ export component JellyfinScreen {
     in property <bool> has-poster;
     in property <image> poster;
     in property <string> empty-text;
+    in property <bool> error; // what empty-text is
+    in property <string> code;
+    in property <int> step; // of the setup: 1 server, 2 sign in
+    in property <image> logo;
     width: 1920px;
     height: 1080px;
 
+    property <bool> setup: root.place == 0 || root.place == 3;
+    property <length> row-pitch: root.setup ? 120px : 96px;
     property <bool> grid: root.place == 1 && root.section < 2;
     // Where the list or the grid starts.
-    property <length> left: root.place == 2 ? 96px + 320px + 80px : root.place == 1 ? 480px : 360px;
-    property <length> top: root.place == 2 ? 430px : root.place == 1 ? 170px : 300px;
-    property <length> list-width: root.place == 0 ? 1200px : 1920px - root.left - Theme.margin-x;
+    property <length> left: root.place == 2 ? 96px + 320px + 80px : root.place == 1 ? 480px : 840px;
+    property <length> top: root.place == 2 ? 430px : root.place == 1 ? 170px : root.place == 3 ? 700px : 370px;
+    property <length> list-width: 1920px - root.left - Theme.margin-x;
 
     Breadcrumb {
         x: Theme.margin-x;
         y: Theme.margin-y;
         text: root.place == 2 ? "Jellyfin" : root.back;
+    }
+
+    // The setup: the logo on the left, the steps over the list.
+    if root.setup: Image {
+        x: 210px;
+        y: 210px;
+        width: 420px;
+        height: 420px;
+        source: root.logo;
+    }
+    if root.setup: Text {
+        x: 96px;
+        y: 640px;
+        width: 648px;
+        text: "Jellyfin";
+        horizontal-alignment: center;
+        color: Theme.text;
+        font-family: Theme.display-font;
+        font-size: 88px;
+        font-weight: 600;
+        letter-spacing: -1px;
+    }
+    if root.setup: Text {
+        x: 96px;
+        y: 760px;
+        width: 648px;
+        text: "Your films and shows, from your own server.";
+        horizontal-alignment: center;
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 26px;
+    }
+    if root.setup: Step {
+        x: root.left;
+        y: 130px;
+        number: 1;
+        label: "Server";
+        current: root.step;
+    }
+    if root.setup: Step {
+        x: root.left + 200px;
+        y: 130px;
+        number: 2;
+        label: "Sign in";
+        current: root.step;
+    }
+    if root.place == 3: Rectangle {
+        x: root.left;
+        y: 440px;
+        width: root.list-width;
+        height: 200px;
+        border-radius: Theme.radius-tile;
+        background: Theme.surface-1;
+        border-width: 2px;
+        border-color: Theme.line;
+        Text {
+            text: root.code;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 120px;
+            font-weight: 600;
+            letter-spacing: 16px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 
     // The library's sections
@@ -163,13 +278,21 @@ export component JellyfinScreen {
         width: 304px;
         alignment: start;
         spacing: 8px;
-        Text {
-            text: "Jellyfin";
-            color: Theme.text;
-            font-family: Theme.display-font;
-            font-size: 56px;
-            font-weight: 600;
-            letter-spacing: -0.5px;
+        HorizontalLayout {
+            spacing: 14px;
+            Image {
+                width: 64px;
+                height: 64px;
+                source: root.logo;
+            }
+            Text {
+                text: "Jellyfin";
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-size: 52px;
+                font-weight: 600;
+                letter-spacing: -0.5px;
+            }
         }
         Rectangle { height: 16px; }
         for s[i] in root.sections: NavItem {
@@ -206,7 +329,7 @@ export component JellyfinScreen {
 
     Text {
         x: root.left;
-        y: root.place == 0 ? 140px : root.place == 1 ? 88px : Theme.margin-y + 64px;
+        y: root.setup ? 196px : root.place == 1 ? 88px : Theme.margin-y + 64px;
         width: root.list-width;
         text: root.title;
         overflow: elide;
@@ -217,10 +340,12 @@ export component JellyfinScreen {
     }
     Text {
         x: root.left;
-        y: root.place == 0 ? 220px : root.place == 1 ? 140px : Theme.margin-y + 140px;
+        height: root.setup ? 128px : 32px;
+        y: root.setup ? 278px : root.place == 1 ? 140px : Theme.margin-y + 140px;
         width: root.list-width;
         visible: root.place != 1;
         text: root.info;
+        wrap: root.setup ? word-wrap : no-wrap;
         overflow: elide;
         color: Theme.text-2;
         font-family: Theme.ui-font;
@@ -258,11 +383,12 @@ export component JellyfinScreen {
         }
         for r[i] in root.grid ? [] : root.rows: ListRow {
             x: 24px;
-            y: 24px + (root.first + i) * 96px - parent.scroll-y;
+            y: 24px + (root.first + i) * root.row-pitch - parent.scroll-y;
             width: root.list-width;
-            height: 88px;
+            height: root.row-pitch - 8px;
             label: r.label;
             value: r.value;
+            description: r.description;
             icon: r.icon;
             kind: r.kind;
             tone: r.tone;
@@ -270,10 +396,10 @@ export component JellyfinScreen {
         }
         if root.empty-text != "": Text {
             x: 24px;
-            y: root.place == 0 ? 24px + root.rows.length * 96px + 16px : 24px;
+            y: root.setup ? 24px + root.rows.length * root.row-pitch + 16px : 24px;
             width: root.list-width;
             text: root.empty-text;
-            color: Theme.text-2;
+            color: root.error ? Theme.danger : Theme.text-2;
             font-family: Theme.ui-font;
             font-size: 26px;
             wrap: word-wrap;

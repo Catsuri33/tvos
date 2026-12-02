@@ -36,6 +36,15 @@ films and shows with the system's player.
   since most home servers have nothing else, and the sign-in page says
   "Not encrypted".
   The system keyboard offers its address keys (`.`, `:`, `/`, `_`) for it.
+- **Signing in** is two steps, with the next thing to do focused. Where the
+  server has Quick Connect on, "Use your phone" shows a code to enter there
+  (asked about every 2 s, for 10 minutes at most) and nothing is typed on
+  the TV; cancelled late, the session made for it is revoked. An address or
+  a name that failed is corrected, not typed again; a local one on another
+  port offers 8096. An address copied from a browser works as it is.
+- **The logo** is adapted from Jellyfin's (CC BY-SA 4.0, see
+  `assets/apps/README.md`). It fills the app's tile (the manifest's
+  `icon_file`, decision 0022) and heads the app's own screens.
 - **Resuming** uses the server's position. The shell tells the app where
   playback is (`PlaybackProgress`: opened, played, paused, every 10 s) and
   where it stopped (`PlaybackEnded`); the app reports start, progress and

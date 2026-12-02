@@ -225,6 +225,16 @@ pub fn candidates(typed: &str) -> Vec<String> {
     }
 }
 
+/// The same local address with Jellyfin's usual port, if another was typed.
+pub fn usual_port(typed: &str) -> Option<String> {
+    let first = candidates(typed).into_iter().last()?;
+    let (scheme, rest) = first.split_once("://")?;
+    let (host, port) = rest.split('/').next()?.rsplit_once(':')?;
+    let typed_scheme = typed.trim().to_ascii_lowercase().starts_with("http");
+    (port.parse::<u16>().is_ok_and(|p| p != 8096) && is_local(host))
+        .then(|| if typed_scheme { format!("{scheme}://{host}:8096") } else { format!("{host}:8096") })
+}
+
 fn is_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
@@ -239,6 +249,15 @@ fn parse<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, Error> {
         log::warn!("jellyfin: can't read the answer: {e}");
         Error::Network("the server's answer makes no sense".into())
     })
+}
+
+/// A sign-in waiting for its code to be entered on another device. The
+/// secret is as good as a password until then: no Debug.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct QuickConnect {
+    pub code: String,
+    secret: String,
 }
 
 /// Talks to one server, as one user once signed in.
@@ -302,7 +321,38 @@ impl Api {
         Ok(u)
     }
 
+    /// Whether users can sign in with a code (the server may have it off).
+    pub fn quick_connect_enabled(&self) -> Result<bool, Error> {
+        self.get("/QuickConnect/Enabled")
+    }
+
+    /// A new code to show.
+    pub fn quick_connect(&self) -> Result<QuickConnect, Error> {
+        let q: QuickConnect = parse(&self.post("/QuickConnect/Initiate", &serde_json::json!({}))?)?;
+        let ok = |s: &str, max| !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric());
+        if ok(&q.code, 12) && ok(&q.secret, 256) { Ok(q) } else { Err(Error::Network("the server's answer makes no sense".into())) }
+    }
+
+    /// Whether the code was entered by a signed-in user.
+    pub fn quick_connect_approved(&self, q: &QuickConnect) -> Result<bool, Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Answer {
+            #[serde(default)]
+            authenticated: bool,
+        }
+        self.get::<Answer>(&format!("/QuickConnect/Connect?secret={}", q.secret)).map(|a| a.authenticated)
+    }
+
+    pub fn sign_in_with_code(&self, q: &QuickConnect) -> Result<User, Error> {
+        self.signed_in("/Users/AuthenticateWithQuickConnect", &serde_json::json!({ "Secret": q.secret }))
+    }
+
     pub fn sign_in(&self, name: &str, password: &str) -> Result<User, Error> {
+        self.signed_in("/Users/AuthenticateByName", &serde_json::json!({ "Username": name, "Pw": password }))
+    }
+
+    fn signed_in(&self, path: &str, body: &serde_json::Value) -> Result<User, Error> {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct Answer {
@@ -315,8 +365,7 @@ impl Api {
             id: String,
             name: String,
         }
-        let body = self.post("/Users/AuthenticateByName", &serde_json::json!({ "Username": name, "Pw": password }))?;
-        let a: Answer = parse(&body)?;
+        let a: Answer = parse(&self.post(path, body)?)?;
         if !is_id(&a.user.id) || a.access_token.is_empty() {
             return Err(Error::Network("the server's answer makes no sense".into()));
         }
@@ -467,6 +516,27 @@ mod tests {
         for bad in ["", "  ", "a b", "ftp://x", "http://", "user@host", "#/home", "user@host/web/#x"] {
             assert!(candidates(bad).is_empty(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_usual_port_is_offered_for_another_one() {
+        assert_eq!(usual_port("192.168.1.190:8086").as_deref(), Some("192.168.1.190:8096"));
+        assert_eq!(usual_port("http://nas:80/web/#/home").as_deref(), Some("http://nas:8096"));
+        for none in ["192.168.1.190:8096", "nas", "a.example:8086", "", "8.8.8.8:1"] {
+            assert_eq!(usual_port(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn sign_in_with_a_code() {
+        let (api, rx) = server(200, r#"{"Code":"123456","Secret":"ab12","Authenticated":true}"#);
+        let q = api.quick_connect().unwrap();
+        assert_eq!(q.code, "123456");
+        assert!(api.quick_connect_approved(&q).unwrap());
+        assert!(rx.recv().unwrap().0.starts_with("POST /QuickConnect/Initiate"));
+        assert!(rx.recv().unwrap().0.starts_with("GET /QuickConnect/Connect?secret=ab12"));
+        let (bad, _rx) = server(200, r#"{"Code":"1","Secret":"a&b"}"#);
+        assert!(bad.quick_connect().is_err(), "a secret that would change the URL");
     }
 
     #[test]

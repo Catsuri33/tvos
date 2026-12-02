@@ -38,7 +38,7 @@ fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
 #[test]
 fn jellyfin_asks_for_a_server_then_the_address() {
     let (p, _) = render("setup", "");
-    assert_eq!(pixel(&p, 1200, 360), FOCUS, "the Server address row has the focus");
+    assert_eq!(pixel(&p, 1500, 440), FOCUS, "the server address row has the focus");
     let (_, log) = render("address", "ok");
     assert!(log.contains(r#""title":"Server address""#) && log.contains(r#""layout":"address""#), "{log}");
 }

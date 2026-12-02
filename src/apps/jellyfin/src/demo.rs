@@ -16,7 +16,13 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             j.session.server = Some(server());
             j.session.user = None;
             j.users = vec![user("Ana", true), user("Leo", false)];
+            j.codes = true;
             j.nav.reset();
+        }
+        // "Use your phone": the code to enter there.
+        "code-demo" => {
+            j.code = Some(crate::Code { text: "482913".into(), cancelled: Default::default() });
+            j.nav.push();
         }
         // Signed in: films and shows, some with posters, some watched.
         "library-demo" => {

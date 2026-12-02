@@ -156,7 +156,7 @@ def jellyfin(q, address, user, password):
     check(wait_for("jellyfin: server ", 30, at), "Jellyfin: the server answered")
     time.sleep(2)
     q.shot("08f-jellyfin-users")
-    # "Another user" is the last row but one: the name is typed, so a server
+    # "Type a user name and password" is the last row but one: the name is typed, so a server
     # that lists its users and one that hides them are tested alike.
     q.key(*["down"] * 12, "up", "ret")
     typed(user)

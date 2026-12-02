@@ -216,7 +216,7 @@ src/         Rust workspace
   ui/        the shell's .slint screens
 examples/    an app built outside the workspace
 policy/      what the box supports, as data
-assets/      fonts, featured titles
+assets/      fonts, featured titles, app art (CC BY-SA 4.0)
 docs/        architecture, decision records, the app API (docs/apps)
 tools/       configure, flash, test and development scripts
 tests/       media expectations, hardware test plans

@@ -7,3 +7,5 @@ exec = "tvos-jellyfin"
 color = "#6B4FC8"
 mono = "Je"
 icon = "film"
+# The logo on its gradient, filling the tile (assets/apps/README.md).
+icon_file = "jellyfin-tile.png"

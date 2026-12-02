@@ -15,7 +15,7 @@ export component JellyfinWindow inherits Window {
     in property <bool> reduce-motion;
     in property <bool> active: true;
     in property <string> back: "Home";
-    in property <int> place; // 0 setup, 1 library, 2 page
+    in property <int> place; // 0 setup, 1 library, 2 page, 3 the setup's code
     in property <[NavEntry]> sections;
     in property <int> section;
     in property <bool> in-content;
@@ -30,6 +30,10 @@ export component JellyfinWindow inherits Window {
     in property <bool> has-poster;
     in property <image> poster;
     in property <string> empty-text;
+    in property <bool> error;
+    in property <string> code;
+    in property <int> step;
+    in property <image> logo;
 
     init => {
         Theme.reduce-motion = root.reduce-motion;
@@ -56,5 +60,9 @@ export component JellyfinWindow inherits Window {
         has-poster: root.has-poster;
         poster: root.poster;
         empty-text: root.empty-text;
+        error: root.error;
+        code: root.code;
+        step: root.step;
+        logo: root.logo;
     }
 }
