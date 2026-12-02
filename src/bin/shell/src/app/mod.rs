@@ -799,10 +799,12 @@ impl Shell {
     pub fn tick(&mut self) {
         let now = Instant::now();
         self.display_changed();
-        // Look for devices to pair while the Bluetooth page is on screen.
+        // Look for devices to pair while the Bluetooth page is on screen
+        // (and Bluetooth is on).
         let want_scan = self.nav.screen == Screen::Settings
             && self.nav.settings_cat == CAT_REMOTES
-            && self.bt.as_ref().is_some_and(|b| b.adapter.is_some());
+            && self.store.get().bluetooth_enabled
+            && self.bt.as_ref().and_then(|b| b.adapter.as_ref()).is_some_and(|a| a.powered);
         match (want_scan, self.bt_scan) {
             (true, None) => {
                 self.bt_scan = Some(now);

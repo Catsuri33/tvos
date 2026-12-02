@@ -219,6 +219,9 @@ pub struct Settings {
     /// Wi-Fi on. Off powers the radio down (netd tells iwd): no scanning,
     /// no connection, saved networks kept.
     pub wifi_enabled: bool,
+    /// Bluetooth on. Off powers the adapter down (btd tells BlueZ): devices
+    /// disconnect and can't reconnect, paired devices are kept.
+    pub bluetooth_enabled: bool,
 }
 
 impl Default for Settings {
@@ -237,6 +240,7 @@ impl Default for Settings {
             ui_resolution: None,
             cec_take_over_input: false,
             wifi_enabled: true,
+            bluetooth_enabled: true,
         }
     }
 }

@@ -25,9 +25,19 @@
   D-Bus) as an output of kind Bluetooth, with the codec, rate and delay in
   its details. Like any output it gets its own settings, and Auto moves
   sound to it when it connects (the device that arrived last).
-- **The shell**: Settings > Bluetooth & accessories lists paired devices
-  (connect, disconnect, forget) and, while the page is open, the devices a
-  scan finds; OK pairs. Connections and failures are notifications.
+- **Bluetooth on/off** is a setting (`bluetooth_enabled`, on by default),
+  like Wi-Fi's (decision 0009): off powers the adapter down through BlueZ
+  (`Adapter1.Powered`), which disconnects every device; pairings are kept.
+  btd applies the setting at every poll (within a second of a change, and
+  at boot), and is the only one to power the adapter: BlueZ's `AutoEnable`
+  is off, so a box with Bluetooth off never turns the radio on, even for a
+  moment at boot. Switched back on, btd asks paired headphones to
+  reconnect, as at boot. Requests other than stopping a scan are refused
+  while it is off ("Bluetooth is off").
+- **The shell**: Settings > Bluetooth & accessories starts with the
+  switch. While Bluetooth is on, it lists paired devices (connect,
+  disconnect, forget) and the devices a scan finds while the page is open;
+  OK pairs. Connections and failures are notifications.
 
 This revisits decision 0001 ("no alsa-lib plugins"), as it said to once
 Bluetooth audio was needed. bluez-alsa does only A2DP and the codec; no
@@ -51,7 +61,8 @@ discoverable, with an A2DP sink (a second bluez-alsa) and an agent that
 accepts anything (`tvos-btd --testbed-peer hci1`, which is also BlueZ's
 default agent there). The smoke test opens Settings > Bluetooth, waits for
 the scan to find the speaker, pairs it with OK, checks it connects and
-becomes the active output, and plays a video to it.
+becomes the active output, switches Bluetooth off (the speaker
+disconnects) and on again (btd brings it back), and plays a video to it.
 
 Controllers can't be emulated that way. `run-qemu.sh` takes
 `BT_HOST=vvvv:pppp` to pass the host's USB adapter to the VM (the QEMU
@@ -62,4 +73,4 @@ headphones. The headless renders use a simulated `BtStatus` (`bt-demo`).
 
 HFP/HSP (headset microphones), AAC, aptX and LDAC (SBC only), LE Audio,
 Bluetooth volume (AVRCP absolute volume: sound is attenuated in software
-like other outputs), Wi-Fi-style "turn Bluetooth off".
+like other outputs).

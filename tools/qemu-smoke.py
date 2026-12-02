@@ -16,7 +16,9 @@ Checks, in order:
      (Stereo), Quick settings' audio output list, back to analog when
      unplugged,
   7. Bluetooth: the virtual speaker (services.d/bt-testbed.toml) found,
-     paired and connected through the UI, and used as the audio output,
+     paired and connected through the UI, and used as the audio output;
+     the Bluetooth switch turns the adapter off and on, and the speaker
+     comes back,
   8. a USB stick hot-plugged over QMP has its partitions mounted read-only
      and Files lists them, while the system disks (root, data) are never
      offered; a video on it plays to the end (frames on screen, sound on
@@ -308,7 +310,7 @@ try:
     check(wait_for("bt: found TVOS Test Speaker", 30), "the scan found the virtual speaker")
     time.sleep(1.5)
     q.shot("09g-bluetooth-found")
-    q.key("right", "ret")  # its row, the first; OK pairs
+    q.key("right", "down", "ret")  # its row, under the Bluetooth switch; OK pairs
     check(wait_for("bt: paired TVOS Test Speaker", 30), "paired with the speaker")
     check(wait_for("bt: connected TVOS Test Speaker", 30), "connected to the speaker")
     check(wait_for("(Bluetooth, TVOS Test Speaker, bluealsa:DEV=", 15) and
@@ -316,6 +318,21 @@ try:
           "the speaker is an audio output, in use (connected last)")
     time.sleep(1.5)
     q.shot("09h-bluetooth-paired")
+    # The Bluetooth switch (the first row): off powers the adapter down and
+    # the speaker disconnects; on, btd asks it to come back.
+    q.key(*["up"] * 6)             # up to the top (focus stops there)
+    at = mark()
+    q.key("ret")
+    check(wait_for("bt: adapter off", 5, at), "Bluetooth switched off")
+    check(wait_for(") not connected", 10, at), "the speaker disconnected")
+    time.sleep(1.5)
+    q.shot("09i-bluetooth-off")
+    at = mark()
+    q.key("ret")
+    check(wait_for("bt: adapter on", 5, at), "Bluetooth switched on")
+    check(wait_for("bt: reconnected TVOS Test Speaker", 30, at), "back on, the speaker reconnected")
+    check(wait_for("PROFILE=a2dp) [active]", 15, at), "and it is the audio output again")
+    time.sleep(1.0)
     q.key("home")
 
     # Files: hot-plug a USB stick (FAT32 "MOVIES" + exFAT "TRIP").

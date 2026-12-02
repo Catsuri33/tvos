@@ -20,6 +20,8 @@ pub(super) enum RowId {
     ReduceMotion,
     /// The Wi-Fi switch.
     WifiEnabled,
+    /// The Bluetooth switch.
+    BtEnabled,
     TakeOverInput,
     Resolution,
     RefreshRate,
@@ -169,6 +171,27 @@ impl Shell {
             usb(&mut rows);
             return rows.finish();
         };
+        // The switch first; off, nothing else of Bluetooth.
+        let want = self.store.get().bluetooth_enabled;
+        let r = rows.push(RowId::BtEnabled, "Bluetooth", "");
+        r.kind = kind::SWITCH;
+        r.on = want;
+        r.header = "BLUETOOTH".into();
+        r.icon = icon("bluetooth", ui);
+        let connected = bt.devices.iter().filter(|d| d.paired && d.connected).count();
+        r.description = match (want, adapter.powered) {
+            (true, false) => "Turning on…".to_string(),
+            (false, true) => "Turning off…".into(),
+            (false, false) => "Off. Paired devices are kept, but can't connect.".into(),
+            (true, true) if connected == 1 => "On · 1 device connected".into(),
+            (true, true) if connected > 1 => format!("On · {connected} devices connected"),
+            (true, true) => "On".into(),
+        }
+        .into();
+        if !(want && adapter.powered) {
+            usb(&mut rows);
+            return rows.finish();
+        }
         if let Some(p) = &bt.prompt {
             let r = rows.info(&format!("Type {} on {}", p.code, p.name), "");
             r.header = "PAIRING".into();
@@ -283,6 +306,8 @@ impl Shell {
             RowId::ReduceMotion => self.store.update(|s| s.reduce_motion = !s.reduce_motion),
             // netd applies it at its next poll (within a second).
             RowId::WifiEnabled => self.store.update(|s| s.wifi_enabled = !s.wifi_enabled),
+            // btd applies it at its next poll (within a second).
+            RowId::BtEnabled => self.store.update(|s| s.bluetooth_enabled = !s.bluetooth_enabled),
             RowId::TakeOverInput => self.store.update(|s| s.cec_take_over_input = !s.cec_take_over_input),
             RowId::WifiNetwork(ssid) => {
                 self.wifi_pick(&ssid);

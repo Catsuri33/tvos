@@ -14,10 +14,12 @@
 //!   - answers BlueZ's pairing questions through an agent: only for
 //!     pairings the user started from the TV; a code to type on a keyboard
 //!     goes to the shell (`BtStatus::prompt`);
-//!   - stops a scan the shell stopped renewing (`SCAN_LEASE`).
+//!   - stops a scan the shell stopped renewing (`SCAN_LEASE`);
+//!   - keeps the adapter on or off as the `bluetooth_enabled` setting says
+//!     (applied at every poll, so within a second of a change and at boot).
 //!
 //! Without `--manage` (a development PC) it only reports: no agent, no
-//! power on, requests refused, so the host's Bluetooth is left alone.
+//! power on or off, requests refused, so the host's Bluetooth is left alone.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -355,7 +357,13 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
     }
     let bus = &bus().ok_or("Bluetooth isn't available (no system bus)")?;
     let objs = objects(bus).map_err(|e| format!("Bluetooth isn't available: {e}"))?;
-    let (apath, _) = adapter(&objs).ok_or("No Bluetooth adapter")?;
+    let (apath, a) = adapter(&objs).ok_or("No Bluetooth adapter")?;
+    if !prop::<bool>(a, "Powered").unwrap_or(false) {
+        return match req {
+            BtRequest::Scan { on: false } | BtRequest::Status | BtRequest::Subscribe => Ok(()),
+            _ => Err("Bluetooth is off".into()),
+        };
+    }
     let find = |address: &str| device_path(&objs, address).ok_or_else(|| format!("{address} isn't in range"));
     match req {
         BtRequest::Scan { on: true } => {
@@ -488,7 +496,7 @@ fn testbed_peer(hci: &str) -> ! {
 // ----------------------------------------------------------------- main ----
 
 /// Bluetooth forever: wait for bluetoothd, register the agent, power the
-/// adapter on, then keep the status fresh.
+/// adapter on or off as the setting says, then keep the status fresh.
 fn run(shared: Shared) {
     let agent_shared = shared.clone();
     let system = BUS.get_or_init(|| {
@@ -504,6 +512,7 @@ fn run(shared: Shared) {
     let mut adapter_seen: Option<String> = None;
     let mut reconnected = false;
     let mut known: HashMap<String, bool> = HashMap::new();
+    let mut settings = tvos_settings::Reader::new();
     loop {
         let bus = system.wait();
         match objects(&bus) {
@@ -528,9 +537,23 @@ fn run(shared: Shared) {
                             log::info!("bt: adapter {p} ({})", address.clone().unwrap_or_default());
                             adapter_seen = Some(p.clone());
                         }
-                        if !powered && managing() {
-                            if let Err(e) = set_prop(&bus, p, "org.bluez.Adapter1", "Powered", Value::from(true)) {
-                                log::warn!("bt: can't power the adapter on: {e}");
+                        // The adapter as the setting says. Off, BlueZ
+                        // disconnects every device and stops any scan.
+                        let want = settings.get().bluetooth_enabled;
+                        if *powered != want && managing() {
+                            let onoff = if want { "on" } else { "off" };
+                            match set_prop(&bus, p, "org.bluez.Adapter1", "Powered", Value::from(want)) {
+                                Ok(()) => log::info!("bt: adapter {onoff}"),
+                                Err(e) => log::warn!("bt: can't turn the adapter {onoff}: {e}"),
+                            }
+                            if want {
+                                // Back on: ask paired headphones to come
+                                // back, as at boot.
+                                reconnected = false;
+                            } else {
+                                let mut s = shared.lock().unwrap();
+                                s.scan_until = None;
+                                s.prompt = None;
                             }
                         }
                     }
