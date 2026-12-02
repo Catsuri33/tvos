@@ -15,6 +15,13 @@ pub(super) fn bt_kind_label(k: BtDeviceKind) -> &'static str {
     }
 }
 
+/// The Bluetooth address in an audio device id ("bt:AA:BB:CC:DD:EE:FF:Name",
+/// as audiod makes them); None for other devices.
+pub(super) fn bt_audio_address(id: &str) -> Option<&str> {
+    let a = id.strip_prefix("bt:")?.get(..17)?;
+    (a.bytes().enumerate().all(|(i, b)| if i % 3 == 2 { b == b':' } else { b.is_ascii_hexdigit() })).then_some(a)
+}
+
 /// Signal strength in words, from dBm.
 pub(super) fn signal_label(dbm: i16) -> &'static str {
     match dbm {
@@ -51,6 +58,21 @@ impl Shell {
             Err(e) => Some((format!("Bluetooth service unavailable: {e}"), 2)),
             _ => None,
         });
+    }
+
+    /// A Bluetooth audio device that isn't connected, picked as the audio
+    /// output: Ok if btd can be asked to connect it (paired, Bluetooth on),
+    /// else why not. None for other devices.
+    pub(super) fn bt_audio_connectable(&self, id: &str) -> Option<Result<(), String>> {
+        let address = bt_audio_address(id)?;
+        let bt = self.bt.as_ref();
+        Some(if !self.store.get().bluetooth_enabled || !bt.and_then(|b| b.adapter.as_ref()).is_some_and(|a| a.powered) {
+            Err("Not connected, and Bluetooth is off.".into())
+        } else if !self.bt_device(address).is_some_and(|d| d.paired) {
+            Err("Not paired any more. Pair it again in Bluetooth & accessories.".into())
+        } else {
+            Ok(())
+        })
     }
 
     pub(super) fn bt_device(&self, address: &str) -> Option<&BtDevice> {
@@ -144,5 +166,18 @@ impl Shell {
             WifiSecurity::Enterprise => self.toast("Enterprise (802.1X) networks aren't supported yet", 1),
             WifiSecurity::Wep => self.toast("WEP networks aren't supported: WEP is no longer secure", 1),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bt_audio_address;
+
+    #[test]
+    fn bluetooth_audio_ids() {
+        assert_eq!(bt_audio_address("bt:00:AA:01:01:00:01:TVOS Test Speaker"), Some("00:AA:01:01:00:01"));
+        assert_eq!(bt_audio_address("bt:00:AA:01:01:00:01:JBL#2"), Some("00:AA:01:01:00:01"));
+        assert_eq!(bt_audio_address("usb:1234:5678:QEMU USB Audio"), None);
+        assert_eq!(bt_audio_address("bt:short"), None);
     }
 }

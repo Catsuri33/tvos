@@ -18,7 +18,8 @@ Checks, in order:
   7. Bluetooth: the virtual speaker (services.d/bt-testbed.toml) found,
      paired and connected through the UI, and used as the audio output;
      the Bluetooth switch turns the adapter off and on, and the speaker
-     comes back; with its Auto connect off it doesn't, until Connect,
+     comes back; with its Auto connect off it doesn't, until Connect;
+     disconnected, choosing it in Quick settings connects it,
   8. a USB stick hot-plugged over QMP has its partitions mounted read-only
      and Files lists them, while the system disks (root, data) are never
      offered; a video on it plays to the end (frames on screen, sound on
@@ -360,6 +361,24 @@ try:
     q.key("up", "ret")             # [Auto connect] on again
     check(wait_for("bt: TVOS Test Speaker: auto connect on", 5, at), "auto connect on")
     check(wait_for("PROFILE=a2dp) [active]", 15, at), "the speaker is the audio output again")
+    time.sleep(1.0)
+    # Disconnected, it is still in Quick settings' audio output list, and
+    # choosing it there connects it.
+    at = mark()
+    q.key("down", "ret")           # Status, Auto connect, [Disconnect]
+    check(wait_for(") not connected", 10, at), "the speaker disconnected")
+    time.sleep(2.5)                # the shell's next audiod poll
+    q.key("home", "compose", "right", "ret")  # Quick settings > Audio output
+    time.sleep(0.5)
+    q.shot("09k-quick-audio-bluetooth")
+    at = mark()
+    # Auto, Line out, [TVOS Test Speaker] (focus skips the unplugged USB
+    # device, which can't be chosen)
+    q.key("down", "down", "ret")
+    check(wait_for("bt: connecting TVOS Test Speaker", 5, at), "choosing the speaker asks btd to connect it")
+    check(wait_for(") connected", 30, at), "the speaker connected")
+    check(wait_for("PROFILE=a2dp) [active]", 15, at), "and sound goes to it")
+    q.key("esc", "esc")
     time.sleep(1.0)
     q.key("home")
 

@@ -701,9 +701,18 @@ impl Shell {
 
     /// Make device `index` of `audio_device_list()` the audio output
     /// (`None`: Auto).
+    /// A Bluetooth device that isn't connected is connected too: sound goes
+    /// to it as soon as it is.
     pub(super) fn set_audio_output(&mut self, index: Option<usize>) -> std::io::Result<()> {
-        let id = index.and_then(|i| self.audio_device_list().get(i).map(|d| d.0.clone()));
-        self.store.update(|s| s.audio_output = id)
+        // (id, name, connected)
+        let dev = index.and_then(|i| self.audio_device_list().get(i).map(|d| (d.0.clone(), d.1.clone(), d.2.is_some())));
+        if let Some((id, name, false)) = &dev {
+            if let (Some(Ok(())), Some(address)) = (self.bt_audio_connectable(id), bt_audio_address(id)) {
+                self.bt_request(BtRequest::Connect { address: address.to_string() });
+                self.toast(format!("Connecting to {name}…"), 1);
+            }
+        }
+        self.store.update(|s| s.audio_output = dev.map(|d| d.0))
     }
 
     /// Change the open device's settings.

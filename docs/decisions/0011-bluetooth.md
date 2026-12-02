@@ -51,7 +51,10 @@
 - **The shell**: Settings > Bluetooth & accessories starts with the
   switch. While Bluetooth is on, it lists paired devices and the devices a
   scan finds while the page is open; OK pairs. A paired device opens its
-  own page: its status, Auto connect, Connect or Disconnect, Forget. Connections and failures are notifications.
+  own page: its status, Auto connect, Connect or Disconnect, Forget.
+  Headphones and speakers that aren't connected stay in the audio output
+  lists (Settings > Sound, Quick settings) while paired and Bluetooth is
+  on: choosing one there connects it, and sound goes to it once it is. Connections and failures are notifications.
 
 This revisits decision 0001 ("no alsa-lib plugins"), as it said to once
 Bluetooth audio was needed. bluez-alsa does only A2DP and the codec; no

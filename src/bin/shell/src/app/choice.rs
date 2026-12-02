@@ -385,14 +385,19 @@ impl Shell {
                     None,
                     ChoiceValue::AudioOutput(None),
                 )];
-                for (i, (_, name, out)) in list.iter().enumerate() {
-                    let kind = out.as_ref().map(|o| crate::labels::output_kind(o.kind)).unwrap_or("");
-                    v.push(opt(
-                        name,
-                        kind.into(),
-                        out.is_none().then(|| "Not connected. Plug it in to choose it.".to_string()),
-                        ChoiceValue::AudioOutput(Some(i)),
-                    ));
+                for (i, (id, name, out)) in list.iter().enumerate() {
+                    // A Bluetooth device that isn't connected can still be
+                    // chosen: choosing it connects it.
+                    let (description, unavailable) = match (out, self.bt_audio_connectable(id)) {
+                        (Some(o), _) => (crate::labels::output_kind(o.kind).to_string(), None),
+                        (None, Some(Ok(()))) => {
+                            let busy = bt_audio_address(id).and_then(|a| self.bt_device(a)).is_some_and(|d| d.busy);
+                            (if busy { "Bluetooth · Connecting…" } else { "Bluetooth · Not connected: choosing it connects it" }.to_string(), None)
+                        }
+                        (None, Some(Err(why))) => (String::new(), Some(why)),
+                        (None, None) => (String::new(), Some("Not connected. Plug it in to choose it.".to_string())),
+                    };
+                    v.push(opt(name, description, unavailable, ChoiceValue::AudioOutput(Some(i))));
                 }
                 ("Audio output", "Where sound goes. Each device keeps its own settings.", v)
             }
