@@ -7,7 +7,10 @@ use crate::apps::content::Content;
 use crate::apps::process::{Running, Start};
 use crate::apps::Registry;
 use crate::{HomeCard, HomeRow};
-use tvos_ipc::app::{AppInfo, AppRequest, ChannelKind, PlayRequest, PlaybackResult, Preferences, TextRequest, Tone};
+use tvos_ipc::app::{AppInfo, AppRequest, ChannelKind, PlayRequest, PlaybackProgress, PlaybackResult, Preferences, TextRequest, Tone};
+
+/// How often an app hears where the title it plays is, while it plays.
+const PROGRESS_EVERY: Duration = Duration::from_secs(10);
 
 /// Card pictures on Home: 16:9, at their size on the stage.
 const CARD: (u32, u32) = (400, 225);
@@ -394,13 +397,28 @@ impl Shell {
             Some(path) => format!("file://{}", path.display()),
             None => p.url,
         };
-        if !self.start_playback(url, NowPlaying { title: p.title, subtitle: p.subtitle }) {
+        if !self.start_playback(url, p.headers, NowPlaying { title: p.title, subtitle: p.subtitle }) {
             self.playback_ended(false, Some("The player service isn't running".into()));
+        }
+    }
+
+    /// Where playback the app of `owner` asked for is: when it has opened,
+    /// plays or pauses, and every `PROGRESS_EVERY` while it plays, for an
+    /// app whose server keeps the viewer's place.
+    pub(super) fn playback_progress(&mut self) {
+        let Some((generation, url)) = self.player.owner.clone() else { return };
+        let paused = self.player.state != Some(PlaybackState::Playing);
+        self.player.progress_at = (!paused).then(|| Instant::now() + PROGRESS_EVERY);
+        let duration_ms = self.player.info.as_ref().map_or(0, |i| i.duration_ms);
+        let position_ms = self.player.position_ms;
+        if let Some(r) = self.running(generation) {
+            r.send(&AppEvent::PlaybackProgress(PlaybackProgress { url, position_ms, duration_ms, paused }));
         }
     }
 
     /// Playback the app of `owner` asked for ended: tell it where.
     pub(super) fn playback_ended(&mut self, finished: bool, error: Option<String>) {
+        self.player.progress_at = None;
         let Some((generation, url)) = self.player.owner.take() else { return };
         let duration_ms = self.player.info.as_ref().map_or(0, |i| i.duration_ms);
         let position_ms = if finished { duration_ms } else { self.player.position_ms };

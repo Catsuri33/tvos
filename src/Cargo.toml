@@ -11,10 +11,12 @@ members = [
     "lib/av",
     "lib/dbus",
     "lib/watch",
+    "lib/http",
     "lib/app",
     "lib/app-build",
     "apps/files",
     "apps/settings",
+    "apps/jellyfin",
     "bin/init",
     "bin/shell",
     "bin/player",
@@ -42,6 +44,7 @@ tvos-alsa = { path = "lib/alsa" }
 tvos-av = { path = "lib/av" }
 tvos-dbus = { path = "lib/dbus" }
 tvos-watch = { path = "lib/watch" }
+tvos-http = { path = "lib/http" }
 tvos-app = { path = "lib/app" }
 tvos-app-build = { path = "lib/app-build" }
 

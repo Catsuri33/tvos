@@ -11,6 +11,7 @@ app.play(PlayRequest {
     title: "Holidays".into(),
     subtitle: "MOVIES · 2024".into(),
     start_ms: 0,        // where the viewer stopped last time
+    headers: vec![],    // sent to a server with every request (below)
 });
 ```
 
@@ -30,6 +31,37 @@ Event::PlaybackEnded(PlaybackResult {
 
 Home during playback stops it too: the app gets `PlaybackEnded`, then
 `Stop` (Home stops every app).
+
+While it plays, the app that asked also hears where it is, for a server
+that keeps the viewer's place itself:
+
+```rust
+Event::PlaybackProgress(PlaybackProgress {
+    url,            // what plays
+    position_ms,
+    duration_ms,    // 0 for a stream
+    paused,         // just opened, or paused
+})
+```
+
+It comes when the title has opened (the first, at `start_ms`), whenever
+it starts or pauses, and every 10 s while it plays.
+
+## From a server
+
+`http://` and `https://` URLs are read by the player itself (FFmpeg has no
+network of its own): by byte range, read ahead, reconnecting after a stall
+([decision 0024](../decisions/0024-jellyfin.md)). Credentials go in
+`headers`, sent with every request for the title, never in the URL: the
+URL is logged and shown on the player's information panel, the headers
+never are.
+
+```rust
+headers: vec![("Authorization".into(), format!("MediaBrowser Token=\"{token}\""))],
+```
+
+Jellyfin (`src/apps/jellyfin`) plays this way, and tells its server where
+the viewer is from `PlaybackProgress` and `PlaybackEnded`.
 
 ## Resuming
 

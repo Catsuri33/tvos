@@ -30,7 +30,20 @@ impl Link {
                 }
             }
             // Scripted: what the app asked for, for the test to read.
-            None => log::info!("request: {}", serde_json::to_string(req).unwrap_or_default()),
+            None => {
+                // Headers carry credentials: their names only.
+                let redacted;
+                let req = match req {
+                    AppRequest::Play(p) => {
+                        let mut p = p.clone();
+                        p.headers.iter_mut().for_each(|h| h.1 = "…".into());
+                        redacted = AppRequest::Play(p);
+                        &redacted
+                    }
+                    r => r,
+                };
+                log::info!("request: {}", serde_json::to_string(req).unwrap_or_default())
+            }
         }
     }
 }
@@ -265,6 +278,7 @@ fn event(e: AppEvent) {
         AppEvent::Action { action, repeat } => Event::Action { action, repeat },
         AppEvent::Visible { visible } => Event::Visible(visible),
         AppEvent::Preferences(p) => Event::Preferences(p),
+        AppEvent::PlaybackProgress(p) => Event::PlaybackProgress(p),
         AppEvent::PlaybackEnded(r) => Event::PlaybackEnded(r),
         AppEvent::TextEntered { id, text } => Event::TextEntered { id, text },
         AppEvent::System(s) => Event::System(s),
@@ -364,6 +378,11 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
                                 if events.send(Msg::Event(e)).is_err() {
                                     return;
                                 }
+                            }
+                            // An event a newer shell added: this app has no
+                            // use for it, and goes on.
+                            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                                log::info!("from the shell, not understood: {e}");
                             }
                             Ok(None) | Err(_) => break,
                         }

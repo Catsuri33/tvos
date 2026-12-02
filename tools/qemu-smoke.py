@@ -32,6 +32,10 @@ Checks, in order:
      the box down cleanly; settings, the audio device's setting and the
      Wi-Fi network are on the data partition, and the next boot starts at
      50 Hz and rejoins the network by itself.
+With JELLYFIN="address user password" in the environment (a server whose
+first film lasts 6 to 8 minutes, so that Jellyfin keeps a position 25 s in
+and hasn't marked it watched; 10.0.2.2 is the host), the Jellyfin app is
+also set up through the UI, its first film played, stopped and resumed.
 The box boots on a fresh data disk in the output directory (the image's
 own data.ext4, which `just run-qemu` uses, is left alone). Screenshots of
 each step go to the output directory.
@@ -129,6 +133,69 @@ def wait_re(pattern, timeout, since=0):
             return True
         time.sleep(0.2)
     return False
+
+
+def jellyfin(q, address, user, password):
+    """Set Jellyfin up, play the first film, stop it and resume it."""
+    def typed(text):
+        for c in text:
+            if c == ":":
+                q.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in ("shift", "semicolon")])
+                time.sleep(0.45)
+            else:
+                q.key({".": "dot", "-": "minus"}.get(c, c))
+        q.key("ret")
+
+    at = mark()
+    # Home's focus is where it was left: to the apps row's start first.
+    q.key("home", *["left"] * 4, "right", "right", "ret")  # Files, Settings, [Jellyfin]
+    check(wait_for("apps: tvos.jellyfin drew its first frame", 15, at), "Jellyfin started as its own process and drew")
+    time.sleep(0.5)
+    q.key("ret")
+    typed(address)
+    check(wait_for("jellyfin: server ", 30, at), "Jellyfin: the server answered")
+    time.sleep(2)
+    q.shot("08f-jellyfin-users")
+    # "Another user" is the last row but one: the name is typed, so a server
+    # that lists its users and one that hides them are tested alike.
+    q.key(*["down"] * 12, "up", "ret")
+    typed(user)
+    # The app asks for the password once it has the name.
+    time.sleep(1.0)
+    typed(password)
+    check(wait_for("jellyfin: signed in", 20, at), "Jellyfin: signed in")
+    check(password not in serial_text(), "Jellyfin: the password never appears in any log")
+    time.sleep(4)
+    q.shot("08g-jellyfin-films")
+    q.key("right", "ret")
+    time.sleep(2)
+    q.shot("08h-jellyfin-film")
+    at = mark()
+    q.key("ret")
+    check(wait_for("jellyfin: told Started", 30, at), "Jellyfin: the film plays")
+    time.sleep(25)
+    q.shot("08i-jellyfin-playing")
+    q.key("ret")                   # pause
+    time.sleep(1)
+    q.key("esc")                   # the controls are up: stops
+    check(wait_for("jellyfin: told Stopped", 15, at), "Jellyfin: told where it stopped")
+    m = re.findall(r"told Stopped at (\d+) ms", serial_text()[at:])
+    stopped = int(m[0]) if m else 0
+    check(stopped > 10_000, f"Jellyfin: stopped at {stopped} ms")
+    time.sleep(2)
+    q.shot("08j-jellyfin-resume")
+    at = mark()
+    q.key("ret")                   # Resume from
+    check(wait_for("jellyfin: told Started", 30, at), "Jellyfin: the film resumes")
+    time.sleep(5)
+    q.shot("08k-jellyfin-resumed")
+    q.key("esc")
+    if not wait_for("jellyfin: told Stopped", 3, at):
+        q.key("esc")               # the first one hid the controls
+    check(wait_for("jellyfin: told Stopped", 15, at), "Jellyfin: stopped again")
+    m = re.findall(r"told Stopped at (\d+) ms", serial_text()[at:])
+    check(bool(m) and int(m[0]) >= stopped, f"Jellyfin: resumed where it stopped {m}")
+    check("Token=" not in serial_text(), "Jellyfin: the token never appears in any log")
 
 
 HOST = os.path.join(IMAGES, "..", "host", "sbin")
@@ -268,6 +335,12 @@ try:
     time.sleep(0.5)
     q.shot("07c-diagnostics-scrolled")
     q.key("esc", "esc")
+
+    if os.environ.get("JELLYFIN"):
+        jellyfin(q, *os.environ["JELLYFIN"].split())
+    else:
+        print("SKIP Jellyfin: set JELLYFIN=\"address user password\"", flush=True)
+
     q.key("home")
     q.key("compose")
     q.shot("09-quick-settings")

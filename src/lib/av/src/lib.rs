@@ -2,7 +2,7 @@
 //! VA-API) and alsa-lib, behind the small C layer in `csrc/tav.c`. Only
 //! mechanics live there; every decision is the player's.
 
-use std::ffi::{c_char, c_int, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 
 #[repr(C)]
 struct RawInfo {
@@ -100,7 +100,7 @@ extern "C" {
     fn tav_subtitle_draw(t: *mut tav, dst: *mut u8, stride: c_int, y0: *mut c_int, y1: *mut c_int) -> c_int;
     fn tav_plane_release_one(t: *mut tav, hold: c_int);
     fn tav_plane_blocker(t: *mut tav, why: *mut c_char, len: c_int) -> c_int;
-    fn tav_open(url: *const c_char, hwaccel: c_int, err: *mut c_char, len: c_int) -> *mut tav;
+    fn tav_open(url: *const c_char, io: *const RawIo, hwaccel: c_int, err: *mut c_char, len: c_int) -> *mut tav;
     fn tav_close(t: *mut tav);
     fn tav_info(t: *mut tav, i: *mut RawInfo);
     fn tav_set_video_output(t: *mut tav, w: c_int, h: c_int) -> c_int;
@@ -300,6 +300,71 @@ pub struct Media {
     /// Audio output channels and bytes per sample (set_audio_output).
     channels: usize,
     sample_bytes: usize,
+    /// What the C side reads from: dropped after `tav_close` (fields drop
+    /// after `Drop::drop`).
+    source: Option<Box<Box<dyn Source>>>,
+}
+
+/// A title's bytes, when it isn't a file. Called from the thread that owns
+/// the `Media`.
+pub trait Source: Send {
+    /// 0 at the end.
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String>;
+    fn position(&self) -> u64;
+    fn seek(&mut self, pos: u64);
+    fn size(&self) -> Option<u64>;
+    /// Why reading failed, if it did.
+    fn error(&self) -> Option<String>;
+}
+
+#[repr(C)]
+struct RawIo {
+    opaque: *mut c_void,
+    read: extern "C" fn(*mut c_void, *mut u8, c_int) -> c_int,
+    seek: extern "C" fn(*mut c_void, i64, c_int) -> i64,
+}
+
+/// TAV_SEEK_SIZE.
+const SEEK_SIZE: c_int = 0x10000;
+
+extern "C" fn source_read(opaque: *mut c_void, buf: *mut u8, len: c_int) -> c_int {
+    let s = unsafe { &mut *(opaque as *mut Box<dyn Source>) };
+    if len <= 0 {
+        return 0;
+    }
+    // The buffer is av_malloc'd, not zeroed: FFmpeg only reads what we say
+    // was written, but a Rust slice must be initialized.
+    unsafe { std::ptr::write_bytes(buf, 0, len as usize) };
+    let out = unsafe { std::slice::from_raw_parts_mut(buf, len as usize) };
+    match s.read(out) {
+        Ok(n) => n as c_int,
+        Err(_) => -1,
+    }
+}
+
+extern "C" fn source_seek(opaque: *mut c_void, pos: i64, whence: c_int) -> i64 {
+    let s = unsafe { &mut *(opaque as *mut Box<dyn Source>) };
+    let size = s.size().and_then(|n| i64::try_from(n).ok());
+    let to = match whence {
+        SEEK_SIZE => return size.unwrap_or(-1),
+        libc_seek::SET => Some(pos),
+        libc_seek::CUR => i64::try_from(s.position()).ok().and_then(|p| p.checked_add(pos)),
+        libc_seek::END => size.and_then(|n| n.checked_add(pos)),
+        _ => None,
+    };
+    match to {
+        Some(to) if to >= 0 => {
+            s.seek(to as u64);
+            to
+        }
+        _ => -1,
+    }
+}
+
+mod libc_seek {
+    pub const SET: i32 = 0;
+    pub const CUR: i32 = 1;
+    pub const END: i32 = 2;
 }
 
 // The C side has no thread affinity; one owner at a time.
@@ -311,11 +376,30 @@ impl Media {
     pub fn open(url: &str, hwaccel: bool) -> Result<Self, String> {
         let u = CString::new(url).map_err(|e| e.to_string())?;
         let mut err = [0 as c_char; 256];
-        let t = unsafe { tav_open(u.as_ptr(), hwaccel as c_int, err.as_mut_ptr(), err.len() as c_int) };
+        let t = unsafe { tav_open(u.as_ptr(), std::ptr::null(), hwaccel as c_int, err.as_mut_ptr(), err.len() as c_int) };
         if t.is_null() {
             return Err(cstr(&err));
         }
-        Ok(Self { t, channels: 0, sample_bytes: 2 })
+        Ok(Self { t, channels: 0, sample_bytes: 2, source: None })
+    }
+
+    /// Open a title that isn't a file: its bytes come from `source`.
+    pub fn open_source(source: Box<dyn Source>, hwaccel: bool) -> Result<Self, String> {
+        // Boxed twice: C keeps a plain pointer to the inner box.
+        let mut source = Box::new(source);
+        let io = RawIo { opaque: &mut *source as *mut Box<dyn Source> as *mut c_void, read: source_read, seek: source_seek };
+        let mut err = [0 as c_char; 256];
+        let t = unsafe { tav_open(std::ptr::null(), &io, hwaccel as c_int, err.as_mut_ptr(), err.len() as c_int) };
+        if t.is_null() {
+            // The source says better than FFmpeg why it failed.
+            return Err(source.error().unwrap_or_else(|| cstr(&err)));
+        }
+        Ok(Self { t, channels: 0, sample_bytes: 2, source: Some(source) })
+    }
+
+    /// Why its source can't be read, if it has one and it can't.
+    fn source_error(&self) -> Option<String> {
+        self.source.as_ref().and_then(|s| s.error())
     }
 
     pub fn info(&self) -> Info {
@@ -437,8 +521,9 @@ impl Media {
         match r {
             1 => Ok(Frame::Video(pts)),
             2 => Ok(Frame::Audio(pts)),
-            0 => Ok(Frame::End),
-            e => Err(av_error(e)),
+            // Some demuxers take a failed read for the end of the file.
+            0 => self.source_error().map_or(Ok(Frame::End), Err),
+            e => Err(self.source_error().unwrap_or_else(|| av_error(e))),
         }
     }
 

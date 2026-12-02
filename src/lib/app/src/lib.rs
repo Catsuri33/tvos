@@ -42,7 +42,7 @@ use tvos_ipc::app::*;
 
 pub use tvos_ipc::app::{
     AppInfo, AppSource, Channel, ChannelKind, ContentItem, DisplayInfo, FeaturedDetails, InputDeviceInfo, PlayRequest,
-    PlaybackResult, PowerAction, Preferences, SystemEvent, SystemRequest, Tone, WireMode,
+    PlaybackProgress, PlaybackResult, PowerAction, Preferences, SystemEvent, SystemRequest, TextLayout, Tone, WireMode,
 };
 pub use tvos_ipc::Action;
 
@@ -59,6 +59,9 @@ pub enum Event {
     Visible(bool),
     /// The viewer's preferences changed (Reduce motion).
     Preferences(Preferences),
+    /// Where what [`App::play`] started is: when it has opened, when it
+    /// starts or pauses, and every 10 s while it plays.
+    PlaybackProgress(PlaybackProgress),
     /// What [`App::play`] started has ended.
     PlaybackEnded(PlaybackResult),
     /// The system keyboard closed: what [`App::text_input`] asked for, or

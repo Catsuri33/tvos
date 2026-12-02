@@ -1,0 +1,491 @@
+//! The part of Jellyfin's HTTP API the app uses (server 10.9 and later).
+//!
+//! Everything the server sends is checked or limited here: sizes, ids (they
+//! go into URLs), missing fields. Calls block: the app makes them on
+//! worker threads.
+
+use serde::{Deserialize, Serialize};
+use tvos_http::{Client, Error, Headers};
+
+/// Jellyfin counts time in 100 ns ticks.
+const TICKS_PER_MS: u64 = 10_000;
+/// The largest answer taken: a page of items is far below it.
+const MAX_JSON: u64 = 8 << 20;
+const MAX_IMAGE: u64 = 8 << 20;
+/// Items asked for at a time.
+pub const PAGE: usize = 100;
+/// Seasons of a show, episodes of a season: one request, at most this many.
+const MAX_CHILDREN: usize = 1000;
+
+/// What is kept between boots: where the server is and the access token
+/// it gave. Never the password.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Session {
+    /// This box, for the server's list of devices: random, made once.
+    pub device_id: String,
+    /// "http://nas:8096", without a final slash.
+    pub server: Option<Server>,
+    pub user: Option<User>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Server {
+    pub url: String,
+    pub name: String,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct User {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+}
+
+/// The token is never printed.
+impl std::fmt::Debug for User {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "User({})", self.name)
+    }
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Session({:?}, {:?})", self.server, self.user)
+    }
+}
+
+/// A user the server offers on its sign-in screen.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct PublicUser {
+    pub name: String,
+    #[serde(default)]
+    pub has_password: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+pub enum Kind {
+    Movie,
+    Series,
+    Season,
+    Episode,
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Item {
+    pub id: String,
+    #[serde(deserialize_with = "or_default")]
+    pub name: String,
+    #[serde(rename = "Type")]
+    pub kind: Kind,
+    #[serde(deserialize_with = "or_default")]
+    pub overview: String,
+    pub production_year: Option<u32>,
+    pub official_rating: Option<String>,
+    pub run_time_ticks: Option<u64>,
+    /// Season or episode number.
+    pub index_number: Option<u32>,
+    pub parent_index_number: Option<u32>,
+    #[serde(deserialize_with = "or_default")]
+    pub series_name: String,
+    #[serde(deserialize_with = "or_default")]
+    image_tags: ImageTags,
+    #[serde(deserialize_with = "or_default")]
+    user_data: UserData,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct ImageTags {
+    primary: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct UserData {
+    playback_position_ticks: u64,
+    played: bool,
+    unplayed_item_count: Option<u32>,
+}
+
+/// `null` reads as the default: Jellyfin sends both null and nothing.
+fn or_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+impl Item {
+    pub fn has_poster(&self) -> bool {
+        self.image_tags.primary.is_some()
+    }
+
+    pub fn played(&self) -> bool {
+        self.user_data.played
+    }
+
+    /// Episodes not seen yet (series and seasons).
+    pub fn unplayed(&self) -> Option<u32> {
+        self.user_data.unplayed_item_count
+    }
+
+    pub fn runtime_ms(&self) -> Option<u64> {
+        self.run_time_ticks.map(|t| t / TICKS_PER_MS).filter(|t| *t > 0)
+    }
+
+    /// Where it was left, 0 from the start.
+    pub fn resume_ms(&self) -> u64 {
+        self.user_data.playback_position_ticks / TICKS_PER_MS
+    }
+
+    /// How much of it was seen, if it was left in the middle.
+    pub fn progress(&self) -> f32 {
+        match self.runtime_ms() {
+            Some(t) => (self.resume_ms() as f32 / t as f32).clamp(0.0, 1.0),
+            None => 0.0,
+        }
+    }
+}
+
+/// One page of a list.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Items {
+    pub items: Vec<Item>,
+    /// Items the server sent, before any was left out: where the next page
+    /// starts.
+    pub received: usize,
+    pub total: usize,
+}
+
+/// What is being watched, for the server to remember.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Report {
+    Started,
+    Progress,
+    Stopped,
+}
+
+/// The addresses to try for what the user typed. Encrypted first; plain
+/// HTTP is how Jellyfin runs on most home networks.
+pub fn candidates(typed: &str) -> Vec<String> {
+    let t = typed.trim().trim_end_matches('/');
+    let lower = t.to_ascii_lowercase();
+    if t.is_empty() || t.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '@' | '?' | '#')) {
+        return vec![];
+    }
+    for scheme in ["http://", "https://"] {
+        if lower.starts_with(scheme) {
+            let rest = &t[scheme.len()..];
+            return if rest.is_empty() { vec![] } else { vec![format!("{scheme}{rest}")] };
+        }
+    }
+    if t.contains("://") || t.ends_with(':') {
+        return vec![];
+    }
+    let (host, path) = t.split_once('/').map(|(h, p)| (h, format!("/{p}"))).unwrap_or((t, String::new()));
+    let has_port = match host.rsplit_once(':') {
+        Some((before, port)) => !before.ends_with(':') && port.parse::<u16>().is_ok(),
+        None => false,
+    };
+    if has_port {
+        vec![format!("https://{host}{path}"), format!("http://{host}{path}")]
+    } else {
+        vec![format!("https://{host}{path}"), format!("http://{host}:8096{path}"), format!("http://{host}{path}")]
+    }
+}
+
+fn is_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+}
+
+/// A value inside the quotes of the Authorization header.
+fn quoted(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\\' | ',')).collect()
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, Error> {
+    serde_json::from_slice(body).map_err(|e| {
+        log::warn!("jellyfin: can't read the answer: {e}");
+        Error::Network("the server's answer makes no sense".into())
+    })
+}
+
+/// Talks to one server, as one user once signed in.
+#[derive(Clone)]
+pub struct Api {
+    http: Client,
+    pub url: String,
+    device_id: String,
+    user: Option<User>,
+}
+
+impl Api {
+    pub fn new(http: Client, url: &str, device_id: &str, user: Option<User>) -> Self {
+        Self { http, url: url.trim_end_matches('/').into(), device_id: device_id.into(), user }
+    }
+
+    pub fn headers(&self) -> Headers {
+        let mut v = format!(
+            "MediaBrowser Client=\"TV OS\", Device=\"TV OS\", DeviceId=\"{}\", Version=\"{}\"",
+            quoted(&self.device_id),
+            env!("CARGO_PKG_VERSION")
+        );
+        if let Some(u) = &self.user {
+            v.push_str(&format!(", Token=\"{}\"", quoted(&u.token)));
+        }
+        vec![("Authorization".into(), v)]
+    }
+
+    fn get<T: for<'de> Deserialize<'de>>(&self, path: &str) -> Result<T, Error> {
+        parse(&self.http.get(&format!("{}{path}", self.url), &self.headers(), MAX_JSON)?)
+    }
+
+    fn post(&self, path: &str, body: &serde_json::Value) -> Result<Vec<u8>, Error> {
+        self.http.post(&format!("{}{path}", self.url), &self.headers(), &body.to_string(), MAX_JSON)
+    }
+
+    fn user_id(&self) -> &str {
+        self.user.as_ref().map(|u| u.id.as_str()).unwrap_or_default()
+    }
+
+    /// Whether a Jellyfin server answers there, and its name.
+    pub fn server(&self) -> Result<Server, Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Info {
+            id: String,
+            #[serde(default, deserialize_with = "or_default")]
+            server_name: String,
+        }
+        let i: Info = self.get("/System/Info/Public")?;
+        if !is_id(&i.id) {
+            return Err(Error::Network("this isn't a Jellyfin server".into()));
+        }
+        let name = if i.server_name.is_empty() { "Jellyfin".into() } else { i.server_name };
+        Ok(Server { url: self.url.clone(), name })
+    }
+
+    pub fn public_users(&self) -> Result<Vec<PublicUser>, Error> {
+        let mut u: Vec<PublicUser> = self.get("/Users/Public")?;
+        u.truncate(50);
+        Ok(u)
+    }
+
+    pub fn sign_in(&self, name: &str, password: &str) -> Result<User, Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Answer {
+            user: AnswerUser,
+            access_token: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct AnswerUser {
+            id: String,
+            name: String,
+        }
+        let body = self.post("/Users/AuthenticateByName", &serde_json::json!({ "Username": name, "Pw": password }))?;
+        let a: Answer = parse(&body)?;
+        if !is_id(&a.user.id) || a.access_token.is_empty() {
+            return Err(Error::Network("the server's answer makes no sense".into()));
+        }
+        Ok(User { id: a.user.id, name: a.user.name, token: a.access_token })
+    }
+
+    /// The server forgets the token.
+    pub fn sign_out(&self) -> Result<(), Error> {
+        self.post("/Sessions/Logout", &serde_json::json!({})).map(|_| ())
+    }
+
+    fn items(&self, path: &str) -> Result<Items, Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Answer {
+            #[serde(default)]
+            items: Vec<Item>,
+            #[serde(default)]
+            total_record_count: usize,
+        }
+        let a: Answer = self.get(path)?;
+        let received = a.items.len();
+        let items: Vec<Item> = a.items.into_iter().filter(|i| is_id(&i.id)).collect();
+        Ok(Items { items, received, total: a.total_record_count })
+    }
+
+    /// Every film, or every show, by name, from the `start`th.
+    pub fn library(&self, kind: Kind, start: usize) -> Result<Items, Error> {
+        let kind = if kind == Kind::Series { "Series" } else { "Movie" };
+        self.items(&format!(
+            "/Items?userId={}&includeItemTypes={kind}&recursive=true&sortBy=SortName&sortOrder=Ascending\
+             &startIndex={start}&limit={PAGE}&enableImageTypes=Primary&imageTypeLimit=1&fields=Overview",
+            self.user_id()
+        ))
+    }
+
+    pub fn seasons(&self, series: &str) -> Result<Items, Error> {
+        self.items(&format!("/Shows/{series}/Seasons?userId={}&fields=Overview&limit={MAX_CHILDREN}", self.user_id()))
+    }
+
+    pub fn episodes(&self, series: &str, season: &str) -> Result<Items, Error> {
+        self.items(&format!(
+            "/Shows/{series}/Episodes?userId={}&seasonId={season}&fields=Overview&limit={MAX_CHILDREN}",
+            self.user_id()
+        ))
+    }
+
+    /// One item as it is now (its position changes as it is watched).
+    pub fn item(&self, id: &str) -> Result<Item, Error> {
+        let i: Item = self.get(&format!("/Items/{id}?userId={}", self.user_id()))?;
+        if is_id(&i.id) { Ok(i) } else { Err(Error::Network("the server's answer makes no sense".into())) }
+    }
+
+    /// The poster, about `width` pixels wide.
+    pub fn poster(&self, id: &str, width: u32, height: u32) -> Result<Vec<u8>, Error> {
+        let url = format!("{}/Items/{id}/Images/Primary?fillWidth={width}&fillHeight={height}&quality=90", self.url);
+        self.http.get(&url, &self.headers(), MAX_IMAGE)
+    }
+
+    /// The file itself, as it is: `static` means never transcoded. The
+    /// token goes in the headers.
+    pub fn stream_url(&self, id: &str) -> String {
+        format!("{}/Videos/{id}/stream?static=true&mediaSourceId={id}", self.url)
+    }
+
+    pub fn report(&self, what: Report, id: &str, play_session: &str, position_ms: u64, paused: bool) -> Result<(), Error> {
+        let path = match what {
+            Report::Started => "/Sessions/Playing",
+            Report::Progress => "/Sessions/Playing/Progress",
+            Report::Stopped => "/Sessions/Playing/Stopped",
+        };
+        let body = serde_json::json!({
+            "ItemId": id,
+            "MediaSourceId": id,
+            "PlaySessionId": play_session,
+            "PositionTicks": position_ms.saturating_mul(TICKS_PER_MS),
+            "IsPaused": paused,
+            "CanSeek": true,
+            "PlayMethod": "DirectPlay",
+        });
+        self.post(path, &body).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc::{channel, Receiver};
+
+    /// A server that answers every request with `body`, and sends what it
+    /// got: (request line, Authorization, body).
+    fn server(status: u16, body: &'static str) -> (Api, Receiver<(String, String, String)>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let (mut first, mut auth, mut len) = (String::new(), String::new(), 0usize);
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                        break;
+                    }
+                    let line = line.trim().to_string();
+                    let low = line.to_ascii_lowercase();
+                    if first.is_empty() {
+                        first = line;
+                    } else if low.starts_with("authorization:") {
+                        auth = line;
+                    } else if let Some(n) = low.strip_prefix("content-length:") {
+                        len = n.trim().parse().unwrap();
+                    }
+                }
+                let mut b = vec![0; len];
+                r.read_exact(&mut b).unwrap();
+                let _ = write!(s, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = tx.send((first, auth, String::from_utf8(b).unwrap()));
+            }
+        });
+        let user = User { id: "ab12".into(), name: "Ana".into(), token: "t0k\"en".into() };
+        (Api::new(Client::default(), &url, "dev-1", Some(user)), rx)
+    }
+
+    #[test]
+    fn addresses_to_try() {
+        assert_eq!(candidates("nas"), ["https://nas", "http://nas:8096", "http://nas"]);
+        assert_eq!(candidates(" 192.168.1.5:8096/ "), ["https://192.168.1.5:8096", "http://192.168.1.5:8096"]);
+        assert_eq!(candidates("HTTP://nas/jelly/"), ["http://nas/jelly"]);
+        assert_eq!(candidates("a.example/jf"), ["https://a.example/jf", "http://a.example:8096/jf", "http://a.example/jf"]);
+        for bad in ["", "  ", "a b", "ftp://x", "http://", "user@host", "x?y", "x#y"] {
+            assert!(candidates(bad).is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn items_survive_missing_and_null_fields_and_bad_ids() {
+        let (api, rx) = server(
+            200,
+            r#"{"Items":[
+                {"Id":"00ff","Name":"A","Type":"Movie","RunTimeTicks":36000000000,"Overview":null,
+                 "ImageTags":{"Primary":"x"},"UserData":{"PlaybackPositionTicks":18000000000,"Played":false}},
+                {"Id":"../../evil","Name":"B","Type":"Movie"},
+                {"Id":"01","Name":null,"Type":"Hologram","UserData":null,"ImageTags":null}],
+               "TotalRecordCount":7}"#,
+        );
+        let got = api.library(Kind::Movie, 100).unwrap();
+        assert_eq!((got.items.len(), got.received, got.total), (2, 3, 7));
+        let a = &got.items[0];
+        assert_eq!((a.runtime_ms(), a.resume_ms(), a.progress()), (Some(3_600_000), 1_800_000, 0.5));
+        assert!(a.has_poster() && a.overview.is_empty());
+        assert_eq!((got.items[1].kind, got.items[1].has_poster(), got.items[1].progress()), (Kind::Other, false, 0.0));
+        let (line, auth, _) = rx.recv().unwrap();
+        assert!(line.contains("includeItemTypes=Movie") && line.contains("startIndex=100") && line.contains("userId=ab12"), "{line}");
+        assert!(!line.contains("t0k"), "the token is never in the URL");
+        assert!(auth.contains("Token=\"t0ken\"") && auth.contains("DeviceId=\"dev-1\""), "{auth}");
+    }
+
+    #[test]
+    fn signing_in() {
+        let (api, rx) = server(200, r#"{"User":{"Id":"ab-12","Name":"Ana"},"AccessToken":"secret"}"#);
+        let u = api.sign_in("Ana", "p\"w").unwrap();
+        assert_eq!((u.id.as_str(), u.token.as_str()), ("ab-12", "secret"));
+        assert!(!format!("{u:?}").contains("secret"));
+        let (line, _, body) = rx.recv().unwrap();
+        assert!(line.starts_with("POST /Users/AuthenticateByName"));
+        assert_eq!(body, r#"{"Pw":"p\"w","Username":"Ana"}"#);
+        let (api, _rx) = server(401, "");
+        assert_eq!(api.sign_in("Ana", "x").unwrap_err(), Error::Status(401));
+    }
+
+    #[test]
+    fn only_a_jellyfin_server_is_one() {
+        let (api, _rx) = server(200, r#"{"Id":"abcd","ServerName":"Den"}"#);
+        assert_eq!(api.server().unwrap().name, "Den");
+        let (api, _rx) = server(200, "<html>a router</html>");
+        assert!(api.server().is_err());
+    }
+
+    #[test]
+    fn progress_reports() {
+        let (api, rx) = server(204, "");
+        api.report(Report::Progress, "00ff", "ps", 1500, true).unwrap();
+        let (line, _, body) = rx.recv().unwrap();
+        assert!(line.starts_with("POST /Sessions/Playing/Progress "));
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["PositionTicks"], 15_000_000u64);
+        assert_eq!((&v["IsPaused"], &v["ItemId"]), (&true.into(), &"00ff".into()));
+    }
+
+    #[test]
+    fn the_stream_is_the_file_itself_without_the_token() {
+        let (api, _rx) = server(200, "");
+        let u = api.stream_url("00ff");
+        assert!(u.ends_with("/Videos/00ff/stream?static=true&mediaSourceId=00ff"));
+        assert!(!u.contains("t0k"));
+    }
+}

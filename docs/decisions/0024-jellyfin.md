@@ -1,0 +1,52 @@
+# 0024: Jellyfin
+
+## Decision
+
+Jellyfin is a system app that browses a Jellyfin server and plays its
+films and shows with the system's player.
+
+- **The app** is `tvos-jellyfin` (`src/apps/jellyfin`), a process of its
+  own drawing its own UI (decision 0022): the focus rules (`nav`), the
+  server's API (`api`) and the saved session (`session`). It runs its
+  requests on worker threads; an answer to a question that is no longer
+  asked is dropped.
+- **Direct play only.** The player gets the original file
+  (`/Videos/<id>/stream?static=true`). What the box can't decode is
+  refused with the player's usual message; nothing is transcoded.
+- **`tvos-http`** is the one HTTP client: `ureq` with rustls and the Mozilla
+  roots compiled in. FFmpeg stays built without network and reads
+  through our own AVIO (`tav_io`), with no protocol allowed behind it, so a
+  playlist served as a film can't open local files or other hosts.
+- **The stream** is read ahead by a thread (24 MiB ahead, 8 MiB kept
+  behind) and reconnects where it was after a stall. Stopping cancels it at
+  once, also while it waits for the network. It asks for byte ranges to
+  seek, and a read that fails is an error, not the end of the film.
+- **The token** travels in the `Authorization` header only, never in a
+  URL: URIs are logged and shown in the information panel. The app hands
+  it to the shell in `PlayRequest::headers`, which the shell passes to the
+  player and never logs or shows; commands to the player are no longer
+  logged, because they carry it. The session (`jellyfin.json` in the app's
+  data folder) is mode 0600 and holds the token, never the password,
+  which is typed on the system keyboard and only ever reaches the app.
+  Signing out revokes the token on the server.
+- **Addresses.** One typed without a scheme is tried with HTTPS first, then
+  HTTP (8096 when no port was given). HTTP is allowed, since most home
+  servers have nothing else, and the sign-in page says "Not encrypted".
+  The system keyboard offers its address keys (`.`, `:`, `/`, `_`) for it.
+- **Resuming** uses the server's position. The shell tells the app where
+  playback is (`PlaybackProgress`: opened, played, paused, every 10 s) and
+  where it stopped (`PlaybackEnded`); the app reports start, progress and
+  stop to the server in order, from one thread. Until the player has
+  reached the resume point, that point is what is reported, so stopping
+  early doesn't lose the place. A title played to its end is reported at
+  its full length and becomes watched.
+- **Memory.** Libraries load 100 items at a time as focus nears the end;
+  posters load for what is on screen, decode under limits and 80 are kept.
+
+## Not done
+
+Transcoding, search, server discovery, several servers or users at once,
+external subtitle files, music and live TV, choosing between versions of a
+film, next-episode autoplay. The box has no NTP client: HTTPS certificates
+are checked against the hardware clock, so a box whose clock is wrong can
+only use HTTP. A certificate signed by a private authority is refused.

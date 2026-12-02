@@ -1,0 +1,12 @@
+[package]
+name = "tvos-http"
+description = "HTTP(S) for TV OS: small requests, and media read by range with read-ahead"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# rustls with ring and the Mozilla roots compiled in: the box ships no CA
+# bundle, and FFmpeg is built without network (decision 0024).
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+log.workspace = true

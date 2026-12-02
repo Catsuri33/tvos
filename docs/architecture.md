@@ -41,7 +41,7 @@ settings we control; own the code wherever policy lives.
 * Apps (decision 0022) are started by the shell, not init, while they are
   on screen: each gets a socket pair (fd 3) and shared memory to draw in
   (fd 4). They draw their own UI with Slint; the shell shows it under its
-  overlays and gives them the remote's actions. Files and Settings are
+  overlays and gives them the remote's actions. Files, Settings and Jellyfin are
   apps; their API, `tvos-app`, is documented in [docs/apps](apps/).
 * The shell owns the display (decision 0002). The player decodes into a
   shared frame ring and sends position and stream info; the shell shows
@@ -125,7 +125,7 @@ Stated plainly so nothing pretends otherwise:
   curves, HLG, drivers without the VA-API filter (AMD) and frames that
   can't go on a display plane use the CPU (decisions 0012, 0017).
 * **A media library, search, profiles, a photo viewer.** The only apps
-  are Files and Settings; installed apps are copied by hand into
+  are Files, Settings and Jellyfin; installed apps are copied by hand into
   `/data/apps` (no store, no sandbox yet: decision 0022).
 * **UI sounds.**
 * **Updates** (A/B with RAUC or SWUpdate).

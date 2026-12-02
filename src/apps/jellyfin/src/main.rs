@@ -1,0 +1,1185 @@
+//! Jellyfin: the films and shows of a Jellyfin server, played with the
+//! system player. A system app (decisions 0022 and 0024).
+//!
+//! `nav` moves the focus, `api` talks to the server and `session` keeps it
+//! and the access token in the app's data folder. Every request runs on a
+//! worker thread; answers to a question that is no longer asked (another
+//! user, another page) are dropped. While a title from the server plays,
+//! the shell says where it is (`PlaybackProgress`, `PlaybackEnded`) and the
+//! app tells the server, in order, from a thread of its own.
+
+mod api;
+mod demo;
+mod nav;
+mod session;
+
+slint::include_modules!();
+
+use api::{Api, Item, Items, Kind, PublicUser, Report, Server, Session, User};
+use nav::{Counts, Effect, Nav, Place, Step, COLUMNS, SECTIONS, SECTION_ACCOUNT, SECTION_FILMS, SECTION_SHOWS};
+use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use tvos_app::{Action, App, Event, PlayRequest, PlaybackProgress, PlaybackResult, TextLayout, TextRequest, Tone};
+use tvos_http::{Client, Error};
+
+/// Geometry of ui/screen.slint: list rows and poster rows, and how much
+/// shows above and below.
+const ROW: f32 = 96.0;
+const POSTER_ROW: f32 = 452.0;
+const LIST_TOP: [f32; 3] = [300.0, 170.0, 430.0];
+/// Posters are kept at the size they are drawn at.
+const POSTER: (u32, u32) = (320, 480);
+/// About 460 kB each.
+const POSTERS_KEPT: usize = 80;
+/// Posters asked for and not loaded yet, newest first; more are forgotten
+/// (asked again if they come back on screen).
+const POSTERS_QUEUED: usize = 40;
+const POSTER_WORKERS: usize = 3;
+/// Memory one picture may take while decoding.
+const MAX_DECODE_BYTES: u64 = 48 << 20;
+/// Longest address, user name or password typed for a server.
+const MAX_TYPED: u32 = 128;
+/// How long a stopped app waits for the server to hear where playback
+/// stopped, within the second it has to exit.
+const STOP_WAIT: Duration = Duration::from_millis(800);
+
+/// Films or shows, loaded a page at a time.
+#[derive(Default)]
+struct Library {
+    items: Vec<Item>,
+    /// Where the next page starts; None before the first.
+    next: Option<usize>,
+    total: usize,
+    loading: bool,
+    error: Option<String>,
+}
+
+/// A film, show, season or episode opened over the library.
+struct Page {
+    item: Item,
+    /// The show a season is of.
+    series: String,
+    children: Vec<Item>,
+    loading: bool,
+    error: Option<String>,
+}
+
+impl Page {
+    fn playable(&self) -> bool {
+        matches!(self.item.kind, Kind::Movie | Kind::Episode)
+    }
+}
+
+struct PosterJob {
+    epoch: u64,
+    api: Api,
+    id: String,
+}
+
+type PosterQueue = Arc<(Mutex<Vec<PosterJob>>, Condvar)>;
+
+/// A title of the server being played.
+struct Playing {
+    api: Api,
+    id: String,
+    /// What the player was asked to open: the shell's news about it says.
+    url: String,
+    /// Names this playback to the server.
+    session: String,
+    started: bool,
+    /// Where it resumes, until the player is there: a position reported
+    /// before that would lose the place.
+    resume_ms: Option<u64>,
+}
+
+struct Told {
+    api: Api,
+    what: Report,
+    id: String,
+    session: String,
+    position_ms: u64,
+    paused: bool,
+}
+
+/// What the system keyboard is open for.
+enum Typing {
+    Server,
+    User,
+    Password { user: String },
+}
+
+struct Jellyfin {
+    app: App,
+    ui: slint::Weak<JellyfinWindow>,
+    nav: Nav,
+    path: PathBuf,
+    session: Session,
+    http: Client,
+    /// Bumped when the server, the user or what is open changes: answers
+    /// to older requests are dropped.
+    epoch: u64,
+    /// A request of the setup is in flight.
+    busy: bool,
+    error: Option<String>,
+    users: Vec<PublicUser>,
+    libraries: [Library; 2],
+    pages: Vec<Page>,
+    posters: HashMap<String, Option<slint::Image>>,
+    /// Their ids, oldest used first.
+    poster_order: VecDeque<String>,
+    queue: Option<PosterQueue>,
+    scroll: f32,
+    /// The text field open, and its request's id.
+    typing: Option<(u32, Typing)>,
+    playing: Option<Playing>,
+    tell: Option<(Sender<Told>, JoinHandle<()>)>,
+    m_tiles: Rc<VecModel<PosterTile>>,
+    m_rows: Rc<VecModel<SettingRow>>,
+}
+
+thread_local! {
+    static JELLYFIN: RefCell<Option<Jellyfin>> = const { RefCell::new(None) };
+}
+
+fn with(f: impl FnOnce(&mut Jellyfin)) {
+    JELLYFIN.with(|s| {
+        if let Some(s) = s.borrow_mut().as_mut() {
+            f(s);
+            s.sync();
+        }
+    });
+}
+
+/// Run `f` on the app's state from any thread (on the UI thread, later).
+fn later(f: impl FnOnce(&mut Jellyfin) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with(f));
+}
+
+fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
+    for (i, item) in items.iter().enumerate() {
+        if i < model.row_count() {
+            if model.row_data(i).as_ref() != Some(item) {
+                model.set_row_data(i, item.clone());
+            }
+        } else {
+            model.push(item.clone());
+        }
+    }
+    while model.row_count() > items.len() {
+        model.remove(model.row_count() - 1);
+    }
+}
+
+fn main() {
+    let app = match tvos_app::start() {
+        Ok(a) => a,
+        Err(e) => {
+            log::error!("{e}");
+            std::process::exit(2);
+        }
+    };
+    let ui = JellyfinWindow::new().expect("window");
+    ui.set_reduce_motion(app.preferences().reduce_motion);
+    let icons = ui.global::<Icons>();
+    let sections: Vec<NavEntry> = SECTIONS
+        .iter()
+        .zip([icons.get_film(), icons.get_tv(), icons.get_info()])
+        .map(|(l, icon)| NavEntry { label: (*l).into(), icon })
+        .collect();
+    ui.set_sections(ModelRc::new(VecModel::from(sections)));
+    let m_tiles = Rc::new(VecModel::default());
+    let m_rows = Rc::new(VecModel::default());
+    ui.set_tiles(ModelRc::from(m_tiles.clone()));
+    ui.set_rows(ModelRc::from(m_rows.clone()));
+    let path = app.data_dir().join("jellyfin.json");
+    let jellyfin = Jellyfin {
+        app: app.clone(),
+        ui: ui.as_weak(),
+        nav: Nav::default(),
+        session: Session::load(&path),
+        path,
+        http: Client::default(),
+        epoch: 0,
+        busy: false,
+        error: None,
+        users: Vec::new(),
+        libraries: Default::default(),
+        pages: Vec::new(),
+        posters: HashMap::new(),
+        poster_order: VecDeque::new(),
+        queue: None,
+        scroll: 0.0,
+        typing: None,
+        playing: None,
+        tell: None,
+        m_tiles,
+        m_rows,
+    };
+    JELLYFIN.with(|s| *s.borrow_mut() = Some(jellyfin));
+    app.on_event(|e| with(|j| j.event(e)));
+    if tvos_app::headless() {
+        // A made-up server for screenshots: never a real one.
+        app.on_script_step(|step| {
+            let mut known = false;
+            with(|j| known = demo::step(j, step));
+            known
+        });
+    }
+    ui.show().expect("show");
+    if let Err(e) = app.run() {
+        log::error!("{e}");
+    }
+}
+
+/// What went wrong, for the viewer.
+fn explain(e: &Error) -> String {
+    match e {
+        Error::Status(401 | 403) => "The server refused access. Sign in again.".into(),
+        Error::Status(s) => format!("The server answered with error {s}."),
+        Error::Network(m) => format!("The server can't be reached: {m}."),
+        Error::TooLarge => "The server's answer is too large.".into(),
+    }
+}
+
+/// "1:02:03" or "2:03".
+fn fmt_duration(ms: u64) -> String {
+    let s = ms / 1000;
+    let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+}
+
+fn minutes(ms: u64) -> String {
+    let m = (ms + 30_000) / 60_000;
+    if m >= 60 { format!("{} h {:02} min", m / 60, m % 60) } else { format!("{} min", m.max(1)) }
+}
+
+fn plural(n: u32, what: &str) -> String {
+    if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
+}
+
+/// "S1 · E2 · Name" of an episode, else its name.
+fn full_name(i: &Item) -> String {
+    match (i.kind, i.parent_index_number, i.index_number) {
+        (Kind::Episode, Some(s), Some(e)) => format!("S{s} · E{e} · {}", i.name),
+        _ => i.name.clone(),
+    }
+}
+
+/// "2019 · 1 h 32 min · PG".
+fn details(i: &Item) -> String {
+    let mut d = Vec::new();
+    if i.kind == Kind::Episode && !i.series_name.is_empty() {
+        d.push(i.series_name.clone());
+    }
+    d.extend(i.production_year.map(|y| y.to_string()));
+    if matches!(i.kind, Kind::Movie | Kind::Episode) {
+        d.extend(i.runtime_ms().map(minutes));
+    }
+    d.extend(i.official_rating.clone().filter(|r| !r.is_empty()));
+    if let Some(n) = i.unplayed().filter(|n| *n > 0) {
+        d.push(format!("{} to watch", plural(n, "episode")));
+    }
+    if i.played() {
+        d.push("Watched".into());
+    }
+    d.join(" · ")
+}
+
+/// Decode a poster and scale it to fill its frame, cropped in the middle.
+fn decode_poster(data: &[u8]) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
+    let mut r = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    r.limits(limits);
+    let img = r.decode().map_err(|e| e.to_string())?;
+    let img = img.resize_to_fill(POSTER.0, POSTER.1, image::imageops::FilterType::Triangle).into_rgb8();
+    Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
+}
+
+fn poster_worker(q: PosterQueue) {
+    loop {
+        let job = {
+            let mut g = q.0.lock().unwrap();
+            loop {
+                match g.pop() {
+                    Some(j) => break j,
+                    None => g = q.1.wait(g).unwrap(),
+                }
+            }
+        };
+        let r = job.api.poster(&job.id, POSTER.0, POSTER.1).map_err(|e| e.to_string()).and_then(|b| decode_poster(&b));
+        if let Err(e) = &r {
+            log::info!("jellyfin: poster {}: {e}", job.id);
+        }
+        later(move |j| {
+            if j.epoch == job.epoch {
+                if let (Some(slot), Ok(b)) = (j.posters.get_mut(&job.id), r) {
+                    *slot = Some(slint::Image::from_rgb8(b));
+                }
+            }
+        });
+    }
+}
+
+/// What is watched, told to the server in order on a thread of its own.
+fn teller() -> Option<(Sender<Told>, JoinHandle<()>)> {
+    let (tx, rx) = std::sync::mpsc::channel::<Told>();
+    let spawned = std::thread::Builder::new().name("jellyfin".into()).spawn(move || {
+        for t in rx {
+            let tell = || t.api.report(t.what, &t.id, &t.session, t.position_ms, t.paused);
+            let mut r = tell();
+            if r.is_err() && t.what == Report::Stopped {
+                // The one that keeps the place: try again.
+                std::thread::sleep(Duration::from_secs(2));
+                r = tell();
+            }
+            match r {
+                Ok(()) => log::info!("jellyfin: told {:?} at {} ms", t.what, t.position_ms),
+                Err(e) => log::warn!("jellyfin: can't tell the server {:?}: {e}", t.what),
+            }
+            if t.what == Report::Stopped {
+                // Its place, as the server has it now.
+                if let Ok(item) = t.api.item(&t.id) {
+                    later(move |j| j.item_changed(item));
+                }
+            }
+        }
+    });
+    match spawned {
+        Ok(h) => Some((tx, h)),
+        Err(e) => {
+            log::error!("jellyfin: {e}");
+            None
+        }
+    }
+}
+
+impl Jellyfin {
+    fn api(&self) -> Option<Api> {
+        let s = self.session.server.as_ref()?;
+        Some(Api::new(self.http.clone(), &s.url, &self.session.device_id, self.session.user.clone()))
+    }
+
+    fn place(&self) -> Place {
+        if self.session.server.is_none() || self.session.user.is_none() {
+            Place::Setup
+        } else if self.pages.is_empty() {
+            Place::Library
+        } else {
+            Place::Page
+        }
+    }
+
+    /// Nothing of the last server or user is shown any more.
+    fn forget(&mut self) {
+        self.epoch += 1;
+        self.busy = false;
+        self.error = None;
+        self.users.clear();
+        self.libraries = Default::default();
+        self.pages.clear();
+        self.posters.clear();
+        self.poster_order.clear();
+        self.scroll = 0.0;
+    }
+
+    fn event(&mut self, e: Event) {
+        match e {
+            // Jellyfin opens no links: either way, its start.
+            Event::Open(_) => self.launched(),
+            Event::Action { action, .. } => self.action(action),
+            Event::Preferences(p) => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_reduce_motion(p.reduce_motion);
+                }
+            }
+            Event::TextEntered { id, text } => match self.typing.take() {
+                Some((asked, what)) if asked == id => {
+                    if let Some(text) = text {
+                        self.typed(what, text);
+                    }
+                }
+                other => self.typing = other,
+            },
+            Event::PlaybackProgress(p) => self.progress(p),
+            Event::PlaybackEnded(r) => self.ended(r),
+            Event::Stop => self.stopping(),
+            Event::Visible(_) | Event::System(_) => {}
+        }
+    }
+
+    fn action(&mut self, action: Action) {
+        let c = self.counts();
+        for step in self.nav.handle(action, &c) {
+            match step {
+                Step::Moved => {}
+                Step::Exit => self.app.close(),
+                Step::Do(e) => self.effect(e),
+            }
+        }
+        self.reconcile();
+    }
+
+    // -------------------------------------------------------- requests ----
+
+    /// Run `ask` on a worker thread and hand its answer to `then`, unless
+    /// the viewer has moved on meanwhile.
+    fn ask<T: Send + 'static>(
+        &mut self,
+        ask: impl FnOnce(Api) -> Result<T, Error> + Send + 'static,
+        then: impl FnOnce(&mut Jellyfin, Result<T, Error>) + Send + 'static,
+    ) {
+        let Some(api) = self.api() else { return };
+        if tvos_app::headless() {
+            // Screenshots and tests never reach a server: the script's
+            // made-up data stands in (`demo`).
+            log::info!("jellyfin: headless, no request to {}", api.url);
+            return;
+        }
+        let epoch = self.epoch;
+        let signed_in = self.session.user.is_some();
+        std::thread::spawn(move || {
+            let r = ask(api);
+            later(move |j| {
+                if j.epoch != epoch {
+                    return;
+                }
+                if signed_in && matches!(r, Err(Error::Status(401))) {
+                    j.signed_out("Jellyfin: the server signed you out. Sign in again.", true);
+                } else {
+                    then(j, r);
+                }
+            });
+        });
+    }
+
+    fn save(&mut self) {
+        if let Err(e) = self.session.save(&self.path) {
+            log::error!("jellyfin: can't save {}: {e}", self.path.display());
+            self.app.notify("Jellyfin couldn't save your sign-in. Try again.", Tone::Warning);
+        }
+    }
+
+    /// The app has started: a fresh look at the server.
+    fn launched(&mut self) {
+        self.epoch += 1;
+        self.busy = false;
+        self.error = None;
+        self.pages.clear();
+        self.scroll = 0.0;
+        self.libraries = Default::default();
+        self.nav.launch();
+        match self.place() {
+            Place::Setup if self.session.server.is_some() => self.load_users(),
+            Place::Setup => {}
+            _ => self.load_section(),
+        }
+    }
+
+    fn load_users(&mut self) {
+        self.busy = true;
+        self.error = None;
+        self.ask(
+            |api| api.public_users(),
+            |j, r| {
+                j.busy = false;
+                match r {
+                    Ok(u) => j.users = u,
+                    Err(e) => j.error = Some(explain(&e)),
+                }
+            },
+        );
+    }
+
+    /// The first page of the section in front, or the next one when focus
+    /// nears the end of what is loaded.
+    fn load_section(&mut self) {
+        let section = self.nav.section;
+        let item = self.nav.item;
+        let Some(l) = self.libraries.get_mut(section) else { return };
+        let start = l.next.unwrap_or(0);
+        if l.loading || l.error.is_some() || l.next.is_some_and(|n| n >= l.total) {
+            return;
+        }
+        if l.next.is_some() && item + 4 * COLUMNS < l.items.len() {
+            return;
+        }
+        l.loading = true;
+        let kind = if section == SECTION_SHOWS { Kind::Series } else { Kind::Movie };
+        self.ask(
+            move |api| api.library(kind, start),
+            move |j, r| {
+                let l = &mut j.libraries[section];
+                l.loading = false;
+                match r {
+                    Ok(Items { items, received, total }) => {
+                        l.next = Some(start + received);
+                        // An empty page ends the list whatever the total says.
+                        l.total = if received == 0 { start } else { total };
+                        l.items.extend(items);
+                    }
+                    Err(e) => l.error = Some(explain(&e)),
+                }
+            },
+        );
+    }
+
+    /// After every action: load what focus is getting close to.
+    fn reconcile(&mut self) {
+        if self.place() == Place::Library {
+            self.load_section();
+        }
+    }
+
+    // ----------------------------------------------------------- setup ----
+
+    fn connect(&mut self, typed: &str) {
+        let candidates = api::candidates(typed);
+        if candidates.is_empty() {
+            self.error = Some("That isn't an address. It looks like 192.168.1.20:8096 or jellyfin.example.com.".into());
+            return;
+        }
+        self.forget();
+        self.busy = true;
+        if tvos_app::headless() {
+            log::info!("jellyfin: headless, no server tried");
+            return;
+        }
+        let (http, device, epoch) = (self.http.clone(), self.session.device_id.clone(), self.epoch);
+        std::thread::spawn(move || {
+            let mut last = None;
+            let mut found = None;
+            for url in candidates {
+                match Api::new(http.clone(), &url, &device, None).server() {
+                    Ok(s) => {
+                        found = Some(s);
+                        break;
+                    }
+                    Err(e) => {
+                        log::info!("jellyfin: {url}: {e}");
+                        last = Some(e);
+                    }
+                }
+            }
+            later(move |j| {
+                if j.epoch != epoch {
+                    return;
+                }
+                j.busy = false;
+                match (found, last) {
+                    (Some(server), _) => j.connected(server),
+                    (None, Some(e)) => j.error = Some(format!("No Jellyfin server there. {}", explain(&e))),
+                    (None, None) => {}
+                }
+            });
+        });
+    }
+
+    fn connected(&mut self, server: Server) {
+        log::info!("jellyfin: server {} at {}", server.name, server.url);
+        self.session.server = Some(server);
+        self.session.user = None;
+        self.save();
+        self.nav.reset();
+        self.load_users();
+    }
+
+    fn sign_in(&mut self, name: String, password: String) {
+        self.busy = true;
+        self.error = None;
+        self.ask(
+            move |api| api.sign_in(&name, &password),
+            |j, r| {
+                j.busy = false;
+                match r {
+                    Ok(u) => j.signed_in(u),
+                    Err(Error::Status(401)) => j.error = Some("Wrong user name or password.".into()),
+                    Err(e) => j.error = Some(explain(&e)),
+                }
+            },
+        );
+    }
+
+    fn signed_in(&mut self, user: User) {
+        log::info!("jellyfin: signed in");
+        self.forget();
+        self.session.user = Some(user);
+        self.save();
+        self.nav.reset();
+        self.load_section();
+    }
+
+    /// `missed`: the viewer didn't ask for it, keep it in the
+    /// notifications.
+    fn signed_out(&mut self, why: &str, missed: bool) {
+        log::info!("jellyfin: signed out");
+        self.forget();
+        self.session.user = None;
+        self.save();
+        self.nav.reset();
+        if missed {
+            self.app.notify(why, Tone::Info);
+        } else {
+            self.app.flash(why, Tone::Info);
+        }
+        self.load_users();
+    }
+
+    /// Sign out here and, quietly, on the server.
+    fn sign_out(&mut self) {
+        if let Some(api) = self.api().filter(|_| !tvos_app::headless()) {
+            std::thread::spawn(move || {
+                if let Err(e) = api.sign_out() {
+                    log::warn!("jellyfin: sign out: {e}");
+                }
+            });
+        }
+        self.signed_out("Signed out of Jellyfin", false);
+    }
+
+    fn change_server(&mut self) {
+        if self.session.user.is_some() {
+            self.sign_out();
+        }
+        self.forget();
+        self.session.server = None;
+        self.save();
+        self.nav.reset();
+    }
+
+    /// Ask for text with the system keyboard.
+    fn type_text(&mut self, what: Typing) {
+        let request = match &what {
+            Typing::Server => TextRequest {
+                title: "Server address".into(),
+                subtitle: "of your Jellyfin server".into(),
+                min_len: 1,
+                max_len: MAX_TYPED,
+                done_label: "Connect".into(),
+                empty_hint: "Like 192.168.1.20:8096 or jellyfin.example.com".into(),
+                layout: TextLayout::Address,
+                ..Default::default()
+            },
+            Typing::User => TextRequest {
+                title: "User name".into(),
+                subtitle: "on your Jellyfin server".into(),
+                min_len: 1,
+                max_len: MAX_TYPED,
+                done_label: "Next".into(),
+                ..Default::default()
+            },
+            Typing::Password { user } => TextRequest {
+                title: "Password".into(),
+                subtitle: format!("for {user}"),
+                secret: true,
+                // A Jellyfin user may have no password.
+                min_len: 0,
+                max_len: MAX_TYPED,
+                done_label: "Sign in".into(),
+                empty_hint: "Leave empty if there is none".into(),
+                ..Default::default()
+            },
+        };
+        let id = self.app.text_input(request);
+        self.typing = Some((id, what));
+    }
+
+    /// The keyboard's text for the address, the user name or the password.
+    fn typed(&mut self, what: Typing, text: String) {
+        match what {
+            Typing::Server => self.connect(&text),
+            Typing::User => self.type_text(Typing::Password { user: text.trim().to_string() }),
+            Typing::Password { user } => self.sign_in(user, text),
+        }
+    }
+
+    // ------------------------------------------------------------ rows ----
+
+    /// (label, value, icon name) of every row of the list in front.
+    fn rows(&self) -> Vec<(String, String, &'static str)> {
+        let row = |l: &str, v: &str, i| (l.to_string(), v.to_string(), i);
+        match self.place() {
+            Place::Setup if self.session.server.is_none() => vec![row("Server address", "", "keyboard")],
+            Place::Setup => {
+                let mut rows: Vec<_> = self.users.iter().map(|u| row(&u.name, "", "accessibility")).collect();
+                rows.push(row("Another user", "", "keyboard"));
+                rows.push(row("Change server", "", "ethernet"));
+                rows
+            }
+            Place::Library => {
+                let user = self.session.user.as_ref().map(|u| u.name.as_str()).unwrap_or_default();
+                let server = self.session.server.as_ref().map(|s| s.name.as_str()).unwrap_or_default();
+                vec![row("Sign out", user, "accessibility"), row("Change server", server, "ethernet")]
+            }
+            Place::Page => {
+                let Some(p) = self.pages.last() else { return vec![] };
+                if p.playable() {
+                    let at = p.item.resume_ms();
+                    return if at > 0 {
+                        vec![
+                            row(&format!("Resume from {}", fmt_duration(at)), "", "play"),
+                            row("Play from the beginning", "", "restart"),
+                        ]
+                    } else {
+                        vec![row("Play", "", "play")]
+                    };
+                }
+                p.children
+                    .iter()
+                    .map(|c| {
+                        let value = match (c.kind, c.played(), c.resume_ms()) {
+                            (Kind::Season, true, _) | (_, true, 0) => "Watched".to_string(),
+                            (Kind::Season, ..) => c.unplayed().map(|n| format!("{n} to watch")).unwrap_or_default(),
+                            (_, _, at) if at > 0 => format!("At {}", fmt_duration(at)),
+                            _ => c.runtime_ms().map(minutes).unwrap_or_default(),
+                        };
+                        let label = match (c.kind, c.index_number) {
+                            (Kind::Episode, Some(n)) => format!("{n}. {}", c.name),
+                            _ => c.name.clone(),
+                        };
+                        (label, value, if c.kind == Kind::Season { "folder" } else { "play" })
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    fn counts(&self) -> Counts {
+        let place = self.place();
+        let items = match (place, self.libraries.get(self.nav.section)) {
+            (Place::Library, Some(l)) => l.items.len(),
+            _ => self.rows().len(),
+        };
+        Counts { place, items }
+    }
+
+    // --------------------------------------------------------- effects ----
+
+    fn effect(&mut self, e: Effect) {
+        match e {
+            Effect::Section(_) => {
+                self.scroll = 0.0;
+                // Coming back to a section that failed tries again.
+                if let Some(l) = self.libraries.get_mut(self.nav.section) {
+                    l.error = None;
+                }
+                self.load_section();
+            }
+            Effect::Parent => {
+                self.pages.pop();
+                self.scroll = 0.0;
+            }
+            Effect::Open(i) => match self.place() {
+                Place::Setup => self.setup_open(i),
+                Place::Library if self.nav.section == SECTION_ACCOUNT => match i {
+                    0 => self.sign_out(),
+                    _ => self.change_server(),
+                },
+                Place::Library => {
+                    let item = self.libraries.get(self.nav.section).and_then(|l| l.items.get(i)).cloned();
+                    if let Some(item) = item {
+                        self.open(item, String::new());
+                    }
+                }
+                Place::Page => self.page_open(i),
+            },
+        }
+    }
+
+    fn setup_open(&mut self, i: usize) {
+        if self.busy {
+            return;
+        }
+        if self.session.server.is_none() {
+            return self.type_text(Typing::Server);
+        }
+        let users = self.users.len();
+        match self.users.get(i).cloned() {
+            Some(u) if u.has_password => self.type_text(Typing::Password { user: u.name }),
+            Some(u) => self.sign_in(u.name, String::new()),
+            None if i == users => self.type_text(Typing::User),
+            None => self.change_server(),
+        }
+    }
+
+    /// The page of `item`, its seasons or episodes loading.
+    fn open(&mut self, item: Item, series: String) {
+        let (id, kind) = (item.id.clone(), item.kind);
+        let loading = matches!(kind, Kind::Series | Kind::Season);
+        self.pages.push(Page { item, series: series.clone(), children: vec![], loading, error: None });
+        self.nav.push();
+        self.scroll = 0.0;
+        if !loading {
+            return;
+        }
+        let of = id.clone();
+        self.ask(
+            move |api| if kind == Kind::Series { api.seasons(&id) } else { api.episodes(&series, &id) },
+            move |j, r| {
+                // Not necessarily the page in front any more.
+                let Some(p) = j.pages.iter_mut().find(|p| p.item.id == of) else { return };
+                p.loading = false;
+                match r {
+                    Ok(l) => p.children = l.items,
+                    Err(e) => p.error = Some(explain(&e)),
+                }
+            },
+        );
+    }
+
+    fn page_open(&mut self, i: usize) {
+        let Some(p) = self.pages.last() else { return };
+        if p.playable() {
+            let (item, at) = (p.item.clone(), p.item.resume_ms());
+            return self.play(item, if i == 0 { at } else { 0 });
+        }
+        let series = if p.item.kind == Kind::Series { p.item.id.clone() } else { p.series.clone() };
+        let Some(c) = p.children.get(i).cloned() else { return };
+        match c.kind {
+            Kind::Episode if c.resume_ms() == 0 => self.play(c, 0),
+            Kind::Season | Kind::Episode | Kind::Movie => self.open(c, series),
+            _ => self.app.flash("TV OS can't open this", Tone::Info),
+        }
+    }
+
+    // -------------------------------------------------------- playback ----
+
+    fn play(&mut self, item: Item, at_ms: u64) {
+        let Some(api) = self.api() else { return };
+        let title = if item.kind == Kind::Episode && !item.series_name.is_empty() { item.series_name.clone() } else { item.name.clone() };
+        let server = self.session.server.as_ref().map(|s| s.name.clone()).unwrap_or_default();
+        let subtitle = if item.kind == Kind::Episode { full_name(&item) } else { server };
+        let url = api.stream_url(&item.id);
+        // The token goes in the headers: the URL is logged and shown.
+        self.app.play(PlayRequest { url: url.clone(), title, subtitle, start_ms: at_ms, headers: api.headers() });
+        self.playing = Some(Playing {
+            api,
+            id: item.id,
+            url,
+            session: session::device_id(),
+            started: false,
+            resume_ms: (at_ms > 0).then_some(at_ms),
+        });
+    }
+
+    fn tell(&mut self, what: Report, position: u64, paused: bool) {
+        let Some(p) = self.playing.as_mut().filter(|p| p.started) else { return };
+        let position_ms = match p.resume_ms {
+            Some(at) if position + 15_000 < at => at,
+            _ => {
+                p.resume_ms = None;
+                position
+            }
+        };
+        let told = Told { api: p.api.clone(), what, id: p.id.clone(), session: p.session.clone(), position_ms, paused };
+        if self.tell.is_none() {
+            self.tell = teller();
+        }
+        if let Some((tx, _)) = &self.tell {
+            let _ = tx.send(told);
+        }
+    }
+
+    /// The shell's news of the title playing: opened (the first), then
+    /// played, paused, and every few seconds in between.
+    fn progress(&mut self, p: PlaybackProgress) {
+        let Some(playing) = self.playing.as_mut().filter(|x| x.url == p.url) else { return };
+        let what = if playing.started { Report::Progress } else { Report::Started };
+        playing.started = true;
+        self.tell(what, p.position_ms, p.paused);
+    }
+
+    /// Playback is over, however it ended.
+    fn ended(&mut self, r: PlaybackResult) {
+        if self.playing.as_ref().is_some_and(|p| p.url == r.url) {
+            self.tell(Report::Stopped, r.position_ms, true);
+            self.playing = None;
+        }
+    }
+
+    /// The app is stopped: give the server a moment to hear where playback
+    /// stopped (Home stops playback, then the app).
+    fn stopping(&mut self) {
+        let Some((tx, thread)) = self.tell.take() else { return };
+        drop(tx);
+        let until = Instant::now() + STOP_WAIT;
+        while !thread.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The server's word on an item after it was watched.
+    fn item_changed(&mut self, item: Item) {
+        // The show and season it is of have one more or less to watch.
+        let above: Vec<String> = match item.kind {
+            Kind::Episode => self
+                .pages
+                .iter()
+                .map(|p| &p.item)
+                .filter(|i| matches!(i.kind, Kind::Series | Kind::Season))
+                .map(|i| i.id.clone())
+                .collect(),
+            _ => vec![],
+        };
+        for id in above {
+            self.ask(
+                move |api| api.item(&id),
+                |j, r| {
+                    if let Ok(i) = r {
+                        j.item_changed(i)
+                    }
+                },
+            );
+        }
+        let put = |i: &mut Item| {
+            if i.id == item.id {
+                *i = item.clone();
+            }
+        };
+        self.libraries.iter_mut().flat_map(|l| l.items.iter_mut()).for_each(put);
+        for p in &mut self.pages {
+            put(&mut p.item);
+            p.children.iter_mut().for_each(put);
+        }
+    }
+
+    // ------------------------------------------------------------ view ----
+
+    /// The poster of `item` if it is here; asked for if not.
+    fn poster(&mut self, item: &Item) -> Option<slint::Image> {
+        if !item.has_poster() {
+            return None;
+        }
+        if let Some(p) = self.posters.get(&item.id) {
+            let p = p.clone();
+            if let Some(i) = self.poster_order.iter().position(|x| *x == item.id) {
+                if let Some(id) = self.poster_order.remove(i) {
+                    self.poster_order.push_back(id);
+                }
+            }
+            return p;
+        }
+        if tvos_app::headless() {
+            return None;
+        }
+        let api = self.api()?;
+        let queue = self.queue.get_or_insert_with(|| {
+            let q: PosterQueue = Default::default();
+            for _ in 0..POSTER_WORKERS {
+                let q = q.clone();
+                let _ = std::thread::Builder::new().name("posters".into()).spawn(move || poster_worker(q));
+            }
+            q
+        });
+        let mut forgotten = Vec::new();
+        {
+            let mut g = queue.0.lock().unwrap();
+            if g.len() >= POSTERS_QUEUED {
+                forgotten.push(g.remove(0).id);
+            }
+            g.push(PosterJob { epoch: self.epoch, api, id: item.id.clone() });
+            queue.1.notify_one();
+        }
+        self.posters.insert(item.id.clone(), None);
+        self.poster_order.push_back(item.id.clone());
+        if self.poster_order.len() > POSTERS_KEPT {
+            forgotten.extend(self.poster_order.pop_front());
+        }
+        for id in forgotten {
+            self.posters.remove(&id);
+            self.poster_order.retain(|x| *x != id);
+        }
+        None
+    }
+
+    /// Scroll so that row `row` of `n`, `pitch` high, shows with a little
+    /// of its neighbours.
+    fn scroll_to(&mut self, row: usize, n: usize, pitch: f32, top: f32) -> f32 {
+        let viewport = 1080.0 - top;
+        let content = n as f32 * pitch + 48.0;
+        let at = row as f32 * pitch;
+        let margin = if pitch > 200.0 { 40.0 } else { pitch };
+        let mut s = self.scroll;
+        s = s.max(at + pitch + margin - viewport).min(at - margin.min(at));
+        self.scroll = s.clamp(0.0, (content - viewport).max(0.0));
+        self.scroll
+    }
+
+    /// Push the state to the window.
+    fn sync(&mut self) {
+        let c = self.counts();
+        self.nav.clamp(&c);
+        let Some(ui) = self.ui.upgrade() else { return };
+        let place = self.place();
+        let section = self.nav.section;
+        let grid = place == Place::Library && section != SECTION_ACCOUNT;
+        let top = LIST_TOP[place as usize];
+        ui.set_place(place as i32);
+        ui.set_section(section as i32);
+        ui.set_in_content(self.nav.in_content);
+
+        let (mut title, mut info, mut overview, mut empty) = (String::new(), String::new(), String::new(), String::new());
+        match place {
+            Place::Setup => {
+                match &self.session.server {
+                    None => {
+                        title = "Connect to Jellyfin".into();
+                        info = "The address of your server, as you open it in a browser.".into();
+                    }
+                    Some(s) => {
+                        title = "Who's watching?".into();
+                        let plain = if s.url.starts_with("http://") { " · Not encrypted" } else { "" };
+                        info = format!("{} · {}{plain}", s.name, s.url);
+                    }
+                }
+                empty = match (&self.error, self.busy) {
+                    (Some(e), _) => e.clone(),
+                    (None, true) => "Connecting…".into(),
+                    _ => String::new(),
+                };
+            }
+            Place::Library => {
+                title = SECTIONS[section].into();
+                if let Some(l) = self.libraries.get(section) {
+                    if l.items.is_empty() {
+                        empty = match (&l.error, l.next) {
+                            (Some(e), _) => e.clone(),
+                            (None, None) => "Loading…".into(),
+                            _ if section == SECTION_FILMS => "This server has no films.".into(),
+                            _ => "This server has no shows.".into(),
+                        };
+                    }
+                }
+            }
+            Place::Page => {
+                if let Some(p) = self.pages.last() {
+                    title = full_name(&p.item);
+                    info = details(&p.item);
+                    overview = p.item.overview.clone();
+                    if !p.playable() && p.children.is_empty() {
+                        empty = match (&p.error, p.loading) {
+                            (Some(e), _) => e.clone(),
+                            (None, true) => "Loading…".into(),
+                            _ => "Nothing to watch here.".into(),
+                        };
+                    }
+                }
+            }
+        }
+        ui.set_heading(title.into());
+        ui.set_info(info.into());
+        ui.set_overview(overview.into());
+        ui.set_empty_text(empty.into());
+
+        if place == Place::Page {
+            // A season without a poster shows its show's.
+            let item = self.pages.iter().rev().map(|p| p.item.clone()).find(|i| i.has_poster());
+            let poster = item.and_then(|i| self.poster(&i));
+            ui.set_has_poster(poster.is_some());
+            ui.set_poster(poster.unwrap_or_default());
+        }
+
+        if grid {
+            let n = self.libraries[section].items.len();
+            let item = self.nav.item;
+            let scroll = self.scroll_to(item / COLUMNS, n.div_ceil(COLUMNS), POSTER_ROW, top);
+            let first = ((scroll / POSTER_ROW) as usize).saturating_sub(1) * COLUMNS;
+            let shown: Vec<Item> = self.libraries[section].items.iter().skip(first).take(5 * COLUMNS).cloned().collect();
+            // Asked for last, loaded first: the top of the screen.
+            let mut tiles: Vec<PosterTile> = shown
+                .iter()
+                .rev()
+                .map(|i| {
+                    let poster = self.poster(i);
+                    let subtitle = match (i.kind, i.unplayed()) {
+                        (Kind::Series, Some(n)) if n > 0 => plural(n, "episode"),
+                        _ => i.production_year.map(|y| y.to_string()).unwrap_or_default(),
+                    };
+                    PosterTile {
+                        title: i.name.as_str().into(),
+                        subtitle: subtitle.into(),
+                        has_poster: poster.is_some(),
+                        poster: poster.unwrap_or_default(),
+                        progress: i.progress(),
+                        watched: i.played(),
+                    }
+                })
+                .collect();
+            tiles.reverse();
+            update_model(&self.m_tiles, tiles);
+            ui.set_focus_index(item as i32);
+            ui.set_first(first as i32);
+            ui.set_scroll(scroll);
+            return;
+        }
+        let rows = self.rows();
+        let focus = if place == Place::Library { self.nav.item } else { self.nav.row };
+        let scroll = self.scroll_to(focus, rows.len(), ROW, top);
+        let first = ((scroll / ROW) as usize).saturating_sub(1);
+        let count = ((1080.0 - top) / ROW).ceil() as usize + 3;
+        let icons = ui.global::<Icons>();
+        let icon = |name: &str| match name {
+            "keyboard" => icons.get_keyboard(),
+            "accessibility" => icons.get_accessibility(),
+            "ethernet" => icons.get_ethernet(),
+            "play" => icons.get_play(),
+            "restart" => icons.get_restart(),
+            "folder" => icons.get_folder(),
+            _ => Default::default(),
+        };
+        let rows: Vec<SettingRow> = rows
+            .into_iter()
+            .skip(first)
+            .take(count)
+            .map(|(label, value, i)| SettingRow { label: label.into(), value: value.into(), icon: icon(i), kind: 2, ..Default::default() })
+            .collect();
+        update_model(&self.m_rows, rows);
+        ui.set_focus_index(focus as i32);
+        ui.set_first(first as i32);
+        ui.set_scroll(scroll);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_and_names() {
+        assert_eq!(minutes(5_520_000), "1 h 32 min");
+        assert_eq!(minutes(20_000), "1 min");
+        assert_eq!(plural(1, "episode"), "1 episode");
+        assert_eq!(fmt_duration(3_723_000), "1:02:03");
+        let mut e = Item::default();
+        e.name = "Pilot".into();
+        e.kind = Kind::Episode;
+        (e.parent_index_number, e.index_number) = (Some(1), Some(2));
+        assert_eq!(full_name(&e), "S1 · E2 · Pilot");
+        e.kind = Kind::Movie;
+        assert_eq!(full_name(&e), "Pilot");
+    }
+
+    #[test]
+    fn posters_fill_their_frame_and_damaged_ones_are_refused() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(300, 100, image::Rgb([9, 8, 7])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let p = decode_poster(png.get_ref()).unwrap();
+        assert_eq!((p.width(), p.height()), POSTER);
+        assert!(decode_poster(b"not a picture").is_err());
+    }
+
+    #[test]
+    fn errors_name_no_address() {
+        assert!(explain(&Error::Status(500)).contains("500"));
+        assert!(explain(&Error::Status(401)).contains("Sign in"));
+    }
+}

@@ -26,6 +26,14 @@ impl KeyboardView {
         if self.symbols { Page::Symbols } else { Page::Letters }
     }
 
+    /// The keys, as the app asked for them.
+    pub(super) fn rows(&self) -> Vec<Vec<keyboard::Cap>> {
+        match self.request.layout {
+            tvos_ipc::app::TextLayout::Text => keyboard::rows(self.page(), self.shift),
+            tvos_ipc::app::TextLayout::Address => keyboard::address_rows(self.page(), self.shift),
+        }
+    }
+
     fn max_len(&self) -> usize {
         match self.request.max_len {
             0 => MAX_TEXT,
@@ -45,7 +53,7 @@ impl KeyboardView {
 impl Shell {
     pub(super) fn sync_keyboard(&mut self, ui: &AppWindow) {
         let kb = &self.keyboard;
-        let rows = keyboard::rows(kb.page(), kb.shift);
+        let rows = kb.rows();
         let n = kb.text.chars().count();
         let password = kb.secret();
         let mut caps = Vec::new();

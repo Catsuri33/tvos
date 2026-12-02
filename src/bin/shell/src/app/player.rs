@@ -36,6 +36,8 @@ pub(super) struct PlayerView {
     pub(super) start_ms: u64,
     /// Why it stopped, when it failed: for the app that asked.
     pub(super) error: Option<String>,
+    /// When the app that asked hears where it is next, while it plays.
+    pub(super) progress_at: Option<Instant>,
 }
 
 /// One line of the player's information panel.
@@ -103,8 +105,9 @@ impl Shell {
     }
 
     /// Everything that plays goes through here: one player, one screen.
-    /// Whether it could start.
-    pub(super) fn start_playback(&mut self, uri: String, now: NowPlaying) -> bool {
+    /// Whether it could start. `headers` go to the server `uri` is on
+    /// (credentials): never logged nor shown.
+    pub(super) fn start_playback(&mut self, uri: String, headers: Vec<(String, String)>, now: NowPlaying) -> bool {
         if !self.player.connected && !self.try_player() {
             self.toast("The player service isn't running", 2);
             return false;
@@ -121,7 +124,7 @@ impl Shell {
         self.player.plane_refused = String::new();
         // Frames are made at the screen's size, SDR until an HDR video opens.
         self.send_output();
-        self.services.player(PlayerCommand::Open { uri });
+        self.services.player(PlayerCommand::Open { uri, headers });
         self.revert_mode_at = None;
         self.nav.open_player();
         self.show_controls();
@@ -226,13 +229,17 @@ impl Shell {
                     self.player.position_ms = start;
                     self.services.player(PlayerCommand::Seek { position_ms: start });
                 }
+                self.playback_progress();
                 // Start only after the mode switch: TVs blank while they resync.
                 self.services.player(PlayerCommand::Play);
             }
             PlayerEvent::State { state } => {
-                self.player.state = Some(state);
-                if state == PlaybackState::Ended && self.nav.screen == Screen::Player {
-                    self.stop_playback();
+                let was = self.player.state.replace(state);
+                match state {
+                    PlaybackState::Ended if self.nav.screen == Screen::Player => self.stop_playback(),
+                    // The app that asked hears it play or pause.
+                    PlaybackState::Playing | PlaybackState::Paused if was != Some(state) => self.playback_progress(),
+                    _ => {}
                 }
             }
             PlayerEvent::Position { position_ms } => self.player.position_ms = position_ms,

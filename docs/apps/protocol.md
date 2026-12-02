@@ -34,8 +34,16 @@ doesn't touch the surface again until `{"type":"frame-done"}`. On
 
 Requests: `close`, `open-uri`, `play`, `publish`, `unpublish`, `notify`,
 `text-input`, `system` (a `SystemRequest`, tagged `call`). Events:
-`action`, `visible`, `preferences`, `playback-ended`, `text-entered`,
-`system` (a `SystemEvent`, tagged `news`), `stop`.
+`action`, `visible`, `preferences`, `playback-progress`,
+`playback-ended`, `text-entered`, `system` (a `SystemEvent`, tagged
+`news`), `stop`.
+
+Fields added since protocol 1 came out are optional, so an app built
+before them still speaks it: `play`'s `headers` (pairs of strings, left
+out when there are none; never logged by the shell) and `text-input`'s
+`layout` (`"text"`, the default, or `"address"`). An event the app doesn't
+know (`playback-progress` came later too) is skipped, not an error: the
+SDK reads on.
 
 The shell gives up on an app that doesn't read what it sends within half
 a second: it is killed.

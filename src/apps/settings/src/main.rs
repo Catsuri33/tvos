@@ -374,7 +374,7 @@ impl Settings {
                     log::error!("settings: can't save: {e}");
                 }
             }
-            Event::Visible(_) | Event::PlaybackEnded(_) => {}
+            Event::Visible(_) | Event::PlaybackProgress(_) | Event::PlaybackEnded(_) => {}
         }
         self.clamp_rows();
     }

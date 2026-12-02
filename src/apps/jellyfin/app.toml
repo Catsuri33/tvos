@@ -1,0 +1,9 @@
+# Jellyfin: a system app (decision 0022, docs/apps/manifest.md) that plays
+# the films and shows of a Jellyfin server (decision 0024).
+id = "tvos.jellyfin"
+name = "Jellyfin"
+version = "0.1.0"
+exec = "tvos-jellyfin"
+color = "#6B4FC8"
+mono = "Je"
+icon = "film"

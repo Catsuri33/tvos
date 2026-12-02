@@ -1,0 +1,99 @@
+//! HTTP(S) for TV OS: the one client everything uses (decision 0024).
+//!
+//! [`Client`] is for small requests (an API, a picture), with a size limit
+//! on every answer. [`stream::Stream`] reads media: by range, buffered
+//! ahead, reconnecting by itself.
+//!
+//! Credentials go in headers, never in URLs: URLs end up in logs and on the
+//! player's information panel.
+
+pub mod stream;
+
+use std::io::Read;
+use std::time::Duration;
+
+/// Header names and values sent with a request.
+pub type Headers = Vec<(String, String)>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// The server answered with this status (not 2xx).
+    Status(u16),
+    /// No answer: unreachable, refused, timed out, bad certificate.
+    Network(String),
+    /// More than the limit asked for.
+    TooLarge,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Error::Status(s) => write!(f, "the server answered {s}"),
+            Error::Network(e) => write!(f, "{e}"),
+            Error::TooLarge => write!(f, "the answer is too large"),
+        }
+    }
+}
+
+impl From<ureq::Error> for Error {
+    fn from(e: ureq::Error) -> Self {
+        match e {
+            ureq::Error::Status(s, _) => Error::Status(s),
+            // The message alone: the full text has the URL in it.
+            ureq::Error::Transport(t) => Error::Network(t.message().map(String::from).unwrap_or_else(|| t.kind().to_string())),
+        }
+    }
+}
+
+/// Connections are kept open between requests; cheap to clone.
+#[derive(Clone)]
+pub struct Client {
+    agent: ureq::Agent,
+}
+
+impl Default for Client {
+    fn default() -> Self {
+        Self::new(Duration::from_secs(5), Duration::from_secs(15))
+    }
+}
+
+impl Client {
+    /// `timeout` covers one whole request.
+    pub fn new(connect: Duration, timeout: Duration) -> Self {
+        Self { agent: builder(connect).timeout(timeout).build() }
+    }
+
+    /// GET; at most `limit` bytes.
+    pub fn get(&self, url: &str, headers: &Headers, limit: u64) -> Result<Vec<u8>, Error> {
+        read(with(self.agent.get(url), headers).call()?, limit)
+    }
+
+    /// POST of a JSON document.
+    pub fn post(&self, url: &str, headers: &Headers, json: &str, limit: u64) -> Result<Vec<u8>, Error> {
+        read(with(self.agent.post(url), headers).set("Content-Type", "application/json").send_string(json)?, limit)
+    }
+}
+
+/// Redirects keep the credentials on the same host only.
+fn builder(connect: Duration) -> ureq::AgentBuilder {
+    ureq::AgentBuilder::new()
+        .timeout_connect(connect)
+        .redirect_auth_headers(ureq::RedirectAuthHeaders::SameHost)
+        .user_agent(concat!("tvos/", env!("CARGO_PKG_VERSION")))
+}
+
+fn with(mut r: ureq::Request, headers: &Headers) -> ureq::Request {
+    for (k, v) in headers {
+        r = r.set(k, v);
+    }
+    r
+}
+
+fn read(r: ureq::Response, limit: u64) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    r.into_reader().take(limit + 1).read_to_end(&mut out).map_err(|e| Error::Network(e.to_string()))?;
+    if out.len() as u64 > limit {
+        return Err(Error::TooLarge);
+    }
+    Ok(out)
+}

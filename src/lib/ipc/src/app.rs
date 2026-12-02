@@ -89,6 +89,26 @@ pub struct PlayRequest {
     /// Where to start, in ms from the beginning.
     #[serde(default)]
     pub start_ms: u64,
+    /// Sent with every request for `url` when it is http(s): credentials
+    /// (a token) travel here, never in the URL, which is logged and shown
+    /// on the player's information panel. The shell never logs or shows
+    /// them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<(String, String)>,
+}
+
+/// Where playback the app started is, while it plays: sent when the title
+/// has opened, when it starts or pauses, and every 10 s while it plays,
+/// for an app whose server keeps the viewer's place itself.
+/// `PlaybackEnded` follows when it stops.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlaybackProgress {
+    pub url: String,
+    pub position_ms: u64,
+    /// The title's length; 0 when unknown (a stream).
+    pub duration_ms: u64,
+    /// Not playing: just opened, or paused.
+    pub paused: bool,
 }
 
 /// Where playback stopped, sent to the app that asked for it.
@@ -133,6 +153,27 @@ pub struct TextRequest {
     /// Under the field while it is empty ("Empty: its own name again").
     #[serde(default)]
     pub empty_hint: String,
+    /// The keys the on-screen keyboard offers.
+    #[serde(default, skip_serializing_if = "TextLayout::is_text")]
+    pub layout: TextLayout,
+}
+
+/// Which keys the system keyboard shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextLayout {
+    /// Letters, digits and a space bar.
+    #[default]
+    Text,
+    /// A server's address: `.`, `:`, `/` and `_` next to the letters in
+    /// place of the space bar, so it is typed without leaving them.
+    Address,
+}
+
+impl TextLayout {
+    fn is_text(&self) -> bool {
+        *self == TextLayout::Text
+    }
 }
 
 // ------------------------------------------------------------- content ----
@@ -235,6 +276,8 @@ pub enum AppEvent {
     Visible { visible: bool },
     /// The viewer's preferences changed.
     Preferences(Preferences),
+    /// Where playback started with `Play` is, while it plays.
+    PlaybackProgress(PlaybackProgress),
     /// Playback started with `Play` ended.
     PlaybackEnded(PlaybackResult),
     /// The system keyboard closed: the text, or `None` if the viewer left.
@@ -396,8 +439,9 @@ mod tests {
         assert_eq!(serde_json::from_str::<AppRequest>(&line).unwrap(), r);
         let e = AppEvent::Action { action: Action::Ok, repeat: false };
         assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"type":"action","action":"ok","repeat":false}"#);
-        let p = AppRequest::Play(PlayRequest { url: "file:///a.mkv".into(), title: "A".into(), subtitle: String::new(), start_ms: 5 });
+        let p = AppRequest::Play(PlayRequest { url: "file:///a.mkv".into(), title: "A".into(), subtitle: String::new(), start_ms: 5, headers: vec![] });
         let line = serde_json::to_string(&p).unwrap();
+        assert!(!line.contains("headers"), "{line}");
         assert_eq!(serde_json::from_str::<AppRequest>(&line).unwrap(), p);
     }
 
@@ -412,6 +456,14 @@ mod tests {
             AppRequest::TextInput(TextRequest { id: 3, title: "Name".into(), ..Default::default() }),
             AppRequest::Publish { channel: Channel { id: "c".into(), kind: ChannelKind::Trending, title: String::new(), items: vec![] } },
             AppRequest::Notify { text: "Hi".into(), tone: Tone::Warning, history: true },
+            AppRequest::Play(PlayRequest {
+                url: "https://nas/Videos/1/stream".into(),
+                title: "A".into(),
+                subtitle: String::new(),
+                start_ms: 0,
+                headers: vec![("Authorization".into(), "MediaBrowser Token=\"t\"".into())],
+            }),
+            AppRequest::TextInput(TextRequest { id: 4, title: "Server address".into(), layout: TextLayout::Address, ..Default::default() }),
         ];
         for r in requests {
             let line = serde_json::to_string(&r).unwrap();
@@ -425,11 +477,24 @@ mod tests {
             AppEvent::PlaybackEnded(PlaybackResult { url: "x".into(), position_ms: 1, duration_ms: 2, finished: false, error: None }),
             AppEvent::Open { uri: Some("settings:network".into()) },
             AppEvent::Resize { width: 3840, height: 2160, scale: 2.0 },
+            AppEvent::PlaybackProgress(PlaybackProgress { url: "x".into(), position_ms: 1, duration_ms: 2, paused: true }),
         ];
         for e in events {
             let line = serde_json::to_string(&e).unwrap();
             assert_eq!(serde_json::from_str::<AppEvent>(&line).unwrap(), e, "{line}");
         }
+    }
+
+    #[test]
+    fn requests_of_older_apps_still_read() {
+        // Written before `headers` and `layout` existed.
+        let p: PlayRequest = serde_json::from_str(r#"{"url":"file:///a","title":"A"}"#).unwrap();
+        assert!(p.headers.is_empty());
+        let t: TextRequest = serde_json::from_str(r#"{"id":1,"title":"Name"}"#).unwrap();
+        assert_eq!(t.layout, TextLayout::Text);
+        assert!(!serde_json::to_string(&t).unwrap().contains("layout"));
+        let a = TextRequest { layout: TextLayout::Address, ..t };
+        assert!(serde_json::to_string(&a).unwrap().contains(r#""layout":"address""#));
     }
 
     #[test]

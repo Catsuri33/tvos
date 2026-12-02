@@ -47,6 +47,9 @@ exactly the part we want to own.
   a write, a delay query and a clock update 1200 times a second. Pieces
   are joined only where their times follow on; a chunk is stamped with
   its first piece's time, so the clock is the same as before.
+- **Titles on a server** (`http`, `https`) are read by the player itself
+  (`tvos-http`) and handed to FFmpeg, which has no network of its own
+  (decision 0024).
 - **The frame ring** (`tvos_media::video`): a memory-mapped file of frames
   at the screen's size (BGRX), each with its presentation time, plus the
   clock. The player writes frames, the shell shows them; slots change

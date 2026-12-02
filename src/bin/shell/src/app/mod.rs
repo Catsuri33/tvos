@@ -319,6 +319,7 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "gear" => i.get_gear(),
         "folder" => i.get_folder(),
         "search" => i.get_search(),
+        "film" => i.get_film(),
         _ => SharedString::new(),
     }
 }
@@ -439,7 +440,7 @@ impl Shell {
             },
             notifications: self.notifications.len(),
             player_tracks: if self.nav.player_tracks.is_some() { self.track_lines().len() } else { 0 },
-            keyboard: keyboard::rows(self.keyboard.page(), self.keyboard.shift),
+            keyboard: self.keyboard.rows(),
         }
     }
 
@@ -655,7 +656,7 @@ impl Shell {
             Effect::Volume(d) => self.volume_key(d),
             Effect::Mute => self.mute_key(),
             Effect::KeyPress(r, c) => {
-                let rows = keyboard::rows(self.keyboard.page(), self.keyboard.shift);
+                let rows = self.keyboard.rows();
                 if let Some(&(key, _)) = rows.get(r).and_then(|row| row.get(c)) {
                     self.keyboard_edit(key);
                 }
@@ -925,6 +926,7 @@ impl Shell {
             on(saver > 0 && !self.asleep && !playing, Some(self.last_input + Duration::from_secs(saver as u64 * 60))),
             on(!self.asleep, Some(minute)),
             on(self.nav.screen == Screen::Player, self.player.controls_until),
+            on(playing, self.player.progress_at),
             self.hold_due(),
         ]
         .into_iter()
@@ -958,6 +960,9 @@ impl Shell {
         if self.volume.osd_until.is_some_and(|t| now >= t) {
             self.volume.osd_until = None;
             changed = true;
+        }
+        if self.player.progress_at.is_some_and(|t| now >= t) && self.player.state == Some(PlaybackState::Playing) {
+            self.playback_progress();
         }
         if self.mode_confirm.as_ref().is_some_and(|c| now >= c.deadline) {
             self.mode_revert("no answer");

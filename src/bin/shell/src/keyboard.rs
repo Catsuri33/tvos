@@ -68,6 +68,18 @@ pub fn rows(page: Page, shift: bool) -> Vec<Vec<Cap>> {
     out
 }
 
+/// The rows for an address: the characters it needs without leaving the
+/// letters and digits, instead of a space.
+pub fn address_rows(page: Page, shift: bool) -> Vec<Vec<Cap>> {
+    let mut out = rows(page, shift);
+    if let Some(last) = out.last_mut() {
+        *last = vec![(Key::Page, 2)];
+        last.extend(chars(".:/_"));
+        last.extend([(Key::Reveal, 2), (Key::Done, 2)]);
+    }
+    out
+}
+
 /// Centre of key `col` in its row, in half units.
 fn centre(row: &[Cap], col: usize) -> u32 {
     let start: u32 = row[..col].iter().map(|c| c.1 as u32).sum();
@@ -111,7 +123,7 @@ mod tests {
     fn every_row_is_ten_units() {
         for page in [Page::Letters, Page::Symbols] {
             for shift in [false, true] {
-                for row in rows(page, shift) {
+                for row in rows(page, shift).into_iter().chain(address_rows(page, shift)) {
                     assert_eq!(row.iter().map(|c| c.1 as u32).sum::<u32>(), 10, "{page:?} {row:?}");
                 }
             }

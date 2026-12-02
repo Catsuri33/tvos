@@ -30,6 +30,7 @@ where to keep its files and what the viewer prefers.
 | `Action { action, repeat }` | A key for the app (below). |
 | `Visible(bool)` | `false` while the player or the system keyboard covers it: stop what moves. |
 | `Preferences(p)` | Reduce motion changed: set `Theme.reduce-motion`. |
+| `PlaybackProgress(p)` | Where what `play` started is, while it plays ([player](player.md)). |
 | `PlaybackEnded(r)` | What `play` started has stopped ([player](player.md)). |
 | `TextEntered { id, text }` | The system keyboard closed. |
 | `System(e)` | [System API](system.md) news. |
@@ -92,3 +93,6 @@ let id = app.text_input(TextRequest {
 ```
 
 `initial` fills the field; `empty_hint` is shown under it while empty.
+`layout: TextLayout::Address` gives the on-screen keys for a server's
+address: `.`, `:`, `/` and `_` next to the letters, in place of the space
+bar (`TextLayout::Text`, the default, has the space bar).

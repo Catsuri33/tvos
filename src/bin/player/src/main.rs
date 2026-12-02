@@ -33,6 +33,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tvos_av::{Frame, Media, Pcm, Transfer};
+use tvos_http::stream::{Cancel, Stream};
 use tvos_ipc::*;
 use tvos_media::video::{mono_ns, ClockPoint, Encoding, Kind, PlaneFrame as RingPlaneFrame, Ring, SubtitleLayer, Surface as RingSurface};
 
@@ -123,6 +124,9 @@ struct Sink {
 
 struct Shared {
     send: Emit,
+    /// The title was closed (`Stop`, another `Open`): reads fail from then
+    /// on, and that is no error to show.
+    closed: Cancel,
     ring: Mutex<Option<Arc<Ring>>>,
     /// Screen size and signal asked for by the shell.
     out_size: Mutex<Option<OutSize>>,
@@ -759,8 +763,10 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                 // The file can't be read further, or the decoder failed
                 // everything for a long run (single corrupt packets are
                 // skipped in tav.c).
-                log::error!("decode error: {e}");
-                (sh.send)(PlayerEvent::Error { message: format!("Can't play this: {e}") });
+                if !(sh.closed)() {
+                    log::error!("decode error: {e}");
+                    (sh.send)(PlayerEvent::Error { message: format!("Can't play this: {e}") });
+                }
                 sh.eof.store(true, Ordering::Relaxed);
                 sh.stop.store(true, Ordering::Relaxed);
                 return;
@@ -1313,6 +1319,37 @@ fn active_of(s: AudioStatus) -> Option<ActiveOutput> {
 
 // --------------------------------------------------------------- session --
 
+/// A title on a server, read by FFmpeg as if it were a file.
+struct Remote {
+    stream: Stream,
+    error: Option<String>,
+}
+
+impl tvos_av::Source for Remote {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        let r = self.stream.read(buf);
+        self.error = r.as_ref().err().cloned();
+        r
+    }
+    fn position(&self) -> u64 {
+        self.stream.position()
+    }
+    fn seek(&mut self, pos: u64) {
+        self.error = None;
+        self.stream.seek(pos);
+    }
+    fn size(&self) -> Option<u64> {
+        self.stream.size()
+    }
+    fn error(&self) -> Option<String> {
+        self.error.clone()
+    }
+}
+
+fn is_remote(uri: &str) -> bool {
+    uri.starts_with("http://") || uri.starts_with("https://")
+}
+
 struct Session {
     sh: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
@@ -1324,13 +1361,21 @@ struct Session {
 }
 
 impl Session {
-    fn open(uri: &str, send: Emit) -> Result<Self, String> {
+    /// `closed`: the title was closed meanwhile, give up.
+    fn open(uri: &str, headers: Vec<(String, String)>, closed: Cancel, send: Emit) -> Result<Self, String> {
+        let remote = is_remote(uri);
         let path = uri.strip_prefix("file://").unwrap_or(uri);
-        let mut media = Media::open(path, true)?;
+        let mut media = if remote {
+            let stream = Stream::open(uri, headers, closed.clone())?;
+            Media::open_source(Box::new(Remote { stream, error: None }), true)?
+        } else {
+            Media::open(path, true)?
+        };
         if let Some(font) = subtitle_font() {
             media.set_subtitle_font(&font);
         }
-        for f in subtitle_files(std::path::Path::new(path)) {
+        let files = if remote { vec![] } else { subtitle_files(std::path::Path::new(path)) };
+        for f in files {
             let name = f.path.file_name().map(|n| n.to_string_lossy().into_owned());
             if let Err(e) = media.add_subtitle_file(&f.path.to_string_lossy(), f.language.as_deref(), name.as_deref()) {
                 log::warn!("subtitles: {}: {e}", f.path.display());
@@ -1382,7 +1427,7 @@ impl Session {
         let title = i
             .title
             .clone()
-            .or_else(|| std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .or_else(|| std::path::Path::new(path).file_stem().filter(|_| !remote).map(|s| s.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "Untitled".into());
         let (fps_num, fps_den) = i.fps;
         let decoder = if i.video.is_some() {
@@ -1424,6 +1469,7 @@ impl Session {
         log::info!("sound: volume {}", volume.map(|p| format!("{p}%")).unwrap_or_else(|| "full (not ours)".into()));
         let sh = Arc::new(Shared {
             send,
+            closed,
             ring: Mutex::new(None),
             out_size: Mutex::new(None),
             clock: Mutex::new(ClockPoint { media_ns: 0, mono_ns: mono_ns(), rate: 0 }),
@@ -1718,14 +1764,36 @@ fn handle(conn: Connection) {
         });
     }
 
-    let mut conn = conn;
-    while let Ok(Some(cmd)) = conn.recv::<PlayerCommand>() {
-        log::debug!("{cmd:?}");
+    // Commands are taken off the connection as they arrive, so that closing
+    // a title (`Stop`, another `Open`, the shell gone) is known at once, even
+    // while it is being opened or read from a server that doesn't answer.
+    let titles = Arc::new(AtomicU64::new(0));
+    let (tx, rx) = std::sync::mpsc::channel();
+    {
+        let titles = titles.clone();
+        let mut conn = conn;
+        std::thread::spawn(move || {
+            while let Ok(Some(cmd)) = conn.recv::<PlayerCommand>() {
+                if matches!(cmd, PlayerCommand::Open { .. } | PlayerCommand::Stop) {
+                    titles.fetch_add(1, Ordering::SeqCst);
+                }
+                if tx.send((titles.load(Ordering::SeqCst), cmd)).is_err() {
+                    break;
+                }
+            }
+            titles.fetch_add(1, Ordering::SeqCst);
+        });
+    }
+    for (title, cmd) in rx {
         match cmd {
-            PlayerCommand::Open { uri } => {
+            PlayerCommand::Open { uri, headers } => {
+                let closed: Cancel = {
+                    let titles = titles.clone();
+                    Arc::new(move || titles.load(Ordering::SeqCst) != title)
+                };
                 *session.lock().unwrap() = None; // stops the previous title
                 send(PlayerEvent::State { state: PlaybackState::Opening });
-                match Session::open(&uri, send.clone()) {
+                match Session::open(&uri, headers, closed.clone(), send.clone()) {
                     Ok(s) => {
                         let i = &s.info;
                         log::info!(
@@ -1747,6 +1815,7 @@ fn handle(conn: Connection) {
                         send(PlayerEvent::Tracks { audio, subtitle });
                         send(PlayerEvent::State { state: PlaybackState::Paused });
                     }
+                    Err(_) if closed() => log::info!("closed while opening {uri}"),
                     Err(message) => {
                         log::warn!("cannot open {uri}: {message}");
                         send(PlayerEvent::State { state: PlaybackState::Idle });
@@ -2036,7 +2105,7 @@ mod tests {
             eprintln!("no ffmpeg CLI: skipped");
             return None;
         }
-        let mut s = Session::open(&path.to_string_lossy(), Arc::new(|_| {})).unwrap();
+        let mut s = Session::open(&path.to_string_lossy(), vec![], Arc::new(|| false), Arc::new(|_| {})).unwrap();
         let _ = std::fs::remove_file(&path);
         let sh = s.sh.clone();
         *sh.sink.lock().unwrap() = Some(Sink { pcm: "null".into(), delay_ms: 0 });

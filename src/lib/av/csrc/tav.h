@@ -20,6 +20,16 @@ struct tav_track {
     int external; /* a subtitle file next to the video */
 };
 
+/* Where a title's bytes come from when it isn't a file: `read` returns the
+ * bytes read, 0 at the end, < 0 on failure; `seek` returns the position, or
+ * the size for whence TAV_SEEK_SIZE, < 0 if it can't. */
+#define TAV_SEEK_SIZE 0x10000
+struct tav_io {
+    void *opaque;
+    int (*read)(void *opaque, uint8_t *buf, int len);
+    int64_t (*seek)(void *opaque, int64_t pos, int whence);
+};
+
 struct tav_info {
     int64_t duration_us; /* 0 if unknown (live streams) */
     int width, height;   /* 0 without video */
@@ -111,7 +121,9 @@ int64_t tav_subtitle_sig(tav *t);
 int tav_subtitle_draw(tav *t, uint8_t *dst, int stride, int *y0, int *y1);
 
 /* `hwaccel`: decode video on the GPU (VA-API) when it can. */
-tav *tav_open(const char *url, int hwaccel, char *err, int errlen);
+/* `io` (may be NULL): read the title through it, not from `url`; it must
+ * outlive the tav. */
+tav *tav_open(const char *url, const struct tav_io *io, int hwaccel, char *err, int errlen);
 void tav_close(tav *t);
 void tav_info(tav *t, struct tav_info *info);
 /* Video frames are scaled to fit w x h (BGRX), with black bars. */

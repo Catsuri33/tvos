@@ -69,6 +69,9 @@ struct ext_sub {
 
 struct tav {
     AVFormatContext *fmt;
+    /* Not a file: where its bytes come from, and FFmpeg's side of it. */
+    struct tav_io io;
+    AVIOContext *pb;
     int vi, ai; /* stream indexes, -1 if none */
     AVCodecContext *vdec, *adec;
     AVBufferRef *hw;
@@ -277,7 +280,49 @@ static void probe_hdr_metadata(tav *t) {
     t->vpts_us = t->apts_us = AV_NOPTS_VALUE;
 }
 
-tav *tav_open(const char *url, int hwaccel, char *err, int errlen) {
+/* ---- A title that isn't a file: bytes from the caller (tav_io). -------- */
+
+static int io_read(void *opaque, uint8_t *buf, int len) {
+    const struct tav_io *io = &((struct tav *)opaque)->io;
+    int n = io->read(io->opaque, buf, len);
+    return n > 0 ? n : n == 0 ? AVERROR_EOF : AVERROR(EIO);
+}
+
+static int64_t io_seek(void *opaque, int64_t pos, int whence) {
+    const struct tav_io *io = &((struct tav *)opaque)->io;
+    _Static_assert(TAV_SEEK_SIZE == AVSEEK_SIZE, "AVSEEK_SIZE");
+    int64_t r = io->seek(io->opaque, pos, whence & ~AVSEEK_FORCE);
+    return r >= 0 ? r : AVERROR(EINVAL);
+}
+
+#define IO_BUFFER (64 << 10)
+
+static int io_open(struct tav *t, const struct tav_io *io) {
+    t->io = *io;
+    uint8_t *buf = av_malloc(IO_BUFFER);
+    t->pb = buf ? avio_alloc_context(buf, IO_BUFFER, 0, t, io_read, NULL, io_seek) : NULL;
+    t->fmt = t->pb ? avformat_alloc_context() : NULL;
+    if (!t->fmt) {
+        if (!t->pb)
+            av_free(buf);
+        return AVERROR(ENOMEM);
+    }
+    t->fmt->pb = t->pb;
+    t->fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    /* What a server sends must never make a demuxer open something else
+     * (a playlist naming local files). */
+    t->fmt->protocol_whitelist = av_strdup("none");
+    return t->fmt->protocol_whitelist ? 0 : AVERROR(ENOMEM);
+}
+
+static void io_close(struct tav *t) {
+    if (!t->pb)
+        return;
+    av_freep(&t->pb->buffer);
+    avio_context_free(&t->pb);
+}
+
+tav *tav_open(const char *url, const struct tav_io *io, int hwaccel, char *err, int errlen) {
     struct tav *t = calloc(1, sizeof *t);
     if (!t) {
         err_str(AVERROR(ENOMEM), err, errlen);
@@ -285,7 +330,10 @@ tav *tav_open(const char *url, int hwaccel, char *err, int errlen) {
     }
     t->vi = t->ai = t->si = -1;
     t->skip_until = AV_NOPTS_VALUE;
-    int r = avformat_open_input(&t->fmt, url, NULL, NULL);
+    int r = io ? io_open(t, io) : 0;
+    if (r < 0)
+        goto fail;
+    r = avformat_open_input(&t->fmt, io ? NULL : url, NULL, NULL);
     if (r < 0)
         goto fail;
     r = avformat_find_stream_info(t->fmt, NULL);
@@ -549,6 +597,7 @@ void tav_close(tav *t) {
     avcodec_free_context(&t->adec);
     av_buffer_unref(&t->hw);
     avformat_close_input(&t->fmt);
+    io_close(t);
     av_packet_free(&t->pkt);
     av_frame_free(&t->frame);
     av_frame_free(&t->sw);

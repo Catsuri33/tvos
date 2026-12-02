@@ -120,7 +120,13 @@ pub enum ShellMessage {
 pub enum PlayerCommand {
     /// Open media and stay paused on the first frame. Playback starts on
     /// `Play`, so the shell can switch display modes in between.
-    Open { uri: String },
+    /// `headers` go with every request when `uri` is http(s): credentials
+    /// travel here, never in the URI (it is logged and shown).
+    Open {
+        uri: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        headers: Vec<(String, String)>,
+    },
     /// The screen's size: video frames are scaled to it (letterboxed). Sent
     /// by the shell before `Play` and whenever the output mode changes.
     /// `signal`: what the TV gets. SDR: HDR video is tone-mapped into 8-bit

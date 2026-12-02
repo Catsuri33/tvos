@@ -214,7 +214,7 @@ impl Files {
                 }
                 // A failure was already shown by the system player.
             }
-            Event::Visible(_) | Event::TextEntered { .. } | Event::System(_) | Event::Stop => {}
+            Event::Visible(_) | Event::PlaybackProgress(_) | Event::TextEntered { .. } | Event::System(_) | Event::Stop => {}
         }
     }
 
@@ -307,7 +307,7 @@ impl Files {
         let start_ms = self.progress.resume_at(&uri);
         self.playing =
             Some(progress::Entry { uri: uri.clone(), title: title.clone(), subtitle: subtitle.clone(), position_ms: start_ms, duration_ms: 0 });
-        self.app.play(PlayRequest { url: uri, title, subtitle, start_ms });
+        self.app.play(PlayRequest { url: uri, title, subtitle, start_ms, headers: vec![] });
     }
 
     /// Show and play the `file://` URI Home asked for, once the drives are
