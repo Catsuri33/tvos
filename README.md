@@ -10,6 +10,8 @@ The UI follows the **TV OS design system** (dark, one accent, white focus,
 built for a D-pad at three metres) and is drawn with Slint as a renderer
 only: the shell owns the display through KMS and reads input from evdev.
 
+![The TV OS home screen: a featured film full screen, the apps row below](docs/home.png)
+
 ## Layout
 
 ```
