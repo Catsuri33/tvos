@@ -4293,12 +4293,14 @@ dependencies = [
 name = "tvos-audiod"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "log",
  "tvos-alsa",
  "tvos-dbus",
  "tvos-ipc",
  "tvos-policy",
  "tvos-settings",
+ "tvos-watch",
  "zbus",
 ]
 
@@ -4331,6 +4333,7 @@ dependencies = [
  "tvos-display",
  "tvos-ipc",
  "tvos-policy",
+ "tvos-watch",
 ]
 
 [[package]]
@@ -4338,6 +4341,7 @@ name = "tvos-dbus"
 version = "0.1.0"
 dependencies = [
  "log",
+ "tvos-watch",
  "zbus",
 ]
 
@@ -4381,6 +4385,7 @@ dependencies = [
  "log",
  "tvos-ipc",
  "tvos-policy",
+ "tvos-watch",
 ]
 
 [[package]]
@@ -4391,6 +4396,7 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
+ "tvos-watch",
 ]
 
 [[package]]
@@ -4443,6 +4449,7 @@ dependencies = [
  "log",
  "serde",
  "toml 0.8.23",
+ "tvos-watch",
 ]
 
 [[package]]
@@ -4465,6 +4472,14 @@ dependencies = [
  "tvos-media",
  "tvos-policy",
  "tvos-settings",
+]
+
+[[package]]
+name = "tvos-watch"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
 ]
 
 [[package]]

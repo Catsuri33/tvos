@@ -35,8 +35,8 @@ every core, by a pool of threads made with the first frame and kept for
 the title (no thread is started per frame). A 1080p frame takes about
 18 ms on one desktop core, 4 ms across cores.
 
-The player reads the setting at open and every second while playing; a
-change applies from the next frame. The information panel shows the curve,
+The player reads the setting at open and again whenever the shell writes
+the settings file while playing; a change applies from the next frame. The information panel shows the curve,
 the transfer and the peak in use.
 
 **On the GPU.** Taking a GPU-decoded 4K frame to the CPU to tone-map it

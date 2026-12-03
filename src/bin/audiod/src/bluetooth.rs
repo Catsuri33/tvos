@@ -7,7 +7,7 @@
 //! delay. The device's name comes from BlueZ.
 
 use tvos_alsa::{FormatCaps, SinkCaps};
-use tvos_dbus::{get_prop, managed_objects, prop, SystemBus};
+use tvos_dbus::{get_prop, prop, Objects};
 use zbus::blocking::Connection;
 use zbus::zvariant::OwnedObjectPath;
 
@@ -38,16 +38,9 @@ fn format_bits(format: u16) -> u32 {
     (format & 0xff) as u32
 }
 
-/// `system` is told when the connection broke, to open a new one.
-pub fn outputs(bus: &Connection, system: &SystemBus) -> Vec<BtOutput> {
-    let objs = match managed_objects(bus, "org.bluealsa", "/org/bluealsa") {
-        Ok(o) => o,
-        // bluez-alsa not running (yet): no Bluetooth outputs.
-        Err(e) => {
-            system.check(&e);
-            return vec![];
-        }
-    };
+/// The outputs among bluez-alsa's objects (`objs`, kept by a follower);
+/// device names are asked from BlueZ on `bus`.
+pub fn outputs(bus: &Connection, objs: &Objects) -> Vec<BtOutput> {
     let mut out: Vec<(u32, BtOutput)> = objs
         .values()
         .filter_map(|ifs| {

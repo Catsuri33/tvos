@@ -30,8 +30,8 @@ decoding, resampling and mixing down: S16 or S32, rounded, never on a
 passthrough burst. A change ramps across the next chunk, so it never
 clicks, and is heard within the device's 200 ms buffer. The shell sends
 the level to the player at once (`PlayerCommand::Volume`) and saves it;
-the player also follows the settings file (every 250 ms) and the output
-audiod reports, so a new title, another device or another process's
+the player also follows the settings file (re-read when the shell writes
+it) and the output audiod reports, so a new title, another device or another process's
 change all land on the right level. The file may be written up to a
 second later than the level is sent: a level the shell sent wins over the
 file until the file has it too, the output changes, or 5 s pass, so the

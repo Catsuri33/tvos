@@ -12,7 +12,9 @@ pub mod logger;
 pub mod proto;
 mod publisher;
 mod transport;
+mod wake;
 
 pub use proto::*;
 pub use publisher::Publisher;
 pub use transport::{run_dir, socket_path, Connection, Server};
+pub use wake::Wake;

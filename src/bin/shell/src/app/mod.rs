@@ -138,6 +138,12 @@ impl Host for NoHost {
     }
 }
 
+/// A deferred settings save that failed is tried again this often.
+const SAVE_RETRY: Duration = Duration::from_secs(5);
+/// The Bluetooth scan's lease (btd stops it after two minutes) is renewed
+/// this often while the page is open.
+const BT_SCAN_RENEW: Duration = Duration::from_secs(60);
+
 /// How many notifications the history keeps.
 const NOTIFICATIONS_KEPT: usize = 50;
 
@@ -238,6 +244,8 @@ pub struct Shell {
     /// Writing the settings failed and the user was told; cleared when a
     /// write works again.
     save_error_shown: bool,
+    /// A deferred save failed: tried again from then on.
+    save_retry_at: Option<Instant>,
     last_input: Instant,
     /// "Linux 7.1.13" (Settings > System), read once.
     kernel: String,
@@ -403,6 +411,7 @@ impl Shell {
             asleep: false,
             tv_standby: false,
             save_error_shown: false,
+            save_retry_at: None,
             last_input: Instant::now(),
             kernel: kernel_version(),
             files: FilesView::default(),
@@ -885,6 +894,8 @@ impl Shell {
                     self.player.stats = Some(stats);
                     return self.sync_player_light();
                 }
+                // Its arrival woke the display loop, which takes the frame.
+                PlayerEvent::Frame => return,
                 ev => Update::Player(Box::new(ev)),
             },
             u => u,
@@ -971,23 +982,38 @@ impl Shell {
     }
 
     /// Called four times a second.
+    /// Deadlines: run by a timer set for the earliest one (`next_tick`),
+    /// set again after every sync. Nothing here runs on a fixed period.
     pub fn tick(&mut self) {
         let now = Instant::now();
         self.display_changed();
         // Changes made many times a second (volume) are written a moment later.
-        match self.store.flush_due() {
-            Ok(()) if !self.store.pending() => self.save_error_shown = false,
-            Ok(()) => {}
-            Err(e) if !self.save_error_shown => {
-                // Tried again every tick; said once.
-                self.save_error_shown = true;
-                self.save_failed(e);
+        if self.save_retry_at.is_none_or(|t| now >= t) {
+            match self.store.flush_due() {
+                Ok(()) => {
+                    self.save_retry_at = None;
+                    if !self.store.pending() {
+                        self.save_error_shown = false;
+                    }
+                }
+                Err(e) => {
+                    // Tried again every few seconds; said once.
+                    self.save_retry_at = Some(now + SAVE_RETRY);
+                    if !self.save_error_shown {
+                        self.save_error_shown = true;
+                        self.save_failed(e);
+                    }
+                }
             }
-            Err(_) => {}
         }
-        // Look for devices to pair while the Bluetooth page is on screen
-        // (and Bluetooth is on; not on a device's page: scanning slows its
-        // connection down).
+        self.bt_scan_check(now);
+        self.tick_rest(now);
+    }
+
+    /// Look for devices to pair while the Bluetooth page is on screen (and
+    /// Bluetooth is on; not on a device's page: scanning slows its
+    /// connection down), renewing the scan's lease.
+    fn bt_scan_check(&mut self, now: Instant) {
         let want_scan = self.nav.screen == Screen::Settings
             && self.nav.settings_cat == CAT_DEVICES
             && self.bt_sub_page().is_none()
@@ -998,7 +1024,7 @@ impl Shell {
                 self.bt_scan = Some(now);
                 self.bt_request(BtRequest::Scan { on: true });
             }
-            (true, Some(t)) if now.duration_since(t) > Duration::from_secs(60) => {
+            (true, Some(t)) if now.duration_since(t) >= BT_SCAN_RENEW => {
                 self.bt_scan = Some(now);
                 self.bt_request(BtRequest::Scan { on: true });
             }
@@ -1008,8 +1034,60 @@ impl Shell {
             }
             _ => {}
         }
-        // Only these change what the window shows as a whole; otherwise
-        // the light `sync_tick` is enough.
+    }
+
+    /// When `tick` has something to do next: the earliest deadline.
+    fn next_tick(&self) -> Option<Instant> {
+        let now = Instant::now();
+        let on = |c: bool, t: Option<Instant>| t.filter(|_| c);
+        let saver = self.store.get().screen_saver_minutes;
+        let playing = self.player.state == Some(PlaybackState::Playing);
+        // The clock (and the notifications' times) at the next minute.
+        let secs = unix_now().max(0) as u64;
+        let minute = now + Duration::from_secs(60 - secs % 60) + Duration::from_millis(20);
+        let save = match (self.store.due_at(), self.save_retry_at) {
+            (Some(due), Some(retry)) => Some(due.max(retry)),
+            (due, _) => due,
+        };
+        let confirming = self.nav.dialog.is_some_and(|d| d.kind == DialogKind::ConfirmMode);
+        [
+            self.toast.as_ref().map(|t| t.2),
+            save,
+            self.bt_scan.map(|t| t + BT_SCAN_RENEW),
+            self.featured.next_at,
+            self.volume.osd_until,
+            self.mode_confirm.as_ref().map(|c| c.deadline),
+            // Its countdown, second by second.
+            on(confirming, Some(now + Duration::from_secs(1))),
+            self.revert_mode_at,
+            on(saver > 0 && !self.asleep && !playing, Some(self.last_input + Duration::from_secs(saver as u64 * 60))),
+            on(!self.asleep, Some(minute)),
+            on(self.nav.screen == Screen::Player, self.player.controls_until),
+            // "Loading…" once a folder takes a while.
+            on(self.nav.screen == Screen::Files, self.files.loading.map(|(_, since)| since + Duration::from_millis(200))),
+        ]
+        .into_iter()
+        .flatten()
+        // One already past (its condition not met yet: a revert waiting for
+        // the player to close) is looked at again at the next event.
+        .filter(|t| *t > now)
+        .min()
+    }
+
+    fn arm_tick(&self) {
+        crate::arm_tick(self.next_tick());
+    }
+
+    /// The deadlines and screen-dependent duties of `tick`, after anything
+    /// changed (a key, an update), then the timer for the next one.
+    fn housekeeping(&mut self) {
+        let now = Instant::now();
+        self.bt_scan_check(now);
+        self.featured_tick(now);
+        self.arm_tick();
+    }
+
+    fn tick_rest(&mut self, now: Instant) {
         let mut changed = false;
         if self.toast.as_ref().is_some_and(|t| now >= t.2) {
             self.toast = None;
@@ -1034,11 +1112,12 @@ impl Shell {
         }
         let saver = self.store.get().screen_saver_minutes;
         let playing = self.player.state == Some(PlaybackState::Playing);
-        if saver > 0 && !self.asleep && !playing && now.duration_since(self.last_input) > Duration::from_secs(saver as u64 * 60) {
+        if saver > 0 && !self.asleep && !playing && now.duration_since(self.last_input) >= Duration::from_secs(saver as u64 * 60) {
             self.sleep(false);
         }
         if self.asleep {
             // The screen is off: nothing to draw until a key wakes it.
+            self.arm_tick();
         } else if changed {
             self.sync();
         } else {
@@ -1076,6 +1155,7 @@ impl Shell {
     /// What changes with time alone, four times a second: the clock, the
     /// player controls hiding, the confirm countdown, "Loading…".
     fn sync_tick(&mut self) {
+        self.arm_tick();
         let Some(ui) = self.ui.upgrade() else { return };
         self.sync_clock(&ui);
         self.sync_player_controls(&ui);
@@ -1180,7 +1260,14 @@ impl Shell {
 
     /// Push the state into the window: everything that can be on screen
     /// now (lists of screens that aren't shown keep what they had).
+    /// Push the state to the window, after anything changed; then the
+    /// timer for the next deadline.
     pub fn sync(&mut self) {
+        self.housekeeping();
+        self.sync_window();
+    }
+
+    fn sync_window(&mut self) {
         // Built for this sync by `fill_cache`, or nothing: never kept past it.
         let cache = self.cache.take();
         let Some(ui) = self.ui.upgrade() else { return };

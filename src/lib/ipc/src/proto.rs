@@ -341,6 +341,10 @@ pub enum PlayerEvent {
     /// Video frames are in the ring at `path` (tvos_media::video), at the
     /// size given by `Output`.
     Video { path: String, width: u32, height: u32 },
+    /// A frame went into the ring while the media clock is stopped (a seek
+    /// while paused, the first frame before playing): no time makes it
+    /// due, so the shell is told to look.
+    Frame,
     /// Something the user should know that doesn't stop playback.
     Notice { message: String },
     /// What the player is doing, for the information panel. Sent every
@@ -592,6 +596,9 @@ pub struct Interface {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum InitRequest {
     Status,
+    /// Keep the connection open and receive the services after every
+    /// change (one started, exited or restarted).
+    Subscribe,
     Restart { service: String },
     Poweroff,
     Reboot,
@@ -619,6 +626,8 @@ pub enum InitResponse {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum AudioRequest {
     Status,
+    /// Keep the connection open and receive a `Status` after every change.
+    Subscribe,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -788,6 +797,8 @@ pub enum VolumeState {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum CecRequest {
     Status,
+    /// Keep the connection open and receive a `Status` after every change.
+    Subscribe,
     /// Wake the TV and switch it to our input ("One Touch Play").
     ActiveSource,
     /// Put the TV into standby.

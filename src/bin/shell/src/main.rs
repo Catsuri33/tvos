@@ -80,17 +80,27 @@ pub fn start(ui: &AppWindow, services: services::Services, host: Rc<dyn app::Hos
     SHELL.with(|s| *s.borrow_mut() = Some(shell));
     with_shell(|s| s.sync());
 
-    let tick = slint::Timer::default();
-    tick.start(slint::TimerMode::Repeated, Duration::from_millis(250), || {
-        with_shell(|s| s.tick());
-    });
-    std::mem::forget(tick);
 
     if let Some(d) = splash {
         slint::Timer::single_shot(d, || {
             with_shell(|s| s.splash_done());
         });
     }
+}
+
+thread_local! {
+    /// The shell's deadlines (`Shell::tick`): set for the earliest one.
+    static TICK: slint::Timer = slint::Timer::default();
+}
+
+/// Run `Shell::tick` at `at` (`None`: nothing due).
+pub fn arm_tick(at: Option<std::time::Instant>) {
+    TICK.with(|t| match at {
+        Some(at) => t.start(slint::TimerMode::SingleShot, at.saturating_duration_since(std::time::Instant::now()), || {
+            with_shell(|s| s.tick());
+        }),
+        None => t.stop(),
+    });
 }
 
 /// Deliver service updates to the UI thread.

@@ -28,8 +28,8 @@ during a blocking read. cecd now keeps that read running for the life
 of the adapter. The kernel leaves the USB adapter's physical address
 unset by default. When exactly one connected display supplies a CEC
 address in its EDID, cecd gives it to the kernel so it can claim a
-playback address on the bus. cecd checks the EDID every 5 s and changes
-the address when the box moves to another HDMI input. It keeps the last
+playback address on the bus. cecd reads the EDID again whenever a display
+is plugged, unplugged or changes (DRM uevents) and changes the address when the box moves to another HDMI input. It keeps the last
 address while no single connected display supplies one. cecd owns CEC, maps its wire operands, and
 sends the same actions to the shell. Many TVs forward keys to their
 active source. cecd announces Active Source when the TV selects our

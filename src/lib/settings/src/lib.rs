@@ -407,6 +407,11 @@ impl Store {
         Ok(())
     }
 
+    /// When the changes waiting to be written fall due (`flush_due`).
+    pub fn due_at(&self) -> Option<std::time::Instant> {
+        self.dirty_since.map(|t| t + DEFERRED_WRITE)
+    }
+
     /// Changes are waiting to be written.
     pub fn pending(&self) -> bool {
         self.dirty_since.is_some()
@@ -416,11 +421,18 @@ impl Store {
 /// The settings as another process sees them (audiod): re-read only when
 /// the file changes, and never touched. The shell owns the file; a file it
 /// can't parse is the shell's to set aside.
+///
+/// `Reader::watched` hears about changes through inotify: `get` costs
+/// nothing until the file changes, and the caller is told when it does (to
+/// wake its loop). `Reader::new` looks at the file's time and size on every
+/// `get` instead, for callers without a loop to wake.
 pub struct Reader {
     path: PathBuf,
     /// Modification time and size of the copy in memory.
     stamp: Option<(std::time::SystemTime, u64)>,
     settings: Settings,
+    /// Watched: set when the file changed since the last `get`.
+    changed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Default for Reader {
@@ -435,13 +447,44 @@ impl Reader {
     }
 
     pub fn at(path: PathBuf) -> Self {
-        Self { path, stamp: None, settings: Settings::default() }
+        Self { path, stamp: None, settings: Settings::default(), changed: None }
+    }
+
+    /// The default settings file, watched: `on_change` runs (on a watcher
+    /// thread) whenever the shell writes it.
+    pub fn watched(on_change: impl Fn() + Send + 'static) -> Self {
+        Self::watched_at(data_dir().join("settings.toml"), on_change)
+    }
+
+    pub fn watched_at(path: PathBuf, on_change: impl Fn() + Send + 'static) -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let changed = std::sync::Arc::new(AtomicBool::new(true));
+        let flag = changed.clone();
+        let r = tvos_watch::on_change(&path, move || {
+            flag.store(true, Ordering::Release);
+            on_change();
+        });
+        match r {
+            Ok(()) => Self { changed: Some(changed), ..Self::at(path) },
+            Err(e) => {
+                // Read on every `get`: changes still count, at the
+                // caller's next wake.
+                log::warn!("{}: can't watch ({e}); read on every use", path.display());
+                Self::at(path)
+            }
+        }
     }
 
     /// The current settings, re-read if the file changed since last time.
     pub fn get(&mut self) -> &Settings {
+        // Watched: told it changed, so read it, whatever its time and size.
+        let told = match &self.changed {
+            Some(c) if !c.swap(false, std::sync::atomic::Ordering::AcqRel) => return &self.settings,
+            Some(_) => true,
+            None => false,
+        };
         let stamp = std::fs::metadata(&self.path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
-        if stamp != self.stamp {
+        if told || stamp != self.stamp {
             self.stamp = stamp;
             self.settings = match std::fs::read_to_string(&self.path) {
                 Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
@@ -494,6 +537,19 @@ mod tests {
         std::fs::write(&path, "not = [toml").unwrap();
         assert_eq!(r.get(), &Settings::default());
         assert!(path.exists(), "a reader leaves a bad file to its owner");
+    }
+
+    #[test]
+    fn a_watched_reader_hears_the_shell_write() {
+        let path = tmp("watched");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut r = Reader::watched_at(path.clone(), move || {
+            let _ = tx.send(());
+        });
+        assert_eq!(r.get(), &Settings::default());
+        Store::open_at(path.clone()).update(|s| s.screen_saver_minutes = 30).unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(5)).expect("told about the write");
+        assert_eq!(r.get().screen_saver_minutes, 30);
     }
 
     #[test]

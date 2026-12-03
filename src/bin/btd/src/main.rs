@@ -6,8 +6,10 @@
 //! HID over GATT through uhid) that the shell reads like USB ones, and
 //! headphones get A2DP from bluez-alsa (audiod lists them as outputs).
 //! btd:
-//!   - turns BlueZ's objects into `BtStatus` for the shell (polled every
-//!     second, like netd does with iwd);
+//!   - turns BlueZ's objects into `BtStatus` for the shell, as they change:
+//!     a `Follower` keeps a copy current from BlueZ's signals, and the loop
+//!     sleeps until a signal, a request, the agent, the settings file or its
+//!     next deadline (the scan lease, an Auto connect retry) wakes it;
 //!   - forwards the shell's scan / pair / connect / disconnect / forget
 //!     requests; a pair also connects the device;
 //!   - applies each paired device's Auto connect setting
@@ -20,15 +22,15 @@
 //!     goes to the shell (`BtStatus::prompt`);
 //!   - stops a scan the shell stopped renewing (`SCAN_LEASE`);
 //!   - keeps the adapter on or off as the `bluetooth_enabled` setting says
-//!     (applied at every poll, so within a second of a change and at boot).
+//!     (at boot, and as soon as the shell writes a change).
 //!
 //! Without `--manage` (a development PC) it only reports: no agent, no
 //! power on or off, requests refused, so the host's Bluetooth is left alone.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tvos_dbus::{bus_owner, get_prop, managed_objects, prop, prop_strings, Objects, Props, SystemBus};
+use tvos_dbus::{bus_owner, get_prop, managed_objects, prop, prop_strings, Follower, Objects, Props, SystemBus};
 use tvos_ipc::*;
 use zbus::blocking::Connection as Bus;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
@@ -90,6 +92,14 @@ type Shared = Arc<Mutex<State>>;
 /// D-Bus restart.
 static BUS: OnceLock<SystemBus> = OnceLock::new();
 static MANAGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// BlueZ's objects, kept current from its signals.
+static BLUEZ_OBJECTS: OnceLock<Follower> = OnceLock::new();
+/// Wakes the main loop: something the status shows may have changed.
+static WAKE: LazyLock<Wake> = LazyLock::new(Wake::new);
+
+fn wake() {
+    WAKE.wake();
+}
 
 fn managing() -> bool {
     MANAGE.load(std::sync::atomic::Ordering::Relaxed)
@@ -246,6 +256,7 @@ impl Agent {
         let name: String = prop(&props, "Alias").unwrap_or_else(|| address.clone());
         log::info!("bt: {name}: type the code shown on the TV, then Enter");
         self.shared.lock().unwrap().prompt = Some(BtPrompt { address, name, code });
+        wake();
     }
 }
 
@@ -310,6 +321,7 @@ impl Agent {
     fn cancel(&self) {
         log::info!("bt: BlueZ cancelled the pairing question");
         self.shared.lock().unwrap().prompt = None;
+        wake();
     }
 }
 
@@ -363,11 +375,14 @@ fn spawn_device_call(shared: &Shared, address: String, name: String, f: impl FnO
     shared.lock().unwrap().busy.insert(address.clone());
     std::thread::spawn(move || {
         let r = bus().ok_or(zbus::Error::Failure("no bus".into())).and_then(|b| f(&b));
-        let mut st = shared.lock().unwrap();
-        st.busy.remove(&address);
-        if let Err(e) = r {
-            st.error(&address, &name, bluez_error(&e));
+        {
+            let mut st = shared.lock().unwrap();
+            st.busy.remove(&address);
+            if let Err(e) = r {
+                st.error(&address, &name, bluez_error(&e));
+            }
         }
+        wake();
     });
 }
 
@@ -376,7 +391,7 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
         return Err("btd only observes on this machine (no --manage)".into());
     }
     let bus = &bus().ok_or("Bluetooth isn't available (no system bus)")?;
-    let objs = objects(bus).map_err(|e| format!("Bluetooth isn't available: {e}"))?;
+    let objs = BLUEZ_OBJECTS.get().and_then(|f| f.objects()).ok_or("Bluetooth isn't available (bluetoothd isn't running)")?;
     let (apath, a) = adapter(&objs).ok_or("No Bluetooth adapter")?;
     if !prop::<bool>(a, "Powered").unwrap_or(false) {
         return match req {
@@ -419,6 +434,7 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
                     st.pairing.remove(&path);
                     st.prompt = None;
                 }
+                wake();
                 r?;
                 log::info!("bt: paired {name}");
                 // Trusted or not (Auto connect) is set by the poll.
@@ -621,6 +637,7 @@ fn auto_connect(bus: &Bus, objs: &Objects, shared: &Shared, st: &BtStatus, off: 
                         Err(e) => log::debug!("bt: {name} didn't come back: {e}"),
                     }
                     sh.lock().unwrap().auto_trying = false;
+                    wake();
                 });
             }
         }
@@ -650,11 +667,12 @@ fn run(shared: Shared) {
     // and when Bluetooth is switched on, so they are tried at once.
     let mut next_try: HashMap<String, Instant> = HashMap::new();
     let mut known: HashMap<String, bool> = HashMap::new();
-    let mut settings = tvos_settings::Reader::new();
+    let mut settings = tvos_settings::Reader::watched(wake);
+    let follower = BLUEZ_OBJECTS.get_or_init(|| Follower::start(system, BLUEZ, "/", wake));
     loop {
         let bus = system.wait();
-        match objects(&bus) {
-            Ok(objs) => {
+        match follower.objects() {
+            Some(objs) => {
                 // Observing only: nothing to register.
                 let owner = if managing() { bus_owner(&bus, BLUEZ) } else { None };
                 if let Some(owner) = owner.filter(|o| agent_owner.as_ref() != Some(o)) {
@@ -741,19 +759,29 @@ fn run(shared: Shared) {
                 }
                 shared.lock().unwrap().set_status(st);
             }
-            Err(e) => {
-                // A new connection or a new bluetoothd must register the
-                // agent again.
-                system.check(&e);
+            None => {
+                // bluetoothd isn't running (yet, or restarting), or the bus
+                // went away. A new connection or a new bluetoothd must
+                // register the agent again.
                 if agent_owner.take().is_some() {
-                    log::warn!("bt: lost bluetoothd ({e})");
+                    log::warn!("bt: lost bluetoothd");
                 }
                 let mut s = shared.lock().unwrap();
                 let last_error = s.last_error.clone();
                 s.set_status(BtStatus { last_error, ..Default::default() });
             }
         }
-        std::thread::sleep(Duration::from_secs(1));
+        // Asleep until something changes, or the next deadline: the scan
+        // lease running out, or a device's next Auto connect try.
+        let now = Instant::now();
+        let deadline = shared
+            .lock()
+            .unwrap()
+            .scan_until
+            .into_iter()
+            .chain(next_try.values().copied().filter(|t| *t > now))
+            .min();
+        WAKE.wait(deadline);
     }
 }
 
@@ -790,10 +818,15 @@ fn main() {
                     st.publisher.subscribe(&c, &BtResponse::Status(st.status.clone()));
                     continue;
                 }
-                other => match command(&shared, other) {
-                    Ok(()) => BtResponse::Ok,
-                    Err(message) => BtResponse::Error { message },
-                },
+                other => {
+                    let r = command(&shared, other);
+                    // Busy, scan lease, held off: the loop shows them.
+                    wake();
+                    match r {
+                        Ok(()) => BtResponse::Ok,
+                        Err(message) => BtResponse::Error { message },
+                    }
+                }
             };
             if c.send(&reply).is_err() {
                 return;

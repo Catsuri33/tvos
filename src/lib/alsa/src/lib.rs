@@ -559,8 +559,8 @@ pub fn connected_hdmi_pcms(card: u32) -> Vec<u32> {
 type CodecInfo = (Option<String>, Vec<u32>, Vec<u32>);
 
 /// Codec files are large (every widget of the chip) and only change when
-/// cards come and go, while audiod looks every 2 s: each is parsed once per
-/// card set (the text of /proc/asound/cards).
+/// cards come and go, while audiod looks at every jack or ELD change: each
+/// is parsed once per card set (the text of /proc/asound/cards).
 static CODECS: std::sync::Mutex<Option<(String, std::collections::HashMap<PathBuf, CodecInfo>)>> = std::sync::Mutex::new(None);
 
 fn codec_info(proc_asound: &Path, path: &Path) -> Option<CodecInfo> {

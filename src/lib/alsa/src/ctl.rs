@@ -18,6 +18,8 @@ const IOCTL_ELEM_LIST: libc::c_ulong = 0xc050_5510;
 const IOCTL_ELEM_INFO: libc::c_ulong = 0xc110_5511;
 const IOCTL_ELEM_READ: libc::c_ulong = 0xc4c8_5512;
 const IOCTL_ELEM_WRITE: libc::c_ulong = 0xc4c8_5513;
+const IOCTL_SUBSCRIBE_EVENTS: libc::c_ulong = 0xc004_5516; // _IOWR('U', 0x16, int)
+const EVENT_SIZE: usize = 64; // struct snd_ctl_event
 
 pub const IFACE_CARD: i32 = 0;
 pub const IFACE_MIXER: i32 = 2;
@@ -57,6 +59,33 @@ fn i64_at(b: &[u8], off: usize) -> i64 {
 impl Ctl {
     pub fn open(card: u32) -> io::Result<Self> {
         Ok(Self { file: OpenOptions::new().read(true).write(true).open(format!("/dev/snd/controlC{card}"))? })
+    }
+
+    /// The card's controls, to be told when any of them changes (a jack
+    /// plugged, an HDMI sink's ELD): the file becomes readable, see
+    /// `drain_events`.
+    pub fn events(card: u32) -> io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(format!("/dev/snd/controlC{card}"))?;
+        let c = Self { file };
+        let mut on: libc::c_int = 1;
+        if unsafe { libc::ioctl(c.file.as_raw_fd(), IOCTL_SUBSCRIBE_EVENTS, &mut on) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(c)
+    }
+
+    /// Read the pending events (opened with `events`); how many there were.
+    pub fn drain_events(&self) -> usize {
+        let mut buf = [0u8; EVENT_SIZE * 32];
+        let mut n = 0;
+        loop {
+            let r = unsafe { libc::read(self.file.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+            if r <= 0 {
+                return n;
+            }
+            n += r as usize / EVENT_SIZE;
+        }
     }
 
     fn ioctl(&self, req: libc::c_ulong, buf: &mut [u8]) -> io::Result<()> {
@@ -129,5 +158,11 @@ mod tests {
         }
         let outs = crate::analog_outputs(std::path::Path::new("/proc/asound"));
         println!("{outs:#?}");
+    }
+}
+
+impl AsRawFd for Ctl {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        self.file.as_raw_fd()
     }
 }

@@ -682,6 +682,9 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                             ring.publish_plane(slot, &f, pts * 1000, gen);
                             sh.last_video_pts.store(pts, Ordering::Relaxed);
                             stats.0 += 1;
+                            if ring.clock().rate == 0 {
+                                (sh.send)(PlayerEvent::Frame);
+                            }
                         }
                         Ok(Err(why)) => {
                             // Can't be exported: pixels from the next frame on.
@@ -702,6 +705,9 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                         ring.publish(slot, pts * 1000, gen);
                         sh.last_video_pts.store(pts, Ordering::Relaxed);
                         stats.0 += 1;
+                        if ring.clock().rate == 0 {
+                            (sh.send)(PlayerEvent::Frame);
+                        }
                     }
                     Err(e) => {
                         ring.release(slot);
@@ -1245,28 +1251,64 @@ pub fn scale(samples: &mut [u8], bits: u32, channels: usize, from: f32, to: f32)
     }
 }
 
+/// The active output, as audiod last said; `None` until it has, or while
+/// it isn't running. Kept by `follow_audiod`.
+static AUDIOD: Mutex<Option<Option<ActiveOutput>>> = Mutex::new(None);
+/// audiod said something new since the tick last looked.
+static AUDIOD_NEW: AtomicBool = AtomicBool::new(false);
+
+/// Follow audiod's status (subscribed: it says when outputs or their
+/// settings change), forever, in its own thread.
+fn follow_audiod() {
+    let spawned = std::thread::Builder::new().name("audiod".into()).spawn(|| loop {
+        let Ok(mut c) = Connection::connect_wait("audiod", None) else { continue };
+        if c.send(&AudioRequest::Subscribe).is_ok() {
+            while let Ok(Some(AudioResponse::Status(s))) = c.recv::<AudioResponse>() {
+                *AUDIOD.lock().unwrap() = Some(active_of(s));
+                AUDIOD_NEW.store(true, Ordering::Release);
+            }
+        }
+        // Gone: what it said is kept (as when it was asked and didn't
+        // answer) until it is back.
+        log::warn!("sound: lost audiod; waiting for it");
+    });
+    if let Err(e) = spawned {
+        log::error!("sound: can't follow audiod: {e}");
+    }
+}
+
+/// The active output now: audiod's last word, or asked once if it hasn't
+/// said anything yet (just started).
 fn active_sink() -> Result<Option<ActiveOutput>, String> {
+    if let Some(known) = AUDIOD.lock().unwrap().clone() {
+        return Ok(known);
+    }
     let mut c = Connection::connect("audiod").map_err(|e| e.to_string())?;
     c.set_read_timeout(Some(Duration::from_secs(1))).ok();
     match c.call::<_, AudioResponse>(&AudioRequest::Status).map_err(|e| e.to_string())? {
-        AudioResponse::Status(s) => Ok(s.active.and_then(|id| s.outputs.into_iter().find(|o| o.id == id)).and_then(|o| {
-            let f = &o.details.formats;
-            let rates = f.iter().find(|f| f.name == "LPCM").or(f.first()).map(|f| f.rates.clone()).unwrap_or_default();
-            Some(ActiveOutput {
-                sink: Sink { pcm: o.pcm?, delay_ms: o.delay_ms },
-                max_channels: o.max_pcm_channels,
-                rates,
-                bits: o.pcm_bits,
-                fixed_rate: o.pcm_rate,
-                fixed_bits: o.pcm_sample_bits,
-                passthrough: o.passthrough,
-                software_volume: o.volume_percent.is_some(),
-                id: o.id,
-                kind: o.kind,
-            })
-        })),
+        AudioResponse::Status(s) => Ok(active_of(s)),
         _ => Ok(None),
     }
+}
+
+/// What the player needs of audiod's active output.
+fn active_of(s: AudioStatus) -> Option<ActiveOutput> {
+    s.active.and_then(|id| s.outputs.into_iter().find(|o| o.id == id)).and_then(|o| {
+        let f = &o.details.formats;
+        let rates = f.iter().find(|f| f.name == "LPCM").or(f.first()).map(|f| f.rates.clone()).unwrap_or_default();
+        Some(ActiveOutput {
+            sink: Sink { pcm: o.pcm?, delay_ms: o.delay_ms },
+            max_channels: o.max_pcm_channels,
+            rates,
+            bits: o.pcm_bits,
+            fixed_rate: o.pcm_rate,
+            fixed_bits: o.pcm_sample_bits,
+            passthrough: o.passthrough,
+            software_volume: o.volume_percent.is_some(),
+            id: o.id,
+            kind: o.kind,
+        })
+    })
 }
 
 // --------------------------------------------------------------- session --
@@ -1604,18 +1646,20 @@ fn handle(conn: Connection) {
     let out_size: Arc<Mutex<Option<OutSize>>> = Arc::new(Mutex::new(None));
 
     // Position reports (4 Hz while playing), end detection, and following
-    // the active audio output (every 2 s).
+    // the active audio output (as audiod says it changed).
+    follow_audiod();
     let alive = Arc::new(AtomicBool::new(true));
     {
         let (session, send, alive) = (session.clone(), send.clone(), alive.clone());
         std::thread::spawn(move || {
             let mut tick = 0u32;
-            // Settings > Display > Tone mapping, re-read when the file changes.
-            let mut settings = tvos_settings::Reader::new();
+            // Settings > Display > Tone mapping, re-read when the file
+            // changes (the tick looks anyway: nothing to wake).
+            let mut settings = tvos_settings::Reader::watched(|| {});
             while alive.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(250));
                 tick += 1;
-                let out = if tick.is_multiple_of(8) { active_sink().ok() } else { None };
+                let out = AUDIOD_NEW.swap(false, Ordering::AcqRel).then(|| AUDIOD.lock().unwrap().clone().flatten());
                 let mut g = session.lock().unwrap();
                 let Some(s) = g.as_mut() else { continue };
                 if let Some(out) = out {

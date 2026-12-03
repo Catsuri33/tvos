@@ -1,0 +1,44 @@
+# 0020: Events, not polling
+
+**Decision.** A TV OS process sleeps until something tells it to look:
+a kernel event, a D-Bus signal, a message from another process, a file
+changing, or a deadline of its own. Nothing looks again "every N
+seconds" in case something changed. A periodic look is allowed only as a
+logged fallback where the event source is missing (inotify or kernel
+uevents not available), and for real timing (playback pacing, position
+reports while playing).
+
+**Where the events come from.**
+
+| Process | Follows | Through |
+|---|---|---|
+| btd | BlueZ's adapter and devices | `tvos_dbus::Follower`: `InterfacesAdded` / `InterfacesRemoved` / `PropertiesChanged`, one full read at start and when bluetoothd restarts (`NameOwnerChanged`) |
+| netd | iwd's station and networks | the same follower; `GetOrderedNetworks` asked again on each change (iwd has no signal-strength property) |
+| audiod | sound cards; jacks and HDMI ELD; Bluetooth sinks | kernel uevents (`sound`); ALSA control events (`SNDRV_CTL_IOCTL_SUBSCRIBE_EVENTS`); the follower on bluez-alsa |
+| cecd | adapters; its own addresses; the TV's EDID for a Pulse-Eight | uevents (`cec`, `tty`, `drm`); the CEC device's events (`CEC_DQEVENT`) |
+| every reader of the settings | the settings file | inotify on its directory (`tvos_settings::Reader::watched`) |
+| the shell | audiod, init, cecd, netd, btd, devd | a subscription to each: the service pushes its status on every change (`Publisher`) |
+| the player | the active output | a subscription to audiod |
+| the shell's display loop | a frame published while paused | `PlayerEvent::Frame` |
+| the shell's deadlines | toasts, the deferred save, the screen saver, the clock... | one timer set for the earliest (`Shell::next_tick`) |
+| the input reader | `/dev/input` | inotify only (no periodic rescan) |
+| clients of a service or of D-Bus | its socket appearing | inotify on the run directory (`Connection::connect_wait`, `SystemBus::wait`) |
+
+**Rules that keep it working.**
+
+- Subscribe before reading the current state, so nothing that changes in
+  between is missed.
+- A service's loop is woken (`tvos_ipc::Wake`) by everything its status
+  depends on: signals, requests that change its state, the settings file.
+  Wakes that come while it works are merged.
+- A loop that waits on deadlines only counts the ones still ahead: a
+  deadline in the past whose condition isn't met yet (a mode revert
+  waiting for the player to close) is looked at on the next event, never
+  in a busy loop.
+- Signals are drained as they come and never behind a lock held across a
+  D-Bus call (zbus stops reading the connection while a subscription's
+  queue is full).
+
+**Why.** Polling costs CPU and wake-ups on an idle box, and still shows
+changes late (up to a period). With events, an idle TV OS sleeps, and a
+change shows as soon as it happens.

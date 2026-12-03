@@ -2,9 +2,12 @@
 //!
 //! iwd does the radio work: scanning, WPA2/WPA3 handshakes, roaming, and
 //! remembering networks (in $STATE_DIRECTORY, /data/iwd). netd:
-//!   - turns iwd's objects into `WifiStatus` for the shell (polled every
-//!     second: simpler and sturdier than tracking every signal, and fast
-//!     enough for a TV);
+//!   - turns iwd's objects into `WifiStatus` for the shell, as they change:
+//!     a `Follower` keeps a copy current from iwd's signals, and the loop
+//!     sleeps until one comes or the settings file changes. iwd has no
+//!     signal property on its networks: their order and strength come from
+//!     `GetOrderedNetworks`, asked again on each change (a scan ending is
+//!     one);
 //!   - forwards the shell's scan / connect / disconnect / forget requests;
 //!   - answers iwd's password questions through an agent, with the password
 //!     the shell sent for that attempt (held in memory only until the
@@ -18,13 +21,13 @@
 //!   - registers its agent again whenever iwd's bus name changes (iwd
 //!     restarted, however fast);
 //!   - keeps the radio on or off as the `wifi_enabled` setting says (iwd
-//!     doesn't remember it, so it is applied at every poll).
+//!     doesn't remember it, so it is applied whenever iwd or the setting
+//!     changes).
 
 use crate::{links, Shared};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
-use tvos_dbus::{bus_owner, managed_objects, prop, Objects, Props, SystemBus};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use tvos_dbus::{bus_owner, prop, Follower, Objects, Props, SystemBus};
 use tvos_ipc::*;
 use zbus::blocking::Connection;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
@@ -45,6 +48,14 @@ struct Ctl {
 }
 
 static CTL: OnceLock<Ctl> = OnceLock::new();
+/// iwd's objects, kept current from its signals.
+static IWD_OBJECTS: OnceLock<Follower> = OnceLock::new();
+/// Wakes the Wi-Fi loop.
+static WAKE: LazyLock<Wake> = LazyLock::new(Wake::new);
+
+fn wake() {
+    WAKE.wake();
+}
 
 #[derive(Debug, zbus::DBusError)]
 #[zbus(prefix = "net.connman.iwd.Agent.Error")]
@@ -88,8 +99,8 @@ impl Agent {
     }
 }
 
-fn objects(conn: &Connection) -> zbus::Result<Objects> {
-    managed_objects(conn, IWD, "/")
+fn objects() -> Option<Objects> {
+    IWD_OBJECTS.get()?.objects()
 }
 
 fn prop_str(props: &Props, key: &str) -> Option<String> {
@@ -213,11 +224,12 @@ pub fn run(shared: Shared) {
     let mut joined: Option<(String, String)> = None;
     let mut announced = false;
     let mut in_range: Vec<String> = Vec::new();
-    let mut settings = tvos_settings::Reader::new();
+    let mut settings = tvos_settings::Reader::watched(wake);
+    IWD_OBJECTS.get_or_init(|| Follower::start(&ctl.bus, IWD, "/", wake));
     loop {
         let conn = ctl.bus.wait();
-        match objects(&conn) {
-            Ok(objs) => {
+        match objects() {
+            Some(objs) => {
                 // The radio as the setting says.
                 let want = settings.get().wifi_enabled;
                 if let Some((dev, name, powered)) = station(&objs) {
@@ -275,18 +287,17 @@ pub fn run(shared: Shared) {
                 }
                 shared.lock().unwrap().set_wifi(st);
             }
-            Err(e) => {
+            None => {
                 // iwd not running (yet, or restarting), or the bus itself
                 // went away: no Wi-Fi to show. A new connection registers
                 // the agent again.
-                ctl.bus.check(&e);
                 if agent_owner.take().is_some() {
-                    log::warn!("wifi: lost iwd ({e})");
+                    log::warn!("wifi: lost iwd");
                 }
                 shared.lock().unwrap().set_wifi(None);
             }
         }
-        std::thread::sleep(Duration::from_secs(1));
+        WAKE.wait(None);
     }
 }
 
@@ -323,7 +334,7 @@ fn connect_error(e: &zbus::Error, had_password: bool) -> String {
 pub fn command(shared: &Shared, req: NetRequest) -> Result<(), String> {
     let ctl = CTL.get().ok_or("Wi-Fi isn't available (iwd isn't running)")?;
     let conn = ctl.bus.get().ok_or("Wi-Fi isn't available (no system bus)")?;
-    let objs = objects(&conn).map_err(|e| format!("Wi-Fi isn't available: {e}"))?;
+    let objs = objects().ok_or("Wi-Fi isn't available (iwd isn't running)")?;
     let (dev, _, powered) = station(&objs).ok_or("No Wi-Fi adapter")?;
     if !powered {
         return Err("Wi-Fi is off".into());

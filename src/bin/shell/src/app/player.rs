@@ -216,6 +216,7 @@ impl Shell {
                 }
             }
             PlayerEvent::Position { position_ms } => self.player.position_ms = position_ms,
+            PlayerEvent::Frame => {}
             PlayerEvent::Tracks { audio, subtitle } => self.player.tracks = (audio, subtitle),
             PlayerEvent::Error { message } => {
                 self.toast(message, 2);

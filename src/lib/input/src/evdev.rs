@@ -2,7 +2,7 @@ use crate::{Bus, DeviceKind, InputDevice, InputEvent, KeyboardKey, Repeater};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tvos_ipc::Action;
@@ -356,36 +356,22 @@ struct Device {
     dropping: bool,
 }
 
-/// How often /dev/input is read again anyway: every 2 s without inotify,
-/// rarely with it (a missed event can't hide a device for long).
+/// Without inotify (an odd development kernel), how often /dev/input is
+/// read again for new devices. With it, it is read only when it changes
+/// (a node made, removed, or its permissions set, which also covers a node
+/// that couldn't be opened when it appeared).
 const RESCAN_POLLING: Duration = Duration::from_secs(2);
-const RESCAN_WATCHED: Duration = Duration::from_secs(30);
 
-/// inotify on the input directory: a new device is seen at once, not at
-/// the next rescan.
-struct DirWatch(OwnedFd);
-
-impl DirWatch {
-    fn new(dir: &Path) -> Option<Self> {
-        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        if fd < 0 {
-            return None;
+/// inotify on the input directory: a new device is seen at once.
+/// ATTRIB: devtmpfs creates the node, then its mode may change.
+fn dir_watch(dir: &Path) -> Option<tvos_watch::DirWatch> {
+    let mask = tvos_watch::IN_CREATE | tvos_watch::IN_ATTRIB | tvos_watch::IN_DELETE | tvos_watch::IN_MOVED_TO;
+    match tvos_watch::DirWatch::new(dir, mask) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            log::warn!("input: no inotify on {} ({e}); looking for devices every {RESCAN_POLLING:?}", dir.display());
+            None
         }
-        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-        let c = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
-        // ATTRIB: devtmpfs creates the node, then its mode may change.
-        let mask = libc::IN_CREATE | libc::IN_ATTRIB | libc::IN_DELETE | libc::IN_MOVED_TO;
-        (unsafe { libc::inotify_add_watch(fd.as_raw_fd(), c.as_ptr(), mask) } >= 0).then_some(Self(fd))
-    }
-
-    /// Read every pending event; were there any?
-    fn drain(&self) -> bool {
-        let mut buf = [0u8; 4096];
-        let mut any = false;
-        while unsafe { libc::read(self.0.as_raw_fd(), buf.as_mut_ptr() as *mut _, buf.len()) } > 0 {
-            any = true;
-        }
-        any
     }
 }
 
@@ -403,7 +389,7 @@ pub struct EvdevReader {
     repeat_from: Option<(u64, u16, u16)>, // device, event type, physical code
     next_id: u64,
     last_scan: Option<Instant>,
-    watch: Option<DirWatch>,
+    watch: Option<tvos_watch::DirWatch>,
     /// A device came or went since `take_devices_changed`.
     devices_changed: bool,
 }
@@ -421,7 +407,7 @@ impl EvdevReader {
             repeat_from: None,
             next_id: 0,
             last_scan: None,
-            watch: DirWatch::new(dir.as_ref()),
+            watch: dir_watch(dir.as_ref()),
             devices_changed: true,
         }
     }
@@ -502,12 +488,22 @@ impl EvdevReader {
     pub fn next_events(&mut self) -> Vec<InputEvent> {
         loop {
             let now = Instant::now();
-            let every = if self.watch.is_some() { RESCAN_WATCHED } else { RESCAN_POLLING };
-            if self.last_scan.is_none_or(|t| now.duration_since(t) > every) {
+            // Watched: at start, then only on the watch's events.
+            let every = if self.watch.is_some() { None } else { Some(RESCAN_POLLING) };
+            let due = match (self.last_scan, every) {
+                (None, _) => true,
+                (Some(t), Some(every)) => now.duration_since(t) > every,
+                (Some(_), None) => false,
+            };
+            if due {
                 self.rescan();
                 self.last_scan = Some(now);
             }
-            let timeout = self.repeater.timeout(now).unwrap_or(every).min(every);
+            let timeout = match (self.repeater.timeout(now), every) {
+                (Some(r), Some(e)) => Some(r.min(e)),
+                (r, e) => r.or(e),
+            };
+            let timeout_ms = timeout.map_or(-1, |t| t.as_millis().min(i32::MAX as u128) as i32);
             let mut fds: Vec<libc::pollfd> = self
                 .devices
                 .iter()
@@ -515,9 +511,9 @@ impl EvdevReader {
                 .collect();
             // The directory watch goes last.
             if let Some(w) = &self.watch {
-                fds.push(libc::pollfd { fd: w.0.as_raw_fd(), events: libc::POLLIN, revents: 0 });
+                fds.push(libc::pollfd { fd: w.as_raw_fd(), events: libc::POLLIN, revents: 0 });
             }
-            unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout.as_millis() as i32) };
+            unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
 
             let mut out = Vec::new();
             let mut dead = Vec::new();
@@ -543,7 +539,7 @@ impl EvdevReader {
             for i in dead.into_iter().rev() {
                 self.remove(i);
             }
-            if self.watch.as_ref().is_some_and(|w| w.drain()) {
+            if self.watch.as_ref().is_some_and(|w| !w.drain().is_empty()) {
                 self.rescan();
                 self.last_scan = Some(Instant::now());
             }

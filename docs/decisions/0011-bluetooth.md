@@ -14,8 +14,8 @@
   `bluealsa:DEV=<address>,PROFILE=a2dp` like any PCM (wrapped in `plug`,
   which converts rate and format). The plugin's delay includes the
   Bluetooth link, so the audio clock stays right.
-- **btd** is our side, the way netd is for iwd (decision 0009): it polls
-  BlueZ over D-Bus every second and gives the shell a `BtStatus`; it scans,
+- **btd** is our side, the way netd is for iwd (decision 0009): it follows
+  BlueZ's objects through its D-Bus signals (decision 0020) and gives the shell a `BtStatus`; it scans,
   pairs and connects on the shell's request; its agent answers BlueZ's pairing questions only for
   pairings the user started from Settings, and sends the code a keyboard
   must type to the shell. The agent is registered again whenever

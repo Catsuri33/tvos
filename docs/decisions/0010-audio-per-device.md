@@ -32,7 +32,7 @@ headset, DAC or speaker. Each device keeps its own
   Bluetooth stream) and `audio-formats.toml` allows are offered; a saved
   value the device doesn't take counts as Auto and stays saved. The
   player follows the device and its settings while a video plays (it
-checks every 2 s) and picks the format again from where it is.
+subscribes to audiod, which says when they change) and picks the format again from where it is.
 
 Plug the headset in and its settings apply; unplug it and the TV's are
 back. Devices are remembered while unplugged (listed as "Not connected",
@@ -49,8 +49,9 @@ plugged in last; at boot a USB device counts as plugged in after HDMI) or a
 specific device, used whenever it is connected. The shell says "Sound on
 <device>" when it changes.
 
-**Who applies it.** audiod reads the settings file on each scan (every 2 s)
-and reports per output what will actually happen: `passthrough` (formats
+**Who applies it.** audiod reads the settings file whenever the shell
+writes it (and looks at its outputs again when a card, jack, ELD or
+Bluetooth device changes; decision 0020), and reports per output what will actually happen: `passthrough` (formats
 sent as bitstreams with this device's settings), `max_pcm_channels`,
 `pcm_rate` and `pcm_sample_bits` (None: Auto), `delay_ms`, next to what
 the device supports (`pcm_rates`, `pcm_bits`, `pcm_channels`: what

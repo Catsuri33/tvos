@@ -600,7 +600,16 @@ fn shutdown(services: &mut [Service], mounts: &[MountSpec], reboot: bool) -> ! {
     }
 }
 
-fn control_server(tx: mpsc::Sender<Control>, status: Arc<Mutex<Vec<ServiceStatus>>>) {
+/// The services as clients see them, and who follows them. Subscribers
+/// are written to by the publisher's own threads, with a bounded queue: a
+/// client that stops reading is dropped, it never blocks PID 1.
+#[derive(Default)]
+struct Status {
+    services: Vec<ServiceStatus>,
+    publisher: Publisher,
+}
+
+fn control_server(tx: mpsc::Sender<Control>, status: Arc<Mutex<Status>>) {
     let spawned = std::thread::Builder::new().name("init.sock".into()).spawn(move || {
         let server = match Server::bind("init") {
             Ok(s) => s,
@@ -614,9 +623,14 @@ fn control_server(tx: mpsc::Sender<Control>, status: Arc<Mutex<Vec<ServiceStatus
             };
             while let Ok(Some(req)) = c.recv::<InitRequest>() {
                 let resp = match req {
-                    InitRequest::Status => InitResponse::Services { services: status.lock().unwrap().clone() },
+                    InitRequest::Status => InitResponse::Services { services: status.lock().unwrap().services.clone() },
+                    InitRequest::Subscribe => {
+                        let s = status.lock().unwrap();
+                        s.publisher.subscribe(&c, &InitResponse::Services { services: s.services.clone() });
+                        continue;
+                    }
                     InitRequest::Restart { service } => {
-                        let known = status.lock().unwrap().iter().any(|s| s.name == service);
+                        let known = status.lock().unwrap().services.iter().any(|s| s.name == service);
                         if known {
                             send(Control::Restart(service));
                             InitResponse::Ok
@@ -697,7 +711,7 @@ fn main() {
         .map(|spec| Service { spec: spec.clone(), pid: None, restarts: 0, recent_failures: vec![], restart_at: None, stopping: false, kill_at: None })
         .collect();
 
-    let status = Arc::new(Mutex::new(Vec::new()));
+    let status = Arc::new(Mutex::new(Status::default()));
     let (tx, rx) = mpsc::channel();
     control_server(tx, status.clone());
 
@@ -790,8 +804,9 @@ fn main() {
             .map(|s| ServiceStatus { name: s.spec.name.clone(), pid: s.pid, restarts: s.restarts, running: s.pid.is_some() })
             .collect();
         let mut current = status.lock().unwrap();
-        if *current != st {
-            *current = st;
+        if current.services != st {
+            current.services = st;
+            current.publisher.publish(&InitResponse::Services { services: current.services.clone() });
         }
     }
 }

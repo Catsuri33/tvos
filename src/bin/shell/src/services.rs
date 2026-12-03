@@ -44,7 +44,18 @@ impl Services {
             _ => None,
         }, || Some(Update::Bt(None)));
         spawn_subscription("devd", DevRequest::Subscribe, sink.clone(), |ev: DevEvent| Some(Update::Dev(ev)), || None);
-        spawn_poller(sink.clone());
+        spawn_subscription("audiod", AudioRequest::Subscribe, sink.clone(), |r: AudioResponse| match r {
+            AudioResponse::Status(s) => Some(Update::Audio(Some(s))),
+            _ => None,
+        }, || Some(Update::Audio(None)));
+        spawn_subscription("init", InitRequest::Subscribe, sink.clone(), |r: InitResponse| match r {
+            InitResponse::Services { services } => Some(Update::Services(Some(services))),
+            _ => None,
+        }, || Some(Update::Services(None)));
+        spawn_subscription("cecd", CecRequest::Subscribe, sink.clone(), |r: CecResponse| match r {
+            CecResponse::Status(s) => Some(Update::Cec(Some(s))),
+            _ => None,
+        }, || Some(Update::Cec(None)));
         spawn_shell_server(sink.clone());
         let (player_tx, player_rx) = mpsc::channel();
         spawn_player(sink, player_rx);
@@ -79,7 +90,9 @@ impl Services {
 }
 
 /// Follow a service that pushes its status: subscribe, forward every
-/// message, and when the connection drops say so (`lost`) and reconnect.
+/// message, and when the connection drops say so (`lost`) and reconnect:
+/// at once if it is still there (it dropped a slow subscriber), else when
+/// its socket is made again (it restarted).
 fn spawn_subscription<Req, Msg>(
     service: &'static str,
     subscribe: Req,
@@ -92,75 +105,33 @@ fn spawn_subscription<Req, Msg>(
 {
     std::thread::Builder::new()
         .name(service.into())
-        .spawn(move || loop {
-            if let Ok(mut c) = Connection::connect(service) {
-                if c.send(&subscribe).is_ok() {
-                    while let Ok(Some(msg)) = c.recv::<Msg>() {
-                        if let Some(u) = forward(msg) {
-                            sink(u);
+        .spawn(move || {
+            let mut connected = true;
+            loop {
+                if let Ok(mut c) = Connection::connect_wait(service, None) {
+                    connected = true;
+                    let mut got = false;
+                    if c.send(&subscribe).is_ok() {
+                        while let Ok(Some(msg)) = c.recv::<Msg>() {
+                            got = true;
+                            if let Some(u) = forward(msg) {
+                                sink(u);
+                            }
                         }
                     }
+                    if !got {
+                        // Accepted and closed without a word (a build
+                        // without subscriptions?): not again at once.
+                        log::warn!("{service}: subscription refused; trying again in a second");
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
                 }
-            }
-            if let Some(u) = lost() {
-                sink(u);
-            }
-            std::thread::sleep(Duration::from_secs(2));
-        })
-        .expect("spawn");
-}
-
-/// A connection kept open to a service that is only polled. Calls time
-/// out, so a hung service shows as unreachable instead of freezing the
-/// others, and a broken connection is reopened on the next poll.
-struct Polled {
-    service: &'static str,
-    conn: Option<Connection>,
-}
-
-impl Polled {
-    fn new(service: &'static str) -> Self {
-        Self { service, conn: None }
-    }
-
-    fn call<Req: serde::Serialize, Resp: serde::de::DeserializeOwned>(&mut self, req: &Req) -> Option<Resp> {
-        if self.conn.is_none() {
-            let c = Connection::connect(self.service).ok()?;
-            c.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-            self.conn = Some(c);
-        }
-        let r = self.conn.as_mut()?.call(req);
-        if r.is_err() {
-            self.conn = None;
-        }
-        r.ok()
-    }
-}
-
-/// audiod, init and cecd have no subscription: their status is asked for
-/// every 3 s.
-fn spawn_poller(sink: Sink) {
-    std::thread::Builder::new()
-        .name("poll".into())
-        .spawn(move || {
-            let (mut audiod, mut init, mut cecd) = (Polled::new("audiod"), Polled::new("init"), Polled::new("cecd"));
-            loop {
-                let audio = match audiod.call(&AudioRequest::Status) {
-                    Some(AudioResponse::Status(s)) => Some(s),
-                    _ => None,
-                };
-                sink(Update::Audio(audio));
-                let services = match init.call(&InitRequest::Status) {
-                    Some(InitResponse::Services { services }) => Some(services),
-                    _ => None,
-                };
-                sink(Update::Services(services));
-                let cec = match cecd.call(&CecRequest::Status) {
-                    Some(CecResponse::Status(s)) => Some(s),
-                    _ => None,
-                };
-                sink(Update::Cec(cec));
-                std::thread::sleep(Duration::from_secs(3));
+                if connected {
+                    connected = false;
+                    if let Some(u) = lost() {
+                        sink(u);
+                    }
+                }
             }
         })
         .expect("spawn");

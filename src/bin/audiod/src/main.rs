@@ -12,14 +12,19 @@
 //! Bluetooth headphones and speakers are outputs too, from bluez-alsa (see
 //! `bluetooth`).
 //!
+//! Outputs are looked at again only when something says they changed: a
+//! sound card or one of its controls (`events`: jacks, HDMI ELD),
+//! bluez-alsa's D-Bus signals, or the settings file. Clients subscribe
+//! (`AudioRequest::Subscribe`) and get the status after every change.
+//!
 //! Not in this build: UI sounds (there is no request for them yet).
 
 mod bluetooth;
+mod events;
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
 use tvos_alsa::{
     analog_outputs, enabled_passthrough, fixed_bits, fixed_rate, hdmi_pins, max_channels, passthrough_formats, pcm_bit_choices, pcm_channel_choices,
     pcm_rate_choices, unmute_analog, usb_outputs, AnalogOutput, SinkCaps,
@@ -113,7 +118,7 @@ fn scan(
     arrivals: &mut Arrivals,
     unmuted: &mut Unmuted,
     proc_asound: &Path,
-    bus: Option<(&zbus::blocking::Connection, &tvos_dbus::SystemBus)>,
+    bluealsa: Option<(&zbus::blocking::Connection, &tvos_dbus::Objects)>,
 ) -> AudioStatus {
     let mut outputs: Vec<AudioOutput> = Vec::new();
     // Order of appearance decides Auto at boot (the last one wins): built-in
@@ -154,7 +159,7 @@ fn scan(
         outputs.push(output(policy, settings, usb.device_id(), usb.name.clone(), OutputKind::Usb, &usb.caps, Some(format!("hw:{},0", usb.card))));
     }
     // Bluetooth headphones and speakers, in the order they connected.
-    for bt in bus.map(|(c, b)| bluetooth::outputs(c, b)).unwrap_or_default() {
+    for bt in bluealsa.map(|(c, objs)| bluetooth::outputs(c, objs)).unwrap_or_default() {
         outputs.push(output(policy, settings, bt.device_id(), bt.name.clone(), OutputKind::Bluetooth, &bt.caps, Some(bt.pcm.clone())));
     }
     // Two identical devices: the second gets a suffix so each has its own id.
@@ -193,21 +198,29 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let status = Arc::new(Mutex::new(AudioStatus::default()));
+    let shared = Arc::new(Mutex::new(Shared::default()));
     {
-        let status = status.clone();
+        let shared = shared.clone();
         std::thread::spawn(move || {
             let mut last: Option<AudioStatus> = None;
             let mut arrivals = Arrivals::default();
             let mut unmuted = Unmuted::new();
+            let wake = Wake::new();
+            events::spawn(wake.clone());
             // The system bus, for Bluetooth outputs (none without it); a
             // new connection after a D-Bus restart.
-            let bus = tvos_dbus::SystemBus::new(|_| Ok(()));
-            // The shell writes the settings; re-read when the file changes.
-            let mut settings = tvos_settings::Reader::new();
+            static BUS: OnceLock<tvos_dbus::SystemBus> = OnceLock::new();
+            let bus = BUS.get_or_init(|| tvos_dbus::SystemBus::new(|_| Ok(())));
+            let w = wake.clone();
+            let bluealsa = tvos_dbus::Follower::start(bus, "org.bluealsa", "/org/bluealsa", move || w.wake());
+            // The shell writes the settings.
+            let w = wake.clone();
+            let mut settings = tvos_settings::Reader::watched(move || w.wake());
             loop {
                 let conn = bus.get();
-                let s = scan(&policy, settings.get(), &mut arrivals, &mut unmuted, Path::new("/proc/asound"), conn.as_ref().map(|c| (c, &bus)));
+                let objs = bluealsa.objects();
+                let bt = conn.as_ref().zip(objs.as_ref());
+                let s = scan(&policy, settings.get(), &mut arrivals, &mut unmuted, Path::new("/proc/asound"), bt);
                 if last.as_ref() != Some(&s) {
                     for o in &s.outputs {
                         log::info!(
@@ -229,9 +242,9 @@ fn main() {
                         log::info!("no audio output connected");
                     }
                     last = Some(s.clone());
+                    shared.lock().unwrap().set_status(s);
                 }
-                *status.lock().unwrap() = s;
-                std::thread::sleep(Duration::from_secs(2));
+                wake.wait(None);
             }
         });
     }
@@ -245,13 +258,34 @@ fn main() {
     server.serve(move |mut c| {
         while let Ok(Some(req)) = c.recv::<AudioRequest>() {
             let resp = match req {
-                AudioRequest::Status => AudioResponse::Status(status.lock().unwrap().clone()),
+                AudioRequest::Status => AudioResponse::Status(shared.lock().unwrap().status.clone()),
+                AudioRequest::Subscribe => {
+                    let s = shared.lock().unwrap();
+                    s.publisher.subscribe(&c, &AudioResponse::Status(s.status.clone()));
+                    continue;
+                }
             };
             if c.send(&resp).is_err() {
                 return;
             }
         }
     });
+}
+
+/// The status and who follows it.
+#[derive(Default)]
+struct Shared {
+    status: AudioStatus,
+    publisher: Publisher,
+}
+
+impl Shared {
+    fn set_status(&mut self, s: AudioStatus) {
+        if self.status != s {
+            self.status = s;
+            self.publisher.publish(&AudioResponse::Status(self.status.clone()));
+        }
+    }
 }
 
 #[cfg(test)]

@@ -51,14 +51,49 @@ impl Connection {
         Self::new(UnixStream::connect(socket_path(service))?)
     }
 
-    /// Connect, retrying for up to `timeout` while the service starts.
+    /// Connect, waiting up to `timeout` while the service starts.
     pub fn connect_retry(service: &str, timeout: Duration) -> io::Result<Self> {
-        let start = std::time::Instant::now();
+        Self::connect_wait(service, Some(timeout))
+    }
+
+    /// Connect, waiting for the service as long as `timeout` allows
+    /// (`None`: as long as it takes). Not running, it is waited for asleep:
+    /// inotify says when its socket is made again (`Server::bind` replaces
+    /// it). Just made, the socket may not accept yet (between bind and
+    /// listen): a few quick tries cover that.
+    pub fn connect_wait(service: &str, timeout: Option<Duration>) -> io::Result<Self> {
+        let deadline = timeout.map(|t| std::time::Instant::now() + t);
+        let left = || deadline.map(|d| d.saturating_duration_since(std::time::Instant::now()));
+        let path = socket_path(service);
+        let dir = run_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let watch = tvos_watch::DirWatch::new(&dir, tvos_watch::IN_CREATE | tvos_watch::IN_MOVED_TO);
+        let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
         loop {
-            match Self::connect(service) {
-                Ok(c) => return Ok(c),
-                Err(e) if start.elapsed() >= timeout => return Err(e),
-                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            // Right after a new socket appeared, try a few times.
+            let mut last = None;
+            for wait_ms in [0u64, 10, 30, 100] {
+                std::thread::sleep(Duration::from_millis(wait_ms));
+                match Self::connect(service) {
+                    Ok(c) => return Ok(c),
+                    Err(e) => last = Some(e),
+                }
+            }
+            let err = last.unwrap_or_else(|| io::Error::other("no attempt"));
+            if left().is_some_and(|l| l.is_zero()) {
+                return Err(err);
+            }
+            match &watch {
+                Ok(w) => {
+                    // Until the socket is made again (or the time is up).
+                    loop {
+                        let names = w.wait(left());
+                        if names.is_empty() || names.iter().any(|n| *n == name || n.is_empty()) {
+                            break;
+                        }
+                    }
+                }
+                Err(_) => std::thread::sleep(left().map_or(Duration::from_secs(1), |l| l.min(Duration::from_secs(1)))),
             }
         }
     }

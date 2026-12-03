@@ -103,8 +103,8 @@ device goes away or drops events.
 
 HDMI-CEC stays in cecd. It brings up Pulse-Eight serial adapters, reads
 `/dev/cec*` and maps received operands through `cec.toml` to the same
-shell actions. It checks the Pulse-Eight physical address against the
-display's EDID every 5 s and answers Request Active Source while the
+shell actions. It sets the Pulse-Eight physical address from the
+display's EDID whenever a display is plugged or changes (DRM uevents) and answers Request Active Source while the
 box is selected. See [decision 0018](decisions/0018-input-devices.md).
 
 ## What this build does not do yet

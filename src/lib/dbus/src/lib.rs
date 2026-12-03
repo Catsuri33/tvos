@@ -12,6 +12,8 @@ use std::sync::Mutex;
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
+mod follow;
+pub use follow::Follower;
 pub use zbus;
 
 /// One interface's properties.
@@ -67,6 +69,16 @@ pub fn bus_owner(bus: &Connection, service: &str) -> Option<(String, String)> {
     Some((owner, bus.unique_name()?.to_string()))
 }
 
+/// Where the system bus listens: `DBUS_SYSTEM_BUS_ADDRESS`'s path, or the
+/// standard one.
+fn system_bus_socket() -> std::path::PathBuf {
+    std::env::var("DBUS_SYSTEM_BUS_ADDRESS")
+        .ok()
+        .and_then(|a| a.split(';').find_map(|t| t.strip_prefix("unix:path=").map(|p| p.split(',').next().unwrap_or(p).to_string())))
+        .unwrap_or_else(|| "/run/dbus/system_bus_socket".into())
+        .into()
+}
+
 /// The connection itself failed (the bus went away), as opposed to the
 /// call being refused or the service being absent.
 pub fn is_disconnect(e: &zbus::Error) -> bool {
@@ -104,14 +116,25 @@ impl SystemBus {
         c.clone()
     }
 
-    /// Wait until the bus is there.
+    /// Wait until the bus is there: asleep until dbus-daemon makes its
+    /// socket, then, if it isn't answering yet, a second at a time.
     pub fn wait(&self) -> Connection {
         loop {
             if let Some(c) = self.get() {
                 return c;
             }
-            std::thread::sleep(std::time::Duration::from_secs(1));
+            let socket = system_bus_socket();
+            if socket.exists() {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            } else {
+                tvos_watch::wait_for(&socket, None);
+            }
         }
+    }
+
+    /// Drop the connection (it broke): the next `get` opens a new one.
+    pub fn reset(&self) {
+        *self.conn.lock().unwrap() = None;
     }
 
     /// After a failed call: if the connection itself broke, drop it so the

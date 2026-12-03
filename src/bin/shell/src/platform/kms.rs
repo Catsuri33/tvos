@@ -29,8 +29,6 @@ enum Event {
 
 struct Proxy(Sender<Event>);
 
-/// How often the loop looks at a paused video's ring for a new frame.
-const PAUSED_POLL: Duration = Duration::from_millis(40);
 
 impl EventLoopProxy for Proxy {
     fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
@@ -193,15 +191,11 @@ impl Platform for Kms {
                 // Frames are due every few milliseconds; presenting waits
                 // for the refresh.
                 Duration::from_millis(3)
-            } else if playing_video {
-                // Paused (or not started): no frame falls due with time.
-                // Still look now and then for one the player publishes
-                // without a word (a seek while paused); its messages wake
-                // the loop anyway.
-                slint::platform::duration_until_next_timer_update()
-                    .unwrap_or(PAUSED_POLL)
-                    .min(PAUSED_POLL)
             } else {
+                // Idle, or video paused (or not started): no frame falls
+                // due with time. A frame published meanwhile (a seek while
+                // paused) comes with `PlayerEvent::Frame`, which wakes the
+                // loop like any message.
                 slint::platform::duration_until_next_timer_update()
                     .unwrap_or(Duration::from_secs(1))
                     .min(Duration::from_secs(1))
