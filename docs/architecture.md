@@ -73,7 +73,8 @@ Backends (`src/bin/shell/src/platform/`):
 * `kms`: the device. Opens `/dev/dri/card*`, picks the mode, presents dumb
   buffers (page flips on real GPUs, damage copies on virtual ones; decision
   0007), reads `/dev/input/event*` directly with key repeat at the design
-  system's 8 steps/s. `video.rs` puts the player's frames under the UI.
+  system's 8 steps/s. `video.rs` puts the player's frames under the UI,
+  on a display plane when it can (decision 0017).
 * desktop (in `main.rs`): a Slint window on a development PC; keyboard =
   remote.
 * `headless`: renders PNGs from a scripted key sequence with simulated
@@ -110,10 +111,9 @@ box is selected. See [decision 0018](decisions/0018-input-devices.md).
 
 Stated plainly so nothing pretends otherwise:
 
-* **Video planes and HDR.** Frames are converted and copied by the CPU
-  under the UI; no KMS overlay plane, no HDR output or tone mapping
-  (decision 0003).
-* **Audio passthrough** to receivers: sound is always decoded to PCM.
+* **Tone mapping on the GPU** for curves other than Natural: those run on
+  the CPU, and so do frames that can't go on a display plane (decisions
+  0012, 0017).
 * **A media library, search, profiles, a photo viewer.** The only apps
   are Files and Settings.
 * **UI sounds.**
