@@ -169,6 +169,8 @@ struct Row {
 enum Open {
     #[default]
     Nothing,
+    /// Ask the server for its users again.
+    Retry,
     Address,
     Connect(String),
     User(PublicUser),
@@ -467,7 +469,12 @@ fn teller() -> Option<(Sender<Told>, JoinHandle<()>)> {
             if t.what == Report::Stopped {
                 // Its place, as the server has it now.
                 if let Ok(item) = t.api.item(&t.id) {
-                    later(move |j| j.item_changed(item));
+                    later(move |j| {
+                        // Ids of another server may be the same.
+                        if j.api().is_some_and(|a| a.same_session(&t.api)) {
+                            j.item_changed(item);
+                        }
+                    });
                 }
             }
         }
@@ -668,15 +675,26 @@ impl Jellyfin {
                         l.total = if received == 0 { start } else { total };
                         l.items.extend(items);
                     }
-                    Err(e) => l.error = Some(explain(&e)),
+                    Err(e) => {
+                        let why = explain(&e);
+                        l.error = Some(why.clone());
+                        // The list itself has no room to say so.
+                        if !l.items.is_empty() {
+                            j.app.notify(why, Tone::Info);
+                        }
+                    }
                 }
             },
         );
     }
 
-    /// After every action: load what focus is getting close to.
+    /// After every action: load what focus is getting close to, again if it
+    /// failed.
     fn reconcile(&mut self) {
         if self.place() == Place::Library {
+            if let Some(l) = self.libraries.get_mut(self.nav.section) {
+                l.error = None;
+            }
             self.load_section();
         }
     }
@@ -885,9 +903,19 @@ impl Jellyfin {
         self.busy = true;
         self.error = None;
         let user = name.clone();
-        self.ask(
-            move |api| api.sign_in(&name, &password),
-            move |j, r| {
+        let Some(api) = self.api() else { return };
+        if tvos_app::headless() {
+            log::info!("jellyfin: headless, no request to {}", api.url);
+            return;
+        }
+        let epoch = self.epoch;
+        std::thread::spawn(move || {
+            let r = api.sign_in(&name, &password);
+            later(move |j| {
+                // Nobody waits for it any more: the session made for it goes.
+                if j.epoch != epoch {
+                    return j.drop_session(api, r.ok());
+                }
                 j.busy = false;
                 match r {
                     Ok(u) => j.signed_in(u),
@@ -900,8 +928,8 @@ impl Jellyfin {
                     Err(Error::Status(401)) => j.error = Some("Wrong user name or password.".into()),
                     Err(e) => j.error = Some(explain(&e)),
                 }
-            },
-        );
+            });
+        });
     }
 
     fn signed_in(&mut self, user: User) {
@@ -1054,11 +1082,15 @@ impl Jellyfin {
             });
             return rows;
         }
-        let mut rows: Vec<Row> = self
-            .users
-            .iter()
-            .map(|u| row(&u.name, if u.has_password { "" } else { "No password" }, "accessibility", Open::User(u.clone())))
-            .collect();
+        let mut rows = Vec::new();
+        if self.error.is_some() && self.users.is_empty() {
+            rows.push(row("Try again", "", "restart", Open::Retry));
+        }
+        rows.extend(
+            self.users
+                .iter()
+                .map(|u| row(&u.name, if u.has_password { "" } else { "No password" }, "accessibility", Open::User(u.clone()))),
+        );
         if self.codes {
             rows.push(row("Use your phone", "A code to enter in Jellyfin there; nothing to type here", "phone", Open::Code));
         }
@@ -1165,6 +1197,7 @@ impl Jellyfin {
         }
         match self.setup_rows().get(i).map(|r| r.open.clone()).unwrap_or_default() {
             Open::Nothing => {}
+            Open::Retry => self.load_users(),
             Open::Address => self.type_text(Typing::Server, self.typed_server.clone(), ""),
             Open::Connect(a) => self.connect(&a),
             Open::User(u) if u.has_password => self.type_text(Typing::Password { user: u.name }, String::new(), ""),

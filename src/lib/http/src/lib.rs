@@ -68,6 +68,13 @@ impl Client {
         read(with(self.agent.get(url), headers).call()?, limit)
     }
 
+    /// GET, with the URL that answered: another one after a redirect.
+    pub fn get_located(&self, url: &str, headers: &Headers, limit: u64) -> Result<(Vec<u8>, String), Error> {
+        let r = with(self.agent.get(url), headers).call()?;
+        let located = r.get_url().to_string();
+        Ok((read(r, limit)?, located))
+    }
+
     /// POST of a JSON document.
     pub fn post(&self, url: &str, headers: &Headers, json: &str, limit: u64) -> Result<Vec<u8>, Error> {
         read(with(self.agent.post(url), headers).set("Content-Type", "application/json").send_string(json)?, limit)

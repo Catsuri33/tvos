@@ -226,6 +226,20 @@ export component JellyfinScreen {
         font-weight: 600;
         letter-spacing: -1px;
     }
+    // Not in the list, where a long one would push it off the screen.
+    if root.setup && root.empty-text != "": Text {
+        x: 96px;
+        y: 840px;
+        width: 648px;
+        height: 200px;
+        text: root.empty-text;
+        horizontal-alignment: center;
+        overflow: elide;
+        color: root.error ? Theme.danger : Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 26px;
+        wrap: word-wrap;
+    }
     if root.setup: Text {
         x: 96px;
         y: 760px;
@@ -394,9 +408,9 @@ export component JellyfinScreen {
             tone: r.tone;
             focused: root.active && (root.place != 1 || root.in-content) && root.focus-index == root.first + i;
         }
-        if root.empty-text != "": Text {
+        if !root.setup && root.empty-text != "": Text {
             x: 24px;
-            y: root.setup ? 24px + root.rows.length * root.row-pitch + 16px : 24px;
+            y: 24px;
             width: root.list-width;
             text: root.empty-text;
             color: root.error ? Theme.danger : Theme.text-2;

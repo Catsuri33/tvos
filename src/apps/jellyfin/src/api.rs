@@ -206,22 +206,26 @@ fn is_local(host: &str) -> bool {
 pub fn candidates(typed: &str) -> Vec<String> {
     // As copied from a browser: "http://nas:8096/web/#/home".
     let t = typed.trim().split(['#', '?']).next().unwrap_or_default();
-    let t = t.trim_end_matches("index.html").trim_end_matches('/');
-    let t = t.strip_suffix("/web").unwrap_or(t).trim_end_matches('/');
     let lower = t.to_ascii_lowercase();
-    if t.is_empty() || t.contains(|c: char| c.is_whitespace() || c.is_control() || c == '@') {
+    let scheme = ["http://", "https://"].into_iter().find(|s| lower.starts_with(s));
+    let t = &t[scheme.map_or(0, str::len)..];
+    if t.contains("://") || t.contains(|c: char| c.is_whitespace() || c.is_control() || c == '@') {
         return vec![];
     }
-    for scheme in ["http://", "https://"] {
-        if lower.starts_with(scheme) {
-            let rest = &t[scheme.len()..];
-            return if rest.is_empty() { vec![] } else { vec![format!("{scheme}{rest}")] };
-        }
-    }
-    if t.contains("://") || t.ends_with(':') {
+    let (host, path) = t.split_once('/').unwrap_or((t, ""));
+    // Letter case says nothing in a host: one server is listed once.
+    let host = host.to_ascii_lowercase();
+    if host.is_empty() || (scheme.is_none() && path.is_empty() && host.ends_with(':')) {
         return vec![];
     }
-    let (host, path) = t.split_once('/').map(|(h, p)| (h, format!("/{p}"))).unwrap_or((t, String::new()));
+    // "/web" is only dropped from the path: a host may have that name.
+    let path = format!("/{path}");
+    let path = path.trim_end_matches("index.html").trim_end_matches('/');
+    let path = path.strip_suffix("/web").unwrap_or(path).trim_end_matches('/');
+    if let Some(scheme) = scheme {
+        return vec![format!("{scheme}{host}{path}")];
+    }
+    let host = host.as_str();
     let has_port = match host.rsplit_once(':') {
         Some((before, port)) => !before.ends_with(':') && port.parse::<u16>().is_ok(),
         None => false,
@@ -239,8 +243,14 @@ pub fn candidates(typed: &str) -> Vec<String> {
 pub fn usual_port(typed: &str) -> Option<String> {
     let first = candidates(typed).into_iter().last()?;
     let (scheme, rest) = first.split_once("://")?;
-    let (host, port) = rest.split('/').next()?.rsplit_once(':')?;
-    let typed_scheme = typed.trim().to_ascii_lowercase().starts_with("http");
+    let host = rest.split('/').next()?;
+    let typed_scheme = ["http://", "https://"].iter().any(|s| typed.trim().to_ascii_lowercase().starts_with(s));
+    let (host, port) = match host.rsplit_once(':').filter(|_| !host.ends_with(']')) {
+        Some(x) => x,
+        // Without a scheme, the usual port was tried already.
+        None if typed_scheme => (host, "0"),
+        None => return None,
+    };
     (port.parse::<u16>().is_ok_and(|p| p != 8096) && is_local(host))
         .then(|| if typed_scheme { format!("{scheme}://{host}:8096") } else { format!("{host}:8096") })
 }
@@ -300,6 +310,11 @@ impl Api {
         parse(&self.http.get(&format!("{}{path}", self.url), &self.headers(), MAX_JSON)?)
     }
 
+    /// Same server, same sign-in.
+    pub fn same_session(&self, other: &Api) -> bool {
+        self.url == other.url && self.user == other.user
+    }
+
     fn post(&self, path: &str, body: &serde_json::Value) -> Result<Vec<u8>, Error> {
         self.http.post(&format!("{}{path}", self.url), &self.headers(), &body.to_string(), MAX_JSON)
     }
@@ -317,12 +332,20 @@ impl Api {
             #[serde(default, deserialize_with = "or_default")]
             server_name: String,
         }
-        let i: Info = self.get("/System/Info/Public")?;
+        const PATH: &str = "/System/Info/Public";
+        let (body, located) = self.http.get_located(&format!("{}{PATH}", self.url), &self.headers(), MAX_JSON)?;
+        let i: Info = parse(&body)?;
+        // Redirected to HTTPS: used from now on, as a sign-in can't follow a
+        // redirect and would send the password in the clear first.
+        let url = match located.strip_suffix(PATH) {
+            Some(u) if u.starts_with("https://") => u.to_string(),
+            _ => self.url.clone(),
+        };
         if !is_id(&i.id) {
             return Err(Error::Network("this isn't a Jellyfin server".into()));
         }
         let name = if i.server_name.is_empty() { "Jellyfin".into() } else { i.server_name };
-        Ok(Server { url: self.url.clone(), name })
+        Ok(Server { url, name })
     }
 
     pub fn public_users(&self) -> Result<Vec<PublicUser>, Error> {
@@ -392,13 +415,15 @@ impl Api {
         #[serde(rename_all = "PascalCase")]
         struct Answer {
             #[serde(default)]
-            items: Vec<Item>,
+            items: Vec<serde_json::Value>,
             #[serde(default)]
             total_record_count: usize,
         }
         let a: Answer = self.get(path)?;
         let received = a.items.len();
-        let items: Vec<Item> = a.items.into_iter().filter(|i| is_id(&i.id)).collect();
+        // One that can't be read is left out, not the whole page.
+        let read = |v| serde_json::from_value::<Item>(v).map_err(|e| log::warn!("jellyfin: item left out: {e}")).ok();
+        let items: Vec<Item> = a.items.into_iter().filter_map(read).filter(|i| is_id(&i.id)).collect();
         Ok(Items { items, received, total: a.total_record_count })
     }
 
@@ -509,7 +534,9 @@ mod tests {
     fn addresses_to_try() {
         assert_eq!(candidates("nas"), ["https://nas", "http://nas:8096", "http://nas"]);
         assert_eq!(candidates(" 192.168.1.5:8096/ "), ["https://192.168.1.5:8096", "http://192.168.1.5:8096"]);
-        assert_eq!(candidates("HTTP://nas/jelly/"), ["http://nas/jelly"]);
+        assert_eq!(candidates("HTTP://NAS/Jelly/"), ["http://nas/Jelly"]);
+        assert_eq!(candidates("http://web"), ["http://web"], "a host of that name");
+        assert_eq!(candidates("https://web/web/#/home"), ["https://web"]);
         assert_eq!(candidates("a.example/jf"), ["https://a.example/jf"], "no plain HTTP outside the home network");
         for copied in ["/web/#/home", "/web/index.html#!/login.html?x=y", "/web", "/web/", "/#/home"] {
             assert_eq!(candidates(&format!("http://10.0.0.9:8096{copied}")), ["http://10.0.0.9:8096"], "{copied}");
@@ -532,7 +559,8 @@ mod tests {
     fn the_usual_port_is_offered_for_another_one() {
         assert_eq!(usual_port("192.168.1.190:8086").as_deref(), Some("192.168.1.190:8096"));
         assert_eq!(usual_port("http://nas:80/web/#/home").as_deref(), Some("http://nas:8096"));
-        for none in ["192.168.1.190:8096", "nas", "a.example:8086", "", "8.8.8.8:1"] {
+        assert_eq!(usual_port("http://192.168.1.20").as_deref(), Some("http://192.168.1.20:8096"));
+        for none in ["192.168.1.190:8096", "nas", "httpbox", "a.example:8086", "", "8.8.8.8:1"] {
             assert_eq!(usual_port(none), None, "{none}");
         }
     }
@@ -557,11 +585,12 @@ mod tests {
                 {"Id":"00ff","Name":"A","Type":"Movie","RunTimeTicks":36000000000,"Overview":null,
                  "ImageTags":{"Primary":"x"},"UserData":{"PlaybackPositionTicks":18000000000,"Played":false}},
                 {"Id":"../../evil","Name":"B","Type":"Movie"},
+                {"Id":"02","Name":"C","Type":"Episode","IndexNumber":-1},
                 {"Id":"01","Name":null,"Type":"Hologram","UserData":null,"ImageTags":null}],
                "TotalRecordCount":7}"#,
         );
         let got = api.library(Kind::Movie, 100).unwrap();
-        assert_eq!((got.items.len(), got.received, got.total), (2, 3, 7));
+        assert_eq!((got.items.len(), got.received, got.total), (2, 4, 7));
         let a = &got.items[0];
         assert_eq!((a.runtime_ms(), a.resume_ms(), a.progress()), (Some(3_600_000), 1_800_000, 0.5));
         assert!(a.has_poster() && a.overview.is_empty());
