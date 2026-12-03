@@ -400,7 +400,7 @@ pub fn run(script: &str, connect: bool) {
             with_shell(|s| s.update(services::Update::Net(Some(status))));
             advance(300);
         } else if step == "input-demo" {
-            // What Settings > Input lists on a box with a few devices.
+            // What Settings > Remotes & devices lists on a box with a few devices.
             use tvos_input::{Bus, DeviceKind, InputDevice};
             let dev = |name: &str, kind, bus| InputDevice { name: name.into(), kind, bus };
             let list = vec![

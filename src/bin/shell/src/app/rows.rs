@@ -4,8 +4,7 @@ pub(super) const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Network & internet", "wifi"),
     ("Display", "monitor"),
     ("Sound", "volume"),
-    ("Bluetooth & accessories", "bluetooth"),
-    ("Input", "remote"),
+    ("Remotes & devices", "remote"),
     ("Accessibility", "accessibility"),
     ("System", "info"),
     ("Diagnostics", "activity"),
@@ -212,16 +211,12 @@ impl Shell {
         rows.finish()
     }
 
-    pub(super) fn bt_rows(&self, ui: &AppWindow) -> (Vec<SettingRow>, Vec<RowId>) {
+    /// Settings > Remotes & devices: Bluetooth first (pairing is what
+    /// this page is opened for), then every input device read and its
+    /// profile, then the keyboard layout, always last.
+    pub(super) fn devices_rows(&self, ui: &AppWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
-        let accessories = |rows: &mut Rows| {
-            let r = rows.info("USB remotes, keyboards and controllers", "Plug and play");
-            r.header = "USB".into();
-            r.description = "They work as soon as they're plugged in. Button mappings are in policy/keymaps/.".into();
-            let r = rows.push(RowId::Choice(ChoiceKind::KeyboardLayout), "Keyboard layout", self.keyboard_layout().label());
-            r.header = "KEYBOARD".into();
-            r.description = "Layout for physical USB and Bluetooth keyboards.".into();
-        };
+        let accessories = |rows: &mut Rows| self.input_rows(rows);
         let Some(bt) = &self.bt else {
             let r = rows.info("Bluetooth", "Service not running");
             r.header = "BLUETOOTH".into();
@@ -638,7 +633,9 @@ impl Shell {
                 .into();
 
         let hdr = self.effective_hdr();
-        rows.push(RowId::Choice(ChoiceKind::Hdr), "HDR", hdr.label()).description = match hdr {
+        let r = rows.push(RowId::Choice(ChoiceKind::Hdr), "HDR", hdr.label());
+        r.header = "VIDEO".into();
+        r.description = match hdr {
             HdrMode::Auto => "HDR only while HDR video plays. Menus stay SDR.",
             HdrMode::Off => "Never switch the TV to HDR; HDR video is tone-mapped.",
         }
@@ -672,12 +669,29 @@ impl Shell {
                 (Some((lo, hi)), false) => format!(" · VRR {lo:.0}–{hi:.0} Hz (not usable with this GPU)"),
                 (None, _) => " · no VRR".into(),
             };
-            rows.info("TV", d.tv_name.clone().unwrap_or_else(|| d.connector.clone())).description =
-                format!("{} · {} modes offered · {hdr}{vrr}", d.connector, d.offered.len()).into();
+            let r = rows.info("TV", d.tv_name.clone().unwrap_or_else(|| d.connector.clone()));
+            r.header = "TV".into();
+            r.description = format!("{} · {} modes offered · {hdr}{vrr}", d.connector, d.offered.len()).into();
         }
 
-        let saver = if s.screen_saver_minutes == 0 { "Never".to_string() } else { format!("After {} min", s.screen_saver_minutes) };
-        rows.push(RowId::Choice(ChoiceKind::ScreenSaver), "Screen saver", saver).header = "SCREEN".into();
+        let r = rows.info(
+            "HDMI-CEC",
+            match &self.cec {
+                Some(CecStatus { adapter: Some(a), physical_address, .. }) => {
+                    format!("{a} · {}", physical_address.clone().unwrap_or_else(|| "no address".into()))
+                }
+                Some(_) => "No CEC adapter".into(),
+                None => "Service not running".into(),
+            },
+        );
+        if disp.is_none() {
+            r.header = "TV".into();
+        }
+        r.description = "The link that lets the TV's remote and power reach the box.".into();
+        let r = rows.push(RowId::TakeOverInput, "Wake switches TV input", "");
+        r.kind = kind::SWITCH;
+        r.on = s.cec_take_over_input;
+        r.description = "When the box wakes, also switch the TV to this input.".into();
         rows.finish()
     }
 
@@ -685,7 +699,7 @@ impl Shell {
 
     /// The Bluetooth device whose page is open, while it is.
     pub(super) fn bt_sub_page(&self) -> Option<String> {
-        self.nav.settings_sub.and(self.bt_page.clone()).filter(|_| self.nav.settings_cat == CAT_REMOTES)
+        self.nav.settings_sub.and(self.bt_page.clone()).filter(|_| self.nav.settings_cat == CAT_DEVICES)
     }
 
     /// The audio device whose page is open, while it is.
@@ -987,21 +1001,23 @@ impl Shell {
             .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()))
             .unwrap_or(0.0) as u64;
         rows.info("Uptime", format!("{}h {:02}m", up / 3600, (up / 60) % 60));
-        rows.info(
-            "HDMI-CEC",
-            match &self.cec {
-                Some(CecStatus { adapter: Some(a), physical_address, .. }) => {
-                    format!("{a} · {}", physical_address.clone().unwrap_or_else(|| "no address".into()))
-                }
-                Some(_) => "No CEC adapter".into(),
-                None => "Service not running".into(),
-            },
-        );
-        let r = rows.push(RowId::TakeOverInput, "Wake switches TV input", "");
-        r.kind = kind::SWITCH;
-        r.on = self.store.get().cec_take_over_input;
-        r.description = "When the box wakes, also switch the TV to this input.".into();
 
+        let minutes = self.store.get().screen_saver_minutes;
+        let saver = if minutes == 0 { "Never".to_string() } else { format!("After {minutes} min") };
+        rows.push(RowId::Choice(ChoiceKind::ScreenSaver), "Screen saver", saver).header = "STANDBY".into();
+
+        let r = rows.push(RowId::Restart, "Restart", "");
+        r.header = "POWER".into();
+        r.kind = kind::ACTION;
+        let r = rows.push(RowId::Poweroff, "Power off", "");
+        r.kind = kind::ACTION;
+        r.tone = tone::DANGER;
+        rows.finish()
+    }
+
+    /// Diagnostics, after what the devices report: init's services, each
+    /// restartable.
+    fn service_rows(&self, rows: &mut Rows) {
         match &self.init_services {
             Some(list) => {
                 for (n, svc) in list.iter().enumerate() {
@@ -1020,81 +1036,76 @@ impl Shell {
             }
             None => rows.info("Services", "init isn't reachable").header = "SERVICES".into(),
         }
-
-        let r = rows.push(RowId::Restart, "Restart", "");
-        r.header = "POWER".into();
-        r.kind = kind::ACTION;
-        let r = rows.push(RowId::Poweroff, "Power off", "");
-        r.kind = kind::ACTION;
-        r.tone = tone::DANGER;
-        rows.finish()
     }
 
-    /// Settings > Input: the active profile and every device read, with
-    /// the profile it uses. Nothing to change here.
-    pub(super) fn input_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
+    /// Remotes & devices, after Bluetooth: every input device read with
+    /// the profile it uses, the profiles, and the keyboard layout.
+    fn input_rows(&self, rows: &mut Rows) {
         use tvos_input::{Bus, DeviceKind};
-        let mut rows = Rows::default();
         let layout = self.keyboard_layout().label();
-        let r = rows.info("Keyboard layout", layout);
-        r.header = "ACTIVE PROFILE".into();
-        r.description = "For every physical keyboard. Change it in Bluetooth & accessories.".into();
+
+        let cec = self.cec.as_ref().and_then(|c| c.adapter.as_ref());
+        match &self.input_devices {
+            None => {
+                let r = rows.info("Desktop window", "Keyboard · host layout");
+                r.header = "DEVICES".into();
+                r.description = "Keys come from the window, typed in the computer's own layout.".into();
+            }
+            Some(devices) if devices.is_empty() && cec.is_none() => {
+                let r = rows.info("No devices", "");
+                r.header = "DEVICES".into();
+                r.description = "Plug in a USB remote, keyboard or controller, or pair one with Bluetooth above.".into();
+            }
+            Some(devices) => {
+                let mut header = Some("DEVICES");
+                for d in devices {
+                    let profile = match d.kind {
+                        DeviceKind::Keyboard => format!("Keyboard · {layout}"),
+                        DeviceKind::Gamepad => "Controller buttons".into(),
+                        DeviceKind::Remote => "Remote buttons".into(),
+                    };
+                    let bus = match d.bus {
+                        Bus::Usb => "USB",
+                        Bus::Bluetooth => "Bluetooth",
+                        Bus::BuiltIn => "Built in",
+                        Bus::Virtual => "Virtual",
+                        Bus::Other => "Other connection",
+                    };
+                    let kind = match d.kind {
+                        DeviceKind::Keyboard => "Keyboard",
+                        DeviceKind::Gamepad => "Game controller",
+                        DeviceKind::Remote => "Remote",
+                    };
+                    let r = rows.info(&d.name, profile);
+                    if let Some(h) = header.take() {
+                        r.header = h.into();
+                    }
+                    r.description = format!("{kind} · {bus}").into();
+                }
+                if let Some(adapter) = cec {
+                    let r = rows.info("TV remote", "Remote over HDMI-CEC");
+                    if let Some(h) = header.take() {
+                        r.header = h.into();
+                    }
+                    r.description = format!("Keys the TV forwards, through {adapter}.").into();
+                }
+            }
+        }
+
         let r = rows.info("Remotes", "Remote buttons");
-        r.description = "Navigation and media buttons, from policy/keymaps/evdev.toml.".into();
+        r.header = "BUTTONS".into();
+        r.description = "Navigation and media buttons, from policy/keymaps/evdev.toml. USB remotes work as soon as they're plugged in.".into();
         let r = rows.info("Game controllers", "Controller buttons");
         r.description = "D-pad, hat and left stick move; buttons from policy/keymaps/gamepad.toml.".into();
 
-        let Some(devices) = &self.input_devices else {
-            let r = rows.info("Desktop window", "Keyboard · host layout");
-            r.header = "DEVICES".into();
-            r.description = "Keys come from the window, typed in the computer's own layout.".into();
-            return rows.finish();
-        };
-        let cec = self.cec.as_ref().and_then(|c| c.adapter.as_ref());
-        if devices.is_empty() && cec.is_none() {
-            let r = rows.info("No devices", "");
-            r.header = "DEVICES".into();
-            r.description = "Plug in a USB remote, keyboard or controller, or pair one in Bluetooth & accessories.".into();
-            return rows.finish();
-        }
-        let mut header = Some("DEVICES");
-        for d in devices {
-            let profile = match d.kind {
-                DeviceKind::Keyboard => format!("Keyboard · {layout}"),
-                DeviceKind::Gamepad => "Controller buttons".into(),
-                DeviceKind::Remote => "Remote buttons".into(),
-            };
-            let bus = match d.bus {
-                Bus::Usb => "USB",
-                Bus::Bluetooth => "Bluetooth",
-                Bus::BuiltIn => "Built in",
-                Bus::Virtual => "Virtual",
-                Bus::Other => "Other connection",
-            };
-            let kind = match d.kind {
-                DeviceKind::Keyboard => "Keyboard",
-                DeviceKind::Gamepad => "Game controller",
-                DeviceKind::Remote => "Remote",
-            };
-            let r = rows.info(&d.name, profile);
-            if let Some(h) = header.take() {
-                r.header = h.into();
-            }
-            r.description = format!("{kind} · {bus}").into();
-        }
-        if let Some(adapter) = cec {
-            let r = rows.info("TV remote", "Remote over HDMI-CEC");
-            if let Some(h) = header.take() {
-                r.header = h.into();
-            }
-            r.description = format!("Keys the TV forwards, through {adapter}.").into();
-        }
-        rows.finish()
+        let r = rows.push(RowId::Choice(ChoiceKind::KeyboardLayout), "Keyboard layout", layout);
+        r.header = "KEYBOARD".into();
+        r.description = "For every physical keyboard, USB or Bluetooth.".into();
     }
 
     /// Title, rows and row actions for a category.
     pub(super) fn build_rows(&self, cat: usize) -> (String, Vec<SettingRow>, Vec<RowId>) {
-        let title = match (self.sub_page_device().filter(|_| cat == CAT_SOUND), self.bt_sub_page().filter(|_| cat == CAT_REMOTES)) {
+        let title = match (self.sub_page_device().filter(|_| cat == CAT_SOUND), self.bt_sub_page().filter(|_| cat == CAT_DEVICES)) {
             (Some(id), _) => self.store.get().audio_name(&id, ""),
             (_, Some(address)) => self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address),
             _ => CATEGORIES[cat].0.to_string(),
@@ -1107,11 +1118,10 @@ impl Shell {
                 Some(id) => self.audio_device_rows(&id),
                 None => self.sound_rows(&ui),
             },
-            CAT_REMOTES => match self.bt_sub_page() {
+            CAT_DEVICES => match self.bt_sub_page() {
                 Some(address) => self.bt_device_rows(&address),
-                None => self.bt_rows(&ui),
+                None => self.devices_rows(&ui),
             },
-            CAT_INPUT => self.input_rows(),
             CAT_ACCESSIBILITY => {
                 let mut rows = Rows::default();
                 let r = rows.push(RowId::ReduceMotion, "Reduce motion", "");
@@ -1133,6 +1143,7 @@ impl Shell {
                     r.description = l.description.into();
                     r.tone = l.tone;
                 }
+                self.service_rows(&mut rows);
                 rows.finish()
             }
             CAT_SYSTEM => self.system_rows(),

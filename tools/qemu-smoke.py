@@ -244,7 +244,7 @@ try:
     check(wait_for("wlan0: 192.168.77.10", 30, at), "back on, it rejoined TVOS-Test and got its address")
     time.sleep(1.0)
     q.key("left")
-    for _ in range(5):
+    for _ in range(5):  # Display, Sound, Remotes & devices, Accessibility, [System]
         q.key("down")
     q.key("ret")
     time.sleep(0.5)
@@ -315,12 +315,12 @@ try:
     q.key("home")
 
     # Bluetooth: two virtual controllers (btvirt); the second one is "TVOS
-    # Test Speaker" (services.d/bt-testbed.toml). Settings > Bluetooth &
-    # accessories scans while open; OK on the speaker pairs and connects it,
+    # Test Speaker" (services.d/bt-testbed.toml). Settings > Remotes &
+    # devices scans while open; OK on the speaker pairs and connects it,
     # and it becomes the active audio output.
     check(wait_for("bt: connected to bluetoothd", 5) and wait_for("bt: adapter /org/bluez/hci0", 10),
           "btd registered its agent and found the box's adapter")
-    q.key("up", "right", "ret", "left", "down", "down")  # Settings > Bluetooth & accessories
+    q.key("up", "right", "ret", "left", "down", "down")  # Settings > Remotes & devices
     check(wait_for("bt: found TVOS Test Speaker", 30), "the scan found the virtual speaker")
     time.sleep(1.5)
     q.shot("09g-bluetooth-found")
@@ -398,7 +398,7 @@ try:
     # Open the layout choice with a remote which advertises KEY_OK but no
     # KEY_ENTER. Choose French through a gamepad hat and its South button.
     q.key("home", "up", "right", "ret", "left", "down", "down", "right")
-    q.key(*["down"] * 8)  # Keyboard layout is always the last row
+    q.key(*["down"] * 30)  # Keyboard layout is always the last row
     input_bin = os.path.join(OUT, "input-fixture")
     subprocess.run([os.path.join(HOST, "..", "bin", "x86_64-linux-gcc"),
                     "-Wall", "-Wextra", "-Werror", "-Os", "-s",

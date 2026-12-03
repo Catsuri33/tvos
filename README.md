@@ -62,7 +62,7 @@ arrows, Enter = OK, Esc/Backspace = Back, H = Home, M = Menu (quick
 settings; in the player, audio & subtitles), Space = play/pause, P = power,
 I = playback information, T = audio & subtitles.
 
-Choose the physical keyboard layout in Settings > Bluetooth & accessories:
+Choose the physical keyboard layout in Settings > Remotes & devices:
 US QWERTY (default), French AZERTY or German QWERTZ. The desktop window
 uses the host's layout. Remotes use their navigation and media buttons,
 and controllers can navigate with the D-pad, hat or left stick. A TV

@@ -980,7 +980,7 @@ impl Shell {
         // (and Bluetooth is on; not on a device's page: scanning slows its
         // connection down).
         let want_scan = self.nav.screen == Screen::Settings
-            && self.nav.settings_cat == CAT_REMOTES
+            && self.nav.settings_cat == CAT_DEVICES
             && self.bt_sub_page().is_none()
             && self.store.get().bluetooth_enabled
             && self.bt.as_ref().and_then(|b| b.adapter.as_ref()).is_some_and(|a| a.powered);

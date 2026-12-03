@@ -1,0 +1,28 @@
+# 0019: Settings by what the viewer wants
+
+**Decision.** Settings categories follow what the viewer is trying to
+do, not the subsystem behind it, and each setting appears in exactly one
+place. In order, most used first:
+
+1. **Network & internet**: Wi-Fi, Ethernet, connection details.
+2. **Display**: Picture (Resolution, Refresh rate), Video (HDR, Tone
+   mapping, Match content frame rate), TV (what the TV reports, HDMI-CEC,
+   Wake switches TV input).
+3. **Sound**: output devices and their own pages.
+4. **Remotes & devices**: Bluetooth (switch, paired devices, pairing),
+   every input device read and its profile, the remote and controller
+   maps, Keyboard layout last.
+5. **Accessibility**: Reduce motion.
+6. **System**: About, Standby (Screen saver), Power (Restart, Power off).
+7. **Diagnostics**: what the TV, audio devices and Bluetooth report,
+   then init's services, each restartable.
+
+**Why.** Bluetooth is a transport, not a thing the viewer holds: a remote
+or controller is found under Remotes & devices however it connects, and
+Bluetooth headphones are an output under Sound. Keyboard layout was
+changed in one category and shown in another; HDMI-CEC sat in System
+while the CEC remote was in Input. Restarting services is maintenance,
+so it moved out of System, away from Restart and Power off, to the read-
+only pages it helps with. HDR, tone mapping and frame rate matching
+decide the signal sent to the TV, so they stay under Display rather than
+in a separate Playback category.

@@ -75,7 +75,7 @@ impl Shell {
         Some(if !self.store.get().bluetooth_enabled || !bt.and_then(|b| b.adapter.as_ref()).is_some_and(|a| a.powered) {
             Err("Not connected, and Bluetooth is off.".into())
         } else if !self.bt_device(address).is_some_and(|d| d.paired) {
-            Err("Not paired any more. Pair it again in Bluetooth & accessories.".into())
+            Err("Not paired any more. Pair it again in Remotes & devices.".into())
         } else {
             Ok(())
         })

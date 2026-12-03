@@ -74,12 +74,13 @@ pub const PLAYER_INFO_MAX_SCROLL: usize = 12;
 pub const CAT_NETWORK: usize = 0;
 pub const CAT_DISPLAY: usize = 1;
 pub const CAT_SOUND: usize = 2;
-pub const CAT_REMOTES: usize = 3;
-pub const CAT_INPUT: usize = 4;
-pub const CAT_ACCESSIBILITY: usize = 5;
-pub const CAT_SYSTEM: usize = 6;
-pub const CAT_DIAGNOSTICS: usize = 7;
-pub const CAT_COUNT: usize = 8;
+/// Remotes & devices: Bluetooth pairing, the input devices read and the
+/// keyboard layout.
+pub const CAT_DEVICES: usize = 3;
+pub const CAT_ACCESSIBILITY: usize = 4;
+pub const CAT_SYSTEM: usize = 5;
+pub const CAT_DIAGNOSTICS: usize = 6;
+pub const CAT_COUNT: usize = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogKind {
@@ -1075,7 +1076,7 @@ mod tests {
         n.handle(Action::Left, &c);
         n.handle(Action::Down, &c); // Display
         n.handle(Action::Down, &c); // Sound
-        n.handle(Action::Down, &c); // Bluetooth
+        n.handle(Action::Down, &c); // Remotes & devices
         c.setting_rows = 0; // counted for the category now in focus
         assert!(n.handle(Action::Right, &c).is_empty());
         assert!(!n.settings_in_detail);

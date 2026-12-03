@@ -50,7 +50,7 @@
   moment at boot. Switched back on, btd asks paired headphones to
   reconnect, as at boot. Requests other than stopping a scan are refused
   while it is off ("Bluetooth is off").
-- **The shell**: Settings > Bluetooth & accessories starts with the
+- **The shell**: Settings > Remotes & devices starts with the
   switch. While Bluetooth is on, it lists paired devices and the devices a
   scan finds while the page is open; OK pairs. A paired device opens its
   own page: its status, Auto connect, Connect or Disconnect, Forget.
@@ -78,7 +78,7 @@ The QEMU board has a testbed, like Wi-Fi's: BlueZ's controller emulator
 kernel's hci_vhci. hci0 is the box's adapter; hci1 is "TVOS Test Speaker",
 discoverable, with an A2DP sink (a second bluez-alsa) and an agent that
 accepts anything (`tvos-btd --testbed-peer hci1`, which is also BlueZ's
-default agent there). The smoke test opens Settings > Bluetooth, waits for
+default agent there). The smoke test opens Settings > Remotes & devices, waits for
 the scan to find the speaker, pairs it with OK, checks it connects and
 becomes the active output, switches Bluetooth off (the speaker
 disconnects) and on again (btd brings it back), turns its Auto connect
