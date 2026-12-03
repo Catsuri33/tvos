@@ -26,7 +26,8 @@ pub struct InputEvent {
     pub text: Option<char>,
     /// Backspace: erases in a text field (it is also Back elsewhere).
     pub erase: bool,
-    /// Enter on a keyboard: confirms a text field.
+    /// Enter on a keyboard: confirms text typed into a text field (after
+    /// arrow keys it is OK, which presses the focused on-screen key).
     pub submit: bool,
     /// `true` for synthesized repeats while a key is held.
     pub repeat: bool,

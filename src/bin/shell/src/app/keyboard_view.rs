@@ -28,6 +28,10 @@ pub(super) struct KeyboardView {
     pub(super) shift: bool,
     pub(super) reveal: bool,
     pub(super) error: Option<String>,
+    /// The last key was typed straight into the field on a real keyboard,
+    /// not a move across the on-screen keys: Enter then submits the text
+    /// instead of pressing the focused key.
+    pub(super) typed: bool,
 }
 
 impl KeyboardView {
@@ -110,18 +114,25 @@ impl Shell {
     }
 
     /// A key event from a device backend: on the keyboard screen, keys that
-    /// type characters type them; everything else is a remote action.
+    /// type characters type them; everything else is a remote action. Enter
+    /// submits text typed on a real keyboard, but after the arrows have moved
+    /// across the on-screen keys it is OK and presses the focused key.
     pub fn input(&mut self, ev: tvos_input::InputEvent) {
         let typing =
             self.nav.screen == Screen::Keyboard && self.nav.dialog.is_none() && !self.nav.quick_open && !self.asleep;
+        if typing && matches!(ev.action, Some(Action::Up | Action::Down | Action::Left | Action::Right)) {
+            // Arrows move across the on-screen keys: Enter presses the focused one.
+            self.keyboard.typed = false;
+        }
         if typing && !ev.repeat {
             if ev.erase {
                 return self.keyboard_edit(Key::Erase);
             }
-            if ev.submit {
+            if ev.submit && self.keyboard.typed {
                 return self.keyboard_edit(Key::Done);
             }
             if let Some(c) = ev.text {
+                self.keyboard.typed = true;
                 return self.keyboard_edit(Key::Char(c));
             }
         }
