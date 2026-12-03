@@ -355,11 +355,16 @@ fn logo() -> slint::Image {
     }
 }
 
+/// What to check when a certificate is refused. Never plain HTTP: the
+/// password would go in the clear.
+const CERTIFICATE: &str = "Check this device's date and time, and the server's certificate.";
+
 /// What went wrong, for the viewer.
 fn explain(e: &Error) -> String {
     match e {
         Error::Status(401 | 403) => "The server refused access. Sign in again.".into(),
         Error::Status(s) => format!("The server answered with error {s}."),
+        Error::Certificate => format!("The server's certificate isn't accepted. {CERTIFICATE}"),
         Error::Network(m) => format!("The server can't be reached: {m}."),
         Error::TooLarge => "The server's answer is too large.".into(),
     }
@@ -372,8 +377,11 @@ fn fmt_duration(ms: u64) -> String {
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
-/// Nothing answered at the address typed.
+/// No server to use at the address typed.
 fn not_found(typed: &str, e: &Error) -> String {
+    if *e == Error::Certificate {
+        return format!("{typed} answers, but its certificate isn't accepted. {CERTIFICATE}");
+    }
     let why = match e {
         Error::Network(_) => "Check the address, and that the server is on.".to_string(),
         e => format!("{e}."),
@@ -765,7 +773,11 @@ impl Jellyfin {
                     }
                     Err(e) => {
                         log::info!("jellyfin: {url}: {e}");
-                        last = Some(e);
+                        // A refused certificate says more than the silence
+                        // of the addresses tried after it.
+                        if last != Some(Error::Certificate) {
+                            last = Some(e);
+                        }
                     }
                 }
             }
@@ -1721,6 +1733,13 @@ mod tests {
         let e = Error::Network("Connect error".into());
         assert!(!not_found("nas:1", &e).contains("http://"));
         assert!(not_found("a.example", &e).contains("http://"));
+    }
+
+    #[test]
+    fn a_refused_certificate_never_suggests_plain_http() {
+        for m in [not_found("a.example", &Error::Certificate), not_found("nas:1", &Error::Certificate), explain(&Error::Certificate)] {
+            assert!(m.contains("date") && !m.contains("http://"), "{m}");
+        }
     }
 
     #[test]

@@ -19,7 +19,10 @@ pub type Headers = Vec<(String, String)>;
 pub enum Error {
     /// The server answered with this status (not 2xx).
     Status(u16),
-    /// No answer: unreachable, refused, timed out, bad certificate.
+    /// The server answered over HTTPS, and its certificate isn't accepted:
+    /// expired or not valid yet by this box's clock, or not trusted.
+    Certificate,
+    /// No answer: unreachable, refused, timed out.
     Network(String),
     /// More than the limit asked for.
     TooLarge,
@@ -29,6 +32,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Error::Status(s) => write!(f, "the server answered {s}"),
+            Error::Certificate => write!(f, "the server's certificate isn't accepted"),
             Error::Network(e) => write!(f, "{e}"),
             Error::TooLarge => write!(f, "the answer is too large"),
         }
@@ -39,10 +43,21 @@ impl From<ureq::Error> for Error {
     fn from(e: ureq::Error) -> Self {
         match e {
             ureq::Error::Status(s, _) => Error::Status(s),
+            ureq::Error::Transport(t) if refused_certificate(&t) => Error::Certificate,
             // The message alone: the full text has the URL in it.
             ureq::Error::Transport(t) => Error::Network(t.message().map(String::from).unwrap_or_else(|| t.kind().to_string())),
         }
     }
+}
+
+/// Whether the cause of `e`, however deep, is the server's certificate. An
+/// `io::Error` doesn't count what it carries as its source.
+fn refused_certificate(e: &(dyn std::error::Error + 'static)) -> bool {
+    if matches!(e.downcast_ref(), Some(rustls::Error::InvalidCertificate(_))) {
+        return true;
+    }
+    let inner = e.downcast_ref::<std::io::Error>().and_then(|e| e.get_ref()).map(|e| e as &(dyn std::error::Error + 'static));
+    inner.or_else(|| e.source()).is_some_and(refused_certificate)
 }
 
 /// Connections are kept open between requests; cheap to clone.
@@ -103,4 +118,20 @@ fn read(r: ureq::Response, limit: u64) -> Result<Vec<u8>, Error> {
         return Err(Error::TooLarge);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error as Io, ErrorKind};
+
+    #[test]
+    fn a_refused_certificate_is_told_from_no_answer() {
+        let refused = rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
+        assert!(refused_certificate(&Io::new(ErrorKind::InvalidData, refused)));
+        // What answers isn't HTTPS, or nothing does.
+        let not_tls = rustls::Error::InvalidMessage(rustls::InvalidMessage::InvalidContentType);
+        assert!(!refused_certificate(&Io::new(ErrorKind::InvalidData, not_tls)));
+        assert!(!refused_certificate(&Io::from(ErrorKind::ConnectionRefused)));
+    }
 }
