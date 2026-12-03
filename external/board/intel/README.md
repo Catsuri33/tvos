@@ -73,9 +73,8 @@ load.
 - Wi-Fi cards other than Intel AX200, AX201, AX210 and AX211 (their firmware
   is built in; see firmware.list). Enterprise (802.1X) networks.
 - Laptop lid, battery and screen brightness controls.
-- HDMI-CEC: Intel GPUs have none. The Pulse-Eight USB adapter's driver is
-  built in, but it only binds once userspace attaches it to its serial
-  port.
+- HDMI-CEC through the GPU: Intel GPUs have none. A Pulse-Eight USB adapter
+  works: its driver is built in and `cecd` attaches it.
 - Bluetooth radios other than the Bluetooth half of those Intel cards
   (their firmware isn't built in).
 - Audio on recent laptops that need Intel's SOF DSP firmware: only the

@@ -111,9 +111,9 @@ box is selected. See [decision 0018](decisions/0018-input-devices.md).
 
 Stated plainly so nothing pretends otherwise:
 
-* **Tone mapping on the GPU** for curves other than Natural: those run on
-  the CPU, and so do frames that can't go on a display plane (decisions
-  0012, 0017).
+* **Tone mapping on the GPU** beyond HDR10 with the Natural curve: other
+  curves, HLG, drivers without the VA-API filter (AMD) and frames that
+  can't go on a display plane use the CPU (decisions 0012, 0017).
 * **A media library, search, profiles, a photo viewer.** The only apps
   are Files and Settings.
 * **UI sounds.**

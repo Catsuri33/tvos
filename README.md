@@ -31,7 +31,8 @@ with its reasons: see the [decision records](docs/decisions/).
 ## Try it in a virtual machine
 
 You need an x86-64 Linux PC with QEMU (`qemu-system-x86_64`, with its GTK
-display) and zstd. Nothing is installed on the host. Download the QEMU
+display), zstd and write access to `/dev/kvm`: without KVM the VM is very slow
+and may not start. Nothing is installed on the host. Download the QEMU
 archive and its `.sha256` from the
 [latest release](https://github.com/RichardDorian/tvos/releases/latest), then:
 
@@ -55,18 +56,25 @@ background.
 | `amd` | Ryzen with a Radeon 780M; other GPUs need their firmware added | CPU |
 | `qemu` | Virtual machine | CPU |
 
-Built-in Wi-Fi and Bluetooth need an Intel AX200, AX201, AX210 or AX211.
+Wi-Fi works only on the `intel` board, with an Intel AX200, AX201, AX210 or
+AX211 card; so does that card's Bluetooth. The `amd` board has no Wi-Fi driver
+and no built-in Bluetooth firmware: use Ethernet.
 The [Intel board notes](external/board/intel/README.md) list what is and
 isn't covered. Raspberry Pi 5 is planned; only
 [notes](external/board/rpi5/README.md) exist.
 
-TV OS runs from the USB stick and doesn't write to the PC's internal disk.
+TV OS runs from the USB stick and installs nothing on the PC's internal disk,
+but it mounts the partitions it can read there, read-only, and shows them in
+Files. Mounting an ext4 partition that wasn't cleanly unmounted can still
+replay its journal, so don't boot the stick on a PC whose Linux is hibernated.
+
 Download the image for your board from the
 [latest release](https://github.com/RichardDorian/tvos/releases/latest), then
 write it to a stick:
 
 ```sh
 lsblk                                # find the stick; check its size and name
+sudo umount /dev/sdX*                # if any of its partitions are mounted
 xz -dc tvos-*-intel.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
@@ -83,11 +91,11 @@ PC's boot menu, often F12, F10 or Esc.
 | | |
 | --- | --- |
 | **Picture** | Refresh rate matched to the content, VRR where the GPU drives it ([0004](docs/decisions/0004-refresh-rate.md)); HDR10 and HLG output ([0013](docs/decisions/0013-hdr-output.md)), or tone mapping with four curves on SDR screens ([0012](docs/decisions/0012-tone-mapping.md)); on Intel, GPU-decoded frames go to a display plane without a copy ([0017](docs/decisions/0017-video-planes.md)) |
-| **Sound** | Dolby Digital, Dolby Digital Plus, TrueHD, DTS and DTS-HD passthrough over HDMI ([0014](docs/decisions/0014-audio-passthrough.md)); HDMI, analog, USB and Bluetooth outputs, each with its own settings ([0010](docs/decisions/0010-audio-per-device.md)) |
+| **Sound** | Dolby Digital, Dolby Digital Plus, TrueHD, DTS and DTS-HD passthrough over HDMI ([0014](docs/decisions/0014-audio-passthrough.md)); HDMI, analog, USB and Bluetooth outputs, each with its own settings ([0010](docs/decisions/0010-audio-per-device.md)); volume of outputs that get PCM only ([0015](docs/decisions/0015-volume.md)), otherwise on the TV or receiver |
 | **Playback** | One FFmpeg-based player with our own clock and A/V sync; audio and subtitle track choice ([0003](docs/decisions/0003-player.md)) |
-| **Files** | FAT32, exFAT, NTFS and ext4 USB drives, mounted read-only ([0008](docs/decisions/0008-user-drives.md)) |
+| **Files** | FAT32, exFAT, NTFS and ext4, on USB and internal drives, mounted read-only ([0008](docs/decisions/0008-user-drives.md)) |
 | **Input** | Remotes, keyboards and game controllers over USB ([0005](docs/decisions/0005-usb-devices.md), [0018](docs/decisions/0018-input-devices.md)) or Bluetooth ([0011](docs/decisions/0011-bluetooth.md)); the TV's own remote through HDMI-CEC |
-| **Network** | Ethernet, and Wi-Fi with WPA2/WPA3 Personal ([0009](docs/decisions/0009-wifi.md)) |
+| **Network** | Ethernet, and, on the `intel` board, Wi-Fi with WPA2/WPA3 Personal ([0009](docs/decisions/0009-wifi.md)) |
 | **Interface** | Made for a D-pad at three metres; Home, Quick settings with notifications, and Diagnostics showing what the TV and audio devices report |
 
 ### Not yet
@@ -112,12 +120,13 @@ PC's boot menu, often F12, F10 or Esc.
 | T | Audio and subtitles |
 | I | Playback information |
 | P | Power |
+| Volume and mute keys | Volume, here or on the TV or receiver over CEC |
 
 Remotes use their navigation and media buttons. Controllers use the D-pad,
 hat or left stick. A TV remote needs CEC enabled on the TV and a CEC adapter
 on the box, such as a Pulse-Eight USB adapter. The physical
 keyboard layout (US QWERTY, French AZERTY or German QWERTZ) is chosen in
-Settings > Bluetooth & accessories.
+Settings > Remotes & devices.
 
 ## How it works
 
@@ -136,8 +145,8 @@ flowchart TD
 
 - **The shell owns the screen.** It drives KMS and reads evdev directly;
   Slint only renders ([0002](docs/decisions/0002-shell-owns-display.md)).
-- **Sound goes straight to ALSA**, with nothing in between to resample or
-  reroute it ([0001](docs/decisions/0001-no-pipewire.md)).
+- **Sound goes straight to ALSA**, with no sound server to resample or
+  reroute it; the player resamples only when the output needs it ([0001](docs/decisions/0001-no-pipewire.md)).
 - **No kernel modules, no udev, no systemd.** If a driver isn't chosen at
   build time, it isn't there ([0006](docs/decisions/0006-no-udev-no-systemd.md)).
 - **Policy is data.** Display modes, audio formats, storage and key maps are
