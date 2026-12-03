@@ -1,112 +1,222 @@
+<div align="center">
+
 # TV OS
 
-A Linux TV operating system where every behaviour of the box is a decision
-written down in this repository: the kernel config, the policy files, the
-init, and a small set of services in Rust. Nothing is configured by
-defaults we did not choose; plugging in something we did not decide to
-support does nothing (and says so).
+**A small Linux operating system that turns a mini PC into a TV box, and decides for itself what every part of it does.**
 
-The UI follows the **TV OS design system** (dark, one accent, white focus,
-built for a D-pad at three metres) and is drawn with Slint as a renderer
-only: the shell owns the display through KMS and reads input from evdev.
+[![Latest release](https://img.shields.io/github/v/release/RichardDorian/tvos)](https://github.com/RichardDorian/tvos/releases/latest)
+![Status: experimental](https://img.shields.io/badge/status-experimental-orange)
+![Platform: x86-64](https://img.shields.io/badge/platform-x86--64-blue)
+
+[Try it](#try-it-in-a-virtual-machine) · [Install it](#install-it-on-a-pc) · [Features](#what-works) · [How it works](#how-it-works) · [Build it](#build-it)
 
 ![The TV OS home screen: a featured film full screen, the apps row below](docs/home.png)
 
-## Layout
+</div>
 
-```
-buildroot/   Buildroot, pinned (2026.08.2), never edited
-external/    BR2_EXTERNAL: defconfigs, boards (kernel configs, images), tvos package
-src/         Rust workspace
-  bin/       init, shell, player, netd, btd, devd, audiod, cecd
-  lib/       display, media, av, alsa, input, ipc, policy, settings
-  ui/        .slint files: theme tokens, components, screens
-policy/      what the box supports, as data
-assets/      fonts (Inter, Space Grotesk; OFL)
-docs/        architecture.md, decisions/
-tools/       configure.sh, kernel-config.sh, qemu-smoke.py, efi-boot-test.py,
-             make-edid.py, make-test-drive.sh, flash.sh, dev configs
-tests/       media.toml (clip expectations), hardware/ test plans
-justfile     build, test, run, image, smoke
-```
+Plug in a USB drive, pick a film, and the TV switches to the film's own
+refresh rate, and to HDR if the film has it. The sound can go to your
+receiver bit for bit. There is no desktop underneath: no systemd, no X11 or
+Wayland, no PipeWire. A custom kernel, our own init and a handful of Rust
+services do the work, in a download of under 50 MB.
 
-## Use it
+Every behaviour of the box is a decision written down in this repository,
+with its reasons: see the [decision records](docs/decisions/).
+
+> [!WARNING]
+> TV OS is experimental. The only apps are Files and Settings: there are no
+> streaming apps, no media library and no automatic updates yet. See
+> [what's missing](#not-yet).
+
+## Try it in a virtual machine
+
+You need an x86-64 Linux PC with QEMU (`qemu-system-x86_64`, with its GTK
+display) and zstd. Nothing is installed on the host. Download the QEMU
+archive and its `.sha256` from the
+[latest release](https://github.com/RichardDorian/tvos/releases/latest), then:
 
 ```sh
-just test            # unit tests (Rust workspace)
-just run-desktop     # all services on this PC; shell in a window, daemons observe-only
-just screenshots     # headless UI renders into shots/
-just image           # Buildroot image for QEMU (output/qemu/images)
-just run-qemu        # boot it in a window (arrows, Enter, Esc, Home, Menu)
-just libvirt         # same image as a 'tvos' VM in virt-manager (qemu:///system)
-just smoke           # boot headless, drive it with keys, check it
-just image amd       # disk image for an AMD Ryzen mini PC
-just image intel     # disk image for Intel iGPU PCs/laptops (external/board/intel/README.md)
-just efi-test intel  # boot it under UEFI in QEMU (no GPU there)
-just flash intel /dev/sdX   # write it to a USB stick
+sha256sum -c tvos-*-qemu.tar.zst.sha256
+tar --zstd -xf tvos-*-qemu.tar.zst
+cd tvos-*-qemu/
+./run-qemu.sh
 ```
 
-The QEMU image and the development builds (`just image intel-dev`,
-`amd-dev`) have a root shell on the serial port: the terminal `just run-qemu`
-runs in, or `ttyS0` at 115200 on a PC. Release images have no shell at all.
+Use the arrows, Enter and Esc ([all keys](#controls)). The virtual machine
+has no GPU decoding and its sound is not played, so judge playback on a real
+PC. Release images don't include the artwork shown above: Home has a plain
+background.
 
-Pushing a tag builds the release images of every board on GitHub Actions
-(`.github/workflows/release.yml`) and attaches them to a release named after
-the tag: `tvos-<tag>-intel.img.xz` and `tvos-<tag>-amd.img.xz` (decompress
-with `xz -d`, then `tools/flash.sh <img> /dev/sdX`), and
-`tvos-<tag>-qemu.tar.zst` (unpack, then `run-qemu.sh`), each with a
-`.sha256`.
+## Install it on a PC
 
-Keyboard keys (desktop, the QEMU window, any USB or Bluetooth keyboard):
-arrows, Enter = OK, Esc/Backspace = Back, H = Home, M = Menu (quick
-settings; in the player, audio & subtitles), Space = play/pause, P = power,
-I = playback information, T = audio & subtitles.
+| Board | Hardware | Video decoding |
+| --- | --- | --- |
+| `intel` | Intel integrated graphics, Skylake (2015) to Meteor Lake / Arrow Lake | GPU (VA-API) |
+| `amd` | Ryzen with a Radeon 780M; other GPUs need their firmware added | CPU |
+| `qemu` | Virtual machine | CPU |
 
-Choose the physical keyboard layout in Settings > Remotes & devices:
-US QWERTY (default), French AZERTY or German QWERTZ. The desktop window
-uses the host's layout. Remotes use their navigation and media buttons,
-and controllers can navigate with the D-pad, hat or left stick. A TV
-remote that uses HDMI-CEC needs CEC enabled on the TV and a CEC adapter
-on the box, such as a Pulse-Eight USB adapter.
+Built-in Wi-Fi and Bluetooth need an Intel AX200, AX201, AX210 or AX211.
+The [Intel board notes](external/board/intel/README.md) list what is and
+isn't covered. Raspberry Pi 5 is planned; only
+[notes](external/board/rpi5/README.md) exist.
 
-## State
+TV OS runs from the USB stick and doesn't write to the PC's internal disk.
+Download the image for your board from the
+[latest release](https://github.com/RichardDorian/tvos/releases/latest), then
+write it to a stick:
 
-Working:
+```sh
+lsblk                                # find the stick; check its size and name
+xz -dc tvos-*-intel.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+```
 
-- boot straight into the UI with nothing else drawn; Home, All apps, Quick
-  settings, Settings and the player from the design system; D-pad
-  navigation; settings on the data partition; supervised services; clean
-  power off and reboot;
-- input: any USB keyboard, remote or game controller (no allowlist), and
-  Bluetooth controllers, keyboards and remotes paired from Settings
-  (docs/decisions/0005-usb-devices.md, 0011-bluetooth.md, 0018-input-devices.md); CEC remote keys
-  and One Touch Play where the kernel exposes a CEC device;
-- display: the TV's modes, refresh-rate matching for content, VRR where the
-  GPU drives it (docs/decisions/0004-refresh-rate.md);
-- playback: one player for everything (videos and music from Files),
-  FFmpeg with VA-API on Intel GPUs, our own clock and A/V sync
-  (docs/decisions/0003-player.md);
-- audio outputs: HDMI (by ELD), analog, USB headsets and DACs, Bluetooth
-  headphones and speakers, each with its own settings
-  (docs/decisions/0010-audio-per-device.md); the volume of outputs that
-  get PCM only, from the volume keys
-  (docs/decisions/0015-volume.md);
-- network: Ethernet (DHCP) and Wi-Fi (WPA2/WPA3 Personal through iwd, with
-  an on-screen keyboard for the password; docs/decisions/0009-wifi.md);
-- Files: USB drives (FAT32, exFAT, NTFS, ext4) mounted read-only by devd;
-  the system's own partitions are never shown
-  (docs/decisions/0008-user-drives.md);
-- Home: featured films and series full screen, taking turns, with the
-  apps along the bottom (docs/decisions/0016-home-featured.md; a fixed
-  stand-in list for now);
-- notifications with a history in Quick settings (unread count on Home);
-  Settings > Diagnostics with what the TV and audio devices report (EDID,
-  ELD, USB and codec descriptors).
+> [!CAUTION]
+> This erases everything on `/dev/sdX`. Check the device name twice.
 
-The only apps are Files and Settings. Not yet: a media library (no recently
-played or continue watching on Home), search, profiles, HDR output
-and tone mapping, audio passthrough to receivers, picture subtitle files
-(.sup), a photo viewer, Enterprise Wi-Fi, Bluetooth headset microphones and codecs beyond
-SBC, UI sounds, updates, Raspberry Pi 5.
-See [docs/architecture.md](docs/architecture.md) and
-[docs/decisions/](docs/decisions/).
+Turn Secure Boot off (the kernel isn't signed) and choose the stick in the
+PC's boot menu, often F12, F10 or Esc.
+
+## What works
+
+![Settings, Display: resolution, refresh rate, HDR, tone mapping and frame rate matching](docs/settings.png)
+
+| | |
+| --- | --- |
+| **Picture** | Refresh rate matched to the content, VRR where the GPU drives it ([0004](docs/decisions/0004-refresh-rate.md)); HDR10 and HLG output ([0013](docs/decisions/0013-hdr-output.md)), or tone mapping with four curves on SDR screens ([0012](docs/decisions/0012-tone-mapping.md)); on Intel, GPU-decoded frames go to a display plane without a copy ([0017](docs/decisions/0017-video-planes.md)) |
+| **Sound** | Dolby Digital, Dolby Digital Plus, TrueHD, DTS and DTS-HD passthrough over HDMI ([0014](docs/decisions/0014-audio-passthrough.md)); HDMI, analog, USB and Bluetooth outputs, each with its own settings ([0010](docs/decisions/0010-audio-per-device.md)) |
+| **Playback** | One FFmpeg-based player with our own clock and A/V sync; audio and subtitle track choice ([0003](docs/decisions/0003-player.md)) |
+| **Files** | FAT32, exFAT, NTFS and ext4 USB drives, mounted read-only ([0008](docs/decisions/0008-user-drives.md)) |
+| **Input** | Remotes, keyboards and game controllers over USB ([0005](docs/decisions/0005-usb-devices.md), [0018](docs/decisions/0018-input-devices.md)) or Bluetooth ([0011](docs/decisions/0011-bluetooth.md)); the TV's own remote through HDMI-CEC |
+| **Network** | Ethernet, and Wi-Fi with WPA2/WPA3 Personal ([0009](docs/decisions/0009-wifi.md)) |
+| **Interface** | Made for a D-pad at three metres; Home, Quick settings with notifications, and Diagnostics showing what the TV and audio devices report |
+
+### Not yet
+
+- **Apps and content:** streaming apps, a media library, search, user
+  profiles, a photo viewer. Home's featured titles are a fixed list
+  ([0016](docs/decisions/0016-home-featured.md)).
+- **Playback:** picture subtitles in separate files (`.sup`, `.idx`/`.sub`).
+- **Connectivity:** Enterprise Wi-Fi, Bluetooth headset microphones,
+  Bluetooth codecs beyond SBC.
+- **System:** updates, UI sounds, Raspberry Pi 5.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| Arrows, Enter | Move, OK |
+| Esc or Backspace | Back |
+| H | Home |
+| M | Quick settings; audio and subtitles in the player |
+| Space | Play or pause |
+| T | Audio and subtitles |
+| I | Playback information |
+| P | Power |
+
+Remotes use their navigation and media buttons. Controllers use the D-pad,
+hat or left stick. A TV remote needs CEC enabled on the TV and a CEC adapter
+on the box, such as a Pulse-Eight USB adapter. The physical
+keyboard layout (US QWERTY, French AZERTY or German QWERTZ) is chosen in
+Settings > Bluetooth & accessories.
+
+## How it works
+
+```mermaid
+flowchart TD
+    init["tvos-init (PID 1): starts and supervises every service"]
+    init --> shell["shell: display, input, UI"]
+    init --> player["player: FFmpeg, clock, A/V sync"]
+    init --> audiod["audiod: audio outputs"]
+    init --> netd["netd: Ethernet, Wi-Fi"]
+    init --> btd["btd: Bluetooth"]
+    init --> devd["devd: USB, drives"]
+    init --> cecd["cecd: HDMI-CEC"]
+    player -. "video frames" .-> shell
+```
+
+- **The shell owns the screen.** It drives KMS and reads evdev directly;
+  Slint only renders ([0002](docs/decisions/0002-shell-owns-display.md)).
+- **Sound goes straight to ALSA**, with nothing in between to resample or
+  reroute it ([0001](docs/decisions/0001-no-pipewire.md)).
+- **No kernel modules, no udev, no systemd.** If a driver isn't chosen at
+  build time, it isn't there ([0006](docs/decisions/0006-no-udev-no-systemd.md)).
+- **Policy is data.** Display modes, audio formats, storage and key maps are
+  TOML files in [`policy/`](policy/).
+
+[docs/architecture.md](docs/architecture.md) has the whole picture.
+
+## Build it
+
+Clone with the pinned Buildroot submodule and install
+[just](https://github.com/casey/just):
+
+```sh
+git clone --recurse-submodules https://github.com/RichardDorian/tvos.git
+cd tvos
+just            # list every task
+```
+
+**On your PC.** Needs Rust 1.95 or newer, a C compiler, and the development
+headers of FFmpeg, libass and alsa-lib (libva is optional).
+
+```sh
+just test         # unit tests
+just run-desktop  # every service on this PC, the shell in a window
+just screenshots  # render the UI into shots/
+```
+
+**Images.** Needs [Buildroot's host packages](https://buildroot.org/downloads/manual/manual.html#requirement)
+and about 12 GB of disk per board. The first build is long.
+
+```sh
+just image              # QEMU image
+just run-qemu           # boot it in a window
+just smoke              # boot it headless, drive it with keys, check it
+just libvirt            # install it as a VM in virt-manager
+
+just image intel        # or amd
+just efi-test intel     # boot it under UEFI in QEMU (no GPU there)
+just flash intel /dev/sdX
+```
+
+`just image intel-dev` and `amd-dev` build development variants, with logs on
+screen and kept on the stick. They and the QEMU image have a root shell on
+the serial port; `intel` and `amd` release images have no shell at all.
+
+Pushing a tag builds every board's image and attaches it to a
+[release](.github/workflows/release.yml).
+
+<details>
+<summary>Repository layout</summary>
+
+```
+buildroot/   Buildroot, pinned, never edited
+external/    BR2_EXTERNAL: defconfigs, boards (kernel configs, images), packages
+src/         Rust workspace
+  bin/       init, shell, player, netd, btd, devd, audiod, cecd
+  lib/       display, media, av, alsa, dbus, input, ipc, policy, settings
+  ui/        .slint files: theme tokens, components, screens
+policy/      what the box supports, as data
+assets/      fonts, featured titles
+docs/        architecture and decision records
+tools/       configure, flash, test and development scripts
+tests/       media expectations, hardware test plans
+```
+
+</details>
+
+## Contributing
+
+[Issues](https://github.com/RichardDorian/tvos/issues) and pull requests are
+welcome. Reports from real hardware are especially useful: say which board
+image, PC, GPU and TV or receiver you use, and what Settings > Diagnostics
+shows. Before a pull request, run `just test`, and `just smoke` if it changes
+what the box does. A change to a documented behaviour updates its decision
+record too.
+
+## License
+
+The TV OS crates are declared MIT in [`src/Cargo.toml`](src/Cargo.toml). The
+bundled Inter and Space Grotesk fonts are under the
+[SIL Open Font License](assets/fonts/OFL.txt). Images also contain
+third-party software (Linux, FFmpeg and others) under its own licenses.
