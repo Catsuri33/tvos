@@ -211,6 +211,12 @@ impl Platform for Kms {
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             };
+            // Bring Slint's clock to now before anything changes a property:
+            // an animation starts at the clock's time when its property
+            // changes, and the clock was last set before this wait (up to a
+            // second ago). Without this, a key pressed after a pause starts
+            // animations in the past and they jump straight to their end.
+            slint::platform::update_timers_and_animations();
             for ev in first.into_iter().chain(rx.try_iter()) {
                 match ev {
                     Event::Input(mut i) => {
