@@ -13,7 +13,8 @@
 TVOS_VERSION = 0.1.0
 TVOS_SITE = $(BR2_EXTERNAL_TVOS_PATH)/..
 TVOS_SITE_METHOD = local
-TVOS_LICENSE = MIT
+TVOS_LICENSE = GPL-3.0+
+TVOS_LICENSE_FILES = LICENSE
 TVOS_DEPENDENCIES = host-rustc ffmpeg alsa-lib libass
 # VA-API: GPU frames go on a display plane where the board has it (tav.c
 # is built with it only if its headers are there).

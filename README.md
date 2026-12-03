@@ -225,7 +225,13 @@ record too.
 
 ## License
 
-The TV OS crates are declared MIT in [`src/Cargo.toml`](src/Cargo.toml). The
-bundled Inter and Space Grotesk fonts are under the
+TV OS is free software under the [GNU General Public License, version 3
+or later](LICENSE) (`GPL-3.0-or-later`): you may use, change and share it,
+and anyone who ships it, changed or not, must offer its source under the
+same license. The shell's UI toolkit, [Slint](https://slint.dev), is free
+on devices only under the GPL 3.0, which is one reason for this choice.
+
+The bundled Inter and Space Grotesk fonts are under the
 [SIL Open Font License](assets/fonts/OFL.txt). Images also contain
-third-party software (Linux, FFmpeg and others) under its own licenses.
+third-party software (Linux, FFmpeg, BlueZ and others) under their own
+licenses.
