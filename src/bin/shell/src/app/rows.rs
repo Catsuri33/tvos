@@ -5,6 +5,7 @@ pub(super) const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Display", "monitor"),
     ("Sound", "volume"),
     ("Bluetooth & accessories", "bluetooth"),
+    ("Input", "remote"),
     ("Accessibility", "accessibility"),
     ("System", "info"),
     ("Diagnostics", "activity"),
@@ -1029,6 +1030,68 @@ impl Shell {
         rows.finish()
     }
 
+    /// Settings > Input: the active profile and every device read, with
+    /// the profile it uses. Nothing to change here.
+    pub(super) fn input_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
+        use tvos_input::{Bus, DeviceKind};
+        let mut rows = Rows::default();
+        let layout = self.keyboard_layout().label();
+        let r = rows.info("Keyboard layout", layout);
+        r.header = "ACTIVE PROFILE".into();
+        r.description = "For every physical keyboard. Change it in Bluetooth & accessories.".into();
+        let r = rows.info("Remotes", "Remote buttons");
+        r.description = "Navigation and media buttons, from policy/keymaps/evdev.toml.".into();
+        let r = rows.info("Game controllers", "Controller buttons");
+        r.description = "D-pad, hat and left stick move; buttons from policy/keymaps/gamepad.toml.".into();
+
+        let Some(devices) = &self.input_devices else {
+            let r = rows.info("Desktop window", "Keyboard · host layout");
+            r.header = "DEVICES".into();
+            r.description = "Keys come from the window, typed in the computer's own layout.".into();
+            return rows.finish();
+        };
+        let cec = self.cec.as_ref().and_then(|c| c.adapter.as_ref());
+        if devices.is_empty() && cec.is_none() {
+            let r = rows.info("No devices", "");
+            r.header = "DEVICES".into();
+            r.description = "Plug in a USB remote, keyboard or controller, or pair one in Bluetooth & accessories.".into();
+            return rows.finish();
+        }
+        let mut header = Some("DEVICES");
+        for d in devices {
+            let profile = match d.kind {
+                DeviceKind::Keyboard => format!("Keyboard · {layout}"),
+                DeviceKind::Gamepad => "Controller buttons".into(),
+                DeviceKind::Remote => "Remote buttons".into(),
+            };
+            let bus = match d.bus {
+                Bus::Usb => "USB",
+                Bus::Bluetooth => "Bluetooth",
+                Bus::BuiltIn => "Built in",
+                Bus::Virtual => "Virtual",
+                Bus::Other => "Other connection",
+            };
+            let kind = match d.kind {
+                DeviceKind::Keyboard => "Keyboard",
+                DeviceKind::Gamepad => "Game controller",
+                DeviceKind::Remote => "Remote",
+            };
+            let r = rows.info(&d.name, profile);
+            if let Some(h) = header.take() {
+                r.header = h.into();
+            }
+            r.description = format!("{kind} · {bus}").into();
+        }
+        if let Some(adapter) = cec {
+            let r = rows.info("TV remote", "Remote over HDMI-CEC");
+            if let Some(h) = header.take() {
+                r.header = h.into();
+            }
+            r.description = format!("Keys the TV forwards, through {adapter}.").into();
+        }
+        rows.finish()
+    }
+
     /// Title, rows and row actions for a category.
     pub(super) fn build_rows(&self, cat: usize) -> (String, Vec<SettingRow>, Vec<RowId>) {
         let title = match (self.sub_page_device().filter(|_| cat == CAT_SOUND), self.bt_sub_page().filter(|_| cat == CAT_REMOTES)) {
@@ -1048,6 +1111,7 @@ impl Shell {
                 Some(address) => self.bt_device_rows(&address),
                 None => self.bt_rows(&ui),
             },
+            CAT_INPUT => self.input_rows(),
             CAT_ACCESSIBILITY => {
                 let mut rows = Rows::default();
                 let r = rows.push(RowId::ReduceMotion, "Reduce motion", "");

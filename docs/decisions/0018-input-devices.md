@@ -55,6 +55,13 @@ digits. A missing or invalid keyboard shortcut or gamepad map is
 logged and treated as empty. The desktop window gets characters
 from the host layout. The on-screen keyboard stays as it is.
 
+**What the user sees.** Settings > Input lists, read-only, the active
+profile (the keyboard layout and the remote and controller maps) and
+every event node in use: its name, type, whether it is USB, Bluetooth
+or built in (EVIOCGID), and the profile it uses. A TV remote over
+HDMI-CEC is listed when cecd has an adapter. The input thread sends the
+list to the shell whenever a device comes or goes.
+
 **Repeat and recovery.** The shell keeps the existing repeat delay
 and rate for evdev. The held key belongs to a device and physical
 control, so a release from another device, or from the hat while

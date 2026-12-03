@@ -199,6 +199,9 @@ pub struct Shell {
     m_featured: Rc<VecModel<crate::FeaturedItem>>,
     init_services: Option<Vec<ServiceStatus>>,
     cec: Option<CecStatus>,
+    /// Remotes, keyboards and controllers read from evdev; `None` where
+    /// keys come from a desktop window or a script instead.
+    input_devices: Option<Vec<tvos_input::InputDevice>>,
 
     player: PlayerView,
     revert_mode_at: Option<Instant>,
@@ -380,6 +383,7 @@ impl Shell {
             m_featured: Rc::new(VecModel::default()),
             init_services: None,
             cec: None,
+            input_devices: None,
             player: PlayerView::default(),
             revert_mode_at: None,
             mode_switched: false,
@@ -933,6 +937,7 @@ impl Shell {
             Update::Audio(a) => self.audio_changed(a),
             Update::Services(s) => self.init_services = s,
             Update::Cec(c) => self.cec = c,
+            Update::InputDevices(list) => self.input_devices = Some(list),
             Update::Dev(ev) => match ev {
                 DevEvent::Connected { name, .. } => self.toast(format!("{name} connected"), 0),
                 DevEvent::Removed { .. } => {}

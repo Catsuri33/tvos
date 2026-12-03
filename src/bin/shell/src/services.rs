@@ -21,6 +21,8 @@ pub enum Update {
     Dev(DevEvent),
     Shell(ShellMessage),
     Cec(Option<CecStatus>),
+    /// The remotes, keyboards and controllers the device backend reads.
+    InputDevices(Vec<tvos_input::InputDevice>),
 }
 
 pub type Sink = Arc<dyn Fn(Update) + Send + Sync>;

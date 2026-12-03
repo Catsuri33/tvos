@@ -75,10 +75,11 @@ pub const CAT_NETWORK: usize = 0;
 pub const CAT_DISPLAY: usize = 1;
 pub const CAT_SOUND: usize = 2;
 pub const CAT_REMOTES: usize = 3;
-pub const CAT_ACCESSIBILITY: usize = 4;
-pub const CAT_SYSTEM: usize = 5;
-pub const CAT_DIAGNOSTICS: usize = 6;
-pub const CAT_COUNT: usize = 7;
+pub const CAT_INPUT: usize = 4;
+pub const CAT_ACCESSIBILITY: usize = 5;
+pub const CAT_SYSTEM: usize = 6;
+pub const CAT_DIAGNOSTICS: usize = 7;
+pub const CAT_COUNT: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogKind {

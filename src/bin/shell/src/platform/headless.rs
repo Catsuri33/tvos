@@ -399,6 +399,18 @@ pub fn run(script: &str, connect: bool) {
             };
             with_shell(|s| s.update(services::Update::Net(Some(status))));
             advance(300);
+        } else if step == "input-demo" {
+            // What Settings > Input lists on a box with a few devices.
+            use tvos_input::{Bus, DeviceKind, InputDevice};
+            let dev = |name: &str, kind, bus| InputDevice { name: name.into(), kind, bus };
+            let list = vec![
+                dev("Logitech K120", DeviceKind::Keyboard, Bus::Usb),
+                dev("Logitech K120 Consumer Control", DeviceKind::Remote, Bus::Usb),
+                dev("Xbox Wireless Controller", DeviceKind::Gamepad, Bus::Bluetooth),
+                dev("SMK Bluetooth Remote", DeviceKind::Remote, Bus::Bluetooth),
+            ];
+            with_shell(|s| s.update(services::Update::InputDevices(list)));
+            advance(300);
         } else if step == "wifi-demo" {
             use tvos_ipc::*;
             let net = |ssid: &str, security, signal_dbm, known, connected| WifiNetwork {

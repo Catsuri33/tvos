@@ -15,12 +15,14 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use tvos_display::kms::KmsDisplay;
 use tvos_display::Mode;
-use tvos_input::{EvdevReader, InputEvent};
+use tvos_input::{EvdevReader, InputDevice, InputEvent};
 use tvos_policy::{DisplayPolicy, Keymap, TextMap};
 use tvos_settings::KeyboardLayout;
 
 enum Event {
     Input(InputEvent),
+    /// The remotes, keyboards and controllers in use changed.
+    Devices(Vec<InputDevice>),
     Invoke(Box<dyn FnOnce() + Send>),
     Quit,
 }
@@ -223,6 +225,9 @@ impl Platform for Kms {
                             }
                             s.input(i);
                         });
+                    }
+                    Event::Devices(list) => {
+                        with_shell(|s| s.update(services::Update::InputDevices(list)));
                     }
                     Event::Invoke(f) => f(),
                     Event::Quit => return Ok(()),
@@ -432,8 +437,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     std::thread::Builder::new().name("input".into()).spawn(move || {
         let mut reader = EvdevReader::new("/dev/input", keymap, gamepad);
         loop {
-            for ev in reader.next_events() {
-                if input_tx.send(Event::Input(ev)).is_err() {
+            let events = reader.next_events();
+            let devices = reader.take_devices_changed().map(Event::Devices);
+            for ev in devices.into_iter().chain(events.into_iter().map(Event::Input)) {
+                if input_tx.send(ev).is_err() {
                     return;
                 }
             }

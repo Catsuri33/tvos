@@ -1,4 +1,4 @@
-use crate::{InputEvent, KeyboardKey, Repeater};
+use crate::{Bus, DeviceKind, InputDevice, InputEvent, KeyboardKey, Repeater};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -187,21 +187,20 @@ fn device_name(f: &File) -> String {
     String::from_utf8_lossy(&buf[..end]).into_owned()
 }
 
-/// The role of one evdev node, even when a physical device has several.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Keyboard,
-    Gamepad,
-    Remote,
+/// EVIOCGID: how the device is attached (`struct input_id`'s bustype).
+fn device_bus(f: &File) -> Bus {
+    let mut id = [0u16; 4];
+    let r = unsafe { libc::ioctl(f.as_raw_fd(), ioc_read(0x02, std::mem::size_of_val(&id)), id.as_mut_ptr()) };
+    if r < 0 { Bus::Other } else { Bus::from_bustype(id[0]) }
 }
 
-fn classify(has: impl Fn(u16) -> bool, has_hat: bool, remote: &HashMap<u16, Action>) -> Option<Kind> {
+fn classify(has: impl Fn(u16) -> bool, has_hat: bool, remote: &HashMap<u16, Action>) -> Option<DeviceKind> {
     if [KEY_Q, KEY_A, KEY_Z, KEY_SPACE].into_iter().all(&has) {
-        Some(Kind::Keyboard)
+        Some(DeviceKind::Keyboard)
     } else if has_hat || [BTN_SOUTH, BTN_TRIGGER, BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT].into_iter().any(&has) {
-        Some(Kind::Gamepad)
+        Some(DeviceKind::Gamepad)
     } else if remote.keys().any(|&code| code != KEY_POWER && has(code)) {
-        Some(Kind::Remote)
+        Some(DeviceKind::Remote)
     } else {
         None
     }
@@ -217,7 +216,7 @@ fn has_bit(bits: &[u8], code: u16) -> bool {
     bits[usize::from(code) / 8] & (1 << (code % 8)) != 0
 }
 
-fn kind(f: &File, remote: &HashMap<u16, Action>) -> std::io::Result<Option<Kind>> {
+fn kind(f: &File, remote: &HashMap<u16, Action>) -> std::io::Result<Option<DeviceKind>> {
     // EVIOCGBIT(EV_KEY, len)
     let keys = bits::<{ KEY_MAX / 8 + 1 }>(f, 0x20 + EV_KEY as u8)?;
     let has_hat = abs_range(f, ABS_HAT0X).is_some() || abs_range(f, ABS_HAT0Y).is_some();
@@ -347,6 +346,7 @@ impl Pad {
 struct Device {
     id: u64,
     path: PathBuf,
+    info: InputDevice,
     file: File,
     pad: Option<Pad>,
     keyboard: Option<Modifiers>,
@@ -404,6 +404,8 @@ pub struct EvdevReader {
     next_id: u64,
     last_scan: Option<Instant>,
     watch: Option<DirWatch>,
+    /// A device came or went since `take_devices_changed`.
+    devices_changed: bool,
 }
 
 impl EvdevReader {
@@ -420,7 +422,18 @@ impl EvdevReader {
             next_id: 0,
             last_scan: None,
             watch: DirWatch::new(dir.as_ref()),
+            devices_changed: true,
         }
+    }
+
+    /// The devices in use, in the order they were found.
+    pub fn devices(&self) -> Vec<InputDevice> {
+        self.devices.iter().map(|d| d.info.clone()).collect()
+    }
+
+    /// The devices in use, if they changed since the last call.
+    pub fn take_devices_changed(&mut self) -> Option<Vec<InputDevice>> {
+        std::mem::take(&mut self.devices_changed).then(|| self.devices())
     }
 
     /// Pick up devices plugged in since the last scan. Cheap; called when
@@ -459,21 +472,23 @@ impl EvdevReader {
             };
             if let Some(kind) = kind {
                 log::info!("input: using {} ({name}, {kind:?})", path.display());
-                let pad = (kind == Kind::Gamepad).then(|| Pad {
+                let pad = (kind == DeviceKind::Gamepad).then(|| Pad {
                     stick: [abs_range(&file, ABS_X), abs_range(&file, ABS_Y)],
                     ..Default::default()
                 });
-                let caps_led = kind == Kind::Keyboard && writable
+                let caps_led = kind == DeviceKind::Keyboard && writable
                     && bits::<1>(&file, 0x20 + EV_LED as u8).is_ok_and(|leds| has_bit(&leds, LED_CAPSL));
-                let keyboard = (kind == Kind::Keyboard).then(|| {
+                let keyboard = (kind == DeviceKind::Keyboard).then(|| {
                     let mut keys = Modifiers::default();
                     resync_keyboard(&file, &mut keys, caps_led);
                     keys
                 });
                 self.next_id += 1;
+                let info = InputDevice { name, kind, bus: device_bus(&file) };
                 self.devices.push(Device {
-                    id: self.next_id, path, file, pad, keyboard, caps_led, dropping: false,
+                    id: self.next_id, path, info, file, pad, keyboard, caps_led, dropping: false,
                 });
+                self.devices_changed = true;
             } else {
                 log::debug!("input: ignoring {} ({name})", path.display());
                 if let Ok(metadata) = file.metadata() {
@@ -535,7 +550,9 @@ impl EvdevReader {
             if let Some(action) = self.repeater.poll(Instant::now()) {
                 out.push(InputEvent { action: Some(action), repeat: true, ..Default::default() });
             }
-            if !out.is_empty() {
+            // An empty batch when only the devices changed: the caller
+            // picks them up with `take_devices_changed`.
+            if !out.is_empty() || self.devices_changed {
                 return out;
             }
         }
@@ -618,6 +635,7 @@ impl EvdevReader {
     fn remove(&mut self, i: usize) {
         let d = self.devices.remove(i);
         log::info!("input: {} went away", d.path.display());
+        self.devices_changed = true;
         self.let_go(d.id);
     }
 
@@ -666,7 +684,7 @@ mod tests {
         let mut r = EvdevReader::new("/nonexistent", Keymap::load_from(&path).unwrap(), Keymap::load_from(&path.with_file_name("gamepad.toml")).unwrap());
         for id in [1, 2] {
             let file = File::open("/dev/null").unwrap();
-            r.devices.push(Device { id, path: format!("/dev/input/event{id}").into(), file, pad: None, keyboard: Some(Modifiers::default()), caps_led: false, dropping: false });
+            r.devices.push(Device { id, path: format!("/dev/input/event{id}").into(), info: InputDevice { name: format!("Keyboard {id}"), kind: DeviceKind::Keyboard, bus: Bus::Usb }, file, pad: None, keyboard: Some(Modifiers::default()), caps_led: false, dropping: false });
         }
         r
     }
@@ -714,13 +732,13 @@ mod tests {
     fn classifies_event_nodes_by_their_controls() {
         let r = reader_with_two_keyboards();
         let kind = |keys: &[u16], hat| classify(|code| keys.contains(&code), hat, &r.keymap);
-        assert_eq!(kind(&[KEY_Q, KEY_A, KEY_Z, KEY_SPACE, 103, 28], false), Some(Kind::Keyboard));
-        assert_eq!(kind(&[103, 0x160], false), Some(Kind::Remote)); // KEY_OK, no Enter
-        assert_eq!(kind(&[0x161], false), Some(Kind::Remote)); // KEY_SELECT
-        assert_eq!(kind(&[115], false), Some(Kind::Remote)); // separate volume node
-        assert_eq!(kind(&[BTN_SOUTH, 103, 28], false), Some(Kind::Gamepad));
-        assert_eq!(kind(&[BTN_DPAD_RIGHT], false), Some(Kind::Gamepad));
-        assert_eq!(kind(&[], true), Some(Kind::Gamepad));
+        assert_eq!(kind(&[KEY_Q, KEY_A, KEY_Z, KEY_SPACE, 103, 28], false), Some(DeviceKind::Keyboard));
+        assert_eq!(kind(&[103, 0x160], false), Some(DeviceKind::Remote)); // KEY_OK, no Enter
+        assert_eq!(kind(&[0x161], false), Some(DeviceKind::Remote)); // KEY_SELECT
+        assert_eq!(kind(&[115], false), Some(DeviceKind::Remote)); // separate volume node
+        assert_eq!(kind(&[BTN_SOUTH, 103, 28], false), Some(DeviceKind::Gamepad));
+        assert_eq!(kind(&[BTN_DPAD_RIGHT], false), Some(DeviceKind::Gamepad));
+        assert_eq!(kind(&[], true), Some(DeviceKind::Gamepad));
         assert_eq!(kind(&[KEY_POWER], false), None);
         assert_eq!(kind(&[0x110, 0x145], false), None); // mouse and touchpad
     }
@@ -736,7 +754,7 @@ mod tests {
         devices[0].keyboard = None;
         reader.devices = devices;
         assert_eq!(key_name(398), None); // KEY_RED is outside our name table
-        assert_eq!(classify(|code| code == 398, false, &reader.keymap), Some(Kind::Remote));
+        assert_eq!(classify(|code| code == 398, false, &reader.keymap), Some(DeviceKind::Remote));
         let mut out = vec![];
         reader.feed(0, &[key(398, 1)], Instant::now(), &mut out);
         assert_eq!(out.first().and_then(|event| event.action), Some(tvos_ipc::Action::Menu));
@@ -823,6 +841,16 @@ mod tests {
         assert!(out.iter().all(|ev| ev.action == Some(tvos_ipc::Action::Ok)));
         assert!(out[0].submit);
         assert!(out[1..].iter().all(|ev| ev.keyboard.is_none() && !ev.submit));
+    }
+
+    #[test]
+    fn the_device_list_is_reported_when_it_changes() {
+        let mut r = reader_with_two_keyboards();
+        let names = |list: Vec<InputDevice>| list.into_iter().map(|d| d.name).collect::<Vec<_>>();
+        assert_eq!(r.take_devices_changed().map(names), Some(vec!["Keyboard 1".to_string(), "Keyboard 2".to_string()]));
+        assert_eq!(r.take_devices_changed(), None, "reported once");
+        r.remove(0);
+        assert_eq!(r.take_devices_changed().map(names), Some(vec!["Keyboard 2".to_string()]));
     }
 
     #[test]

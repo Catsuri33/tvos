@@ -33,6 +33,47 @@ pub struct InputEvent {
     pub repeat: bool,
 }
 
+/// The role of one evdev node, even when a physical device has several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceKind {
+    Keyboard,
+    Gamepad,
+    Remote,
+}
+
+/// How an input device is attached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bus {
+    Usb,
+    Bluetooth,
+    /// Built into the box (PS/2, a laptop's keyboard, platform buttons).
+    BuiltIn,
+    /// Made by software (uinput, a test).
+    Virtual,
+    Other,
+}
+
+impl Bus {
+    /// From `struct input_id`'s bustype (linux/input.h).
+    pub fn from_bustype(bustype: u16) -> Self {
+        match bustype {
+            0x03 => Bus::Usb,
+            0x05 => Bus::Bluetooth,
+            0x06 => Bus::Virtual,
+            0x10 | 0x11 | 0x18 | 0x19 | 0x1C => Bus::BuiltIn, // ISA, i8042, I2C, host, SPI
+            _ => Bus::Other,
+        }
+    }
+}
+
+/// A remote, keyboard or game controller the shell reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputDevice {
+    pub name: String,
+    pub kind: DeviceKind,
+    pub bus: Bus,
+}
+
 /// A key press with the modifiers held on its keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyboardKey {
