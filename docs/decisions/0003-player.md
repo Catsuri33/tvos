@@ -25,7 +25,11 @@ exactly the part we want to own.
   timestamp and put back on seeks).
 - **Play, pause, seek.** A title opens paused with the ring and the audio
   queue filling; Play starts from what is decoded already, no seek: the
-  audio thread starts the clock from the first sound it writes. A pause
+  audio thread starts the clock from the first sound it writes. When that
+  sound is later than the picture, or there is none from here on (a track
+  that starts late or ends early, a seek to where it has none), the system
+  clock runs until the sound is due: one thread reads both, so with the ring
+  full, waiting for sound would never end. A pause
   stops the clock and takes back from the device the sound it hadn't
   played yet (all that was written lately is kept a moment for that);
   resume writes it first, so sound and picture carry on together without

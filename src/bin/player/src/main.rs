@@ -20,7 +20,9 @@
 //!
 //! Without sound (no audio stream, no output) the clock is the system's.
 //! Play starts from what is already decoded (no seek): the sound thread
-//! starts the clock from the sound it writes. A pause takes back from the
+//! starts the clock from the sound it writes. Where there is no sound yet
+//! (it starts later than the picture, or ended before it), the system clock
+//! runs until sound is due and takes over. A pause takes back from the
 //! device what it hadn't played yet, and plays it first on resume, so sound
 //! and picture carry on together.
 
@@ -262,6 +264,23 @@ impl Shared {
             self.audio_clock.store(true, Ordering::Relaxed);
         }
         true
+    }
+
+    /// Run the system clock from where the clock stands (see run_clock_if).
+    fn run_system_clock(&self, gen: Option<u64>) -> bool {
+        self.run_clock_if(gen, false, |c| {
+            let now = mono_ns();
+            ClockPoint { media_ns: c.at(now), mono_ns: now, rate: 1 }
+        })
+    }
+
+    /// Playing with a held clock and no sound about to move it (it starts
+    /// later, or there is none from here on): the system clock runs until
+    /// sound takes over.
+    fn play_without_sound(&self, gen: u64) {
+        if self.clock.lock().unwrap().rate == 0 && self.run_system_clock(Some(gen)) {
+            log::info!("sound: none yet at {} ms, the system clock runs", self.now_us() / 1000);
+        }
     }
 
     fn seeking(&self) -> bool {
@@ -587,6 +606,11 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                     {
                         break None;
                     }
+                    // No sound to start the clock, and none can come while
+                    // this thread waits here: the shell would never free one.
+                    if sh.audio.lock().unwrap().chunks.is_empty() {
+                        sh.play_without_sound(gen);
+                    }
                     // The shell frees one a refresh: check a few times a frame.
                     std::thread::sleep(slot_wait);
                 };
@@ -825,6 +849,8 @@ fn audio_loop(sh: Arc<Shared>) {
     let mut written_us = 0i64;
     // ...which is written first on resume (already at its volume).
     let mut replay: VecDeque<Chunk> = VecDeque::new();
+    // The sound queued starts later than the picture: it waits its time.
+    let mut held = false;
     loop {
         sh.pcm_open.store(pcm.is_some(), Ordering::Relaxed);
         if sh.stop.load(Ordering::Relaxed) {
@@ -862,10 +888,7 @@ fn audio_loop(sh: Arc<Shared>) {
             }
             if pcm.is_none() {
                 // The system clock takes over from where sound was.
-                sh.run_clock_if(None, false, |c| {
-                    let now = mono_ns();
-                    ClockPoint { media_ns: c.at(now), mono_ns: now, rate: 1 }
-                });
+                sh.run_system_clock(None);
             }
         }
         let g = sh.generation.load(Ordering::Acquire);
@@ -877,6 +900,7 @@ fn audio_loop(sh: Arc<Shared>) {
             written.clear();
             written_us = 0;
             replay.clear();
+            held = false;
         }
         let playing = sh.playing.load(Ordering::Relaxed);
         if !playing {
@@ -902,6 +926,22 @@ fn audio_loop(sh: Arc<Shared>) {
             Some(c) => (Some(c), true),
             None => {
                 let mut q = sh.audio.lock().unwrap();
+                // Nothing is in the device yet and this sound is ahead of
+                // the clock: writing it now would jump over the picture
+                // before it. (The lip-sync delay alone holds nothing.)
+                let first = q.chunks.front().filter(|c| c.0 == gen && written.is_empty() && sh.has_video).map(|c| c.1);
+                if let (Some(pts), Some((sink, _, _))) = (first, &pcm) {
+                    let due = pts + sink.delay_ms as i64 * 1000;
+                    let ahead = if held { due } else { due.min(pts) } - sh.now_us();
+                    if ahead > 0 {
+                        held = true;
+                        drop(q);
+                        sh.play_without_sound(gen);
+                        std::thread::sleep(Duration::from_micros(ahead.min(20_000) as u64));
+                        continue;
+                    }
+                    held = false;
+                }
                 let c = match q.chunks.pop_front() {
                     Some(c) => {
                         q.queued_us -= f.us(c.2.len());
@@ -917,6 +957,11 @@ fn audio_loop(sh: Arc<Shared>) {
                             continue;
                         }
                         let _ = sh.audio_cv.wait_timeout(q, Duration::from_millis(20));
+                        // Decoded to the end, all sound written: what
+                        // picture is left plays by the system clock.
+                        if sh.eof.load(Ordering::Relaxed) && sh.audio_done.load(Ordering::Relaxed) {
+                            sh.play_without_sound(gen);
+                        }
                         None
                     }
                 };
@@ -1401,10 +1446,7 @@ impl Session {
         let sound = self.sh.fmt().channels > 0 && self.sh.sink.lock().unwrap().is_some() && self.sh.pcm_open.load(Ordering::Relaxed);
         if !sound {
             // (A seek pending sets it again, from its target.)
-            self.sh.run_clock_if(None, false, |c| {
-                let now = mono_ns();
-                ClockPoint { media_ns: c.at(now), mono_ns: now, rate: 1 }
-            });
+            self.sh.run_system_clock(None);
         }
         self.sh.audio_cv.notify_all();
     }
@@ -1746,10 +1788,13 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{hw_device, output_bits, output_rate, passthrough_mode, scale, summary, take_back, volume_now, AudioFormat, Merger, SentVolume};
+    use super::{hw_device, output_bits, output_rate, passthrough_mode, scale, summary, take_back, volume_now, AudioFormat, Merger, SentVolume, Session, Sink};
     use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
-    use tvos_ipc::{PlaybackStats, VideoStats};
+    use tvos_ipc::{DynamicRange, PlaybackStats, VideoStats};
+    use tvos_media::video::{mono_ns, Pick};
 
     #[test]
     fn playback_summary_says_how_frames_get_to_the_screen() {
@@ -1934,5 +1979,120 @@ mod tests {
         assert_eq!(output_rate(44100, Some(&policy), &[48000]), 48000);
         // A device without 48 kHz: its highest rate.
         assert_eq!(output_rate(96000, Some(&policy), &[32000, 44100]), 44100);
+    }
+
+    /// Plays a clip made by the ffmpeg CLI (`args`) into ALSA's null device,
+    /// with a thread showing frames as the shell does. None without the CLI.
+    fn play_clip(name: &str, args: &[&str]) -> Option<(Session, Showing)> {
+        let dir = std::env::temp_dir().join(format!("tvos-player-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let mut cmd = std::process::Command::new("ffmpeg");
+        if !cmd.args(["-v", "error", "-y"]).args(args).arg(&path).status().is_ok_and(|s| s.success()) {
+            eprintln!("no ffmpeg CLI: skipped");
+            return None;
+        }
+        let mut s = Session::open(&path.to_string_lossy(), Arc::new(|_| {})).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let sh = s.sh.clone();
+        *sh.sink.lock().unwrap() = Some(Sink { pcm: "null".into(), delay_ms: 0 });
+        *sh.out_size.lock().unwrap() = Some((320, 240, DynamicRange::Sdr, false));
+        assert!(wait(|| sh.pcm_open.load(Ordering::Relaxed) && sh.ring.lock().unwrap().is_some()));
+        // The ring and the sound queue fill before Play.
+        std::thread::sleep(Duration::from_millis(300));
+        let shown = Arc::new(AtomicU64::new(0));
+        let thread = {
+            let shown = shown.clone();
+            std::thread::spawn(move || {
+                while !sh.stop.load(Ordering::Relaxed) {
+                    let ring = sh.ring.lock().unwrap().clone().unwrap();
+                    let c = ring.clock();
+                    if let Pick::Show { .. } = ring.pick(c.at(mono_ns()), c.rate == 0) {
+                        shown.fetch_add(1, Ordering::Relaxed);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            })
+        };
+        s.play();
+        Some((s, Showing { shown, thread }))
+    }
+
+    struct Showing {
+        shown: Arc<AtomicU64>,
+        thread: std::thread::JoinHandle<()>,
+    }
+
+    impl Showing {
+        fn stop(self, s: Session) {
+            drop(s);
+            self.thread.join().unwrap();
+        }
+    }
+
+    /// Wait for `done`, 6 s at most.
+    fn wait(mut done: impl FnMut() -> bool) -> bool {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(6) {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    }
+
+    const LATE: [&str; 14] = [
+        "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24:duration=5", "-itsoffset", "1.5",
+        "-f", "lavfi", "-i", "sine=duration=3", "-map", "0", "-map", "1",
+    ];
+
+    #[test]
+    fn sound_that_starts_late_does_not_hold_the_picture() {
+        // Later than the ring is long (12 frames at 24 fps): issue #23. And
+        // within it: the picture before the sound isn't jumped over.
+        for (name, offset, frames) in [("late.mkv", "1.5", 36), ("soon.mkv", "0.3", 7)] {
+            let mut args = LATE;
+            args[5] = offset;
+            let Some((s, showing)) = play_clip(name, &args) else { return };
+            let start = Instant::now();
+            assert!(wait(|| s.sh.audio_clock.load(Ordering::Relaxed)), "{name}: at {} ms, sound never started", s.position_ms());
+            let offset_ms = (offset.parse::<f64>().unwrap() * 1000.0) as u128;
+            let at = start.elapsed().as_millis();
+            assert!((offset_ms - 80..offset_ms + 1000).contains(&at), "{name}: sound after {at} ms");
+            let shown = showing.shown.load(Ordering::Relaxed);
+            assert!(shown + 3 >= frames, "{name}: {shown} frames shown before the sound");
+            showing.stop(s);
+        }
+    }
+
+    #[test]
+    fn a_seek_past_the_sound_plays_the_picture_to_its_end() {
+        let mut args = LATE;
+        args[5] = "0";
+        // Sound ends at 3 s: from 3.2 s the ring fills, from 4.8 s it doesn't.
+        for at in [3200, 4800] {
+            let Some((mut s, showing)) = play_clip("short.mkv", &args) else { return };
+            s.seek(at);
+            assert!(wait(|| s.check_ended()), "from {at} ms: stuck at {} ms", s.position_ms());
+            assert!(s.position_ms() >= 4900, "ended at {} ms", s.position_ms());
+            showing.stop(s);
+        }
+    }
+
+    #[test]
+    fn late_sound_survives_a_pause_before_it() {
+        let Some((mut s, showing)) = play_clip("paused.mkv", &LATE) else { return };
+        assert!(wait(|| s.position_ms() > 300));
+        s.pause();
+        let p = s.position_ms();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(s.position_ms(), p);
+        assert!(!s.sh.audio_clock.load(Ordering::Relaxed));
+        s.play();
+        let start = Instant::now();
+        assert!(wait(|| s.sh.audio_clock.load(Ordering::Relaxed)));
+        assert!(start.elapsed().as_millis() as u64 + p >= 1400);
+        showing.stop(s);
     }
 }
