@@ -32,10 +32,12 @@ Checks, in order:
      the box down cleanly; settings, the audio device's setting and the
      Wi-Fi network are on the data partition, and the next boot starts at
      50 Hz and rejoins the network by itself.
-With JELLYFIN="address user password" in the environment (a server whose
+With JELLYFIN="address user password [search]" in the environment (a server whose
 first film lasts 6 to 8 minutes, so that Jellyfin keeps a position 25 s in
 and hasn't marked it watched; 10.0.2.2 is the host), the Jellyfin app is
 also set up through the UI, its first film played, stopped and resumed.
+`search` (a word in lower case) must find exactly one title, a film other
+than the first: it is searched for and played from the results.
 The box boots on a fresh data disk in the output directory (the image's
 own data.ext4, which `just run-qemu` uses, is left alone). Screenshots of
 each step go to the output directory.
@@ -135,8 +137,8 @@ def wait_re(pattern, timeout, since=0):
     return False
 
 
-def jellyfin(q, address, user, password):
-    """Set Jellyfin up, play the first film, stop it and resume it."""
+def jellyfin(q, address, user, password, search=None):
+    """Set Jellyfin up, play the first film, stop it, resume it; search."""
     def typed(text):
         for c in text:
             if c == ":":
@@ -195,6 +197,44 @@ def jellyfin(q, address, user, password):
     check(wait_for("jellyfin: told Stopped", 15, at), "Jellyfin: stopped again")
     m = re.findall(r"told Stopped at (\d+) ms", serial_text()[at:])
     check(bool(m) and int(m[0]) >= stopped, f"Jellyfin: resumed where it stopped {m}")
+    if search:
+        time.sleep(1.5)
+        q.key("esc", "esc", "up", "ret")  # the film's page, the posters, Films, [Search]: the keyboard
+        time.sleep(0.5)
+        at = mark()
+        typed(search + "zzz")
+        check(wait_for("jellyfin: search: 0 found", 10, at), "Jellyfin: a search that finds nothing")
+        time.sleep(0.6)
+        q.shot("08l-jellyfin-search-none")
+        q.key("ret")                   # the bar kept the focus: change what was typed
+        time.sleep(0.5)
+        at = mark()
+        # Enter submits after a character typed (after the arrows or only
+        # erasing, it presses the focused key): the last letter again.
+        q.key(*["backspace"] * 4)
+        typed(search[-1])
+        check(wait_for("jellyfin: search: 1 found", 10, at), "Jellyfin: the search finds its title")
+        time.sleep(2)
+        q.shot("08m-jellyfin-search-results")
+        at = mark()
+        q.key("ret")                   # the focus went to the result
+        time.sleep(2)
+        q.shot("08n-jellyfin-search-film")
+        q.key("ret")
+        # From its start: the first film would resume.
+        check(wait_for("jellyfin: told Started at 0 ms", 30, at), "Jellyfin: the film found plays")
+        time.sleep(4)
+        q.shot("08o-jellyfin-search-playing")
+        at = mark()
+        q.key("esc")
+        if not wait_for("jellyfin: told Stopped", 3, at):
+            q.key("esc")
+        check(wait_for("jellyfin: told Stopped", 15, at), "Jellyfin: the film found was stopped")
+        time.sleep(1.5)
+        q.key("esc")
+        time.sleep(1)
+        q.shot("08p-jellyfin-search-back")
+        check(search + "zzz" not in serial_text(), "Jellyfin: what is searched never appears in any log")
     check("Token=" not in serial_text(), "Jellyfin: the token never appears in any log")
 
 
@@ -339,7 +379,7 @@ try:
     if os.environ.get("JELLYFIN"):
         jellyfin(q, *os.environ["JELLYFIN"].split())
     else:
-        print("SKIP Jellyfin: set JELLYFIN=\"address user password\"", flush=True)
+        print("SKIP Jellyfin: set JELLYFIN=\"address user password [search]\"", flush=True)
 
     q.key("home")
     q.key("compose")
