@@ -200,6 +200,8 @@ struct Jellyfin {
     busy: bool,
     error: Option<String>,
     users: Vec<PublicUser>,
+    /// They couldn't be loaded.
+    users_failed: bool,
     libraries: [Library; 2],
     pages: Vec<Page>,
     posters: HashMap<String, Option<slint::Image>>,
@@ -293,6 +295,7 @@ fn main() {
         busy: false,
         error: None,
         users: Vec::new(),
+        users_failed: false,
         libraries: Default::default(),
         pages: Vec::new(),
         posters: HashMap::new(),
@@ -527,6 +530,7 @@ impl Jellyfin {
         self.busy = false;
         self.error = None;
         self.users.clear();
+        self.users_failed = false;
         self.codes = false;
         self.over.clear();
         self.attempt += 1;
@@ -640,6 +644,7 @@ impl Jellyfin {
             |api| api.public_users().map(|u| (u, api.quick_connect_enabled().unwrap_or(false))),
             |j, r| {
                 j.busy = false;
+                j.users_failed = r.is_err();
                 match r {
                     Ok((u, codes)) => (j.users, j.codes) = (u, codes),
                     Err(e) => j.error = Some(explain(&e)),
@@ -1083,7 +1088,7 @@ impl Jellyfin {
             return rows;
         }
         let mut rows = Vec::new();
-        if self.error.is_some() && self.users.is_empty() {
+        if self.users_failed {
             rows.push(row("Try again", "", "restart", Open::Retry));
         }
         rows.extend(
@@ -1126,6 +1131,9 @@ impl Jellyfin {
                     } else {
                         vec![row("Play", "", "play")]
                     };
+                }
+                if p.error.is_some() && p.children.is_empty() {
+                    return vec![row("Try again", "", "restart")];
                 }
                 p.children
                     .iter()
@@ -1228,14 +1236,21 @@ impl Jellyfin {
 
     /// The page of `item`, its seasons or episodes loading.
     fn open(&mut self, item: Item, series: String) {
-        let (id, kind) = (item.id.clone(), item.kind);
-        let loading = matches!(kind, Kind::Series | Kind::Season);
-        self.pages.push(Page { item, series: series.clone(), children: vec![], loading, error: None });
+        let loading = matches!(item.kind, Kind::Series | Kind::Season);
+        self.pages.push(Page { item, series, children: vec![], loading, error: None });
         self.nav.push();
         self.scroll = 0.0;
-        if !loading {
-            return;
+        if loading {
+            self.load_children();
         }
+    }
+
+    /// The seasons or episodes of the page in front.
+    fn load_children(&mut self) {
+        let Some(p) = self.pages.last_mut() else { return };
+        p.loading = true;
+        p.error = None;
+        let (id, kind, series) = (p.item.id.clone(), p.item.kind, p.series.clone());
         let of = id.clone();
         self.ask(
             move |api| if kind == Kind::Series { api.seasons(&id) } else { api.episodes(&series, &id) },
@@ -1256,6 +1271,9 @@ impl Jellyfin {
         if p.playable() {
             let (item, at) = (p.item.clone(), p.item.resume_ms());
             return self.play(item, if i == 0 { at } else { 0 });
+        }
+        if p.error.is_some() && p.children.is_empty() {
+            return self.load_children();
         }
         let series = if p.item.kind == Kind::Series { p.item.id.clone() } else { p.series.clone() };
         let Some(c) = p.children.get(i).cloned() else { return };

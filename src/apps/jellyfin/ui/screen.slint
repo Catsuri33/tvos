@@ -410,7 +410,7 @@ export component JellyfinScreen {
         }
         if !root.setup && root.empty-text != "": Text {
             x: 24px;
-            y: 24px;
+            y: 24px + (root.grid ? 0px : root.rows.length * root.row-pitch);
             width: root.list-width;
             text: root.empty-text;
             color: root.error ? Theme.danger : Theme.text-2;
