@@ -508,7 +508,7 @@ impl Shell {
             }
             ChoiceValue::WifiConnect => {
                 self.net_request(NetRequest::WifiConnect { ssid: target.clone(), passphrase: None });
-                self.toast(format!("Connecting to {target}…"), 1);
+                self.flash(format!("Connecting to {target}…"), 1);
                 Ok(())
             }
             ChoiceValue::WifiDisconnect => {
@@ -517,7 +517,7 @@ impl Shell {
             }
             ChoiceValue::WifiForget => {
                 self.net_request(NetRequest::WifiForget { ssid: target.clone() });
-                self.toast(format!("{target} forgotten"), 1);
+                self.flash(format!("{target} forgotten"), 1);
                 Ok(())
             }
         };

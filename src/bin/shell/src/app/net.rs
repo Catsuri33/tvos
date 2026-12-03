@@ -93,19 +93,24 @@ impl Shell {
             for d in new.devices.iter().filter(|d| d.paired) {
                 let was = old.devices.iter().find(|o| o.address == d.address);
                 match (was.map(|o| o.connected), d.connected) {
-                    (Some(false) | None, true) => toasts.push((format!("{} connected", d.name), 0)),
-                    (Some(true), false) => toasts.push((format!("{} disconnected", d.name), 1)),
+                    // Kept: a device dropping out is worth finding later.
+                    (Some(false) | None, true) => toasts.push((format!("{} connected", d.name), 0, false)),
+                    (Some(true), false) => toasts.push((format!("{} disconnected", d.name), 1, true)),
                     _ => {}
                 }
             }
             if let Some(p) = &new.prompt {
                 if old.prompt.as_ref() != Some(p) {
-                    toasts.push((format!("Type {} on {}, then press Enter", p.code, p.name), 1));
+                    toasts.push((format!("Type {} on {}, then press Enter", p.code, p.name), 1, false));
                 }
             }
         }
-        for (text, tone) in toasts {
-            self.toast(text, tone);
+        for (text, tone, keep) in toasts {
+            if keep {
+                self.toast(text, tone);
+            } else {
+                self.flash(text, tone);
+            }
         }
         if let Some(e) = new.as_ref().and_then(|b| b.last_error.as_ref()) {
             if e.seq > self.bt_error_seq {
@@ -155,7 +160,7 @@ impl Shell {
     /// OK on a Wi-Fi network in Settings.
     pub(super) fn wifi_pick(&mut self, ssid: &str) {
         let Some(net) = self.wifi().and_then(|w| w.networks.iter().find(|n| n.ssid == ssid)).cloned() else {
-            return self.toast(format!("{ssid} is out of range"), 2);
+            return self.flash(format!("{ssid} is out of range"), 2);
         };
         if net.known || net.connected {
             return self.open_choice(ChoiceKind::Wifi(ssid.into()));
@@ -163,14 +168,14 @@ impl Shell {
         match net.security {
             WifiSecurity::Open => {
                 self.net_request(NetRequest::WifiConnect { ssid: ssid.into(), passphrase: None });
-                self.toast(format!("Connecting to {ssid}…"), 1);
+                self.flash(format!("Connecting to {ssid}…"), 1);
             }
             WifiSecurity::Psk => {
                 self.keyboard = KeyboardView { purpose: KeyboardFor::WifiPassword { ssid: ssid.into() }, ..Default::default() };
                 self.nav.open_keyboard();
             }
-            WifiSecurity::Enterprise => self.toast("Enterprise (802.1X) networks aren't supported yet", 1),
-            WifiSecurity::Wep => self.toast("WEP networks aren't supported: WEP is no longer secure", 1),
+            WifiSecurity::Enterprise => self.flash("Enterprise (802.1X) networks aren't supported yet", 1),
+            WifiSecurity::Wep => self.flash("WEP networks aren't supported: WEP is no longer secure", 1),
         }
     }
 }

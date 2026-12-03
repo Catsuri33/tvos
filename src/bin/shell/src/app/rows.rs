@@ -339,7 +339,7 @@ impl Shell {
             RowId::DevicePassthrough(fmt) => {
                 let Some(id) = self.audio_page.clone() else { return };
                 if self.store.get().audio_device(&id).surround != SurroundMode::Auto {
-                    self.toast("Passthrough needs Surround sound set to Auto", 1);
+                    self.flash("Passthrough needs Surround sound set to Auto", 1);
                     Ok(())
                 } else {
                     self.update_audio_device(|d| {
@@ -373,7 +373,7 @@ impl Shell {
                     }
                 });
                 self.nav.settings_row = self.nav.settings_sub.take().unwrap_or(0);
-                self.toast(format!("{name} forgotten"), 1);
+                self.flash(format!("{name} forgotten"), 1);
                 r
             }
             // btd applies it at its next poll (within a second).
@@ -404,7 +404,7 @@ impl Shell {
                 let name = self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address.clone());
                 self.bt_request(BtRequest::Forget { address: address.clone() });
                 self.nav.settings_row = self.nav.settings_sub.take().unwrap_or(0);
-                self.toast(format!("{name} forgotten"), 1);
+                self.flash(format!("{name} forgotten"), 1);
                 self.store.update(|s| s.bt_auto_connect_off.retain(|a| *a != address))
             }
             RowId::ReduceMotion => self.store.update(|s| s.reduce_motion = !s.reduce_motion),
@@ -429,7 +429,7 @@ impl Shell {
             RowId::BtPair(address) => {
                 let name = self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address.clone());
                 self.bt_request(BtRequest::Pair { address });
-                self.toast(format!("Pairing with {name}…"), 1);
+                self.flash(format!("Pairing with {name}…"), 1);
                 Ok(())
             }
             RowId::BtScan => {
@@ -439,7 +439,7 @@ impl Shell {
             }
             RowId::Resolution | RowId::RefreshRate => {
                 if self.display().is_none() {
-                    self.toast("Display settings aren't available here", 1);
+                    self.flash("Display settings aren't available here", 1);
                 } else if id == RowId::Resolution {
                     self.open_choice(ChoiceKind::Resolution);
                 } else {
@@ -449,7 +449,7 @@ impl Shell {
             }
             RowId::RestartService(name) => {
                 self.init_request(InitRequest::Restart { service: name.clone() });
-                self.toast(format!("Restarting {name}"), 1);
+                self.flash(format!("Restarting {name}"), 1);
                 Ok(())
             }
             RowId::Restart => {
@@ -741,7 +741,7 @@ impl Shell {
         if let Some((id, name, false)) = &dev {
             if let (Some(Ok(())), Some(address)) = (self.bt_audio_connectable(id), bt_audio_address(id)) {
                 self.bt_request(BtRequest::Connect { address: address.to_string() });
-                self.toast(format!("Connecting to {name}…"), 1);
+                self.flash(format!("Connecting to {name}…"), 1);
             }
         }
         self.store.update(|s| s.audio_output = dev.map(|d| d.0))
@@ -792,7 +792,7 @@ impl Shell {
         if before.is_some() && st.active != before {
             if let Some(o) = st.active.as_ref().and_then(|id| st.outputs.iter().find(|o| &o.id == id)) {
                 let name = self.store.get().audio_name(&o.id, &o.name);
-                self.toast(format!("Sound on {name}"), 0);
+                self.flash(format!("Sound on {name}"), 0);
             }
         }
     }

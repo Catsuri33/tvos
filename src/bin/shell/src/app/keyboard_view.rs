@@ -207,7 +207,7 @@ impl Shell {
                     self.keyboard = KeyboardView::default();
                     self.nav.close_keyboard();
                     self.net_request(NetRequest::WifiConnect { ssid: ssid.clone(), passphrase: Some(passphrase) });
-                    self.toast(format!("Connecting to {ssid}…"), 1);
+                    self.flash(format!("Connecting to {ssid}…"), 1);
                 }
             }
         }

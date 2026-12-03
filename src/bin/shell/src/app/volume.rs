@@ -50,7 +50,7 @@ impl Shell {
         };
         let Some(policy) = &self.volume.policy else {
             log::error!("volume: audio-formats.toml has no [volume]");
-            return self.toast("The volume can't be changed on this device", 2);
+            return self.flash("The volume can't be changed on this device", 2);
         };
         // Up from Mute goes back to where it was muted from.
         let to = match self.volume.before_mute.take() {

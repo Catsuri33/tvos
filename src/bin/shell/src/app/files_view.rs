@@ -137,8 +137,8 @@ impl Shell {
                 };
                 self.start_playback(format!("file://{}", file.display()), now);
             }
-            files::Kind::Image => self.toast("Viewing photos isn't in this build", 1),
-            files::Kind::Subtitle | files::Kind::Other => self.toast("TV OS can't open this kind of file", 1),
+            files::Kind::Image => self.flash("Viewing photos isn't in this build", 1),
+            files::Kind::Subtitle | files::Kind::Other => self.flash("TV OS can't open this kind of file", 1),
         }
     }
 
@@ -235,13 +235,13 @@ impl Shell {
                 added.into_iter().partition(|v| v.state != VolumeState::Unsupported);
             if !removed.is_empty() {
                 let verb = if removed.len() == 1 { "was" } else { "were" };
-                self.toast(format!("{} {verb} removed", names(removed)), 1);
+                self.flash(format!("{} {verb} removed", names(removed)), 1);
             }
             if let Some(v) = bad.first() {
                 self.toast(format!("{}: {} drives aren't supported", files::volume_name(v), v.format), 2);
             }
             if !ok.is_empty() {
-                self.toast(format!("{} connected", names(ok.iter().map(|v| files::volume_name(v)).collect())), 0);
+                self.flash(format!("{} connected", names(ok.iter().map(|v| files::volume_name(v)).collect())), 0);
             }
         }
         self.files.seen = true;

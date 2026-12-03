@@ -541,7 +541,8 @@ impl Shell {
         self.sync();
     }
 
-    /// Show a toast; it stays in the notification history.
+    /// Show a toast and keep it in the notification history: failures,
+    /// and what happened while the viewer may not have been watching.
     pub fn toast(&mut self, text: impl Into<String>, tone: i32) {
         let text = text.into();
         self.notifications.push_front(Notification {
@@ -552,7 +553,14 @@ impl Shell {
         });
         self.notifications.truncate(NOTIFICATIONS_KEPT);
         self.notifications_version += 1;
-        self.toast = Some((text, tone, Instant::now() + Duration::from_secs(4)));
+        self.flash(text, tone);
+    }
+
+    /// Show a toast only, not kept in the history: routine news the
+    /// screen already reflects (connected, plugged in, sound moved) and
+    /// answers to the key just pressed.
+    pub fn flash(&mut self, text: impl Into<String>, tone: i32) {
+        self.toast = Some((text.into(), tone, Instant::now() + Duration::from_secs(4)));
     }
 
     fn unread_notifications(&self) -> usize {
@@ -720,7 +728,7 @@ impl Shell {
                         s.ui_refresh_hz = c.new_hz;
                     });
                     match saved {
-                        Ok(()) => self.toast(format!("Now {}", mode_change_label(c.previous, c.new_mode)), 0),
+                        Ok(()) => self.flash(format!("Now {}", mode_change_label(c.previous, c.new_mode)), 0),
                         Err(e) => self.save_failed(e),
                     }
                 }
@@ -844,8 +852,9 @@ impl Shell {
     }
 
     /// A request to a service, answered on a worker thread; `toast` turns
-    /// the answer into a toast, or none. Outcomes that arrive later (a
-    /// connection, a pairing) come with the service's status instead.
+    /// the answer into a toast, or none. Warnings (failures) are kept in
+    /// the history, other answers only shown. Outcomes that arrive later
+    /// (a connection, a pairing) come with the service's status instead.
     fn request<Req, Resp>(
         &self,
         service: &'static str,
@@ -857,7 +866,7 @@ impl Shell {
     {
         self.services.request::<Req, Resp>(service, req, move |r| {
             if let Some((text, tone)) = toast(r) {
-                on_ui(move |s| s.toast(text, tone));
+                on_ui(move |s| if tone == 2 { s.toast(text, tone) } else { s.flash(text, tone) });
             }
         });
     }
@@ -920,7 +929,7 @@ impl Shell {
                                 (LinkKind::Wifi, _) => "Wi-Fi".into(),
                                 _ => "Ethernet".into(),
                             };
-                            self.toast(format!("Connected to {what}"), 0);
+                            self.flash(format!("Connected to {what}"), 0);
                         }
                     }
                     // A failed attempt netd hasn't shown before.
@@ -939,7 +948,7 @@ impl Shell {
             Update::Cec(c) => self.cec = c,
             Update::InputDevices(list) => self.input_devices = Some(list),
             Update::Dev(ev) => match ev {
-                DevEvent::Connected { name, .. } => self.toast(format!("{name} connected"), 0),
+                DevEvent::Connected { name, .. } => self.flash(format!("{name} connected"), 0),
                 DevEvent::Removed { .. } => {}
                 DevEvent::Volumes { volumes } => self.volumes_changed(volumes),
             },
