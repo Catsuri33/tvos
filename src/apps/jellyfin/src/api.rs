@@ -259,6 +259,16 @@ fn is_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
+/// A value in a URL's query, whatever the user typed.
+fn encoded(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 /// A value inside the quotes of the Authorization header.
 fn quoted(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\\' | ',')).collect()
@@ -439,6 +449,16 @@ impl Api {
         ))
     }
 
+    /// Films and shows whose name has `term` in it, best match first.
+    pub fn search(&self, term: &str, start: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/Items?userId={}&searchTerm={}&includeItemTypes=Movie,Series&recursive=true\
+             &startIndex={start}&limit={PAGE}&enableImageTypes=Primary&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview",
+            self.user_id(),
+            encoded(term)
+        ))
+    }
+
     pub fn seasons(&self, series: &str) -> Result<Items, Error> {
         self.items(&format!("/Shows/{series}/Seasons?userId={}&fields=Overview&limit={MAX_CHILDREN}", self.user_id()))
     }
@@ -599,6 +619,14 @@ mod tests {
         assert!(line.contains("includeItemTypes=Movie") && line.contains("startIndex=100") && line.contains("userId=ab12"), "{line}");
         assert!(!line.contains("t0k"), "the token is never in the URL");
         assert!(auth.contains("Token=\"t0ken\"") && auth.contains("DeviceId=\"dev-1\""), "{auth}");
+    }
+
+    #[test]
+    fn what_is_searched_stays_in_its_parameter() {
+        let (api, rx) = server(200, r#"{"Items":[{"Id":"01","Type":"Series"}],"TotalRecordCount":1}"#);
+        assert_eq!(api.search("é a&b=c#/ +%", 0).unwrap().items.len(), 1);
+        let line = rx.recv().unwrap().0;
+        assert!(line.contains("&searchTerm=%C3%A9%20a%26b%3Dc%23%2F%20%2B%25&includeItemTypes=Movie,Series&"), "{line}");
     }
 
     #[test]

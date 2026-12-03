@@ -63,6 +63,16 @@ fn signing_out_is_asked_first_and_answered_no_unless_yes_is_chosen() {
 }
 
 #[test]
+fn search_is_above_the_films_and_finds_films_and_shows() {
+    // Up from Films: Search; OK types what to look for.
+    let (_, log) = render("search", "library-demo up ok");
+    assert!(log.contains(r#""title":"Search""#) && log.contains(r#""done_label":"Search""#), "{log}");
+    // What was found: the first result has the focus, under the bar.
+    let (p, _) = render("found", "library-demo up right search-demo down");
+    assert_eq!(pixel(&p, 468, 400), FOCUS, "the first result's ring");
+}
+
+#[test]
 fn a_film_plays_with_the_token_in_the_headers_only() {
     let (_, log) = render("play", "library-demo right ok ok");
     let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);

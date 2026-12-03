@@ -174,6 +174,8 @@ export component JellyfinScreen {
     in property <[NavEntry]> sections;
     in property <int> section;
     in property <bool> in-content;
+    in property <bool> on-bar; // in the content, on the search bar
+    in property <string> query;
     in property <int> focus-index; // in the open list or grid
     in property <int> first;
     in property <[PosterTile]> tiles;
@@ -194,10 +196,11 @@ export component JellyfinScreen {
 
     property <bool> setup: root.place == 0 || root.place == 3;
     property <length> row-pitch: root.setup ? 120px : 96px;
-    property <bool> grid: root.place == 1 && root.section < 2;
+    property <bool> grid: root.place == 1 && root.section < 3;
+    property <bool> search: root.place == 1 && root.section == 0;
     // Where the list or the grid starts.
     property <length> left: root.place == 2 ? 96px + 320px + 80px : root.place == 1 ? 480px : 840px;
-    property <length> top: root.place == 2 ? 430px : root.place == 1 ? 170px : root.code != "" ? 700px : 370px;
+    property <length> top: root.place == 2 ? 430px : root.search ? 280px : root.place == 1 ? 170px : root.code != "" ? 700px : 370px;
     property <length> list-width: 1920px - root.left - Theme.margin-x;
 
     Breadcrumb {
@@ -366,6 +369,34 @@ export component JellyfinScreen {
         font-size: 24px;
         font-weight: 500;
     }
+    if root.search: Rectangle {
+        property <bool> focused: root.active && root.in-content && root.on-bar;
+        x: root.left;
+        y: 170px;
+        width: root.list-width;
+        height: 88px;
+        border-radius: Theme.radius-tile;
+        background: self.focused ? Theme.focus : Theme.surface-2;
+        Icon {
+            x: 28px;
+            y: (parent.height - self.height) / 2;
+            data: Icons.search;
+            size: 36px;
+            color: parent.focused ? Theme.ground : Theme.text-2;
+        }
+        Text {
+            x: 88px;
+            width: parent.width - 116px;
+            height: parent.height;
+            text: root.query != "" ? root.query : "Search films and shows";
+            overflow: elide;
+            vertical-alignment: center;
+            color: parent.focused ? Theme.ground : root.query != "" ? Theme.text : Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 30px;
+            font-weight: 500;
+        }
+    }
     // Three lines of the overview
     if root.place == 2: Text {
         x: root.left;
@@ -393,7 +424,7 @@ export component JellyfinScreen {
             x: 24px + mod(self.n, 5) * 278px;
             y: 24px + floor(self.n / 5) * 452px - parent.scroll-y;
             tile: t;
-            focused: root.active && root.in-content && root.focus-index == self.n;
+            focused: root.active && root.in-content && !root.on-bar && root.focus-index == self.n;
         }
         for r[i] in root.grid ? [] : root.rows: ListRow {
             x: 24px;

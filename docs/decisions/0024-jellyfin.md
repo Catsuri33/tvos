@@ -57,12 +57,17 @@ films and shows with the system's player.
   reached the resume point, that point is what is reported, so stopping
   early doesn't lose the place. A title played to its end is reported at
   its full length and becomes watched.
+- **Search** is the server's, so it finds titles not loaded yet. Its section
+  has a bar that opens the system's keyboard; the films and shows found
+  share one grid, best match first. It asks once the text is confirmed,
+  since the keyboard covers the screen, and is forgotten when the app is
+  opened again.
 - **Memory.** Libraries load 100 items at a time as focus nears the end;
   posters load for what is on screen, decode under limits and 80 are kept.
 
 ## Not done
 
-Transcoding, search, server discovery, several users of one server,
+Transcoding, searching episodes or people, server discovery, several users of one server,
 external subtitle files, music and live TV, choosing between versions of a
 film, next-episode autoplay. The box has no NTP client: HTTPS certificates
 are checked against the hardware clock, so a box whose clock is wrong can

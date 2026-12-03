@@ -30,7 +30,7 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
             j.session.user = Some(User { id: "a1".into(), name: "Ana".into(), token: "demo".into() });
             let other = Server { url: "https://jellyfin.example.com".into(), name: "Grandma's".into() };
             j.session.others = vec![Account { server: other, user: None }];
-            j.libraries = [library(films()), library(shows())];
+            j.libraries = [Default::default(), library(films()), library(shows())];
             for (n, i) in j.libraries.iter().flat_map(|l| l.items.iter()).enumerate() {
                 if i.has_poster() {
                     j.posters.insert(i.id.clone(), Some(poster(n)));
@@ -38,6 +38,13 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
                 }
             }
             j.nav.reset();
+        }
+        // What a search for "e" found, films and shows together.
+        "search-demo" => {
+            let found: Vec<Item> = films().into_iter().chain(shows()).filter(|i| i.name.contains('e')).take(7).collect();
+            j.query = "e".into();
+            j.searches += 1;
+            j.libraries[crate::SECTION_SEARCH] = library(found);
         }
         // The page in front (a show or a season) has loaded.
         "page-demo" => {

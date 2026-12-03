@@ -19,6 +19,8 @@ export component JellyfinWindow inherits Window {
     in property <[NavEntry]> sections;
     in property <int> section;
     in property <bool> in-content;
+    in property <bool> on-bar;
+    in property <string> query;
     in property <int> focus-index;
     in property <int> first;
     in property <[PosterTile]> tiles;
@@ -49,6 +51,8 @@ export component JellyfinWindow inherits Window {
         sections: root.sections;
         section: root.section;
         in-content: root.in-content;
+        on-bar: root.on-bar;
+        query: root.query;
         focus-index: root.focus-index;
         first: root.first;
         tiles: root.tiles;

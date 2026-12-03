@@ -16,7 +16,7 @@ mod session;
 slint::include_modules!();
 
 use api::{Api, Item, Items, Kind, PublicUser, Report, Server, Session, User};
-use nav::{Counts, Effect, Nav, Place, Step, COLUMNS, SECTIONS, SECTION_ACCOUNT, SECTION_FILMS, SECTION_SHOWS};
+use nav::{Counts, Effect, Nav, Place, Step, COLUMNS, SECTIONS, SECTION_ACCOUNT, SECTION_FILMS, SECTION_SEARCH, SECTION_SHOWS};
 use slint::{ComponentHandle, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -35,6 +35,8 @@ use tvos_http::{Client, Error};
 const ROW: f32 = 96.0;
 const POSTER_ROW: f32 = 452.0;
 const LIST_TOP: [f32; 4] = [370.0, 170.0, 430.0, 370.0];
+/// Under the search bar.
+const SEARCH_LIST_TOP: f32 = 280.0;
 /// Under a code.
 const CODE_LIST_TOP: f32 = 700.0;
 const SETUP_ROW: f32 = 120.0;
@@ -120,6 +122,8 @@ enum Typing {
     Server,
     User,
     Password { user: String },
+    /// The name of a film or a show to find.
+    Search,
 }
 
 /// What is over the app's pages, the last one in front.
@@ -202,7 +206,12 @@ struct Jellyfin {
     users: Vec<PublicUser>,
     /// They couldn't be loaded.
     users_failed: bool,
-    libraries: [Library; 2],
+    /// What was searched, the films and the shows, as the sections are.
+    libraries: [Library; 3],
+    /// What is searched; empty before the first search.
+    query: String,
+    /// Counts the searches: answers to an older one are dropped.
+    searches: u64,
     pages: Vec<Page>,
     posters: HashMap<String, Option<slint::Image>>,
     /// Their ids, oldest used first.
@@ -275,7 +284,7 @@ fn main() {
     let icons = ui.global::<Icons>();
     let sections: Vec<NavEntry> = SECTIONS
         .iter()
-        .zip([icons.get_film(), icons.get_tv(), icons.get_info()])
+        .zip([icons.get_search(), icons.get_film(), icons.get_tv(), icons.get_info()])
         .map(|(l, icon)| NavEntry { label: (*l).into(), icon })
         .collect();
     ui.set_sections(ModelRc::new(VecModel::from(sections)));
@@ -297,6 +306,8 @@ fn main() {
         users: Vec::new(),
         users_failed: false,
         libraries: Default::default(),
+        query: String::new(),
+        searches: 0,
         pages: Vec::new(),
         posters: HashMap::new(),
         poster_order: VecDeque::new(),
@@ -535,6 +546,7 @@ impl Jellyfin {
         self.over.clear();
         self.attempt += 1;
         self.libraries = Default::default();
+        self.query.clear();
         self.pages.clear();
         self.posters.clear();
         self.poster_order.clear();
@@ -629,6 +641,7 @@ impl Jellyfin {
         self.pages.clear();
         self.scroll = 0.0;
         self.libraries = Default::default();
+        self.query.clear();
         self.nav.launch();
         match self.place() {
             Place::Setup if self.session.server.is_some() => self.load_users(),
@@ -658,6 +671,11 @@ impl Jellyfin {
     fn load_section(&mut self) {
         let section = self.nav.section;
         let item = self.nav.item;
+        let query = (section == SECTION_SEARCH).then(|| self.query.clone());
+        if query.as_ref().is_some_and(String::is_empty) {
+            return;
+        }
+        let search = self.searches;
         let Some(l) = self.libraries.get_mut(section) else { return };
         let start = l.next.unwrap_or(0);
         if l.loading || l.error.is_some() || l.next.is_some_and(|n| n >= l.total) {
@@ -669,8 +687,14 @@ impl Jellyfin {
         l.loading = true;
         let kind = if section == SECTION_SHOWS { Kind::Series } else { Kind::Movie };
         self.ask(
-            move |api| api.library(kind, start),
+            move |api| match query {
+                Some(q) => api.search(&q, start),
+                None => api.library(kind, start),
+            },
             move |j, r| {
+                if section == SECTION_SEARCH && j.searches != search {
+                    return;
+                }
                 let l = &mut j.libraries[section];
                 l.loading = false;
                 match r {
@@ -679,6 +703,11 @@ impl Jellyfin {
                         // An empty page ends the list whatever the total says.
                         l.total = if received == 0 { start } else { total };
                         l.items.extend(items);
+                        // The first results of a search: the focus goes to them.
+                        let found = section == SECTION_SEARCH && start == 0 && !l.items.is_empty();
+                        if found && j.nav.section == SECTION_SEARCH && j.nav.on_bar {
+                            (j.nav.on_bar, j.nav.item) = (false, 0);
+                        }
                     }
                     Err(e) => {
                         let why = explain(&e);
@@ -1015,6 +1044,14 @@ impl Jellyfin {
                 empty_hint: "Leave empty if there is none".into(),
                 ..Default::default()
             },
+            Typing::Search => TextRequest {
+                title: "Search".into(),
+                subtitle: "in films and shows".into(),
+                min_len: 1,
+                max_len: MAX_TYPED,
+                done_label: "Search".into(),
+                ..Default::default()
+            },
         };
         request.initial = initial;
         if !why.is_empty() {
@@ -1034,7 +1071,19 @@ impl Jellyfin {
                 self.type_text(Typing::Password { user }, String::new(), "");
             }
             Typing::Password { user } => self.sign_in(user, text),
+            // Spaces only: nothing to look for.
+            Typing::Search if text.trim().is_empty() => {}
+            Typing::Search => self.search(text.trim()),
         }
+    }
+
+    fn search(&mut self, query: &str) {
+        self.query = query.to_string();
+        self.searches += 1;
+        self.libraries[SECTION_SEARCH] = Library::default();
+        self.scroll = 0.0;
+        self.nav.item = 0;
+        self.load_section();
     }
 
     // ------------------------------------------------------------ rows ----
@@ -1176,6 +1225,7 @@ impl Jellyfin {
                 }
                 self.load_section();
             }
+            Effect::Search => self.type_text(Typing::Search, self.query.clone(), ""),
             Effect::Parent if !self.over.is_empty() => self.close_over(),
             Effect::Parent => {
                 self.pages.pop();
@@ -1455,10 +1505,18 @@ impl Jellyfin {
         let place = self.place();
         let section = self.nav.section;
         let grid = place == Place::Library && section != SECTION_ACCOUNT;
-        let top = if self.code().is_some() { CODE_LIST_TOP } else { LIST_TOP[place as usize] };
+        let top = if self.code().is_some() {
+            CODE_LIST_TOP
+        } else if grid && section == SECTION_SEARCH {
+            SEARCH_LIST_TOP
+        } else {
+            LIST_TOP[place as usize]
+        };
         ui.set_place(place as i32);
         ui.set_section(section as i32);
         ui.set_in_content(self.nav.in_content);
+        ui.set_on_bar(self.nav.on_bar);
+        ui.set_query(self.query.as_str().into());
 
         let (mut title, mut info, mut overview, mut empty) = (String::new(), String::new(), String::new(), String::new());
         match place {
@@ -1499,7 +1557,10 @@ impl Jellyfin {
                     if l.items.is_empty() {
                         empty = match (&l.error, l.next) {
                             (Some(e), _) => e.clone(),
+                            _ if section == SECTION_SEARCH && self.query.is_empty() => "Find a film or a show by its name.".into(),
+                            (None, None) if section == SECTION_SEARCH => "Searching…".into(),
                             (None, None) => "Loading…".into(),
+                            _ if section == SECTION_SEARCH => format!("No film or show matches “{}”.", self.query),
                             _ if section == SECTION_FILMS => "This server has no films.".into(),
                             _ => "This server has no shows.".into(),
                         };
@@ -1554,6 +1615,11 @@ impl Jellyfin {
                 .map(|i| {
                     let poster = self.poster(i);
                     let subtitle = match (i.kind, i.unplayed()) {
+                        // Films and shows together: which one it is.
+                        (k, _) if section == SECTION_SEARCH => {
+                            let what = if k == Kind::Series { "Show" } else { "Film" };
+                            i.production_year.map(|y| format!("{what} · {y}")).unwrap_or_else(|| what.into())
+                        }
                         (Kind::Series, Some(n)) if n > 0 => plural(n, "episode"),
                         _ => i.production_year.map(|y| y.to_string()).unwrap_or_default(),
                     };
