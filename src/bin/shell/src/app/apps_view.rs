@@ -27,6 +27,8 @@ pub(super) struct AppsView {
     pictures: std::collections::HashMap<String, Option<slint::Image>>,
     /// The app on screen and whether it was told it is seen.
     visible: Option<(u64, bool)>,
+    /// Every app's tile, by id (Home shows some of them, in its order).
+    pub(super) tiles: Vec<(String, AppEntry)>,
     /// The preferences apps were last told.
     preferences: Option<Preferences>,
     /// The size apps draw at, as last told.
@@ -80,15 +82,17 @@ impl Shell {
                 }
             })
             .collect();
-        let tiles = ModelRc::new(VecModel::from(tiles));
-        ui.set_home_apps(tiles.clone());
-        ui.set_all_apps(tiles);
+        self.apps.tiles = self.apps.registry.apps.iter().map(|a| a.manifest.id.clone()).zip(tiles.iter().cloned()).collect();
+        ui.set_all_apps(ModelRc::new(VecModel::from(tiles)));
+        ui.set_home_apps(ModelRc::from(self.m_home_apps.clone()));
+        self.home_changed();
         self.home_rows_changed();
     }
 
-    /// Every app's id, in Home's order.
+    /// The apps on Home, in its order: their rows and featured titles
+    /// follow it (an app taken off Home shows none).
     pub(super) fn app_order(&self) -> Vec<String> {
-        self.apps.registry.apps.iter().map(|a| a.manifest.id.clone()).collect()
+        self.home_ids.clone()
     }
 
     /// Some app runs (headless renders then wait in real time).

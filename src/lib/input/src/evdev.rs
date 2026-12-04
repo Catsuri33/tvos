@@ -605,11 +605,14 @@ impl EvdevReader {
                 } else {
                     None
                 };
-                if value != 1 {
-                    continue;
-                }
                 let action = dev.pad.as_ref().and_then(|_| self.gamepad.get(&code))
                     .or_else(|| self.keymap.get(&code)).copied();
+                if value != 1 {
+                    if value == 0 && action == Some(Action::Ok) {
+                        out.push(InputEvent { action, release: true, ..Default::default() });
+                    }
+                    continue;
+                }
                 if let Some(action) = action {
                     self.repeater.press(action, now);
                     self.repeat_from = action.repeats().then_some(source);
@@ -722,6 +725,19 @@ mod tests {
         r.feed(0, &[key(103, 0), key(103, 1), syn(SYN_REPORT)], Instant::now(), &mut out);
         assert_eq!(out.len(), 2);
         assert!(r.repeater.timeout(Instant::now()).is_some());
+    }
+
+    #[test]
+    fn ok_reports_its_release_other_keys_dont() {
+        let mut r = reader_with_two_keyboards();
+        let ok = *r.keymap.iter().find(|(_, a)| **a == tvos_ipc::Action::Ok).expect("OK mapped").0;
+        let mut out = vec![];
+        r.feed(0, &[key(ok, 1), syn(SYN_REPORT), key(ok, 0), syn(SYN_REPORT)], Instant::now(), &mut out);
+        let events: Vec<_> = out.iter().map(|e| (e.action, e.release)).collect();
+        assert_eq!(events, [(Some(tvos_ipc::Action::Ok), false), (Some(tvos_ipc::Action::Ok), true)]);
+        out.clear();
+        r.feed(0, &[key(103, 1), syn(SYN_REPORT), key(103, 0), syn(SYN_REPORT)], Instant::now(), &mut out);
+        assert_eq!(out.len(), 1, "Up: its press only");
     }
 
     #[test]

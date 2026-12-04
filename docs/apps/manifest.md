@@ -37,4 +37,7 @@ The program starts in the app's folder (its working directory), with
 ## Where Home shows it
 
 `policy/apps.toml`'s `order` lists the apps shown first, in that order;
-the others follow by name.
+the others follow by name. The viewer can then move an app along Home's
+row or take it off Home by holding OK on its tile; a new app goes at the
+end of the row ([decision 0023](../decisions/0023-home-apps-arranged.md)).
+All apps always lists every app.

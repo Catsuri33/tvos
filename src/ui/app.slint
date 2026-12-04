@@ -42,6 +42,8 @@ export component AppWindow inherits Window {
     // Remote input from the desktop backend (winit keyboard). Device
     // backends feed actions directly from evdev and never go through here.
     callback key(string, bool) -> bool;
+    // A key went up: OK's release tells a press from a hold.
+    callback key-up(string) -> bool;
 
     in property <int> screen; // 0 splash, 1 home, 2 all apps, 3 app, 4 player, 5 keyboard
     in property <bool> quick-open;
@@ -59,6 +61,8 @@ export component AppWindow inherits Window {
     in property <int> home-zone: 1;
     in property <int> home-top;
     in property <int> home-app;
+    // The focused app tile is being moved along the row.
+    in property <bool> home-moving;
     in property <[AppEntry]> home-apps;
     in property <[FeaturedItem]> featured;
     in property <int> featured-index;
@@ -137,6 +141,12 @@ export component AppWindow inherits Window {
             }
             return reject;
         }
+        key-released(event) => {
+            if (root.key-up(event.text)) {
+                return accept;
+            }
+            return reject;
+        }
 
         Rectangle { background: root.player-video ? transparent : Theme.ground; }
 
@@ -147,6 +157,7 @@ export component AppWindow inherits Window {
                 zone: root.home-zone;
                 top-focus: root.home-top;
                 app-focus: root.home-app;
+                moving: root.home-moving;
                 apps: root.home-apps;
                 featured: root.featured;
                 featured-index: root.featured-index;

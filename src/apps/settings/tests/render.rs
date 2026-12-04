@@ -7,6 +7,8 @@ fn render(name: &str, script: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join(format!("{name}.png"));
+    // Factory settings every run.
+    let _ = std::fs::remove_dir_all(dir.join(format!("data-{name}")));
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let status = Command::new(env!("CARGO_BIN_EXE_tvos-settings"))
         .args(["--headless", "--data", &dir.join("app-data").to_string_lossy()])

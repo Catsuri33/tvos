@@ -115,6 +115,7 @@ PC's boot menu, often F12, F10 or Esc.
 | Key | Action |
 | --- | --- |
 | Arrows, Enter | Move, OK |
+| Hold Enter on an app | Its options: move it on Home, take it off Home (it stays in All apps) or put it back ([0023](docs/decisions/0023-home-apps-arranged.md)) |
 | Esc or Backspace | Back |
 | H | Home |
 | M | Quick settings; audio and subtitles in the player |

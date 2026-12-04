@@ -74,6 +74,19 @@ pub enum DialogKind {
     Power,
     /// "Keep this refresh rate?" after switching; reverts on its own.
     ConfirmMode,
+    /// An app tile's options, after OK was held on it (decision 0023):
+    /// on Home (`from_home`: Move, Remove from Home, Cancel) or in All apps
+    /// (Add to Home or Remove from Home, Cancel; `on_home` says which).
+    AppOptions { from_home: bool, on_home: bool },
+}
+
+/// What was picked in an app tile's options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppChoice {
+    /// Move it along Home's row.
+    Move,
+    /// Put it on Home, or take it off.
+    ToggleHome,
 }
 
 /// Confirm dialog buttons. "Go back" is focused first: if the TV shows
@@ -119,8 +132,16 @@ pub struct Counts {
 pub enum Effect {
     /// Focus moved; nothing else to do (UI sounds aren't implemented).
     Moved,
-    /// Launch app `i` (index into the full app list).
+    /// Launch app `i` of All apps' list.
     LaunchApp(usize),
+    /// Launch app `i` of Home's row.
+    LaunchHome(usize),
+    /// An option of an app tile's (decision 0023).
+    AppOption(AppChoice),
+    /// Moving a tile on Home: one place left (-1) or right (1).
+    MoveApp(i32),
+    /// Moving ends: the new place kept (OK), or the old one back (Back).
+    MoveDone(bool),
     /// An action for the app on screen.
     AppAction(Action),
     /// Open a URI with the app that handles it.
@@ -171,6 +192,8 @@ pub struct Nav {
     pub home_zone: HomeZone,
     pub home_top: usize,
     pub home_app: usize,
+    /// The focused app tile is being moved along Home's row.
+    pub home_moving: bool,
     /// Focused card in Home's content rows: (row, card).
     pub home_card: (usize, usize),
     /// Focused tile in the All apps grid.
@@ -214,6 +237,7 @@ impl Nav {
             home_zone: HomeZone::Apps,
             home_top: TOP_QUICK,
             home_app: 0,
+            home_moving: false,
             home_card: (0, 0),
             all_apps: 0,
             quick: QS_NETWORK,
@@ -252,6 +276,7 @@ impl Nav {
         self.dialog = None;
         self.screen = Screen::Home;
         self.home_zone = HomeZone::Apps;
+        self.home_moving = false;
     }
 
     pub fn open_all_apps(&mut self) {
@@ -389,6 +414,9 @@ impl Nav {
         if let Some(d) = self.dialog {
             return self.handle_dialog(d, action);
         }
+        if self.home_moving && self.screen == Screen::Home {
+            return self.handle_moving(action, c);
+        }
         if self.quick_open {
             return self.handle_quick(action, c);
         }
@@ -438,6 +466,8 @@ impl Nav {
         let len = match d.kind {
             DialogKind::Power => POWER_COUNT,
             DialogKind::ConfirmMode => 2,
+            DialogKind::AppOptions { from_home: true, .. } => 3,
+            DialogKind::AppOptions { from_home: false, .. } => 2,
         };
         match action {
             Action::Up | Action::Down => {
@@ -461,6 +491,18 @@ impl Nav {
             Action::Ok if d.kind == DialogKind::ConfirmMode => {
                 self.dialog = None;
                 vec![Effect::ConfirmMode(d.focus == CONFIRM_KEEP)]
+            }
+            Action::Ok if matches!(d.kind, DialogKind::AppOptions { .. }) => {
+                self.dialog = None;
+                let from_home = matches!(d.kind, DialogKind::AppOptions { from_home: true, .. });
+                match (from_home, d.focus) {
+                    (true, 0) => {
+                        self.home_moving = true;
+                        vec![Effect::AppOption(AppChoice::Move)]
+                    }
+                    (true, 1) | (false, 0) => vec![Effect::AppOption(AppChoice::ToggleHome)],
+                    _ => vec![Effect::Moved],
+                }
             }
             Action::Ok => {
                 self.dialog = None;
@@ -672,7 +714,7 @@ impl Nav {
                     self.open_all_apps();
                     moved
                 } else {
-                    vec![Effect::LaunchApp(self.home_app)]
+                    vec![Effect::LaunchHome(self.home_app)]
                 }
             }
             // Back on Home returns focus to the start of the apps row.
@@ -684,6 +726,32 @@ impl Nav {
                     self.home_app = 0;
                     moved
                 }
+            }
+            _ => vec![],
+        }
+    }
+
+    /// Moving a tile along Home's row: Left and Right move it (not past the
+    /// All apps tile), OK keeps the new place, Back puts it back.
+    fn handle_moving(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
+        match action {
+            Action::Left | Action::Right => {
+                let d = if action == Action::Left { -1 } else { 1 };
+                match step(self.home_app, c.home_apps.saturating_sub(1), d) {
+                    Some(i) => {
+                        self.home_app = i;
+                        vec![Effect::MoveApp(d)]
+                    }
+                    None => vec![],
+                }
+            }
+            Action::Ok => {
+                self.home_moving = false;
+                vec![Effect::MoveDone(true)]
+            }
+            Action::Back => {
+                self.home_moving = false;
+                vec![Effect::MoveDone(false)]
             }
             _ => vec![],
         }
@@ -955,7 +1023,7 @@ mod tests {
     fn player_keys() {
         let c = counts();
         let mut n = booted();
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::LaunchApp(0)]);
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::LaunchHome(0)]);
         n.open_player();
         assert_eq!(n.handle(Action::Right, &c), vec![Effect::Seek(30_000)]);
         assert_eq!(n.handle(Action::Back, &c), vec![Effect::StopPlayback]);
@@ -1118,5 +1186,42 @@ mod tests {
         let none = Counts { home_rows: vec![], ..counts() };
         n.handle(Action::Down, &none);
         assert_eq!(n.home_zone, HomeZone::Apps, "no rows: nothing below the apps");
+    }
+
+    #[test]
+    fn app_options_and_moving_on_home() {
+        let c = counts(); // 7 apps and All apps on Home
+        let mut n = booted();
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::LaunchHome(0)]);
+        // OK held on the first tile (the shell opens the options).
+        n.dialog = Some(Dialog { kind: DialogKind::AppOptions { from_home: true, on_home: true }, focus: 0 });
+        n.handle(Action::Down, &c);
+        n.handle(Action::Down, &c);
+        assert!(n.handle(Action::Down, &c).is_empty(), "three options");
+        n.dialog = Some(Dialog { kind: DialogKind::AppOptions { from_home: true, on_home: true }, focus: 0 });
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::AppOption(AppChoice::Move)]);
+        assert!(n.home_moving);
+        assert!(n.handle(Action::Left, &c).is_empty(), "already first");
+        assert_eq!(n.handle(Action::Right, &c), vec![Effect::MoveApp(1)]);
+        assert_eq!(n.home_app, 1, "focus moves with it");
+        assert!(n.handle(Action::Up, &c).is_empty(), "nothing else while moving");
+        assert!(!n.quick_open && n.handle(Action::Menu, &c).is_empty(), "not even Quick settings");
+        n.home_app = 6;
+        assert!(n.handle(Action::Right, &c).is_empty(), "never past All apps");
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::MoveDone(false)]);
+        assert!(!n.home_moving);
+        // Remove from Home, from the options.
+        n.dialog = Some(Dialog { kind: DialogKind::AppOptions { from_home: true, on_home: true }, focus: 1 });
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::AppOption(AppChoice::ToggleHome)]);
+        // In All apps: Add or Remove, then Cancel.
+        n.open_all_apps();
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::LaunchApp(0)]);
+        n.dialog = Some(Dialog { kind: DialogKind::AppOptions { from_home: false, on_home: false }, focus: 1 });
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Moved], "Cancel");
+        // Home while moving: moving ends.
+        n.go_home();
+        n.home_moving = true;
+        n.handle(Action::Home, &c);
+        assert!(!n.home_moving);
     }
 }

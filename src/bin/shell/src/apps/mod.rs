@@ -135,6 +135,25 @@ impl Registry {
     }
 }
 
+/// The apps on Home, in order (decision 0023): those the viewer ordered
+/// first, then the others in `all`'s order (apps.toml's), less those the
+/// viewer removed from Home. Ids that aren't apps any more are skipped.
+pub fn home_list(all: &[&str], order: &[String], hidden: &[String]) -> Vec<String> {
+    let shown = |id: &str| !hidden.iter().any(|h| h == id);
+    let mut out: Vec<String> = Vec::new();
+    for id in order.iter().map(String::as_str).filter(|id| all.contains(id) && shown(id)) {
+        if !out.iter().any(|o| o == id) {
+            out.push(id.to_string());
+        }
+    }
+    for id in all.iter().filter(|id| shown(id)) {
+        if !out.iter().any(|o| o == id) {
+            out.push(id.to_string());
+        }
+    }
+    out
+}
+
 /// Where an app keeps its own files: `<data>/app-data/<id>`.
 pub fn data_dir(id: &str) -> PathBuf {
     tvos_settings::data_dir().join("app-data").join(id)
@@ -170,6 +189,16 @@ mod tests {
 
     fn policy(text: &str) -> AppsPolicy {
         AppsPolicy::parse(Path::new("apps.toml"), &format!("dirs = [\"/x\"]\nstop_timeout_ms = 1000\n{text}")).unwrap()
+    }
+
+    #[test]
+    fn home_follows_the_viewers_order_then_the_policys() {
+        let all = ["files", "settings", "hello", "movies"];
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(home_list(&all, &[], &[]), s(&all), "nothing chosen: apps.toml's order");
+        assert_eq!(home_list(&all, &s(&["hello", "files"]), &[]), s(&["hello", "files", "settings", "movies"]));
+        assert_eq!(home_list(&all, &s(&["hello", "gone"]), &s(&["files"])), s(&["hello", "settings", "movies"]), "hidden and uninstalled left out");
+        assert_eq!(home_list(&all, &[], &s(&["files", "settings", "hello", "movies"])), Vec::<String>::new());
     }
 
     #[test]

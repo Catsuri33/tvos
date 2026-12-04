@@ -13,6 +13,8 @@ fn render(name: &str, script: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render");
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join(format!("{name}.png"));
+    // Factory settings every run (what an app published is kept).
+    let _ = std::fs::remove_file(dir.join(format!("data-{name}/settings.toml")));
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let status = Command::new(env!("CARGO_BIN_EXE_tvos-shell"))
         .args(["--backend", "headless", "--script", &format!("{script} shot:{}", out.display())])
@@ -74,4 +76,23 @@ fn quick_settings_panel_slides_in() {
     assert_eq!(pixel(&p, 1900, 700), SURFACE_1, "panel surface at the right edge");
     // First tile focused (white).
     assert_eq!(pixel(&p, 1450, 300), FOCUS);
+}
+
+#[test]
+fn holding_ok_on_a_tile_takes_it_off_home() {
+    // Hold OK on Files: its options; Remove from Home.
+    let p = render("home-remove", "boot hold down ok");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render");
+    let saved = std::fs::read_to_string(dir.join("data-home-remove/settings.toml")).unwrap();
+    assert!(saved.contains("home_hidden = [\"tvos.files\"]"), "{saved}");
+    assert_eq!(pixel(&p, 150, 893), [0x3A, 0x40, 0x4A], "Settings is first on Home now");
+}
+
+#[test]
+fn a_tile_moved_along_home_stays_there() {
+    // Hold OK on Files, Move, one place right, OK.
+    render("home-move", "boot hold ok right ok");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render");
+    let saved = std::fs::read_to_string(dir.join("data-home-move/settings.toml")).unwrap();
+    assert!(saved.contains("home_order = [\n    \"tvos.settings\",\n    \"tvos.files\",\n]"), "{saved}");
 }

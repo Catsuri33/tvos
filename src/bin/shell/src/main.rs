@@ -121,6 +121,14 @@ fn run_desktop() {
         with_shell(|s| s.input(ev));
         handled
     });
+    ui.on_key_up(|text| {
+        // Only OK's release matters (a press or a hold on an app tile).
+        let ok = text == slint::SharedString::from(slint::platform::Key::Return).as_str();
+        if ok {
+            with_shell(|s| s.input(tvos_input::InputEvent { action: Some(tvos_ipc::Action::Ok), release: true, ..Default::default() }));
+        }
+        ok
+    });
     ui.run().expect("event loop");
     with_shell(|s| s.flush_settings());
 }

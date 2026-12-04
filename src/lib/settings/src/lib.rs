@@ -272,6 +272,13 @@ pub struct Settings {
     /// connects. Everything the device offers is on otherwise.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub bt_profiles_off: std::collections::BTreeMap<String, Vec<String>>,
+    /// Home's apps, in this order, first (decision 0023): the viewer
+    /// moved them. Apps not listed follow, in apps.toml's order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub home_order: Vec<String>,
+    /// Apps the viewer removed from Home (ids): only in All apps.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub home_hidden: Vec<String>,
     /// Keys this build doesn't know (written by a newer one, before a
     /// rollback): kept as they are and written back, never a reason to
     /// throw the file away.
@@ -299,6 +306,8 @@ impl Default for Settings {
             bluetooth_enabled: true,
             bt_auto_connect_off: Vec::new(),
             bt_profiles_off: Default::default(),
+            home_order: Vec::new(),
+            home_hidden: Vec::new(),
             unknown: toml::Table::new(),
         }
     }

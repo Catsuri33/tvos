@@ -35,7 +35,8 @@ changes nothing.
 | `Trending` | Then. |
 | `Other` | Last, under its `title`. |
 
-Within a kind, rows follow the apps' order on Home. Down from the apps
+Within a kind, rows follow the apps' order on Home; an app the viewer took
+off Home shows none (decision 0023). Down from the apps
 scrolls the rows up; OK on a card opens its `uri` with the app that
 handles it ([URIs](uri.md)): usually the app itself, which gets
 `Event::Open(Some(uri))`.

@@ -130,6 +130,17 @@ impl Shell {
                 return self.keyboard_edit(Key::Char(c));
             }
         }
+        // OK on an app tile: a press or a hold, told apart by its release.
+        if ev.release {
+            if ev.action == Some(Action::Ok) {
+                self.ok_released();
+            }
+            return;
+        }
+        if ev.action == Some(Action::Ok) && !ev.repeat && !typing && self.ok_pressed() {
+            self.last_input = Instant::now();
+            return;
+        }
         if let Some(a) = ev.action {
             // An app hears whether the key is held.
             self.repeat = ev.repeat;

@@ -24,6 +24,7 @@ use tvos_settings::{HdrMode, KeyboardLayout, Store};
 
 mod apps_view;
 mod featured_view;
+mod home_apps;
 mod keyboard_view;
 mod player;
 mod system;
@@ -32,6 +33,7 @@ mod volume;
 
 use apps_view::*;
 use featured_view::*;
+use home_apps::*;
 use keyboard_view::*;
 use player::*;
 use system::*;
@@ -199,6 +201,16 @@ pub struct Shell {
     apps: AppsView,
     /// The key of the action being handled is held (repeating).
     repeat: bool,
+    /// Home's row of apps, by id (decision 0023).
+    home_ids: Vec<String>,
+    m_home_apps: Rc<VecModel<AppEntry>>,
+    /// OK went down on an app tile then: released soon, it opens the app;
+    /// held, its options.
+    ok_held_since: Option<Instant>,
+    /// The app whose options are open.
+    app_menu: Option<String>,
+    /// A tile is being moved along Home's row.
+    home_move: Option<Moving>,
     /// Remotes, keyboards and controllers read from evdev; `None` where
     /// keys come from a desktop window or a script instead.
     input_devices: Option<Vec<tvos_input::InputDevice>>,
@@ -348,6 +360,11 @@ impl Shell {
             volumes: None,
             apps: AppsView::default(),
             repeat: false,
+            home_ids: Vec::new(),
+            m_home_apps: Rc::new(VecModel::default()),
+            ok_held_since: None,
+            app_menu: None,
+            home_move: None,
             input_devices: None,
             player: PlayerView::default(),
             revert_mode_at: None,
@@ -408,7 +425,7 @@ impl Shell {
         let cache = self.cache.as_ref();
         let apps = self.apps.registry.apps.len();
         Counts {
-            home_apps: apps + 1,
+            home_apps: self.home_ids.len() + 1,
             all_apps: apps,
             home_rows: (0..self.m_home_rows.row_count())
                 .map(|i| self.m_home_rows.row_data(i).map_or(0, |r| r.cards.row_count()))
@@ -559,10 +576,21 @@ impl Shell {
         match effect {
             Effect::Moved => {}
             Effect::LaunchApp(i) => self.launch_index(i),
+            Effect::LaunchHome(i) => {
+                if let Some(id) = self.home_ids.get(i).cloned() {
+                    self.launch(&id, None);
+                }
+            }
+            Effect::AppOption(choice) => self.app_option(choice),
+            Effect::MoveApp(d) => self.move_app(d),
+            Effect::MoveDone(keep) => self.move_done(keep),
             Effect::AppAction(a) => self.app_action(a),
             Effect::OpenUri(uri) => self.open_uri(uri),
             Effect::OpenCard { row, card } => self.open_card(row, card),
-            Effect::WentHome => self.stop_all_apps(),
+            Effect::WentHome => {
+                self.move_done(false);
+                self.stop_all_apps();
+            }
             Effect::ClearNotifications => {
                 self.notifications.clear();
                 self.notifications_version += 1;
@@ -651,6 +679,7 @@ impl Shell {
                     opt("Cancel".into(), false),
                 ],
             ),
+            DialogKind::AppOptions { from_home, on_home } => self.app_options_content(from_home, on_home),
             DialogKind::ConfirmMode => {
                 let Some(c) = &self.mode_confirm else { return (String::new(), String::new(), vec![]) };
                 let left = c.deadline.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u32;
@@ -813,6 +842,7 @@ impl Shell {
                 if !self.store.refresh() {
                     return;
                 }
+                self.home_changed();
             }
             Update::Dev(ev) => match ev {
                 DevEvent::Connected { name, .. } => self.flash(format!("{name} connected"), 0),
@@ -863,6 +893,9 @@ impl Shell {
                 }
             }
         }
+        if self.hold_check(now) {
+            return;
+        }
         self.tick_rest(now);
     }
 
@@ -892,6 +925,7 @@ impl Shell {
             on(saver > 0 && !self.asleep && !playing, Some(self.last_input + Duration::from_secs(saver as u64 * 60))),
             on(!self.asleep, Some(minute)),
             on(self.nav.screen == Screen::Player, self.player.controls_until),
+            self.hold_due(),
         ]
         .into_iter()
         .flatten()
@@ -1122,6 +1156,7 @@ impl Shell {
         ui.set_home_zone(n.home_zone.index());
         ui.set_home_top(n.home_top as i32);
         ui.set_home_app(n.home_app as i32);
+        ui.set_home_moving(n.home_moving);
         ui.set_home_row(n.home_card.0 as i32);
         ui.set_home_card(n.home_card.1 as i32);
         ui.set_all_apps_focus(n.all_apps as i32);
