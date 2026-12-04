@@ -21,6 +21,8 @@ fn render(name: &str, script: &str) -> PathBuf {
         .env("TVOS_RUN_DIR", dir.join("run"))
         // No featured titles: Home on the plain ground.
         .env("TVOS_FEATURED_DIR", dir.join("no-featured"))
+        // The system's apps, from the source tree: Files, then Settings.
+        .env("TVOS_APPS_DIRS", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps"))
         .status()
         .expect("run tvos-shell");
     assert!(status.success());
@@ -50,14 +52,20 @@ fn home_has_ground_and_focus_ring_on_first_app() {
 }
 
 #[test]
-fn settings_focused_row_is_white() {
-    let p = render("settings", "boot up right ok down down");
-    // Third row (HDR, under the VIDEO header), focused: white fill. Rows
-    // show their descriptions whether focused or not, so the rows above it
-    // are taller.
-    assert_eq!(pixel(&p, 1200, 580), FOCUS);
-    // Idle rows keep surface-2.
-    assert_eq!(pixel(&p, 1200, 288), [0x1E, 0x22, 0x28]);
+fn home_shows_what_apps_publish_under_the_apps() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render");
+    let content = dir.join("data-rows/content");
+    std::fs::create_dir_all(&content).unwrap();
+    std::fs::write(
+        content.join("tvos.files.json"),
+        r#"[{"id":"continue","kind":"continue-watching","title":"Continue watching","items":[
+            {"id":"a","title":"Holidays","subtitle":"MOVIES","uri":"file:///x.mkv","progress":0.5}]}]"#,
+    )
+    .unwrap();
+    let p = render("rows", "boot down");
+    // The row comes up to the middle of the screen, its first card
+    // focused, on the app's colour.
+    assert_eq!(pixel(&p, 96 + 100, 576 + 60), [0x1E, 0x7A, 0x50], "Files' colour behind a card without a picture");
 }
 
 #[test]

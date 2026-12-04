@@ -359,7 +359,8 @@ export component HomeScreen {
                 height: tile.height;
                 focused: parent.f;
             }
-            Text {
+            // Its title is on it when it has no picture.
+            if card.has-picture: Text {
                 y: 225px + 20px;
                 width: 400px;
                 text: card.title;
@@ -370,7 +371,7 @@ export component HomeScreen {
                 font-weight: 600;
             }
             Text {
-                y: 225px + 52px;
+                y: 225px + (card.has-picture ? 52px : 20px);
                 width: 400px;
                 text: card.subtitle;
                 overflow: elide;

@@ -26,7 +26,11 @@ TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude src/target --exclude .git --exclude docs --exclude tests \
 	--exclude dl --exclude shots --exclude target-data --exclude tools
 
-TVOS_BINS = init shell player netd btd devd audiod cecd
+TVOS_BINS = init shell player netd btd devd audiod cecd files settings
+
+# The system's apps (decision 0022): each app's manifest, in its own
+# folder under /usr/share/tvos/apps; their programs are in /usr/bin.
+TVOS_APPS = files settings
 
 define TVOS_BUILD_CMDS
 	cd $(@D)/src && \
@@ -45,6 +49,9 @@ define TVOS_INSTALL_TARGET_CMDS
 		$(INSTALL) -D -m 0755 $(@D)/src/target/$(RUSTC_TARGET_NAME)/release/tvos-$(b) \
 			$(TARGET_DIR)/usr/bin/tvos-$(b)$(sep))
 	ln -sf ../usr/bin/tvos-init $(TARGET_DIR)/sbin/init
+	$(foreach a,$(TVOS_APPS),\
+		$(INSTALL) -D -m 0644 $(@D)/src/apps/$(a)/app.toml \
+			$(TARGET_DIR)/usr/share/tvos/apps/$(a)/app.toml$(sep))
 	mkdir -p $(TARGET_DIR)/etc/tvos/policy/keymaps
 	$(INSTALL) -m 0644 $(@D)/policy/*.toml $(TARGET_DIR)/etc/tvos/policy/
 	$(INSTALL) -m 0644 $(@D)/policy/keymaps/*.toml $(TARGET_DIR)/etc/tvos/policy/keymaps/

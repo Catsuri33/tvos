@@ -24,16 +24,21 @@ run-desktop: build
     TVOS_RUN_DIR={{run_dir}} TVOS_DATA_DIR={{justfile_directory()}}/target-data \
     TVOS_POLICY_DIR={{justfile_directory()}}/policy \
     TVOS_FEATURED_DIR={{justfile_directory()}}/assets/featured \
+    TVOS_APPS_DIRS={{justfile_directory()}}/src/apps \
         src/target/debug/tvos-init --config tools/dev-services.toml
 
-# Render UI screenshots headlessly (no services) into shots/.
+# Render UI screenshots headlessly (no services) into shots/: the shell's
+# screens, then the apps on their own (they run without the shell too).
 screenshots: build
     mkdir -p shots
-    TVOS_POLICY_DIR=policy TVOS_DATA_DIR=target-data TVOS_RUN_DIR={{run_dir}} \
-    TVOS_FEATURED_DIR=assets/featured \
+    TVOS_POLICY_DIR={{justfile_directory()}}/policy TVOS_DATA_DIR={{justfile_directory()}}/target-data TVOS_RUN_DIR={{run_dir}} \
+    TVOS_FEATURED_DIR=assets/featured TVOS_APPS_DIRS={{justfile_directory()}}/src/apps \
     src/target/debug/tvos-shell --backend headless --script \
       "shot:shots/splash.png boot shot:shots/home.png menu shot:shots/quick.png back \
-       up right ok shot:shots/settings.png"
+       up right ok wait:1500 shot:shots/settings.png"
+    TVOS_POLICY_DIR=policy TVOS_DATA_DIR=target-data \
+    src/target/debug/tvos-settings --headless --script \
+      "tv net-demo audio-demo apps-demo shot:shots/settings-display.png left down down down down right shot:shots/settings-apps.png"
 
 # Configure a board's Buildroot output directory: qemu, amd, intel, or a
 # development variant (amd-dev, intel-dev).

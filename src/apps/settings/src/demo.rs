@@ -10,6 +10,35 @@ use tvos_display::Mode;
 pub fn step(s: &mut Settings, step: &str) -> bool {
     if matches!(step, "tv" | "tv-novrr" | "tv-basic") {
         s.display = Some(Rc::new(fake_tv(step)));
+    } else if step == "apps-demo" {
+        // The system's two apps, one installed (open, with a row on Home)
+        // and a folder whose manifest is wrong.
+        use tvos_app::{AppInfo, AppSource};
+        let app = |id: &str, name: &str, source, dir: &str, handles: &[&str]| AppInfo {
+            id: id.into(),
+            name: name.into(),
+            version: "0.1.0".into(),
+            source,
+            dir: dir.into(),
+            handles: handles.iter().map(|h| h.to_string()).collect(),
+            default_for: vec![],
+            running: false,
+            channels: 0,
+            error: None,
+        };
+        s.apps = vec![
+            AppInfo { default_for: vec!["file".into()], channels: 1, ..app("tvos.files", "Files", AppSource::System, "/usr/share/tvos/apps/files", &["file"]) },
+            AppInfo { running: true, ..app("tvos.settings", "Settings", AppSource::System, "/usr/share/tvos/apps/settings", &["settings"]) },
+            AppInfo {
+                version: "2.3.1".into(),
+                channels: 2,
+                ..app("org.example.movies", "Movies", AppSource::Installed, "/data/apps/movies", &["tmdb://movie", "tmdb://show"])
+            },
+            AppInfo {
+                error: Some("id `My App`: lowercase letters, digits, dots and dashes only".into()),
+                ..app("", "myapp", AppSource::Installed, "/data/apps/myapp", &[])
+            },
+        ];
     } else if step == "audio-demo" {
         // An AV receiver on HDMI and a USB headset, the headset in use.
         use tvos_ipc::*;

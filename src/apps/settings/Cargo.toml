@@ -24,3 +24,6 @@ tvos-watch.workspace = true
 
 [build-dependencies]
 tvos-app-build.workspace = true
+
+[dev-dependencies]
+png = "0.17"

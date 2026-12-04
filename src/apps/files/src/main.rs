@@ -137,7 +137,31 @@ fn main() {
         f.app.publish(channel);
     });
     app.on_event(|e| with(|f| f.event(e)));
-    if !tvos_app::headless() {
+    if tvos_app::headless() {
+        // Drives for screenshots: `volume:LABEL=/dir` (mounted there) or
+        // `volume:LABEL=!fstype` (a format TV OS doesn't read).
+        app.on_script_step(|step| {
+            let Some(spec) = step.strip_prefix("volume:") else { return false };
+            let (label, src) = spec.split_once('=').unwrap_or((spec, ""));
+            let state = match src.strip_prefix('!') {
+                Some(_) => VolumeState::Unsupported,
+                None => VolumeState::Mounted { path: src.into(), read_only: true, free_bytes: 9_300_000_000 },
+            };
+            with(|f| {
+                let mut volumes = f.volumes.clone();
+                volumes.push(Volume {
+                    id: format!("sd{}1", (b'a' + volumes.len() as u8) as char),
+                    label: Some(label.replace('_', " ")),
+                    fstype: src.strip_prefix('!').unwrap_or("vfat").into(),
+                    format: src.strip_prefix('!').unwrap_or("FAT32").into(),
+                    size_bytes: 16_000_000_000,
+                    state,
+                });
+                f.volumes_changed(volumes);
+            });
+            true
+        });
+    } else {
         follow_devd();
     }
     ui.show().expect("show");
@@ -188,9 +212,7 @@ impl Files {
                         self.app.publish(channel);
                     }
                 }
-                if let Some(e) = r.error {
-                    self.app.notify(e, Tone::Warning);
-                }
+                // A failure was already shown by the system player.
             }
             Event::Visible(_) | Event::TextEntered { .. } | Event::System(_) | Event::Stop => {}
         }
@@ -353,6 +375,11 @@ impl Files {
             }
         };
         self.loading = Some((generation, Instant::now()));
+        if tvos_app::headless() {
+            // Screenshots don't wait for a thread.
+            let r = fs::list_dir(&dir).map_err(|e| e.to_string());
+            return self.loaded(generation, r);
+        }
         std::thread::Builder::new()
             .name("list".into())
             .spawn(move || {

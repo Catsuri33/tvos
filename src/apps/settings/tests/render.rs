@@ -1,0 +1,41 @@
+//! Settings, run headless (no shell), with a simulated TV.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn render(name: &str, script: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join(format!("{name}.png"));
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let status = Command::new(env!("CARGO_BIN_EXE_tvos-settings"))
+        .args(["--headless", "--data", &dir.join("app-data").to_string_lossy()])
+        .args(["--script", &format!("{script} shot:{}", out.display())])
+        .env("TVOS_POLICY_DIR", repo.join("policy"))
+        .env("TVOS_DATA_DIR", dir.join(format!("data-{name}")))
+        .status()
+        .expect("run tvos-settings");
+    assert!(status.success());
+    out
+}
+
+fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
+    let decoder = png::Decoder::new(std::fs::File::open(png_path).unwrap());
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!((info.width, info.height), (1920, 1080));
+    let i = ((y * info.width + x) * 3) as usize;
+    [buf[i], buf[i + 1], buf[i + 2]]
+}
+
+#[test]
+fn settings_focused_row_is_white() {
+    let p = render("display", "down down");
+    // Third row (HDR, under the VIDEO header), focused: white fill. Rows
+    // show their descriptions whether focused or not, so the rows above it
+    // are taller.
+    assert_eq!(pixel(&p, 1200, 580), [0xFF, 0xFF, 0xFF]);
+    // Idle rows keep surface-2.
+    assert_eq!(pixel(&p, 1200, 288), [0x1E, 0x22, 0x28]);
+}

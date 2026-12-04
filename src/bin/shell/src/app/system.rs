@@ -321,7 +321,6 @@ impl Shell {
                     app,
                 });
                 self.nav.dialog = Some(Dialog { kind: DialogKind::ConfirmMode, focus: CONFIRM_REVERT });
-                self.apps_resized();
             }
             Err(e) => {
                 log::warn!("display: can't switch to {}: {e}", mode.label());
@@ -371,7 +370,6 @@ impl Shell {
                 t
             }
         };
-        self.apps_resized();
         self.mode_result(c.app, false, text);
     }
 
@@ -423,7 +421,7 @@ impl Shell {
         })
     }
 
-    fn input_devices_info(&self) -> Option<Vec<InputDeviceInfo>> {
+    pub(super) fn input_devices_info(&self) -> Option<Vec<InputDeviceInfo>> {
         use tvos_input::{Bus, DeviceKind};
         self.input_devices.as_ref().map(|list| {
             list.iter()
@@ -448,22 +446,33 @@ impl Shell {
         })
     }
 
-    /// What system apps that subscribed get: the display, the input
-    /// devices and the apps, all at once (they change rarely).
+    /// System apps that subscribed get the display, the input devices and
+    /// the apps again at the next sync, whatever changed.
     pub(super) fn system_news(&mut self) {
+        self.apps.news = None;
+    }
+
+    /// Send the system news to the apps that subscribed, if it changed
+    /// since they last got it (called on every sync).
+    pub(super) fn send_system_news(&mut self) {
         if !self.apps.running.iter().any(|r| r.system_events) {
             return;
         }
+        let news = (self.display_info(), self.input_devices_info(), self.app_infos());
+        if self.apps.news.as_ref() == Some(&news) {
+            return;
+        }
         let events = [
-            SystemEvent::Display { display: self.display_info() },
-            SystemEvent::InputDevices { devices: self.input_devices_info() },
-            SystemEvent::Apps { apps: self.app_infos() },
+            SystemEvent::Display { display: news.0.clone() },
+            SystemEvent::InputDevices { devices: news.1.clone() },
+            SystemEvent::Apps { apps: news.2.clone() },
         ];
         for r in self.apps.running.iter().filter(|r| r.system_events) {
             for e in &events {
                 r.send(&AppEvent::System(e.clone()));
             }
         }
+        self.apps.news = Some(news);
     }
 
     /// A system API request from the app of run `generation`.

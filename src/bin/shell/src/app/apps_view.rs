@@ -31,7 +31,13 @@ pub(super) struct AppsView {
     preferences: Option<Preferences>,
     /// The size apps draw at, as last told.
     size: Option<(u32, u32, f32)>,
+    /// What system apps were last told: the display, the input devices,
+    /// the apps (`None`: tell them again).
+    pub(super) news: Option<SystemNews>,
 }
+
+pub(super) type SystemNews =
+    (Option<tvos_ipc::app::DisplayInfo>, Option<Vec<tvos_ipc::app::InputDeviceInfo>>, Vec<AppInfo>);
 
 impl Shell {
     /// Load the apps and what they published; fill Home and All apps.
@@ -480,6 +486,8 @@ impl Shell {
             }
             self.apps.preferences = Some(prefs);
         }
+        self.apps_resized();
+        self.send_system_news();
     }
 
     /// The screen's resolution changed: apps draw at the new scale.
