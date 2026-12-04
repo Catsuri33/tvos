@@ -1,0 +1,26 @@
+[package]
+name = "tvos-settings-app"
+description = "Settings: the system app for every setting of the box, and the apps installed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tvos-settings"
+path = "src/main.rs"
+
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+serde.workspace = true
+libc.workspace = true
+log.workspace = true
+tvos-app.workspace = true
+tvos-ipc.workspace = true
+tvos-policy.workspace = true
+tvos-settings.workspace = true
+tvos-display.workspace = true
+tvos-input.workspace = true
+tvos-watch.workspace = true
+
+[build-dependencies]
+tvos-app-build.workspace = true

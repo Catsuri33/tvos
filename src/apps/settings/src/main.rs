@@ -1,0 +1,616 @@
+//! Settings: a system app (decision 0022). Every setting of the box, by
+//! what the viewer wants to do (decision 0019), and the apps installed.
+//!
+//! It talks to the services itself (netd, btd, audiod, init, cecd), writes
+//! settings.toml itself (under its lock, as the shell does), and asks the
+//! shell, through the system API, for what only the shell has: the display
+//! (and trying a new mode on it), the input devices it reads, the apps,
+//! and power. Text comes from the system keyboard.
+//!
+//! Split by area: `rows` (each category's rows and what OK does on them),
+//! `choice` (the Choice screen: one setting's options), `net` (Wi-Fi and
+//! Bluetooth), `diagnostics` (what the devices report), `services` (the
+//! connections), `demo` (made-up data for headless screenshots).
+
+mod choice;
+mod demo;
+mod diagnostics;
+mod nav;
+mod net;
+mod rows;
+mod services;
+
+slint::include_modules!();
+
+use choice::*;
+use nav::*;
+use net::*;
+use rows::*;
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use tvos_app::{App, AppInfo, DisplayInfo, Event, SystemEvent, SystemRequest, TextRequest, Tone};
+use tvos_display::Mode;
+use tvos_ipc::*;
+use tvos_policy::DisplayPolicy;
+use tvos_settings::{FrameRateMatching, HdrMode, KeyboardLayout, Store, SurroundMode, ToneMapping};
+
+/// The Bluetooth scan's lease (btd stops it after two minutes) is renewed
+/// this often while the page is open.
+const BT_SCAN_RENEW: Duration = Duration::from_secs(60);
+
+/// WPA2/WPA3 Personal passwords: 8 to 63 characters.
+pub const MIN_PASSPHRASE: u32 = 8;
+pub const MAX_PASSPHRASE: u32 = 63;
+/// Longest name a user can give a device.
+pub const MAX_NAME: u32 = 40;
+
+/// The output the shell drives, as the system API reports it.
+#[derive(Debug, Clone)]
+pub struct DisplayState {
+    pub connector: String,
+    pub tv_name: Option<String>,
+    pub mode: Mode,
+    pub ui_mode: Mode,
+    /// What the policy picks on its own ("Auto").
+    pub auto_mode: Mode,
+    pub offered: Vec<Mode>,
+    /// The TV's native resolution (the mode its EDID marks preferred).
+    pub native: Option<(u32, u32)>,
+    pub hdr_pq: bool,
+    pub hdr_hlg: bool,
+    /// VRR range the TV declares in its EDID, (min, max) Hz.
+    pub tv_vrr: Option<(f64, f64)>,
+    /// Whether the GPU driver can drive this output with VRR.
+    pub vrr_capable: bool,
+    pub edid: Option<tvos_display::edid::Edid>,
+    pub driver: String,
+    pub max_bpc: Option<(u64, u64)>,
+    pub hdr_metadata: bool,
+    pub video_planes: bool,
+}
+
+impl DisplayState {
+    fn from_info(d: DisplayInfo) -> Self {
+        let m = |w: tvos_app::WireMode| Mode::new(w.width, w.height, w.refresh);
+        Self {
+            connector: d.connector,
+            tv_name: d.tv_name,
+            mode: m(d.mode),
+            ui_mode: m(d.ui_mode),
+            auto_mode: m(d.auto_mode),
+            offered: d.offered.into_iter().map(m).collect(),
+            native: d.native,
+            hdr_pq: d.hdr_pq,
+            hdr_hlg: d.hdr_hlg,
+            tv_vrr: d.tv_vrr,
+            vrr_capable: d.vrr_capable,
+            edid: d.edid.and_then(|raw| tvos_display::edid::parse(&raw).ok()),
+            driver: d.driver,
+            max_bpc: d.max_bpc,
+            hdr_metadata: d.hdr_metadata,
+            video_planes: d.video_planes,
+        }
+    }
+
+    /// VRR range usable right now: declared by the TV and supported by the driver.
+    pub fn vrr(&self) -> Option<(f64, f64)> {
+        self.tv_vrr.filter(|_| self.vrr_capable)
+    }
+
+    pub fn caps(&self) -> tvos_display::caps::Caps<'_> {
+        tvos_display::caps::Caps {
+            offered: &self.offered,
+            ui_mode: self.ui_mode,
+            hdr_pq: self.hdr_pq,
+            hdr_hlg: self.hdr_hlg,
+            hdr_metadata: self.hdr_metadata,
+            driver: &self.driver,
+            max_bpc: self.max_bpc,
+            tv_vrr: self.tv_vrr,
+            vrr_capable: self.vrr_capable,
+        }
+    }
+}
+
+/// What text asked from the system keyboard is for.
+#[derive(Debug, Clone, PartialEq)]
+enum TextFor {
+    /// The password of Wi-Fi network `ssid`.
+    WifiPassword { ssid: String },
+    /// A name for audio device `id` (empty: its own name again), shown
+    /// instead of `reported`, the one it gives itself.
+    AudioName { id: String, reported: String },
+}
+
+/// Updates from the services, for the UI thread.
+#[derive(Debug, Clone)]
+pub enum Update {
+    Net(Option<NetStatus>),
+    Bt(Option<BtStatus>),
+    Audio(Option<AudioStatus>),
+    Services(Option<Vec<ServiceStatus>>),
+    Cec(Option<CecStatus>),
+    /// settings.toml changed (another process wrote it).
+    SettingsFile,
+}
+
+pub struct Settings {
+    app: App,
+    ui: slint::Weak<SettingsWindow>,
+    pub nav: Nav,
+    store: Store,
+    display_policy: Option<DisplayPolicy>,
+    display: Option<Rc<DisplayState>>,
+    net: Option<NetStatus>,
+    audio: Option<AudioStatus>,
+    /// Audio device whose settings page is open (Settings > Sound > device).
+    audio_page: Option<String>,
+    /// Paired Bluetooth device whose page is open (Remotes & devices >
+    /// device), by address.
+    bt_page: Option<String>,
+    init_services: Option<Vec<ServiceStatus>>,
+    cec: Option<CecStatus>,
+    /// Remotes, keyboards and controllers the shell reads; `None` where
+    /// keys come from a desktop window or a script instead.
+    input_devices: Option<Vec<tvos_input::InputDevice>>,
+    /// Every app, from the shell.
+    apps: Vec<AppInfo>,
+    /// Setting shown on the Choice screen.
+    choice: Option<ChoiceKind>,
+    /// btd's view; `None` while btd isn't reachable.
+    bt: Option<BtStatus>,
+    /// When btd was last asked to scan (while the Bluetooth page is
+    /// open; renewed every minute, stopped when it closes).
+    bt_scan: Option<Instant>,
+    /// The ids of the rows on screen.
+    rows: Vec<RowId>,
+    /// "Linux 7.1.13" (System), read once.
+    kernel: String,
+    /// Text asked of the system keyboard: its id and what it is for.
+    text: Option<(u32, TextFor)>,
+    m_rows: Rc<VecModel<SettingRow>>,
+    m_choice: Rc<VecModel<ChoiceRow>>,
+}
+
+thread_local! {
+    static SETTINGS: RefCell<Option<Settings>> = const { RefCell::new(None) };
+}
+
+/// Run `f` on the app's state, then push it to the window.
+fn with(f: impl FnOnce(&mut Settings)) {
+    SETTINGS.with(|s| {
+        if let Some(s) = s.borrow_mut().as_mut() {
+            f(s);
+            s.sync();
+        }
+    });
+}
+
+/// Run `f` on the app's state from any thread (on the UI thread, later).
+pub fn later(f: impl FnOnce(&mut Settings) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with(f));
+}
+
+pub fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
+    for (i, item) in items.iter().enumerate() {
+        if i < model.row_count() {
+            if model.row_data(i).as_ref() != Some(item) {
+                model.set_row_data(i, item.clone());
+            }
+        } else {
+            model.push(item.clone());
+        }
+    }
+    while model.row_count() > items.len() {
+        model.remove(model.row_count() - 1);
+    }
+}
+
+pub fn icon(name: &str, ui: &SettingsWindow) -> SharedString {
+    let i = ui.global::<Icons>();
+    match name {
+        "wifi" => i.get_wifi(),
+        "monitor" => i.get_monitor(),
+        "remote" => i.get_remote(),
+        "accessibility" => i.get_accessibility(),
+        "info" => i.get_info(),
+        "activity" => i.get_activity(),
+        "bluetooth" => i.get_bluetooth(),
+        "gamepad" => i.get_gamepad(),
+        "headphones" => i.get_headphones(),
+        "keyboard" => i.get_keyboard(),
+        "ethernet" => i.get_ethernet(),
+        "volume" => i.get_volume(),
+        "tv" => i.get_tv(),
+        "alert" => i.get_alert(),
+        "gear" => i.get_gear(),
+        "folder" => i.get_folder(),
+        "search" => i.get_search(),
+        "grid" => i.get_grid(),
+        _ => SharedString::new(),
+    }
+}
+
+/// "Linux 7.1.13".
+fn kernel_version() -> String {
+    let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
+    if unsafe { libc::uname(&mut uts) } == 0 {
+        let rel = unsafe { std::ffi::CStr::from_ptr(uts.release.as_ptr()) };
+        format!("Linux {}", rel.to_string_lossy())
+    } else {
+        "Linux".into()
+    }
+}
+
+/// The category a `settings:` URI names ("settings:network"); the
+/// default one for anything else.
+fn category_of(uri: &str) -> usize {
+    match uri.strip_prefix("settings:").unwrap_or("").trim_start_matches('/') {
+        "network" => CAT_NETWORK,
+        "sound" => CAT_SOUND,
+        "devices" => CAT_DEVICES,
+        "accessibility" => CAT_ACCESSIBILITY,
+        "apps" => CAT_APPS,
+        "system" => CAT_SYSTEM,
+        "diagnostics" => CAT_DIAGNOSTICS,
+        _ => CAT_DISPLAY,
+    }
+}
+
+fn main() {
+    let app = match tvos_app::start() {
+        Ok(a) => a,
+        Err(e) => {
+            log::error!("{e}");
+            std::process::exit(2);
+        }
+    };
+    let ui = SettingsWindow::new().expect("window");
+    ui.set_reduce_motion(app.preferences().reduce_motion);
+    let m_rows = Rc::new(VecModel::default());
+    let m_choice = Rc::new(VecModel::default());
+    ui.set_detail_rows(ModelRc::from(m_rows.clone()));
+    ui.set_choice_options(ModelRc::from(m_choice.clone()));
+    let cats: Vec<NavEntry> = CATEGORIES.iter().map(|(l, i)| NavEntry { label: (*l).into(), icon: icon(i, &ui) }).collect();
+    ui.set_categories(ModelRc::new(VecModel::from(cats)));
+    ui.set_version(format!("TV OS {} · development build", env!("CARGO_PKG_VERSION")).into());
+    let settings = Settings {
+        app: app.clone(),
+        ui: ui.as_weak(),
+        nav: Nav::new(),
+        store: Store::open(),
+        display_policy: DisplayPolicy::load().map_err(|e| log::error!("{e}")).ok(),
+        display: None,
+        net: None,
+        audio: None,
+        audio_page: None,
+        bt_page: None,
+        init_services: None,
+        cec: None,
+        input_devices: None,
+        apps: Vec::new(),
+        choice: None,
+        bt: None,
+        bt_scan: None,
+        rows: Vec::new(),
+        kernel: kernel_version(),
+        text: None,
+        m_rows,
+        m_choice,
+    };
+    SETTINGS.with(|s| *s.borrow_mut() = Some(settings));
+    app.on_event(|e| with(|s| s.event(e)));
+    if tvos_app::headless() {
+        app.on_script_step(|step| {
+            let mut known = false;
+            with(|s| known = demo::step(s, step));
+            known
+        });
+    } else {
+        services::start();
+        app.system(SystemRequest::Subscribe);
+    }
+    // The scan's lease, renewed while the Bluetooth page is open.
+    let renew = slint::Timer::default();
+    renew.start(slint::TimerMode::Repeated, BT_SCAN_RENEW, || with(|s| s.bt_scan_check(Instant::now())));
+    ui.show().expect("show");
+    if let Err(e) = app.run() {
+        log::error!("{e}");
+    }
+}
+
+impl Settings {
+    fn event(&mut self, e: Event) {
+        match e {
+            Event::Open(uri) => {
+                self.nav.open_settings(uri.as_deref().map_or(CAT_DISPLAY, category_of));
+                self.audio_page = None;
+                self.bt_page = None;
+                let c = self.counts();
+                self.nav.clamp(&c);
+            }
+            Event::Action { action, .. } => self.action(action),
+            Event::Preferences(p) => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_reduce_motion(p.reduce_motion);
+                }
+            }
+            Event::TextEntered { id, text } => self.text_entered(id, text),
+            Event::System(e) => match e {
+                SystemEvent::Display { display } => self.display = display.map(|d| Rc::new(DisplayState::from_info(d))),
+                SystemEvent::InputDevices { devices } => {
+                    use tvos_input::{Bus, DeviceKind, InputDevice};
+                    self.input_devices = devices.map(|list| {
+                        list.into_iter()
+                            .map(|d| InputDevice {
+                                kind: match d.kind.as_str() {
+                                    "keyboard" => DeviceKind::Keyboard,
+                                    "gamepad" => DeviceKind::Gamepad,
+                                    _ => DeviceKind::Remote,
+                                },
+                                bus: match d.bus.as_str() {
+                                    "usb" => Bus::Usb,
+                                    "bluetooth" => Bus::Bluetooth,
+                                    "built-in" => Bus::BuiltIn,
+                                    "virtual" => Bus::Virtual,
+                                    _ => Bus::Other,
+                                },
+                                name: d.name,
+                            })
+                            .collect()
+                    })
+                }
+                SystemEvent::Apps { apps } => self.apps = apps,
+                // The shell said how it went (a toast).
+                SystemEvent::ModeResult { .. } => {}
+            },
+            Event::Stop => {
+                if self.bt_scan.take().is_some() {
+                    self.bt_request(BtRequest::Scan { on: false });
+                }
+                if let Err(e) = self.store.flush() {
+                    log::error!("settings: can't save: {e}");
+                }
+            }
+            Event::Visible(_) | Event::PlaybackEnded(_) => {}
+        }
+        self.clamp_rows();
+    }
+
+    fn counts(&self) -> Counts {
+        Counts {
+            setting_rows: self.build_rows(self.nav.settings_cat).2.len(),
+            choice_enabled: match self.choice.clone() {
+                Some(k) if self.nav.screen == Screen::Choice => {
+                    self.choice_page(k).options.iter().map(|o| o.unavailable.is_none()).collect()
+                }
+                _ => vec![],
+            },
+        }
+    }
+
+    fn action(&mut self, action: Action) {
+        let c = self.counts();
+        for e in self.nav.handle(action, &c) {
+            match e {
+                nav::Effect::Moved => {}
+                nav::Effect::ActivateSetting { row } => self.activate_row(row),
+                nav::Effect::CloseSubPage => {
+                    self.audio_page = None;
+                    self.bt_page = None;
+                }
+                nav::Effect::Choose(i) => self.choose(i),
+                nav::Effect::Close => self.app.close(),
+            }
+        }
+        let c = self.counts();
+        self.nav.clamp(&c);
+    }
+
+    /// New state from a service. Rows above the focused one may appear or
+    /// vanish (a network joins, an interface gets an address): focus stays
+    /// on the same item.
+    pub fn update(&mut self, u: Update) {
+        let focused = self.rows.get(self.nav.settings_row).cloned().filter(|id| *id != RowId::Info);
+        match u {
+            Update::Net(n) => self.net = n,
+            Update::Bt(b) => self.bt = b,
+            Update::Audio(a) => self.audio = a,
+            Update::Services(s) => self.init_services = s,
+            Update::Cec(c) => self.cec = c,
+            Update::SettingsFile => {
+                self.store.refresh();
+            }
+        }
+        if let Some(id) = focused {
+            let ids = self.build_rows(self.nav.settings_cat).2;
+            if let Some(i) = ids.iter().position(|x| *x == id) {
+                self.nav.settings_row = i;
+            }
+        }
+        self.clamp_rows();
+    }
+
+    fn clamp_rows(&mut self) {
+        let c = self.counts();
+        self.nav.clamp(&c);
+    }
+
+    pub fn display(&self) -> Option<Rc<DisplayState>> {
+        self.display.clone()
+    }
+
+    /// A toast for news the screen already shows, or an answer to the key
+    /// just pressed (tone: 0 success, 1 info, 2 warning).
+    pub fn flash(&self, text: impl Into<String>, tone: i32) {
+        self.app.flash(text, tone_of(tone));
+    }
+
+    /// A toast also kept in Quick settings' notifications: failures.
+    pub fn toast(&self, text: impl Into<String>, tone: i32) {
+        self.app.notify(text, tone_of(tone));
+    }
+
+    /// Saving a setting failed: in words for the user, in full in the log.
+    pub fn save_failed(&self, e: impl std::fmt::Display) {
+        log::error!("settings: can't save: {e}");
+        self.toast("Couldn't save the change. Try again.", 2);
+    }
+
+    pub fn keyboard_layout(&self) -> KeyboardLayout {
+        self.store.get().keyboard_layout
+    }
+
+    /// A request to a service, answered on a worker thread; `toast` turns
+    /// the answer into a toast, or none. Warnings (failures) are kept in
+    /// the history, other answers only shown.
+    pub fn request<Req, Resp>(
+        &self,
+        service: &'static str,
+        req: Req,
+        toast: impl FnOnce(Result<Resp, String>) -> Option<(String, i32)> + Send + 'static,
+    ) where
+        Req: serde::Serialize + Send + 'static,
+        Resp: serde::de::DeserializeOwned + Send + 'static,
+    {
+        services::request::<Req, Resp>(service, req, move |r| {
+            if let Some((text, tone)) = toast(r) {
+                later(move |s| if tone == 2 { s.toast(text, tone) } else { s.flash(text, tone) });
+            }
+        });
+    }
+
+    pub fn init_request(&mut self, req: InitRequest) {
+        let what = match req {
+            InitRequest::Restart { .. } => "restart that service",
+            _ => "do that",
+        };
+        self.request("init", req, move |r| match r {
+            Ok(InitResponse::Error { message }) => {
+                log::error!("init: can't {what}: {message}");
+                Some((format!("The box couldn't {what}. Try again."), 2))
+            }
+            Ok(_) => None,
+            Err(e) => {
+                log::error!("init: unreachable, can't {what}: {e}");
+                Some((format!("The box couldn't {what}. Try again."), 2))
+            }
+        });
+    }
+
+    /// Ask for text with the system keyboard.
+    fn ask_text(&mut self, request: TextRequest, purpose: TextFor) {
+        let id = self.app.text_input(request);
+        self.text = Some((id, purpose));
+    }
+
+    /// The system keyboard closed.
+    fn text_entered(&mut self, id: u32, text: Option<String>) {
+        let Some((asked, purpose)) = self.text.take() else { return };
+        let Some(text) = text.filter(|_| asked == id) else { return };
+        match purpose {
+            TextFor::WifiPassword { ssid } => {
+                self.net_request(NetRequest::WifiConnect { ssid: ssid.clone(), passphrase: Some(text) });
+                self.flash(format!("Connecting to {ssid}…"), 1);
+            }
+            TextFor::AudioName { id, reported } => {
+                let name = text.trim().to_string();
+                // Its own name typed again is no name of the user's.
+                let given = (!name.is_empty() && name != reported).then_some(name);
+                let r = self.store.update(move |s| {
+                    let mut d = s.audio_device(&id);
+                    if d.name.is_empty() {
+                        d.name = reported.clone();
+                    }
+                    d.display_name = given.clone();
+                    s.audio_devices.insert(id.clone(), d);
+                });
+                if let Err(e) = r {
+                    self.save_failed(e);
+                }
+            }
+        }
+    }
+
+    /// Look for devices to pair while the Bluetooth page is on screen (and
+    /// Bluetooth is on; not on a device's page: scanning slows its
+    /// connection down), renewing the scan's lease.
+    fn bt_scan_check(&mut self, now: Instant) {
+        let want_scan = self.nav.screen == Screen::Settings
+            && self.nav.settings_cat == CAT_DEVICES
+            && self.bt_sub_page().is_none()
+            && self.store.get().bluetooth_enabled
+            && self.bt.as_ref().and_then(|b| b.adapter.as_ref()).is_some_and(|a| a.powered)
+            && !tvos_app::headless();
+        match (want_scan, self.bt_scan) {
+            (true, None) => {
+                self.bt_scan = Some(now);
+                self.bt_request(BtRequest::Scan { on: true });
+            }
+            (true, Some(t)) if now.duration_since(t) >= BT_SCAN_RENEW => {
+                self.bt_scan = Some(now);
+                self.bt_request(BtRequest::Scan { on: true });
+            }
+            (false, Some(_)) => {
+                self.bt_scan = None;
+                self.bt_request(BtRequest::Scan { on: false });
+            }
+            _ => {}
+        }
+    }
+
+    /// Push the state to the window.
+    fn sync(&mut self) {
+        self.bt_scan_check(Instant::now());
+        let Some(ui) = self.ui.upgrade() else { return };
+        let n = &self.nav;
+        ui.set_screen(if n.screen == Screen::Choice { 1 } else { 0 });
+        ui.set_settings_category(n.settings_cat as i32);
+        ui.set_settings_in_detail(n.settings_in_detail);
+        ui.set_settings_row(n.settings_row as i32);
+        let (title, rows, ids) = self.build_rows(self.nav.settings_cat);
+        ui.set_detail_title(title.into());
+        update_model(&self.m_rows, rows);
+        self.rows = ids;
+        if self.nav.screen == Screen::Choice {
+            self.sync_choice(&ui);
+        }
+    }
+
+    /// The Choice screen's title, options and scroll.
+    fn sync_choice(&mut self, ui: &SettingsWindow) {
+        let Some(kind) = self.choice.clone() else { return };
+        let page = self.choice_page(kind);
+        // Keep the focused option in view (fixed row heights, 8px apart).
+        let focus = self.nav.choice_focus.min(page.options.len().saturating_sub(1));
+        let mut top = 0.0;
+        let mut tops = Vec::new();
+        for o in &page.options {
+            tops.push(top);
+            top += choice_row_height(o) + 8.0;
+        }
+        let content = top + 48.0;
+        let bottom = tops.get(focus).copied().unwrap_or(0.0) + page.options.get(focus).map_or(0.0, choice_row_height);
+        let scroll = (bottom + 120.0 - CHOICE_VIEWPORT).clamp(0.0, (content - CHOICE_VIEWPORT).max(0.0));
+        let parent = match self.sub_page_device() {
+            Some(id) => self.store.get().audio_name(&id, ""),
+            None => CATEGORIES[self.nav.settings_cat].0.to_string(),
+        };
+        ui.set_choice_parent(parent.into());
+        ui.set_choice_focus(focus as i32);
+        ui.set_choice_scroll(scroll);
+        update_model(&self.m_choice, choice_rows(&page, true));
+        ui.set_choice_title(page.title.into());
+        ui.set_choice_intro(page.intro.into());
+    }
+}
+
+fn tone_of(t: i32) -> Tone {
+    match t {
+        0 => Tone::Success,
+        2 => Tone::Warning,
+        _ => Tone::Info,
+    }
+}

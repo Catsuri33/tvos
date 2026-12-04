@@ -6,6 +6,7 @@ pub(super) const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Sound", "volume"),
     ("Remotes & devices", "remote"),
     ("Accessibility", "accessibility"),
+    ("Apps", "grid"),
     ("System", "info"),
     ("Diagnostics", "activity"),
 ];
@@ -47,6 +48,8 @@ pub(super) enum RowId {
     RestartService(String),
     Restart,
     Poweroff,
+    /// An app in Settings > Apps (its id): what it is, nothing to do yet.
+    App(String),
 }
 
 /// What a Bluetooth codec is, for the Codec choice.
@@ -87,7 +90,7 @@ pub(super) fn pcm_effective(saved: u32, choices: &[u32]) -> u32 {
 }
 
 pub(super) fn pcm_rate_label(r: u32) -> String {
-    if r == 0 { "Auto".into() } else { crate::labels::rate(r) }
+    if r == 0 { "Auto".into() } else { tvos_settings::labels::rate(r) }
 }
 
 pub(super) fn pcm_bits_label(b: u32) -> String {
@@ -95,13 +98,13 @@ pub(super) fn pcm_bits_label(b: u32) -> String {
 }
 
 pub(super) fn pcm_channels_label(c: u32) -> String {
-    if c == 0 { "Auto".into() } else { crate::labels::channels(c) }
+    if c == 0 { "Auto".into() } else { tvos_settings::labels::channels(c) }
 }
 
 pub(super) fn pcm_rate_description(r: u32) -> String {
     match r {
         0 => "The content's own rate where the device takes it, else 48 kHz.".into(),
-        r => format!("Everything is resampled to {}.", crate::labels::rate(r)),
+        r => format!("Everything is resampled to {}.", tvos_settings::labels::rate(r)),
     }
 }
 
@@ -170,7 +173,7 @@ impl Rows {
     }
 }
 
-impl Shell {
+impl Settings {
     /// A paired device's page: its state, Auto connect, connect or
     /// disconnect, forget.
     pub(super) fn bt_device_rows(&self, address: &str) -> (Vec<SettingRow>, Vec<RowId>) {
@@ -247,7 +250,7 @@ impl Shell {
     /// Settings > Remotes & devices: Bluetooth first (pairing is what
     /// this page is opened for), then every input device read and its
     /// profile, then the keyboard layout, always last.
-    pub(super) fn devices_rows(&self, ui: &AppWindow) -> (Vec<SettingRow>, Vec<RowId>) {
+    pub(super) fn devices_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
         let accessories = |rows: &mut Rows| self.input_rows(rows);
         let Some(bt) = &self.bt else {
@@ -375,7 +378,7 @@ impl Shell {
                     self.flash("Passthrough needs Surround sound set to Auto", 1);
                     Ok(())
                 } else {
-                    self.update_audio_device(|d| {
+                    self.update_audio_device(move |d| {
                         if let Some(i) = d.passthrough_off.iter().position(|f| f == &fmt) {
                             d.passthrough_off.remove(i);
                         } else {
@@ -388,18 +391,22 @@ impl Shell {
                 let Some(id) = self.audio_page.clone() else { return };
                 let reported = self.audio_reported_name(&id);
                 let given = self.store.get().audio_device(&id).display_name;
-                self.keyboard = KeyboardView {
-                    purpose: KeyboardFor::AudioName { id, reported },
-                    text: given.unwrap_or_default(),
+                let request = TextRequest {
+                    title: "Name".into(),
+                    subtitle: format!("for {reported}"),
+                    initial: given.unwrap_or_default(),
+                    max_len: crate::MAX_NAME,
+                    done_label: "Save".into(),
+                    empty_hint: format!("Empty: called {reported} again"),
                     ..Default::default()
                 };
-                self.nav.open_keyboard();
+                self.ask_text(request, TextFor::AudioName { id, reported });
                 Ok(())
             }
             RowId::DeviceForget => {
                 let Some(id) = self.audio_page.take() else { return };
                 let name = self.store.get().audio_name(&id, "");
-                let r = self.store.update(|s| {
+                let r = self.store.update(move |s| {
                     s.audio_devices.remove(&id);
                     if s.audio_output.as_ref() == Some(&id) {
                         s.audio_output = None;
@@ -412,19 +419,19 @@ impl Shell {
             // btd applies it at its next poll (within a second).
             RowId::BtAutoConnect => {
                 let Some(address) = self.bt_page.clone() else { return };
-                self.store.update(|s| {
+                self.store.update(move |s| {
                     let off = &mut s.bt_auto_connect_off;
                     match off.iter().position(|a| *a == address) {
                         Some(i) => {
                             off.remove(i);
                         }
-                        None => off.push(address),
+                        None => off.push(address.clone()),
                     }
                 })
             }
             RowId::BtProfile(p) => {
                 let Some(address) = self.bt_page.clone() else { return };
-                self.store.update(|s| {
+                self.store.update(move |s| {
                     let off = s.bt_profiles_off.entry(address.clone()).or_default();
                     match off.iter().position(|x| x == p.as_str()) {
                         Some(i) => {
@@ -453,14 +460,14 @@ impl Shell {
                 self.bt_request(BtRequest::Forget { address: address.clone() });
                 self.nav.settings_row = self.nav.settings_sub.take().unwrap_or(0);
                 self.flash(format!("{name} forgotten"), 1);
-                self.store.update(|s| s.bt_auto_connect_off.retain(|a| *a != address))
+                self.store.update(move |s| s.bt_auto_connect_off.retain(|a| *a != address))
             }
-            RowId::ReduceMotion => self.store.update(|s| s.reduce_motion = !s.reduce_motion),
+            RowId::ReduceMotion => self.store.update(move |s| s.reduce_motion = !s.reduce_motion),
             // netd applies it at its next poll (within a second).
-            RowId::WifiEnabled => self.store.update(|s| s.wifi_enabled = !s.wifi_enabled),
+            RowId::WifiEnabled => self.store.update(move |s| s.wifi_enabled = !s.wifi_enabled),
             // btd applies it at its next poll (within a second).
-            RowId::BtEnabled => self.store.update(|s| s.bluetooth_enabled = !s.bluetooth_enabled),
-            RowId::TakeOverInput => self.store.update(|s| s.cec_take_over_input = !s.cec_take_over_input),
+            RowId::BtEnabled => self.store.update(move |s| s.bluetooth_enabled = !s.bluetooth_enabled),
+            RowId::TakeOverInput => self.store.update(move |s| s.cec_take_over_input = !s.cec_take_over_input),
             RowId::WifiNetwork(ssid) => {
                 self.wifi_pick(&ssid);
                 Ok(())
@@ -500,14 +507,16 @@ impl Shell {
                 self.flash(format!("Restarting {name}"), 1);
                 Ok(())
             }
+            // The shell's power menu, on that choice: the viewer confirms.
             RowId::Restart => {
-                self.nav.dialog = Some(Dialog { kind: DialogKind::Power, focus: POWER_RESTART });
+                self.app.system(SystemRequest::PowerMenu { focus: tvos_app::PowerAction::Restart });
                 Ok(())
             }
             RowId::Poweroff => {
-                self.nav.dialog = Some(Dialog { kind: DialogKind::Power, focus: POWER_OFF });
+                self.app.system(SystemRequest::PowerMenu { focus: tvos_app::PowerAction::PowerOff });
                 Ok(())
             }
+            RowId::App(_) => Ok(()),
         };
         if let Err(e) = res {
             self.save_failed(e);
@@ -516,7 +525,7 @@ impl Shell {
 
     // ------------------------------------------------------------ rows ----
 
-    pub(super) fn net_rows(&self, ui: &AppWindow) -> (Vec<SettingRow>, Vec<RowId>) {
+    pub(super) fn net_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
         let Some(net) = &self.net else {
             let r = rows.info("Network service", "Not running");
@@ -755,28 +764,9 @@ impl Shell {
         self.nav.settings_sub.and(self.audio_page.clone()).filter(|_| self.nav.settings_cat == CAT_SOUND)
     }
 
-    /// Every audio device the box knows: the connected ones (in use first),
-    /// then the remembered ones that aren't plugged in, by name. (id, name,
-    /// its output while connected).
+    /// Every audio device the box knows (`outputs::device_list`).
     pub(super) fn audio_device_list(&self) -> Vec<(String, String, Option<&AudioOutput>)> {
-        let s = self.store.get();
-        let mut out: Vec<(String, String, Option<&AudioOutput>)> = Vec::new();
-        if let Some(a) = &self.audio {
-            let mut outs: Vec<&AudioOutput> = a.outputs.iter().collect();
-            outs.sort_by_key(|o| a.active.as_ref() != Some(&o.id));
-            for o in outs {
-                out.push((o.id.clone(), s.audio_name(&o.id, &o.name), Some(o)));
-            }
-        }
-        let mut unplugged: Vec<(String, String, Option<&AudioOutput>)> = s
-            .audio_devices
-            .iter()
-            .filter(|(id, _)| !out.iter().any(|o| &o.0 == *id))
-            .map(|(id, d)| (id.clone(), d.display_name.clone().unwrap_or_else(|| d.name.clone()), None))
-            .collect();
-        unplugged.sort_by(|a, b| a.1.cmp(&b.1));
-        out.extend(unplugged);
-        out
+        tvos_settings::outputs::device_list(self.store.get(), self.audio.as_ref())
     }
 
     /// Make device `index` of `audio_device_list()` the audio output
@@ -787,12 +777,13 @@ impl Shell {
         // (id, name, connected)
         let dev = index.and_then(|i| self.audio_device_list().get(i).map(|d| (d.0.clone(), d.1.clone(), d.2.is_some())));
         if let Some((id, name, false)) = &dev {
-            if let (Some(Ok(())), Some(address)) = (self.bt_audio_connectable(id), bt_audio_address(id)) {
+            if let (Some(Ok(())), Some(address)) = (self.bt_audio_connectable(id), tvos_settings::outputs::bt_address(id)) {
                 self.bt_request(BtRequest::Connect { address: address.to_string() });
                 self.flash(format!("Connecting to {name}…"), 1);
             }
         }
-        self.store.update(|s| s.audio_output = dev.map(|d| d.0))
+        let id = dev.map(|d| d.0);
+        self.store.update(move |s| s.audio_output = id.clone())
     }
 
     /// The name audio device `id` gives itself: what it reports while
@@ -805,47 +796,16 @@ impl Shell {
     }
 
     /// Change the open device's settings.
-    pub(super) fn update_audio_device(&mut self, f: impl FnOnce(&mut tvos_settings::AudioDevice)) -> std::io::Result<()> {
+    pub(super) fn update_audio_device(&mut self, f: impl Fn(&mut tvos_settings::AudioDevice) + Send + 'static) -> std::io::Result<()> {
         let Some(id) = self.audio_page.clone() else { return Ok(()) };
-        self.store.update(|s| {
+        self.store.update(move |s| {
             let mut d = s.audio_device(&id);
             f(&mut d);
-            s.audio_devices.insert(id, d);
+            s.audio_devices.insert(id.clone(), d);
         })
     }
 
-    /// New audio status: remember devices seen for the first time (they
-    /// keep their settings while unplugged) and say when sound moves to
-    /// another device.
-    pub(super) fn audio_changed(&mut self, a: Option<AudioStatus>) {
-        let before = self.audio.as_ref().and_then(|a| a.active.clone());
-        self.audio = a;
-        let Some(st) = self.audio.clone() else { return };
-        let fresh: Vec<&AudioOutput> = st
-            .outputs
-            .iter()
-            .filter(|o| self.store.get().audio_devices.get(&o.id).is_none_or(|d| d.name != o.name))
-            .collect();
-        if !fresh.is_empty() {
-            let r = self.store.update(|s| {
-                for o in fresh {
-                    let d = s.new_audio_device(&o.name);
-                    s.audio_devices.entry(o.id.clone()).or_insert(d).name = o.name.clone();
-                }
-            });
-            if let Err(e) = r {
-                log::warn!("couldn't remember audio devices: {e}");
-            }
-        }
-        if before.is_some() && st.active != before {
-            if let Some(o) = st.active.as_ref().and_then(|id| st.outputs.iter().find(|o| &o.id == id)) {
-                let name = self.store.get().audio_name(&o.id, &o.name);
-                self.flash(format!("Sound on {name}"), 0);
-            }
-        }
-    }
-
-    pub(super) fn sound_rows(&self, ui: &AppWindow) -> (Vec<SettingRow>, Vec<RowId>) {
+    pub(super) fn sound_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         let s = self.store.get();
         let list = self.audio_device_list();
         let mut rows = Rows::default();
@@ -879,20 +839,20 @@ impl Shell {
                     .supported_passthrough
                     .iter()
                     .filter(|f| !dev.passthrough_off.contains(f))
-                    .map(|f| crate::labels::passthrough_short(f))
+                    .map(|f| tvos_settings::labels::passthrough_short(f))
                     .collect();
                 if !on.is_empty() {
                     summary.push(format!("passes through {}", on.join(", ")));
                 }
             }
             if dev.pcm_rate != 0 {
-                summary.push(crate::labels::rate(dev.pcm_rate));
+                summary.push(tvos_settings::labels::rate(dev.pcm_rate));
             }
             if dev.pcm_bits != 0 {
                 summary.push(pcm_bits_label(dev.pcm_bits));
             }
             if dev.pcm_channels != 0 && dev.surround != SurroundMode::Stereo {
-                summary.push(format!("up to {}", crate::labels::channels(dev.pcm_channels)));
+                summary.push(format!("up to {}", tvos_settings::labels::channels(dev.pcm_channels)));
             }
             if dev.delay_ms != 0 {
                 summary.push(format!("delay {}", delay_label(dev.delay_ms)));
@@ -980,7 +940,7 @@ impl Shell {
         match out {
             Some(o) if !o.supported_passthrough.is_empty() => {
                 for (i, f) in o.supported_passthrough.iter().enumerate() {
-                    let r = rows.push(RowId::DevicePassthrough(f.clone()), crate::labels::passthrough_full(f), "");
+                    let r = rows.push(RowId::DevicePassthrough(f.clone()), tvos_settings::labels::passthrough_full(f), "");
                     if i == 0 {
                         r.header = "PASSTHROUGH".into();
                     }
@@ -1025,7 +985,7 @@ impl Shell {
         let rate = pcm_effective(dev.pcm_rate, &o.pcm_rates);
         let r = match only(&o.pcm_rates) {
             Some(r) => {
-                let row = rows.info("Sample rate", crate::labels::rate(r));
+                let row = rows.info("Sample rate", tvos_settings::labels::rate(r));
                 row.description = only_one.into();
                 row
             }
@@ -1051,11 +1011,11 @@ impl Shell {
         if dev.surround == SurroundMode::Stereo {
             rows.info("Channels", "Stereo").description = "Set by Surround sound.".into();
         } else if o.pcm_channels.len() <= 1 {
-            rows.info("Channels", crate::labels::channels(max)).description = only_one.into();
+            rows.info("Channels", tvos_settings::labels::channels(max)).description = only_one.into();
         } else {
             rows.push(RowId::Choice(ChoiceKind::PcmChannels), "Channels", pcm_channels_label(channels)).description = match channels {
-                0 => format!("As many as the content has, up to {}.", crate::labels::channels(max)),
-                c => format!("Up to {}: content with more channels is mixed down.", crate::labels::channels(c)),
+                0 => format!("As many as the content has, up to {}.", tvos_settings::labels::channels(max)),
+                c => format!("Up to {}: content with more channels is mixed down.", tvos_settings::labels::channels(c)),
             }
             .into();
         }
@@ -1081,6 +1041,67 @@ impl Shell {
         let r = rows.push(RowId::Poweroff, "Power off", "");
         r.kind = kind::ACTION;
         r.tone = tone::DANGER;
+        rows.finish()
+    }
+
+    /// Settings > Apps: every app, where it comes from and what it opens;
+    /// then the folders that hold no app the system could load.
+    pub(super) fn app_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
+        use tvos_app::AppSource;
+        let mut rows = Rows::default();
+        if self.apps.is_empty() {
+            let r = rows.info("No apps", "");
+            r.description = "The system hasn't listed any app yet.".into();
+            return rows.finish();
+        }
+        for (source, header, origin) in
+            [(AppSource::System, "SYSTEM APPS", "Comes with TV OS"), (AppSource::Installed, "INSTALLED APPS", "Installed")]
+        {
+            let list: Vec<&tvos_app::AppInfo> = self.apps.iter().filter(|a| a.source == source).collect();
+            if list.is_empty() {
+                let r = rows.info("None installed", "");
+                r.header = header.into();
+                r.description = "Apps put in /data/apps show here, each in its own folder with its app.toml.".into();
+                continue;
+            }
+            for (n, a) in list.iter().enumerate() {
+                let r = match &a.error {
+                    Some(e) => {
+                        let r = rows.info(&a.name, "Not loaded");
+                        r.tone = tone::DANGER;
+                        r.description = format!("{e}. {}", a.dir).into();
+                        r
+                    }
+                    None => {
+                        let r = rows.push(RowId::App(a.id.clone()), &a.name, format!("Version {}", a.version));
+                        r.kind = kind::INFO;
+                        let mut parts = vec![format!("{origin} · {}", a.id), a.dir.clone()];
+                        if !a.handles.is_empty() {
+                            let opens: Vec<String> = a
+                                .handles
+                                .iter()
+                                .map(|h| if a.default_for.contains(h) { format!("{h} (chosen in apps.toml)") } else { h.clone() })
+                                .collect();
+                            parts.push(format!("Opens {} links", opens.join(", ")));
+                        }
+                        match a.channels {
+                            0 => {}
+                            1 => parts.push("1 row on Home".into()),
+                            n => parts.push(format!("{n} rows on Home")),
+                        }
+                        if a.running {
+                            parts.push("Open now".into());
+                        }
+                        r.description = parts.join(" · ").into();
+                        r.icon = icon("grid", ui);
+                        r
+                    }
+                };
+                if n == 0 {
+                    r.header = header.into();
+                }
+            }
+        }
         rows.finish()
     }
 
@@ -1216,6 +1237,7 @@ impl Shell {
                 rows.finish()
             }
             CAT_SYSTEM => self.system_rows(),
+            CAT_APPS => self.app_rows(&ui),
             _ => (vec![], vec![]),
         };
         (title, rows, ids)

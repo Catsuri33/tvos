@@ -8,6 +8,9 @@
 //! Writes are atomic (write to a temp file, fsync, rename) so a power cut
 //! never leaves a half-written file.
 
+pub mod labels;
+pub mod outputs;
+
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -331,71 +334,140 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/data"))
 }
 
+/// A deferred change, applied again on top of whatever is on disk when
+/// it is finally written.
+type Change = Box<dyn Fn(&mut Settings) + Send>;
+
 /// A settings file plus its in-memory copy.
+///
+/// Several processes write the file: the shell (volume, audio output, the
+/// menus' mode) and the Settings app (everything else). Each change is
+/// made to the file as it is at that moment, under a lock
+/// (`settings.toml.lock`), so no process overwrites another's change with
+/// an old copy (decision 0022). `refresh` picks up the others' changes.
 pub struct Store {
     path: PathBuf,
     settings: Settings,
-    /// Changed in memory (`update_later`) and not written yet: since when.
+    /// What is on disk, as last read or written: the time and size it had.
+    stamp: Option<(std::time::SystemTime, u64)>,
+    /// Changed in memory (`update_later`) and not written yet: since when,
+    /// and the changes.
     dirty_since: Option<std::time::Instant>,
+    pending: Vec<Change>,
 }
 
 /// How long `update_later` waits before writing: a held key (volume) makes
 /// one write, not one per step.
 pub const DEFERRED_WRITE: std::time::Duration = std::time::Duration::from_secs(1);
 
+fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
+}
+
+/// The file's settings. A missing file means defaults; a corrupt file is
+/// kept aside as `settings.toml.bad` and defaults are used, so a bad write
+/// can never brick the UI.
+fn read(path: &Path) -> Settings {
+    match std::fs::read_to_string(path) {
+        Ok(text) => match toml::from_str(&text) {
+            Ok(s) => s,
+            Err(e) => {
+                log::error!("{}: {e}; using defaults", path.display());
+                let _ = std::fs::rename(path, path.with_extension("toml.bad"));
+                Settings::default()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
+        Err(e) => {
+            log::error!("{}: {e}; using defaults", path.display());
+            Settings::default()
+        }
+    }
+}
+
+/// An exclusive lock on the settings, held while it lives.
+struct Lock(std::fs::File);
+
+impl Lock {
+    fn take(path: &Path) -> std::io::Result<Self> {
+        use std::os::fd::AsRawFd;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("toml.lock"))?;
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self(f))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 impl Store {
-    /// Open the default settings file. A missing file means defaults; a
-    /// corrupt file is kept aside as `settings.toml.bad` and defaults are used,
-    /// so a bad write can never brick the UI.
+    /// Open the default settings file.
     pub fn open() -> Self {
         Self::open_at(data_dir().join("settings.toml"))
     }
 
     pub fn open_at(path: PathBuf) -> Self {
-        let settings = match std::fs::read_to_string(&path) {
-            Ok(text) => match toml::from_str(&text) {
-                Ok(s) => s,
-                Err(e) => {
-                    log::error!("{}: {e}; using defaults", path.display());
-                    let _ = std::fs::rename(&path, path.with_extension("toml.bad"));
-                    Settings::default()
-                }
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
-            Err(e) => {
-                log::error!("{}: {e}; using defaults", path.display());
-                Settings::default()
-            }
-        };
-        Self { path, settings, dirty_since: None }
+        let stamp = stamp(&path);
+        let settings = read(&path);
+        Self { path, settings, stamp, dirty_since: None, pending: Vec::new() }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn get(&self) -> &Settings {
         &self.settings
     }
 
-    /// Change settings and persist them (with any change still pending).
-    pub fn update(&mut self, f: impl FnOnce(&mut Settings)) -> std::io::Result<()> {
-        let mut next = self.settings.clone();
-        f(&mut next);
-        if next == self.settings && self.dirty_since.is_none() {
+    /// Read the file again if another process changed it (changes not
+    /// written yet are kept on top). Whether anything changed.
+    pub fn refresh(&mut self) -> bool {
+        let now = stamp(&self.path);
+        if now == self.stamp {
+            return false;
+        }
+        self.stamp = now;
+        let mut next = read(&self.path);
+        for c in &self.pending {
+            c(&mut next);
+        }
+        let changed = next != self.settings;
+        self.settings = next;
+        changed
+    }
+
+    /// Change settings and persist them (with any change still pending),
+    /// on top of the file as it is now.
+    pub fn update(&mut self, f: impl Fn(&mut Settings) + Send + 'static) -> std::io::Result<()> {
+        let mut probe = self.settings.clone();
+        f(&mut probe);
+        if probe == self.settings && self.pending.is_empty() {
             return Ok(());
         }
-        write_atomic(&self.path, toml::to_string_pretty(&next).map_err(std::io::Error::other)?.as_bytes())?;
-        self.settings = next;
-        self.dirty_since = None;
-        Ok(())
+        self.pending.push(Box::new(f));
+        self.write()
     }
 
     /// Change settings in memory now, write them `DEFERRED_WRITE` after
     /// the first unwritten change (`flush_due`): for changes made many
     /// times a second, each write being two fsyncs. Other processes see
     /// the change once written.
-    pub fn update_later(&mut self, f: impl FnOnce(&mut Settings)) {
+    pub fn update_later(&mut self, f: impl Fn(&mut Settings) + Send + 'static) {
         let mut next = self.settings.clone();
         f(&mut next);
         if next != self.settings {
             self.settings = next;
+            self.pending.push(Box::new(f));
             self.dirty_since.get_or_insert_with(std::time::Instant::now);
         }
     }
@@ -411,10 +483,23 @@ impl Store {
 
     /// Write pending changes now (before sleep, power off, restart).
     pub fn flush(&mut self) -> std::io::Result<()> {
-        if self.dirty_since.is_none() {
+        if self.pending.is_empty() {
             return Ok(());
         }
-        write_atomic(&self.path, toml::to_string_pretty(&self.settings).map_err(std::io::Error::other)?.as_bytes())?;
+        self.write()
+    }
+
+    /// The pending changes, made to the file as it is under the lock.
+    fn write(&mut self) -> std::io::Result<()> {
+        let _lock = Lock::take(&self.path)?;
+        let mut next = read(&self.path);
+        for c in &self.pending {
+            c(&mut next);
+        }
+        write_atomic(&self.path, toml::to_string_pretty(&next).map_err(std::io::Error::other)?.as_bytes())?;
+        self.stamp = stamp(&self.path);
+        self.settings = next;
+        self.pending.clear();
         self.dirty_since = None;
         Ok(())
     }
@@ -430,9 +515,9 @@ impl Store {
     }
 }
 
-/// The settings as another process sees them (audiod): re-read only when
-/// the file changes, and never touched. The shell owns the file; a file it
-/// can't parse is the shell's to set aside.
+/// The settings as a process that never changes them sees them (audiod):
+/// re-read only when the file changes, and never touched. A file it can't
+/// parse is for a `Store` to set aside.
 ///
 /// `Reader::watched` hears about changes through inotify: `get` costs
 /// nothing until the file changes, and the caller is told when it does (to
@@ -599,6 +684,26 @@ mod tests {
         s.update(|s| s.screen_saver_minutes = 30).unwrap();
         let r = Reader::at(path).get().clone();
         assert!(r.reduce_motion && r.screen_saver_minutes == 30);
+    }
+
+    #[test]
+    fn two_writers_keep_each_others_changes() {
+        let path = tmp("two");
+        let mut shell = Store::open_at(path.clone());
+        let mut app = Store::open_at(path.clone());
+        shell.update_later(|s| s.screen_saver_minutes = 5);
+        app.update(|s| s.reduce_motion = true).unwrap();
+        assert!(!shell.get().reduce_motion, "not seen before a refresh");
+        assert!(shell.refresh());
+        assert!(shell.get().reduce_motion && shell.get().screen_saver_minutes == 5, "theirs read, ours kept on top");
+        shell.flush().unwrap();
+        let on_disk = Store::open_at(path.clone()).get().clone();
+        assert!(on_disk.reduce_motion && on_disk.screen_saver_minutes == 5);
+        // A write from an old copy doesn't undo the other's change.
+        app.update(|s| s.hdr = HdrMode::Off).unwrap();
+        let on_disk = Store::open_at(path).get().clone();
+        assert_eq!((on_disk.hdr, on_disk.screen_saver_minutes), (HdrMode::Off, 5));
+        assert!(!app.refresh(), "its own write is not news");
     }
 
     #[test]

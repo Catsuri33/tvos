@@ -107,7 +107,7 @@ pub struct PlaybackResult {
 }
 
 /// A text field the system keyboard fills.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct TextRequest {
     pub id: u32,
     /// "Wi-Fi password", "Name".
@@ -127,6 +127,12 @@ pub struct TextRequest {
     /// The most characters it takes; 0: no limit.
     #[serde(default)]
     pub max_len: u32,
+    /// The key that submits it ("Join", "Save"); "Done" when empty.
+    #[serde(default)]
+    pub done_label: String,
+    /// Under the field while it is empty ("Empty: its own name again").
+    #[serde(default)]
+    pub empty_hint: String,
 }
 
 // ------------------------------------------------------------- content ----
@@ -264,9 +270,10 @@ pub struct Preferences {
 
 // --------------------------------------------------------------- system ----
 
-/// What only system apps may ask (decision 0022).
+/// What only system apps may ask (decision 0022). Tagged `call`: it
+/// travels inside an `AppRequest`, whose tag is `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
+#[serde(tag = "call", rename_all = "kebab-case")]
 pub enum SystemRequest {
     /// Send `Display`, `InputDevices` and `Apps` now and whenever they
     /// change.
@@ -277,8 +284,9 @@ pub enum SystemRequest {
     /// can't answer) and saves it only if kept: `ModeResult` says how it
     /// went.
     SetUiMode { resolution: Option<(u32, u32)>, refresh_hz: Option<f64> },
-    /// Sleep, restart or power off, as Quick settings does it.
-    Power { action: PowerAction },
+    /// Open the power menu (Sleep, Restart, Power off) with `focus`
+    /// focused: the viewer confirms there.
+    PowerMenu { focus: PowerAction },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,8 +297,9 @@ pub enum PowerAction {
     PowerOff,
 }
 
+/// Tagged `news`: it travels inside an `AppEvent`, whose tag is `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
+#[serde(tag = "news", rename_all = "kebab-case")]
 pub enum SystemEvent {
     /// The output the shell drives; `None` when it owns none (a desktop
     /// window).
@@ -390,6 +399,37 @@ mod tests {
         let p = AppRequest::Play(PlayRequest { url: "file:///a.mkv".into(), title: "A".into(), subtitle: String::new(), start_ms: 5 });
         let line = serde_json::to_string(&p).unwrap();
         assert_eq!(serde_json::from_str::<AppRequest>(&line).unwrap(), p);
+    }
+
+    #[test]
+    fn every_kind_of_message_round_trips() {
+        // Variants holding another tagged enum or a struct: their fields
+        // must not clash with the outer tag.
+        let requests = [
+            AppRequest::System(SystemRequest::Subscribe),
+            AppRequest::System(SystemRequest::SetUiMode { resolution: Some((3840, 2160)), refresh_hz: None }),
+            AppRequest::System(SystemRequest::PowerMenu { focus: PowerAction::Restart }),
+            AppRequest::TextInput(TextRequest { id: 3, title: "Name".into(), ..Default::default() }),
+            AppRequest::Publish { channel: Channel { id: "c".into(), kind: ChannelKind::Trending, title: String::new(), items: vec![] } },
+            AppRequest::Notify { text: "Hi".into(), tone: Tone::Warning, history: true },
+        ];
+        for r in requests {
+            let line = serde_json::to_string(&r).unwrap();
+            assert_eq!(serde_json::from_str::<AppRequest>(&line).unwrap(), r, "{line}");
+        }
+        let events = [
+            AppEvent::System(SystemEvent::ModeResult { kept: true, message: "Now 50 Hz".into() }),
+            AppEvent::System(SystemEvent::Apps { apps: vec![] }),
+            AppEvent::System(SystemEvent::Display { display: None }),
+            AppEvent::Preferences(Preferences { reduce_motion: true }),
+            AppEvent::PlaybackEnded(PlaybackResult { url: "x".into(), position_ms: 1, duration_ms: 2, finished: false, error: None }),
+            AppEvent::Open { uri: Some("settings:network".into()) },
+            AppEvent::Resize { width: 3840, height: 2160, scale: 2.0 },
+        ];
+        for e in events {
+            let line = serde_json::to_string(&e).unwrap();
+            assert_eq!(serde_json::from_str::<AppEvent>(&line).unwrap(), e, "{line}");
+        }
     }
 
     #[test]

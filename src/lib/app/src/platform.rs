@@ -3,7 +3,7 @@
 //! events in the event loop. Or, with `--headless`, a scripted run with
 //! simulated time that writes PNGs, for tests.
 
-use crate::{deliver, Error, Event};
+use crate::{deliver, script_step, Error, Event};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
 use slint::PhysicalSize;
@@ -246,6 +246,7 @@ impl AppPlatform {
                 }
             } else if let Some(action) = tvos_ipc::Action::from_name(step) {
                 deliver(Event::Action { action, repeat: false });
+            } else if script_step(step) {
             } else {
                 log::error!("unknown step `{step}`");
                 std::process::exit(2);

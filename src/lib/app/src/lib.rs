@@ -114,6 +114,7 @@ struct Inner {
     data_dir: PathBuf,
     preferences: RefCell<Preferences>,
     handler: RefCell<Option<Box<dyn FnMut(Event)>>>,
+    script_steps: RefCell<Option<Box<dyn FnMut(&str) -> bool>>>,
     next_text_id: Cell<u32>,
 }
 
@@ -142,11 +143,23 @@ pub fn start() -> Result<App, Error> {
             data_dir: PathBuf::from(&welcome.data_dir),
             preferences: RefCell::new(welcome.preferences.clone()),
             handler: RefCell::new(None),
+            script_steps: RefCell::new(None),
             next_text_id: Cell::new(1),
         }),
     };
     CURRENT.with(|c| *c.borrow_mut() = Some(app.clone()));
     Ok(app)
+}
+
+/// A script step the SDK doesn't know, for the app's own test steps
+/// (`App::on_script_step`): whether it knew it.
+fn script_step(step: &str) -> bool {
+    let Some(app) = CURRENT.with(|c| c.borrow().clone()) else { return false };
+    let taken = app.inner.script_steps.borrow_mut().take();
+    let Some(mut f) = taken else { return false };
+    let known = f(step);
+    *app.inner.script_steps.borrow_mut() = Some(f);
+    known
 }
 
 /// Hand an event to the app's handler (UI thread, from the platform).
@@ -186,6 +199,13 @@ impl App {
     /// Set what handles [`Event`]s (replacing any before).
     pub fn on_event(&self, f: impl FnMut(Event) + 'static) {
         *self.inner.handler.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Steps of its own a headless script may use (docs/apps/testing.md):
+    /// `f` gets each step the SDK doesn't know and says whether it knew it
+    /// (fake data for screenshots: a TV, a network...).
+    pub fn on_script_step(&self, f: impl FnMut(&str) -> bool + 'static) {
+        *self.inner.script_steps.borrow_mut() = Some(Box::new(f));
     }
 
     /// Run until the shell stops the app (or it closes). Show a window

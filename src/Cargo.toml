@@ -13,6 +13,8 @@ members = [
     "lib/watch",
     "lib/app",
     "lib/app-build",
+    "apps/files",
+    "apps/settings",
     "bin/init",
     "bin/shell",
     "bin/player",

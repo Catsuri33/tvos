@@ -1,0 +1,50 @@
+// The Files app's window: its one screen on the design system's ground.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { NavEntry, SettingRow } from "@tvos/types.slint";
+import { FilesScreen } from "screen.slint";
+
+export { Icons }
+
+export component FilesWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: Theme.ground;
+    default-font-family: Theme.ui-font;
+
+    in property <bool> reduce-motion;
+    in property <bool> active: true;
+    in property <[NavEntry]> drives;
+    in property <int> drive;
+    in property <bool> in-list;
+    in property <int> row-index;
+    in property <int> first;
+    in property <[SettingRow]> rows;
+    in property <length> scroll;
+    in property <string> heading;
+    in property <string> info;
+    in property <string> path;
+    in property <string> empty-text;
+
+    init => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+    changed reduce-motion => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+
+    FilesScreen {
+        active: root.active;
+        drives: root.drives;
+        drive: root.drive;
+        in-list: root.in-list;
+        row-index: root.row-index;
+        first: root.first;
+        rows: root.rows;
+        scroll: root.scroll;
+        title: root.heading;
+        info: root.info;
+        path: root.path;
+        empty-text: root.empty-text;
+    }
+}

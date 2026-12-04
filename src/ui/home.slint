@@ -1,12 +1,13 @@
 import { Theme, Icons } from "@tvos/theme.slint";
-import { AppEntry, FeaturedItem } from "types.slint";
-import { Icon, IconButton, AppTile } from "@tvos/components.slint";
+import { AppEntry, FeaturedItem, HomeRow } from "types.slint";
+import { Icon, IconButton, AppTile, FocusRing } from "@tvos/components.slint";
 
 // Home: a featured film or series full screen (they take turns, see
 // featured_view.rs), its title and a few lines about it, and the apps along
-// the bottom, where the focus starts.
+// the bottom, where the focus starts. Under the apps, the rows apps publish
+// (Continue watching, ...): Down from the apps scrolls them up into view.
 export component HomeScreen {
-    in property <int> zone;      // 0 top, 1 apps
+    in property <int> zone;      // 0 top, 1 apps, 2 rows
     in property <int> top-focus;
     in property <int> app-focus;
     in property <bool> active;   // false while an overlay has focus
@@ -18,9 +19,23 @@ export component HomeScreen {
     in property <string> network-icon;
     in property <[FeaturedItem]> featured;
     in property <int> featured-index;
+    in property <[HomeRow]> rows;
+    in property <int> row-focus;
+    in property <int> card-focus;
 
     property <bool> f-top: root.active && root.zone == 0;
     property <bool> f-apps: root.active && root.zone == 1;
+    property <bool> f-rows: root.active && root.zone == 2;
+
+    // The rows: the first starts just below the screen, so its title shows
+    // there is more. In the rows, the page moves up to put the focused one
+    // in the middle of the screen; the featured title makes room.
+    property <length> rows-top: 1040px;
+    property <length> row-pitch: 360px;
+    property <length> page-y: root.zone == 2 ? 520px - root.rows-top - root.row-focus * root.row-pitch : 0px;
+    animate page-y { duration: Theme.row-scroll; easing: Theme.ease; }
+    property <float> details: root.zone == 2 ? 0 : 1;
+    animate details { duration: Theme.row-scroll; easing: Theme.ease; }
 
     // Horizontal row scroll: keep the focused tile inside the safe area.
     property <length> apps-x: max(0px, (root.app-focus - 5) * 240px);
@@ -51,7 +66,7 @@ export component HomeScreen {
         y: 160px;
         width: 900px;
         height: 560px;
-        opacity: i == root.featured-index ? 1 : 0;
+        opacity: (i == root.featured-index ? 1 : 0) * root.details;
         visible: self.opacity > 0;
         animate opacity { duration: Theme.featured-fade; easing: ease-in-out; }
         VerticalLayout {
@@ -110,9 +125,17 @@ export component HomeScreen {
         }
     }
     // Which title of how many: the current one is the long mark.
+    // Over the picture while the rows are up: they read on any backdrop.
+    Rectangle {
+        background: Theme.ground;
+        opacity: (1 - root.details) * 0.8;
+        visible: self.opacity > 0;
+    }
+
     if root.featured.length > 1: HorizontalLayout {
         x: Theme.margin-x;
         y: 748px;
+        opacity: root.details;
         height: 6px;
         spacing: 8px;
         for f[i] in root.featured: Rectangle {
@@ -185,7 +208,7 @@ export component HomeScreen {
     // scrolls)
     Rectangle {
         x: Theme.margin-x;
-        y: 805px;
+        y: 805px + root.page-y;
         width: root.width - Theme.margin-x;
         height: 200px;
         Text {
@@ -212,6 +235,8 @@ export component HomeScreen {
                     color: app.color;
                     icon: app.icon;
                     mono: app.mono;
+                    picture: app.picture;
+                    has-picture: app.has-picture;
                     focused: root.f-apps && root.app-focus == i;
                 }
                 if root.f-apps && root.app-focus == i: Text {
@@ -238,6 +263,120 @@ export component HomeScreen {
                     outline: true;
                     focused: root.f-apps && root.app-focus == root.apps.length;
                 }
+            }
+        }
+    }
+
+    // What apps publish, a row each, under the apps.
+    for row[r] in root.rows: Rectangle {
+        property <bool> focused-row: root.f-rows && root.row-focus == r;
+        // The focused row scrolls to keep its card in the safe area.
+        property <length> cards-x: self.focused-row ? max(0px, (root.card-focus - 3) * 432px) : 0px;
+        animate cards-x { duration: Theme.row-scroll; easing: Theme.ease; }
+        x: Theme.margin-x;
+        y: root.rows-top + r * root.row-pitch + root.page-y;
+        width: root.width - Theme.margin-x;
+        height: root.row-pitch;
+        HorizontalLayout {
+            y: 0;
+            height: 32px;
+            alignment: start;
+            spacing: 12px;
+            Text {
+                text: row.title;
+                color: Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+                font-weight: 600;
+            }
+            Text {
+                text: row.app;
+                color: Theme.text-3;
+                font-family: Theme.ui-font;
+                font-size: 22px;
+                font-weight: 500;
+            }
+        }
+        for card[c] in row.cards: Rectangle {
+            property <bool> f: parent.focused-row && root.card-focus == c;
+            x: c * 432px - parent.cards-x;
+            y: 56px;
+            width: 400px;
+            height: 225px + 80px;
+            property <float> s: self.f ? 1.05 : 1.0;
+            animate s { duration: Theme.focus-move; easing: Theme.ease; }
+            tile := Rectangle {
+                width: 400px * parent.s;
+                height: 225px * parent.s;
+                x: (400px - self.width) / 2;
+                y: (225px - self.height) / 2;
+                border-radius: Theme.radius-tile;
+                background: card.has-picture ? Theme.surface-2 : card.color;
+                clip: true;
+                drop-shadow-offset-y: parent.f ? 16px : 0px;
+                drop-shadow-blur: parent.f ? 40px : 0px;
+                drop-shadow-color: parent.f ? #00000099 : transparent;
+                if card.has-picture: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: card.picture;
+                    image-fit: cover;
+                }
+                // Without a picture, the title on the app's colour.
+                if !card.has-picture: Text {
+                    x: 24px;
+                    y: 20px;
+                    width: parent.width - 48px;
+                    height: parent.height - 40px;
+                    text: card.title;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    vertical-alignment: bottom;
+                    color: #FFFFFF;
+                    font-family: Theme.display-font;
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+                if card.progress >= 0: Rectangle {
+                    x: 16px;
+                    y: parent.height - 20px;
+                    width: parent.width - 32px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: #FFFFFF40;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * card.progress;
+                        border-radius: 3px;
+                        background: Theme.accent;
+                    }
+                }
+            }
+            FocusRing {
+                x: tile.x;
+                y: tile.y;
+                width: tile.width;
+                height: tile.height;
+                focused: parent.f;
+            }
+            Text {
+                y: 225px + 20px;
+                width: 400px;
+                text: card.title;
+                overflow: elide;
+                color: parent.f ? Theme.text : Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 22px;
+                font-weight: 600;
+            }
+            Text {
+                y: 225px + 52px;
+                width: 400px;
+                text: card.subtitle;
+                overflow: elide;
+                color: Theme.text-3;
+                font-family: Theme.ui-font;
+                font-size: 20px;
             }
         }
     }

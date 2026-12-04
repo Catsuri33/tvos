@@ -2,18 +2,15 @@
 // this file only renders it.
 
 import { Theme, Icons } from "@tvos/theme.slint";
-import { FeaturedItem, AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
+import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, TrackRow, QuickTileData, DialogOption, ChoiceRow, KeyCap } from "types.slint";
 import { Icon, Toast, DialogButton, VolumeBar } from "@tvos/components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
 import { QuickSettingsPanel } from "quick.slint";
-import { SettingsScreen } from "settings.slint";
 import { PlayerScreen } from "player.slint";
-import { FilesScreen } from "files.slint";
-import { ChoiceScreen } from "@tvos/choice.slint";
 import { KeyboardScreen } from "keyboard.slint";
 
-export { FeaturedItem, AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
+export { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, TrackRow, QuickTileData, DialogOption, ChoiceRow, KeyCap, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
@@ -46,7 +43,7 @@ export component AppWindow inherits Window {
     // backends feed actions directly from evdev and never go through here.
     callback key(string, bool) -> bool;
 
-    in property <int> screen; // 0 splash, 1 home, 2 all apps, 3 settings, 4 player, 5 files, 6 choice, 7 keyboard
+    in property <int> screen; // 0 splash, 1 home, 2 all apps, 3 app, 4 player, 5 keyboard
     in property <bool> quick-open;
     in property <bool> dialog-open;
     in property <int> dialog-focus;
@@ -65,6 +62,15 @@ export component AppWindow inherits Window {
     in property <[AppEntry]> home-apps;
     in property <[FeaturedItem]> featured;
     in property <int> featured-index;
+    in property <[HomeRow]> home-rows;
+    in property <int> home-row;
+    in property <int> home-card;
+
+    // The app on screen: its last frame, or its tile while it starts.
+    in property <image> app-frame;
+    in property <bool> app-has-frame;
+    in property <string> app-name;
+    in property <color> app-color;
 
     in property <[AppEntry]> all-apps;
     in property <int> all-apps-focus;
@@ -77,14 +83,6 @@ export component AppWindow inherits Window {
     in property <string> unread-notifications; // "" when none
     in property <int> quick-audio-focus;
     in property <[ChoiceRow]> quick-audio-options;
-
-    in property <[NavEntry]> categories;
-    in property <int> settings-category: 1;
-    in property <bool> settings-in-detail;
-    in property <int> settings-row;
-    in property <string> detail-title;
-    in property <[SettingRow]> detail-rows;
-    in property <string> version;
 
     in property <string> player-title;
     in property <string> player-subtitle;
@@ -100,25 +98,6 @@ export component AppWindow inherits Window {
     in property <bool> player-tracks-open;
     in property <int> player-tracks-focus;
     in property <[TrackRow]> player-track-rows;
-
-    in property <[NavEntry]> files-drives;
-    in property <int> files-drive;
-    in property <bool> files-in-list;
-    in property <int> files-row;
-    in property <int> files-first;
-    in property <[SettingRow]> files-rows;
-    in property <length> files-scroll;
-    in property <string> files-title;
-    in property <string> files-info;
-    in property <string> files-path;
-    in property <string> files-empty;
-
-    in property <string> choice-parent;
-    in property <string> choice-title;
-    in property <string> choice-intro;
-    in property <[ChoiceRow]> choice-options;
-    in property <int> choice-focus;
-    in property <length> choice-scroll;
 
     in property <string> kb-title;
     in property <string> kb-subtitle;
@@ -171,6 +150,9 @@ export component AppWindow inherits Window {
                 apps: root.home-apps;
                 featured: root.featured;
                 featured-index: root.featured-index;
+                rows: root.home-rows;
+                row-focus: root.home-row;
+                card-focus: root.home-card;
                 clock: root.clock;
                 unread: root.unread-notifications;
                 network-icon: root.network-icon;
@@ -184,17 +166,41 @@ export component AppWindow inherits Window {
                 focus-index: root.all-apps-focus;
             }
         }
+        // An app (decision 0022): what it drew, full stage. Until its
+        // first frame, its tile in the middle of the ground.
         Layer {
             shown: root.screen == 3;
-            SettingsScreen {
-                active: root.screen == 3 && !root.overlay;
-                categories: root.categories;
-                category: root.settings-category;
-                in-detail: root.settings-in-detail;
-                row-index: root.settings-row;
-                detail-title: root.detail-title;
-                rows: root.detail-rows;
-                version: root.version;
+            Rectangle {
+                width: 1920px;
+                height: 1080px;
+                background: Theme.ground;
+                if !root.app-has-frame: VerticalLayout {
+                    alignment: center;
+                    spacing: 24px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 208px;
+                            height: 117px;
+                            border-radius: Theme.radius-tile;
+                            background: root.app-color;
+                        }
+                    }
+                    Text {
+                        text: root.app-name;
+                        horizontal-alignment: center;
+                        color: Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 26px;
+                        font-weight: 600;
+                    }
+                }
+                if root.app-has-frame: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.app-frame;
+                    image-fit: fill;
+                }
             }
         }
         Layer {
@@ -218,39 +224,8 @@ export component AppWindow inherits Window {
 
         Layer {
             shown: root.screen == 5;
-            FilesScreen {
-                active: root.screen == 5 && !root.overlay;
-                drives: root.files-drives;
-                drive: root.files-drive;
-                in-list: root.files-in-list;
-                row-index: root.files-row;
-                first: root.files-first;
-                rows: root.files-rows;
-                scroll: root.files-scroll;
-                title: root.files-title;
-                info: root.files-info;
-                path: root.files-path;
-                empty-text: root.files-empty;
-            }
-        }
-
-        Layer {
-            shown: root.screen == 6;
-            ChoiceScreen {
-                active: root.screen == 6 && !root.overlay;
-                parent-name: root.choice-parent;
-                title: root.choice-title;
-                intro: root.choice-intro;
-                options: root.choice-options;
-                focus-index: root.choice-focus;
-                scroll: root.choice-scroll;
-            }
-        }
-
-        Layer {
-            shown: root.screen == 7;
             KeyboardScreen {
-                active: root.screen == 7 && !root.overlay;
+                active: root.screen == 5 && !root.overlay;
                 title: root.kb-title;
                 subtitle: root.kb-subtitle;
                 text: root.kb-text;

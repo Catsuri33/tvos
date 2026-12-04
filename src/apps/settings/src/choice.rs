@@ -92,81 +92,24 @@ pub(super) fn choice_row_height(o: &ChoiceOption) -> f32 {
     if o.description.is_empty() && o.unavailable.is_none() { 72.0 } else { 96.0 }
 }
 
-/// A resolution or refresh-rate change waiting for "Keep".
-#[derive(Debug, Clone)]
-pub(super) struct ModeConfirm {
-    pub(super) previous: Mode,
-    pub(super) new_mode: Mode,
-    /// Settings to save if kept (None = Auto): resolution, refresh rate.
-    pub(super) new_size: Option<(u32, u32)>,
-    pub(super) new_hz: Option<f64>,
-    pub(super) deadline: Instant,
-}
-
-/// How long "Keep this refresh rate?" waits before going back.
-pub(super) const MODE_CONFIRM_SECS: u64 = 15;
-
 pub(super) const SCREEN_SAVER_STEPS: [u32; 5] = [0, 5, 10, 30, 60];
 
-/// A mode change in words: the rate alone when only it changes ("50 Hz"),
-/// else the whole mode ("2160p 60 Hz").
-pub(super) fn mode_change_label(from: Mode, to: Mode) -> String {
-    if from.size() == to.size() { to.rate_label() } else { to.label() }
-}
-
-impl Shell {
+impl Settings {
     // -------------------------------------------------------- choices ----
 
     /// Why HDR "Auto" can't work on this TV, if it can't.
     pub(super) fn hdr_unavailable(&self) -> Option<String> {
         let d = self.display()?;
-        if !d.hdr_pq && !d.hdr_hlg {
-            return Some("Your TV doesn't accept HDR: it reports neither HDR10 nor HLG.".into());
-        }
-        if !d.hdr_metadata {
-            return Some(format!("Your TV accepts HDR, but the GPU driver ({}) can't send HDR on this output.", d.driver));
-        }
-        if d.max_bpc.is_none_or(|(_, max)| max < 10) {
-            return Some("Your TV accepts HDR, but this output can't send 10 bits per colour.".into());
-        }
-        None
+        tvos_display::caps::hdr_unavailable(&d.caps())
     }
 
     /// Why a frame-rate matching option can't work with this TV and GPU.
     pub(super) fn frame_rate_unavailable(&self, m: FrameRateMatching) -> Option<String> {
-        let disp = self.display();
-        match m {
-            FrameRateMatching::Always => {
-                let d = disp?;
-                let choices = tvos_display::modes::rates_at(&d.offered, d.ui_mode.size());
-                (choices.len() <= 1).then(|| {
-                    format!(
-                        "Your TV offers only {} at {}, so there is no other rate to switch to.",
-                        d.ui_mode.rate_label(),
-                        d.ui_mode.size_label()
-                    )
-                })
-            }
-            FrameRateMatching::SeamlessOnly => {
-                if !self.display_policy.as_ref().is_some_and(|p| p.refresh_matching.vrr) {
-                    return Some("Turned off for this box in display-modes.toml.".into());
-                }
-                let Some(d) = disp else { return Some("No display is owned in this mode.".into()) };
-                match (d.tv_vrr, d.vrr_capable) {
-                    (_, true) if d.vrr().is_some() => None,
-                    (None, _) => Some("Your TV doesn't report variable refresh rate (VRR).".into()),
-                    (Some((lo, hi)), _) => Some(format!(
-                        "Your TV supports VRR ({lo:.0}–{hi:.0} Hz), but the GPU driver can't drive it on this output."
-                    )),
-                }
-            }
-            FrameRateMatching::Off => None,
-        }
+        let d = self.display();
+        tvos_display::caps::frame_rate_unavailable(d.as_ref().map(|d| d.caps()).as_ref(), self.display_policy.as_ref(), m)
     }
 
-    /// The matching setting as it applies here: a saved option that can't
-    /// work with this TV and GPU behaves, and shows, as Off. It stays saved
-    /// for when the box is back on a TV and GPU where it works.
+    /// The matching setting as it applies here (`caps::effective_frame_rate_matching`).
     pub(super) fn effective_frame_rate_matching(&self) -> FrameRateMatching {
         let m = self.store.get().match_frame_rate;
         if self.frame_rate_unavailable(m).is_some() { FrameRateMatching::Off } else { m }
@@ -358,7 +301,7 @@ impl Shell {
             ),
             ChoiceKind::PcmChannels => {
                 let choices = pcm.map(|o| o.pcm_channels.clone()).unwrap_or_default();
-                let max = crate::labels::channels(choices.last().copied().unwrap_or(2));
+                let max = tvos_settings::labels::channels(choices.last().copied().unwrap_or(2));
                 (
                     "Channels",
                     "The most channels this device gets when sound is decoded here. Changes apply within seconds, even while a video plays.",
@@ -368,7 +311,7 @@ impl Shell {
                             let d = match c {
                                 0 => format!("As many as the content has, up to {max}."),
                                 2 => "Surround is mixed down to two channels.".into(),
-                                c => format!("Up to {}: content with more channels is mixed down.", crate::labels::channels(c)),
+                                c => format!("Up to {}: content with more channels is mixed down.", tvos_settings::labels::channels(c)),
                             };
                             opt(&pcm_channels_label(c), d, None, ChoiceValue::PcmChannels(c))
                         })
@@ -414,9 +357,9 @@ impl Shell {
                     // A Bluetooth device that isn't connected can still be
                     // chosen: choosing it connects it.
                     let (description, unavailable) = match (out, self.bt_audio_connectable(id)) {
-                        (Some(o), _) => (crate::labels::output_kind(o.kind).to_string(), None),
+                        (Some(o), _) => (tvos_settings::labels::output_kind(o.kind).to_string(), None),
                         (None, Some(Ok(()))) => {
-                            let busy = bt_audio_address(id).and_then(|a| self.bt_device(a)).is_some_and(|d| d.busy);
+                            let busy = tvos_settings::outputs::bt_address(id).and_then(|a| self.bt_device(a)).is_some_and(|d| d.busy);
                             (if busy { "Bluetooth · Connecting…" } else { "Bluetooth · Not connected: choosing it connects it" }.to_string(), None)
                         }
                         (None, Some(Err(why))) => (String::new(), Some(why)),
@@ -516,27 +459,27 @@ impl Shell {
             return;
         }
         let res = match o.value {
-            ChoiceValue::Hdr(v) => self.store.update(|s| s.hdr = v),
-            ChoiceValue::ToneMapping(v) => self.store.update(|s| s.tone_mapping = v),
-            ChoiceValue::FrameRate(v) => self.store.update(|s| s.match_frame_rate = v),
-            ChoiceValue::Surround(v) => self.update_audio_device(|d| d.surround = v),
-            ChoiceValue::AudioDelay(v) => self.update_audio_device(|d| d.delay_ms = v),
-            ChoiceValue::PcmRate(v) => self.update_audio_device(|d| d.pcm_rate = v),
-            ChoiceValue::PcmBits(v) => self.update_audio_device(|d| d.pcm_bits = v),
-            ChoiceValue::PcmChannels(v) => self.update_audio_device(|d| d.pcm_channels = v),
+            ChoiceValue::Hdr(v) => self.store.update(move |s| s.hdr = v),
+            ChoiceValue::ToneMapping(v) => self.store.update(move |s| s.tone_mapping = v),
+            ChoiceValue::FrameRate(v) => self.store.update(move |s| s.match_frame_rate = v),
+            ChoiceValue::Surround(v) => self.update_audio_device(move |d| d.surround = v),
+            ChoiceValue::AudioDelay(v) => self.update_audio_device(move |d| d.delay_ms = v),
+            ChoiceValue::PcmRate(v) => self.update_audio_device(move |d| d.pcm_rate = v),
+            ChoiceValue::PcmBits(v) => self.update_audio_device(move |d| d.pcm_bits = v),
+            ChoiceValue::PcmChannels(v) => self.update_audio_device(move |d| d.pcm_channels = v),
             ChoiceValue::Codec(i) => {
                 let name = i.and_then(|i| {
                     let id = self.audio_page.as_ref()?;
                     self.audio.as_ref()?.outputs.iter().find(|o| &o.id == id)?.codecs.get(i).cloned()
                 });
-                self.update_audio_device(|d| d.codec = name)
+                self.update_audio_device(move |d| d.codec = name.clone())
             }
             ChoiceValue::AudioOutput(dev) => self.set_audio_output(dev),
-            ChoiceValue::ScreenSaver(v) => self.store.update(|s| s.screen_saver_minutes = v),
-            ChoiceValue::KeyboardLayout(v) => self.store.update(|s| s.keyboard_layout = v),
-            ChoiceValue::UiMode { size, hz, mode } => {
+            ChoiceValue::ScreenSaver(v) => self.store.update(move |s| s.screen_saver_minutes = v),
+            ChoiceValue::KeyboardLayout(v) => self.store.update(move |s| s.keyboard_layout = v),
+            ChoiceValue::UiMode { size, hz, .. } => {
                 if i != page.current {
-                    self.pick_mode(size, hz, mode);
+                    self.pick_mode(size, hz);
                 }
                 Ok(())
             }
@@ -560,59 +503,10 @@ impl Shell {
         }
     }
 
-    /// Try a resolution or refresh rate (from the Choice screen) and ask to
-    /// keep it.
-    pub(super) fn pick_mode(&mut self, size: Option<(u32, u32)>, hz: Option<f64>, mode: Mode) {
-        let Some(previous) = self.display().map(|d| d.ui_mode) else { return };
-        if mode == previous {
-            // Same signal (e.g. Auto is 60 Hz and 60 Hz was picked): nothing
-            // to confirm, just remember the choice.
-            let saved = self.store.update(|s| {
-                s.ui_resolution = size;
-                s.ui_refresh_hz = hz;
-            });
-            if let Err(e) = saved {
-                self.save_failed(e);
-            }
-            return;
-        }
-        // Playback may have left the output at a content rate.
-        self.revert_mode_at = None;
-        self.mode_switched = false;
-        match self.set_ui_mode(mode) {
-            Ok(()) => {
-                log::info!("display: trying {} (was {})", mode.label(), previous.label());
-                self.mode_confirm = Some(ModeConfirm {
-                    previous,
-                    new_mode: mode,
-                    new_size: size,
-                    new_hz: hz,
-                    deadline: Instant::now() + Duration::from_secs(MODE_CONFIRM_SECS),
-                });
-                self.nav.dialog = Some(Dialog { kind: DialogKind::ConfirmMode, focus: CONFIRM_REVERT });
-            }
-            Err(e) => {
-                log::warn!("display: can't switch to {}: {e}", mode.label());
-                self.toast(format!("The TV couldn't switch to {}", mode_change_label(previous, mode)), 2)
-            }
-        }
-    }
-
-    /// Go back to the refresh rate from before the pending change.
-    pub(super) fn mode_revert(&mut self, why: &str) {
-        let Some(c) = self.mode_confirm.take() else { return };
-        if self.nav.dialog.is_some_and(|d| d.kind == DialogKind::ConfirmMode) {
-            self.nav.dialog = None;
-        }
-        match self.set_ui_mode(c.previous) {
-            Ok(()) => {
-                log::info!("display: back to {} ({why})", c.previous.label());
-                self.toast(format!("Back to {}", mode_change_label(c.new_mode, c.previous)), 1);
-            }
-            Err(e) => {
-                log::warn!("display: can't go back to {} ({why}): {e}", c.previous.label());
-                self.toast(format!("Couldn't go back to {}", mode_change_label(c.new_mode, c.previous)), 2)
-            }
-        }
+    /// Try a resolution or refresh rate (from the Choice screen): the shell
+    /// switches and asks the viewer to keep it (decision 0022), and saves
+    /// it if kept.
+    pub(super) fn pick_mode(&mut self, size: Option<(u32, u32)>, hz: Option<f64>) {
+        self.app.system(SystemRequest::SetUiMode { resolution: size, refresh_hz: hz });
     }
 }

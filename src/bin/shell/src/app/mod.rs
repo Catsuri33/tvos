@@ -1,44 +1,40 @@
 //! Shell state: owns navigation, settings and service state, applies effects
 //! and pushes everything into the Slint window.
 //!
-//! Split by area: `choice` (the Choice screen and display modes), `rows`
-//! (Settings rows), `net` (Wi-Fi and Bluetooth), `player` (playback and its
-//! information panel), `files_view` (Files), `keyboard_view` (the on-screen
+//! Split by area: `apps_view` (the apps: started, shown, asking; what they
+//! publish for Home), `system` (news about devices and networks, Quick
+//! settings' audio list, the menus' mode, the system API), `player`
+//! (playback and its information panel), `keyboard_view` (the system
 //! keyboard), `volume` (the volume of outputs that get PCM only),
 //! `featured_view` (Home's featured titles).
 
-use crate::data::{self, Builtin};
-use crate::files;
+use crate::data;
 use crate::keyboard::{self, Key, Page};
 use crate::nav::*;
 use crate::services::{Services, Update};
-use crate::{AppEntry, AppWindow, ChoiceRow, InfoRow, DialogOption, NotificationRow, KeyCap, NavEntry, QuickTileData, SettingRow, TrackRow};
+use crate::{AppEntry, AppWindow, ChoiceRow, DialogOption, HomeRow, InfoRow, KeyCap, NotificationRow, QuickTileData, TrackRow};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tvos_display::Mode;
+use tvos_ipc::app::AppEvent;
 use tvos_ipc::*;
-use tvos_policy::{DisplayPolicy, StoragePolicy};
-use tvos_settings::{FrameRateMatching, HdrMode, KeyboardLayout, Store, SurroundMode, ToneMapping};
+use tvos_policy::DisplayPolicy;
+use tvos_settings::{HdrMode, KeyboardLayout, Store};
 
-
-mod choice;
+mod apps_view;
 mod featured_view;
-mod files_view;
 mod keyboard_view;
-mod net;
 mod player;
-mod rows;
+mod system;
 mod tracks;
 mod volume;
 
-use choice::*;
+use apps_view::*;
 use featured_view::*;
-use files_view::*;
 use keyboard_view::*;
-use net::*;
 use player::*;
-use rows::*;
+use system::*;
 use volume::*;
 
 /// What the platform backend lets the shell do with the display.
@@ -140,9 +136,6 @@ impl Host for NoHost {
 
 /// A deferred settings save that failed is tried again this often.
 const SAVE_RETRY: Duration = Duration::from_secs(5);
-/// The Bluetooth scan's lease (btd stops it after two minutes) is renewed
-/// this often while the page is open.
-const BT_SCAN_RENEW: Duration = Duration::from_secs(60);
 
 /// How many notifications the history keeps.
 const NOTIFICATIONS_KEPT: usize = 50;
@@ -195,16 +188,17 @@ pub struct Shell {
 
     net: Option<NetStatus>,
     audio: Option<AudioStatus>,
-    /// Audio device whose settings page is open (Settings > Sound > device).
-    audio_page: Option<String>,
-    /// Paired Bluetooth device whose page is open (Settings > Bluetooth &
-    /// accessories > device), by address.
-    bt_page: Option<String>,
     volume: VolumeView,
     featured: FeaturedView,
     m_featured: Rc<VecModel<crate::FeaturedItem>>,
-    init_services: Option<Vec<ServiceStatus>>,
+    /// The featured titles apps published, as last loaded.
+    apps_featured: Vec<(String, tvos_ipc::app::ContentItem)>,
     cec: Option<CecStatus>,
+    /// devd's drives, once it has said (for the toasts when they change).
+    volumes: Option<Vec<Volume>>,
+    apps: AppsView,
+    /// The key of the action being handled is held (repeating).
+    repeat: bool,
     /// Remotes, keyboards and controllers read from evdev; `None` where
     /// keys come from a desktop window or a script instead.
     input_devices: Option<Vec<tvos_input::InputDevice>>,
@@ -217,8 +211,6 @@ pub struct Shell {
     /// The TV is in an HDR signal for the video playing.
     hdr_on: bool,
     mode_confirm: Option<ModeConfirm>,
-    /// Setting shown on the Choice screen.
-    choice: Option<ChoiceKind>,
     /// The keyboard screen's text field.
     keyboard: KeyboardView,
     /// Last Wi-Fi failure already shown (netd's WifiError::seq).
@@ -226,9 +218,6 @@ pub struct Shell {
     /// btd's view; `None` while btd isn't reachable.
     bt: Option<BtStatus>,
     bt_error_seq: u32,
-    /// When the shell last asked btd to scan (while the Bluetooth page is
-    /// open; renewed every minute, stopped when it closes).
-    bt_scan: Option<Instant>,
 
     toast: Option<(String, i32, Instant)>,
     /// Everything shown as a toast, newest first (this boot only).
@@ -247,45 +236,29 @@ pub struct Shell {
     /// A deferred save failed: tried again from then on.
     save_retry_at: Option<Instant>,
     last_input: Instant,
-    /// "Linux 7.1.13" (Settings > System), read once.
-    kernel: String,
 
-    files: FilesView,
-    /// Load folders on the UI thread (headless renders need determinism).
-    pub files_sync: bool,
-    supported_formats: String,
-
-    rows: Vec<RowId>,
-    /// The Settings rows and Choice pages built for the coming `sync`
-    /// (see `ViewCache`).
+    /// Quick settings' audio list, built for the coming `sync` (see
+    /// `ViewCache`).
     cache: Option<ViewCache>,
     m_quick: Rc<VecModel<QuickTileData>>,
     m_quick_audio: Rc<VecModel<ChoiceRow>>,
     m_notifications: Rc<VecModel<NotificationRow>>,
-    m_rows: Rc<VecModel<SettingRow>>,
-    m_drives: Rc<VecModel<NavEntry>>,
-    m_files: Rc<VecModel<SettingRow>>,
+    m_home_rows: Rc<VecModel<HomeRow>>,
     m_dialog: Rc<VecModel<DialogOption>>,
-    m_choice: Rc<VecModel<ChoiceRow>>,
     m_keys: Rc<VecModel<KeyCap>>,
     m_player_info: Rc<VecModel<InfoRow>>,
     m_player_tracks: Rc<VecModel<TrackRow>>,
 }
 
-/// What `counts` and `sync` both need and is slow to build (the Settings
-/// rows read every service's state; the audio output page lists every
-/// device): built once by `fill_cache` after an action or an update has
-/// changed the state, read by the `counts` that clamps focus and by the
-/// `sync` right after (nothing changes in between but focus indices,
-/// which none of it depends on), and dropped by that `sync`. Anywhere
-/// else they are built afresh, as without it.
+/// What `counts` and `sync` both need and is slow to build (the audio
+/// output list reads every device): built once by `fill_cache` after an
+/// action or an update has changed the state, read by the `counts` that
+/// clamps focus and by the `sync` right after (nothing changes in between
+/// but focus indices, which none of it depends on), and dropped by that
+/// `sync`. Anywhere else it is built afresh, as without it.
 struct ViewCache {
-    /// The open Settings category's (title, rows, ids), on the Settings screen.
-    rows: Option<(String, Vec<SettingRow>, Vec<RowId>)>,
-    /// The Choice screen's page, on the Choice screen.
-    choice: Option<(ChoiceKind, ChoicePage)>,
     /// The audio outputs, while quick settings are open.
-    quick_audio: Option<ChoicePage>,
+    quick_audio: Option<AudioPage>,
 }
 
 fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
@@ -338,23 +311,6 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
     }
 }
 
-/// "Linux 7.1.13".
-fn kernel_version() -> String {
-    let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
-    if unsafe { libc::uname(&mut uts) } == 0 {
-        let rel = unsafe { std::ffi::CStr::from_ptr(uts.release.as_ptr()) };
-        format!("Linux {}", rel.to_string_lossy())
-    } else {
-        "Linux".into()
-    }
-}
-
-fn app_icon(i: data::Icon) -> &'static str {
-    match i {
-        data::Icon::Folder => "folder",
-        data::Icon::Gear => "gear",
-    }
-}
 
 impl Shell {
     pub fn new(ui: &AppWindow, services: Services, host: Rc<dyn Host>, store: Store) -> Self {
@@ -375,8 +331,6 @@ impl Shell {
             display_cache: Default::default(),
             net: None,
             audio: None,
-            audio_page: None,
-            bt_page: None,
             volume: VolumeView {
                 policy: match tvos_policy::AudioPolicy::load() {
                     Ok(p) => Some(p.volume),
@@ -389,8 +343,11 @@ impl Shell {
             },
             featured: FeaturedView::default(),
             m_featured: Rc::new(VecModel::default()),
-            init_services: None,
+            apps_featured: Vec::new(),
             cec: None,
+            volumes: None,
+            apps: AppsView::default(),
+            repeat: false,
             input_devices: None,
             player: PlayerView::default(),
             revert_mode_at: None,
@@ -398,12 +355,10 @@ impl Shell {
             vrr_on: false,
             hdr_on: false,
             mode_confirm: None,
-            choice: None,
             keyboard: KeyboardView::default(),
             wifi_error_seq: 0,
             bt: None,
             bt_error_seq: 0,
-            bt_scan: None,
             toast: None,
             notifications: Default::default(),
             notifications_version: 0,
@@ -413,51 +368,30 @@ impl Shell {
             save_error_shown: false,
             save_retry_at: None,
             last_input: Instant::now(),
-            kernel: kernel_version(),
-            files: FilesView::default(),
-            files_sync: false,
-            supported_formats: StoragePolicy::load()
-                .map(|p| p.filesystem.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", "))
-                .unwrap_or_default(),
-            rows: Vec::new(),
             cache: None,
             m_quick: Rc::new(VecModel::default()),
             m_quick_audio: Rc::new(VecModel::default()),
             m_notifications: Rc::new(VecModel::default()),
-            m_rows: Rc::new(VecModel::default()),
-            m_drives: Rc::new(VecModel::default()),
-            m_files: Rc::new(VecModel::default()),
+            m_home_rows: Rc::new(VecModel::default()),
             m_dialog: Rc::new(VecModel::default()),
-            m_choice: Rc::new(VecModel::default()),
             m_keys: Rc::new(VecModel::default()),
             m_player_info: Rc::new(VecModel::default()),
             m_player_tracks: Rc::new(VecModel::default()),
         };
         ui.set_kb_keys(ModelRc::from(s.m_keys.clone()));
-        ui.set_choice_options(ModelRc::from(s.m_choice.clone()));
         ui.set_dialog_options(ModelRc::from(s.m_dialog.clone()));
-        // The apps never change: Home and All apps show the same list.
-        let apps: Vec<AppEntry> = data::APPS
-            .iter()
-            .map(|a| AppEntry { name: a.name.into(), color: data::rgb(a.color), icon: icon(app_icon(a.icon), ui), mono: a.mono.into() })
-            .collect();
-        let apps = ModelRc::new(VecModel::from(apps));
-        ui.set_home_apps(apps.clone());
-        ui.set_all_apps(apps);
+        ui.set_home_rows(ModelRc::from(s.m_home_rows.clone()));
         ui.set_player_info_rows(ModelRc::from(s.m_player_info.clone()));
         ui.set_player_track_rows(ModelRc::from(s.m_player_tracks.clone()));
         ui.set_quick_tiles(ModelRc::from(s.m_quick.clone()));
         ui.set_quick_audio_options(ModelRc::from(s.m_quick_audio.clone()));
         ui.set_notifications(ModelRc::from(s.m_notifications.clone()));
-        ui.set_detail_rows(ModelRc::from(s.m_rows.clone()));
-        ui.set_files_drives(ModelRc::from(s.m_drives.clone()));
-        ui.set_files_rows(ModelRc::from(s.m_files.clone()));
-        let cats: Vec<NavEntry> =
-            CATEGORIES.iter().map(|(l, i)| NavEntry { label: (*l).into(), icon: icon(i, ui) }).collect();
-        ui.set_categories(ModelRc::new(VecModel::from(cats)));
-        ui.set_version(format!("TV OS {} · development build", env!("CARGO_PKG_VERSION")).into());
         ui.set_featured(ModelRc::from(s.m_featured.clone()));
         let mut s = s;
+        s.apps_init(ui);
+        let order = s.app_order();
+        let order: Vec<&str> = order.iter().map(String::as_str).collect();
+        s.apps_featured = s.apps.content.featured(&order).into_iter().map(|(a, i)| (a.to_string(), i.clone())).collect();
         s.load_featured();
         s
     }
@@ -466,46 +400,23 @@ impl Shell {
     /// (see `ViewCache`).
     fn fill_cache(&mut self) {
         self.cache = None;
-        let rows = (self.nav.screen == Screen::Settings).then(|| self.build_rows(self.nav.settings_cat));
-        let choice = match self.choice.clone() {
-            Some(k) if self.nav.screen == Screen::Choice => Some((k.clone(), self.choice_page(k))),
-            _ => None,
-        };
-        let quick_audio =
-            (self.nav.quick_open || self.nav.quick_audio.is_some()).then(|| self.choice_page(ChoiceKind::AudioOutput));
-        self.cache = Some(ViewCache { rows, choice, quick_audio });
+        let quick_audio = (self.nav.quick_open || self.nav.quick_audio.is_some()).then(|| self.audio_page());
+        self.cache = Some(ViewCache { quick_audio });
     }
 
     fn counts(&self) -> Counts {
         let cache = self.cache.as_ref();
-        let enabled = |p: &ChoicePage| p.options.iter().map(|o| o.unavailable.is_none()).collect::<Vec<_>>();
+        let apps = self.apps.registry.apps.len();
         Counts {
-            home_apps: data::APPS.len() + 1,
-            all_apps: data::APPS.len(),
-            // Off the Settings screen (a Choice or the keyboard over it, or
-            // elsewhere) its rows are the ones last shown.
-            setting_rows: if self.nav.screen == Screen::Settings {
-                match cache.and_then(|c| c.rows.as_ref()) {
-                    Some(r) => r.2.len(),
-                    None => self.build_rows(self.nav.settings_cat).2.len(),
-                }
-            } else {
-                self.rows.len()
-            },
-            files_volumes: self.files.volumes.len(),
-            files_rows: self.files.entries.len(),
-            files_depth: self.files.path.len(),
-            choice_enabled: match self.choice.clone() {
-                Some(k) if self.nav.screen == Screen::Choice => match cache.and_then(|c| c.choice.as_ref()).filter(|c| c.0 == k) {
-                    Some((_, page)) => enabled(page),
-                    None => enabled(&self.choice_page(k)),
-                },
-                _ => vec![],
-            },
+            home_apps: apps + 1,
+            all_apps: apps,
+            home_rows: (0..self.m_home_rows.row_count())
+                .map(|i| self.m_home_rows.row_data(i).map_or(0, |r| r.cards.row_count()))
+                .collect(),
             quick_audio: match self.nav.quick_audio {
                 Some(_) => match cache.and_then(|c| c.quick_audio.as_ref()) {
-                    Some(page) => enabled(page),
-                    None => enabled(&self.choice_page(ChoiceKind::AudioOutput)),
+                    Some(page) => page.enabled(),
+                    None => self.audio_page().enabled(),
                 },
                 None => vec![],
             },
@@ -622,6 +533,7 @@ impl Shell {
             return;
         }
         let quick_was_open = self.nav.quick_open;
+        let player_was_open = self.nav.screen == Screen::Player;
         let counts = self.counts();
         let effects = self.nav.handle(action, &counts);
         for e in effects {
@@ -632,7 +544,10 @@ impl Shell {
             self.notifications.iter_mut().for_each(|n| n.read = true);
             self.notifications_version += 1;
         }
-        self.files_reconcile();
+        // The player closed (Back, Home): the app that asked hears where.
+        if player_was_open && self.nav.screen != Screen::Player && self.player.state.is_none() {
+            self.playback_ended(false, None);
+        }
         // Home or Power closed "Keep this refresh rate?" without an answer.
         if self.mode_confirm.is_some() && !matches!(self.nav.dialog, Some(d) if d.kind == DialogKind::ConfirmMode) {
             self.mode_revert("Refresh rate not kept");
@@ -648,10 +563,11 @@ impl Shell {
         self.cache = None;
         match effect {
             Effect::Moved => {}
-            Effect::LaunchApp(i) => match data::APPS[i].builtin {
-                Builtin::Settings => self.nav.open_settings(CAT_DISPLAY),
-                Builtin::Files => self.nav.open_files(),
-            },
+            Effect::LaunchApp(i) => self.launch_index(i),
+            Effect::AppAction(a) => self.app_action(a),
+            Effect::OpenUri(uri) => self.open_uri(uri),
+            Effect::OpenCard { row, card } => self.open_card(row, card),
+            Effect::WentHome => self.stop_all_apps(),
             Effect::ClearNotifications => {
                 self.notifications.clear();
                 self.notifications_version += 1;
@@ -659,20 +575,19 @@ impl Shell {
             Effect::QuickAudioOpen => {
                 // Focus the device in use; a remembered one that isn't
                 // connected can't be focused, so then the first that can.
-                let page = self.choice_page(ChoiceKind::AudioOutput);
+                let page = self.audio_page();
                 let available = |i: usize| page.options.get(i).is_some_and(|o| o.unavailable.is_none());
                 let focus = if available(page.current) { page.current } else { (0..page.options.len()).find(|&i| available(i)).unwrap_or(0) };
                 self.nav.open_quick_audio(focus);
             }
             Effect::QuickAudioChoose(i) => {
-                let page = self.choice_page(ChoiceKind::AudioOutput);
-                if let Some(ChoiceOption { value: ChoiceValue::AudioOutput(dev), unavailable: None, .. }) = page.options.get(i) {
-                    if let Err(e) = self.set_audio_output(*dev) {
+                let page = self.audio_page();
+                if let Some(AudioOption { device, unavailable: None, .. }) = page.options.get(i) {
+                    if let Err(e) = self.set_audio_output(*device) {
                         self.save_failed(e);
                     }
                 }
             }
-            Effect::ActivateSetting { row } => self.activate_row(row),
             Effect::PlayPause => {
                 let cmd = if self.player.state == Some(PlaybackState::Playing) {
                     PlayerCommand::Pause
@@ -716,12 +631,6 @@ impl Shell {
             }
             Effect::Volume(d) => self.volume_key(d),
             Effect::Mute => self.mute_key(),
-            Effect::FilesOpen(i) => self.files_open(i),
-            Effect::Choose(i) => self.choose(i),
-            Effect::CloseSubPage => {
-                self.audio_page = None;
-                self.bt_page = None;
-            }
             Effect::KeyPress(r, c) => {
                 let rows = keyboard::rows(self.keyboard.page(), self.keyboard.shift);
                 if let Some(&(key, _)) = rows.get(r).and_then(|row| row.get(c)) {
@@ -729,27 +638,10 @@ impl Shell {
                 }
             }
             // Leaving the screen drops the text: a password is never kept.
-            Effect::KeyboardCancel => self.keyboard = KeyboardView::default(),
-            Effect::ConfirmMode(true) => {
-                if let Some(c) = self.mode_confirm.take() {
-                    let saved = self.store.update(|s| {
-                        s.ui_resolution = c.new_size;
-                        s.ui_refresh_hz = c.new_hz;
-                    });
-                    match saved {
-                        Ok(()) => self.flash(format!("Now {}", mode_change_label(c.previous, c.new_mode)), 0),
-                        Err(e) => self.save_failed(e),
-                    }
-                }
-            }
-            Effect::ConfirmMode(false) => self.mode_revert("not kept"),
-            Effect::FilesParent => {
-                self.files.restore = self.files.path.pop();
-                self.files_load();
-            }
+            Effect::KeyboardCancel => self.text_entered(None),
+            Effect::ConfirmMode(keep) => self.confirm_mode(keep),
         }
     }
-
 
     fn dialog_content(&self, kind: DialogKind) -> (String, String, Vec<DialogOption>) {
         let opt = |label: String, danger: bool| DialogOption { label: label.into(), danger };
@@ -900,64 +792,33 @@ impl Shell {
             },
             u => u,
         };
-        // Rows above the focused one may appear or vanish (a network joins,
-        // an interface gets an address): keep focus on the same item.
-        let focused = self
-            .rows
-            .get(self.nav.settings_row)
-            .cloned()
-            .filter(|id| *id != RowId::Info && self.nav.screen == Screen::Settings);
-        self.update_inner(u);
-        if let Some(id) = focused {
-            // `sync` just built them, on the Settings screen.
-            let ids = if self.nav.screen == Screen::Settings {
-                self.rows.clone()
-            } else {
-                self.build_rows(self.nav.settings_cat).2
-            };
-            if let Some(i) = ids.iter().position(|x| *x == id) {
-                if i != self.nav.settings_row {
-                    self.nav.settings_row = i;
-                    self.sync();
-                }
-            }
+        // An app's frame changes nothing else.
+        if let Update::AppFrame { generation, frame } = u {
+            return self.app_frame(generation, frame);
         }
+        self.update_inner(u);
     }
 
     fn update_inner(&mut self, u: Update) {
         self.cache = None;
         match u {
-            Update::Net(n) => {
-                // A link became usable (address obtained): say which.
-                let connected = |s: &Option<NetStatus>, name: &str| {
-                    s.as_ref().is_some_and(|n| n.interfaces.iter().any(|i| i.name == name && i.state == LinkState::Connected))
-                };
-                if let Some(new) = &n {
-                    for i in &new.interfaces {
-                        if i.state == LinkState::Connected && self.net.is_some() && !connected(&self.net, &i.name) {
-                            let what = match (&i.kind, new.wifi.as_ref().map(|w| &w.state)) {
-                                (LinkKind::Wifi, Some(WifiState::Connected { ssid })) => ssid.clone(),
-                                (LinkKind::Wifi, _) => "Wi-Fi".into(),
-                                _ => "Ethernet".into(),
-                            };
-                            self.flash(format!("Connected to {what}"), 0);
-                        }
-                    }
-                    // A failed attempt netd hasn't shown before.
-                    if let Some(e) = new.wifi.as_ref().and_then(|w| w.last_error.as_ref()) {
-                        if e.seq > self.wifi_error_seq {
-                            self.wifi_error_seq = e.seq;
-                            self.toast(format!("{}: {}", e.ssid, e.message), 2);
-                        }
-                    }
-                }
-                self.net = n;
-            }
+            Update::Net(n) => self.net_changed(n),
             Update::Bt(b) => self.bt_changed(b),
             Update::Audio(a) => self.audio_changed(a),
-            Update::Services(s) => self.init_services = s,
             Update::Cec(c) => self.cec = c,
-            Update::InputDevices(list) => self.input_devices = Some(list),
+            Update::InputDevices(list) => {
+                self.input_devices = Some(list);
+                self.system_news();
+            }
+            Update::App { generation, req } => self.app_request(generation, *req),
+            Update::AppFrame { generation, frame } => self.app_frame(generation, frame),
+            Update::AppExited { generation, ok, how } => self.app_exited(generation, ok, how),
+            Update::SettingsFile => {
+                // Another process (Settings) changed them.
+                if !self.store.refresh() {
+                    return;
+                }
+            }
             Update::Dev(ev) => match ev {
                 DevEvent::Connected { name, .. } => self.flash(format!("{name} connected"), 0),
                 DevEvent::Removed { .. } => {}
@@ -971,6 +832,7 @@ impl Shell {
                     self.toast("Playback stopped: the player exited", 2);
                     self.player.state = None;
                     self.nav.leave_player();
+                    self.playback_ended(false, Some("The player stopped".into()));
                 }
             }
             Update::Player(ev) => self.player_event(*ev),
@@ -1006,34 +868,7 @@ impl Shell {
                 }
             }
         }
-        self.bt_scan_check(now);
         self.tick_rest(now);
-    }
-
-    /// Look for devices to pair while the Bluetooth page is on screen (and
-    /// Bluetooth is on; not on a device's page: scanning slows its
-    /// connection down), renewing the scan's lease.
-    fn bt_scan_check(&mut self, now: Instant) {
-        let want_scan = self.nav.screen == Screen::Settings
-            && self.nav.settings_cat == CAT_DEVICES
-            && self.bt_sub_page().is_none()
-            && self.store.get().bluetooth_enabled
-            && self.bt.as_ref().and_then(|b| b.adapter.as_ref()).is_some_and(|a| a.powered);
-        match (want_scan, self.bt_scan) {
-            (true, None) => {
-                self.bt_scan = Some(now);
-                self.bt_request(BtRequest::Scan { on: true });
-            }
-            (true, Some(t)) if now.duration_since(t) >= BT_SCAN_RENEW => {
-                self.bt_scan = Some(now);
-                self.bt_request(BtRequest::Scan { on: true });
-            }
-            (false, Some(_)) => {
-                self.bt_scan = None;
-                self.bt_request(BtRequest::Scan { on: false });
-            }
-            _ => {}
-        }
     }
 
     /// When `tick` has something to do next: the earliest deadline.
@@ -1053,7 +888,6 @@ impl Shell {
         [
             self.toast.as_ref().map(|t| t.2),
             save,
-            self.bt_scan.map(|t| t + BT_SCAN_RENEW),
             self.featured.next_at,
             self.volume.osd_until,
             self.mode_confirm.as_ref().map(|c| c.deadline),
@@ -1063,8 +897,6 @@ impl Shell {
             on(saver > 0 && !self.asleep && !playing, Some(self.last_input + Duration::from_secs(saver as u64 * 60))),
             on(!self.asleep, Some(minute)),
             on(self.nav.screen == Screen::Player, self.player.controls_until),
-            // "Loading…" once a folder takes a while.
-            on(self.nav.screen == Screen::Files, self.files.loading.map(|(_, since)| since + Duration::from_millis(200))),
         ]
         .into_iter()
         .flatten()
@@ -1082,8 +914,8 @@ impl Shell {
     /// changed (a key, an update), then the timer for the next one.
     fn housekeeping(&mut self) {
         let now = Instant::now();
-        self.bt_scan_check(now);
         self.featured_tick(now);
+        self.sync_apps();
         self.arm_tick();
     }
 
@@ -1125,10 +957,10 @@ impl Shell {
         }
     }
 
-    fn quick_tiles(&self, ui: &AppWindow, audio: &ChoicePage) -> Vec<QuickTileData> {
+    fn quick_tiles(&self, ui: &AppWindow, audio: &AudioPage) -> Vec<QuickTileData> {
         let connected = self.net.as_ref().and_then(|n| n.interfaces.iter().find(|i| i.state == LinkState::Connected));
         let has_wifi = self.net.as_ref().is_some_and(|n| n.interfaces.iter().any(|i| i.kind == LinkKind::Wifi));
-        let wifi_ssid = match self.wifi().map(|w| &w.state) {
+        let wifi_ssid = match self.net.as_ref().and_then(|n| n.wifi.as_ref()).map(|w| &w.state) {
             Some(WifiState::Connected { ssid }) => Some(ssid.clone()),
             _ => None,
         };
@@ -1152,8 +984,8 @@ impl Shell {
         ]
     }
 
-    /// What changes with time alone, four times a second: the clock, the
-    /// player controls hiding, the confirm countdown, "Loading…".
+    /// What changes with time alone: the clock, the player controls
+    /// hiding, the confirm countdown.
     fn sync_tick(&mut self) {
         self.arm_tick();
         let Some(ui) = self.ui.upgrade() else { return };
@@ -1162,9 +994,6 @@ impl Shell {
         if let Some(d) = self.nav.dialog.filter(|d| d.kind == DialogKind::ConfirmMode) {
             let (_, body, _) = self.dialog_content(d.kind);
             ui.set_dialog_body(body.into());
-        }
-        if self.files.loading.is_some() && self.nav.screen == Screen::Files {
-            self.sync_files(&ui);
         }
     }
 
@@ -1271,10 +1100,7 @@ impl Shell {
         // Built for this sync by `fill_cache`, or nothing: never kept past it.
         let cache = self.cache.take();
         let Some(ui) = self.ui.upgrade() else { return };
-        let (cached_rows, cached_choice, cached_quick) = match cache {
-            Some(c) => (c.rows, c.choice, c.quick_audio),
-            None => (None, None, None),
-        };
+        let cached_quick = cache.and_then(|c| c.quick_audio);
         let n = &self.nav;
         ui.set_reduce_motion(self.store.get().reduce_motion);
         ui.set_screen(n.screen.index());
@@ -1301,6 +1127,8 @@ impl Shell {
         ui.set_home_zone(n.home_zone.index());
         ui.set_home_top(n.home_top as i32);
         ui.set_home_app(n.home_app as i32);
+        ui.set_home_row(n.home_card.0 as i32);
+        ui.set_home_card(n.home_card.1 as i32);
         ui.set_all_apps_focus(n.all_apps as i32);
 
         // Quick settings
@@ -1310,29 +1138,15 @@ impl Shell {
         ui.set_quick_audio_focus(n.quick_audio.map(|i| i as i32).unwrap_or(-1));
         ui.set_quick_notif_focus(n.quick_notif.map(|i| i as i32).unwrap_or(-1));
         if n.quick_open {
-            let page = cached_quick.unwrap_or_else(|| self.choice_page(ChoiceKind::AudioOutput));
+            let page = cached_quick.unwrap_or_else(|| self.audio_page());
             update_model(&self.m_quick, self.quick_tiles(&ui, &page));
-            update_model(&self.m_quick_audio, choice_rows(&page, false));
+            update_model(&self.m_quick_audio, page.rows());
         }
         self.sync_volume(&ui);
 
-        // Settings
         let screen = n.screen;
-        ui.set_settings_category(n.settings_cat as i32);
-        ui.set_settings_in_detail(n.settings_in_detail);
-        ui.set_settings_row(n.settings_row as i32);
-        if screen == Screen::Settings {
-            let (title, rows, ids) = cached_rows.unwrap_or_else(|| self.build_rows(self.nav.settings_cat));
-            ui.set_detail_title(title.into());
-            update_model(&self.m_rows, rows);
-            self.rows = ids;
-        }
-
-        match screen {
-            Screen::Files => self.sync_files(&ui),
-            Screen::Keyboard => self.sync_keyboard(&ui),
-            Screen::Choice => self.sync_choice(&ui, cached_choice),
-            _ => {}
+        if screen == Screen::Keyboard {
+            self.sync_keyboard(&ui);
         }
 
         // Player
@@ -1379,35 +1193,5 @@ impl Shell {
             }
             None => ui.set_toast_visible(false),
         }
-    }
-
-    /// The Choice screen's title, options and scroll.
-    fn sync_choice(&mut self, ui: &AppWindow, cached: Option<(ChoiceKind, ChoicePage)>) {
-        let Some(kind) = self.choice.clone() else { return };
-        let page = match cached.filter(|c| c.0 == kind) {
-            Some((_, page)) => page,
-            None => self.choice_page(kind),
-        };
-        // Keep the focused option in view (fixed row heights, 8px apart).
-        let focus = self.nav.choice_focus.min(page.options.len().saturating_sub(1));
-        let mut top = 0.0;
-        let mut tops = Vec::new();
-        for o in &page.options {
-            tops.push(top);
-            top += choice_row_height(o) + 8.0;
-        }
-        let content = top + 48.0;
-        let bottom = tops.get(focus).copied().unwrap_or(0.0) + page.options.get(focus).map_or(0.0, choice_row_height);
-        let scroll = (bottom + 120.0 - CHOICE_VIEWPORT).clamp(0.0, (content - CHOICE_VIEWPORT).max(0.0));
-        let parent = match self.sub_page_device() {
-            Some(id) => self.store.get().audio_name(&id, ""),
-            None => CATEGORIES[self.nav.settings_cat].0.to_string(),
-        };
-        ui.set_choice_parent(parent.into());
-        ui.set_choice_focus(focus as i32);
-        ui.set_choice_scroll(scroll);
-        update_model(&self.m_choice, choice_rows(&page, true));
-        ui.set_choice_title(page.title.into());
-        ui.set_choice_intro(page.intro.into());
     }
 }

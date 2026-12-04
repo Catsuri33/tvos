@@ -1,0 +1,72 @@
+// The Settings app's window: the categories and their rows, and the
+// Choice screen over them for a setting with several values.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { NavEntry, SettingRow, ChoiceRow } from "@tvos/types.slint";
+import { ChoiceScreen } from "@tvos/choice.slint";
+import { SettingsScreen } from "screen.slint";
+
+export { Icons, NavEntry, SettingRow, ChoiceRow }
+
+export component SettingsWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: Theme.ground;
+    default-font-family: Theme.ui-font;
+
+    in property <bool> reduce-motion;
+    in property <int> screen; // 0 settings, 1 choice
+
+    in property <[NavEntry]> categories;
+    in property <int> settings-category: 1;
+    in property <bool> settings-in-detail;
+    in property <int> settings-row;
+    in property <string> detail-title;
+    in property <[SettingRow]> detail-rows;
+    in property <string> version;
+
+    in property <string> choice-parent;
+    in property <string> choice-title;
+    in property <string> choice-intro;
+    in property <[ChoiceRow]> choice-options;
+    in property <int> choice-focus;
+    in property <length> choice-scroll;
+
+    init => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+    changed reduce-motion => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+
+    // The Choice screen comes in over the rows, as the shell's screens do.
+    Rectangle {
+        opacity: root.screen == 0 ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: root.screen == 0 ? Theme.screen-in : Theme.screen-out; easing: Theme.ease; }
+        SettingsScreen {
+            active: root.screen == 0;
+            categories: root.categories;
+            category: root.settings-category;
+            in-detail: root.settings-in-detail;
+            row-index: root.settings-row;
+            detail-title: root.detail-title;
+            rows: root.detail-rows;
+            version: root.version;
+        }
+    }
+    Rectangle {
+        opacity: root.screen == 1 ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: root.screen == 1 ? Theme.screen-in : Theme.screen-out; easing: Theme.ease; }
+        ChoiceScreen {
+            active: root.screen == 1;
+            parent-name: root.choice-parent;
+            title: root.choice-title;
+            intro: root.choice-intro;
+            options: root.choice-options;
+            focus-index: root.choice-focus;
+            scroll: root.choice-scroll;
+        }
+    }
+}

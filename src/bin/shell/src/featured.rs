@@ -104,31 +104,48 @@ pub fn load_each(dir: &Path, mut f: impl FnMut(Featured)) -> usize {
         }
     };
     let mut count = 0;
-    let titles = file
-        .item
-        .into_iter()
-        .filter_map(|item| {
-            let backdrop = match backdrop(&dir.join(&item.backdrop)) {
-                Ok(b) => b,
-                Err(e) => {
-                    log::warn!("featured: {}: {}: {e}", item.title, item.backdrop);
-                    return None;
-                }
-            };
-            let logo = item.logo.as_ref().and_then(|l| match logo(&dir.join(l)) {
-                Ok(l) => Some(l),
-                Err(e) => {
-                    log::warn!("featured: {}: {l}: {e}; the text title instead", item.title);
-                    None
-                }
-            });
-            Some(Featured { item, backdrop, logo })
-        });
-    for t in titles {
+    for t in file.item.into_iter().filter_map(|item| prepare(item, dir)) {
         count += 1;
         f(t);
     }
     count
+}
+
+/// Decode a title's pictures (paths relative to `dir`, or absolute): none
+/// if its backdrop doesn't load.
+pub fn prepare(item: Item, dir: &Path) -> Option<Featured> {
+    let backdrop = match backdrop(&dir.join(&item.backdrop)) {
+        Ok(b) => b,
+        Err(e) => {
+            log::warn!("featured: {}: {}: {e}", item.title, item.backdrop);
+            return None;
+        }
+    };
+    let logo = item.logo.as_ref().and_then(|l| match logo(&dir.join(l)) {
+        Ok(l) => Some(l),
+        Err(e) => {
+            log::warn!("featured: {}: {l}: {e}; the text title instead", item.title);
+            None
+        }
+    });
+    Some(Featured { item, backdrop, logo })
+}
+
+/// A featured title an app published (decision 0022), as Home shows them.
+pub fn from_app(title: &str, d: &tvos_ipc::app::FeaturedDetails) -> Item {
+    Item {
+        title: title.into(),
+        kind: if d.kind == "series" { Kind::Series } else { Kind::Movie },
+        year: d.year,
+        genres: d.genres.clone(),
+        runtime_min: d.runtime_min,
+        seasons: d.seasons,
+        rating: d.rating.clone(),
+        overview: d.overview.clone(),
+        backdrop: d.backdrop.clone(),
+        logo: d.logo.clone(),
+        tmdb: None,
+    }
 }
 
 fn decode(path: &Path) -> Result<image::DynamicImage, String> {

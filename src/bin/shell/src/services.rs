@@ -14,7 +14,6 @@ pub enum Update {
     Net(Option<NetStatus>),
     Bt(Option<BtStatus>),
     Audio(Option<AudioStatus>),
-    Services(Option<Vec<ServiceStatus>>),
     /// Boxed: player statistics are much larger than the other updates.
     Player(Box<PlayerEvent>),
     PlayerConnected(bool),
@@ -23,6 +22,14 @@ pub enum Update {
     Cec(Option<CecStatus>),
     /// The remotes, keyboards and controllers the device backend reads.
     InputDevices(Vec<tvos_input::InputDevice>),
+    /// A request from the app of run `generation` (decision 0022).
+    App { generation: u64, req: Box<tvos_ipc::app::AppRequest> },
+    /// A frame from an app, copied out of its surface.
+    AppFrame { generation: u64, frame: slint::SharedPixelBuffer<slint::Rgba8Pixel> },
+    /// An app's process ended: on its own (`ok`) or not (`how`).
+    AppExited { generation: u64, ok: bool, how: String },
+    /// settings.toml changed (another process wrote it).
+    SettingsFile,
 }
 
 pub type Sink = Arc<dyn Fn(Update) + Send + Sync>;
@@ -48,15 +55,12 @@ impl Services {
             AudioResponse::Status(s) => Some(Update::Audio(Some(s))),
             _ => None,
         }, || Some(Update::Audio(None)));
-        spawn_subscription("init", InitRequest::Subscribe, sink.clone(), |r: InitResponse| match r {
-            InitResponse::Services { services } => Some(Update::Services(Some(services))),
-            _ => None,
-        }, || Some(Update::Services(None)));
         spawn_subscription("cecd", CecRequest::Subscribe, sink.clone(), |r: CecResponse| match r {
             CecResponse::Status(s) => Some(Update::Cec(Some(s))),
             _ => None,
         }, || Some(Update::Cec(None)));
         spawn_shell_server(sink.clone());
+        watch_settings(sink.clone());
         let (player_tx, player_rx) = mpsc::channel();
         spawn_player(sink, player_rx);
         Self { player_tx }
@@ -135,6 +139,15 @@ fn spawn_subscription<Req, Msg>(
             }
         })
         .expect("spawn");
+}
+
+/// The Settings app (and anything else) writes settings.toml too: the
+/// shell reads it again when it changes.
+fn watch_settings(sink: Sink) {
+    let path = tvos_settings::data_dir().join("settings.toml");
+    if let Err(e) = tvos_watch::on_change(&path, move || sink(Update::SettingsFile)) {
+        log::warn!("{}: can't watch ({e}): changes made elsewhere show after a restart", path.display());
+    }
 }
 
 fn spawn_shell_server(sink: Sink) {

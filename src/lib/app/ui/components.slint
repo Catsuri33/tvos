@@ -72,12 +72,16 @@ export component FocusRing {
     }
 }
 
-// 16:9 app tile with an icon or a monogram. Grows 10% when focused.
+// 16:9 app tile with an icon, a picture or a monogram. Grows 10% when
+// focused.
 export component AppTile {
     in property <string> label;
     in property <color> color;
     in property <string> icon;
     in property <string> mono;
+    // The app's own picture, filling the tile (instead of icon and monogram).
+    in property <image> picture;
+    in property <bool> has-picture;
     in property <bool> focused;
     in property <float> grow-factor: 1.1;
     in property <bool> outline: false; // "All apps" style tile
@@ -96,15 +100,22 @@ export component AppTile {
         drop-shadow-offset-y: root.focused ? 16px : 0px;
         drop-shadow-blur: root.focused ? 40px : 0px;
         drop-shadow-color: root.focused ? #00000099 : transparent;
+        clip: root.has-picture;
 
-        if root.icon != "" && !root.outline: Icon {
+        if root.has-picture && !root.outline: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.picture;
+            image-fit: cover;
+        }
+        if root.icon != "" && !root.has-picture && !root.outline: Icon {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             data: root.icon;
             size: 44px;
             color: #FFFFFF;
         }
-        if root.icon == "" && !root.outline: Text {
+        if root.icon == "" && !root.has-picture && !root.outline: Text {
             text: root.mono;
             color: #FFFFFF;
             font-family: Theme.display-font;

@@ -103,10 +103,6 @@ pub fn clamp(rows: &[Vec<Cap>], (r, c): (usize, usize)) -> (usize, usize) {
     (r, c.min(rows[r].len() - 1))
 }
 
-/// WPA2/WPA3 Personal passwords: 8 to 63 characters.
-pub const MIN_PASSPHRASE: usize = 8;
-pub const MAX_PASSPHRASE: usize = 63;
-
 #[cfg(test)]
 mod tests {
     use super::*;

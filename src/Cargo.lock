@@ -4389,6 +4389,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-files"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "slint",
+ "tvos-app",
+ "tvos-app-build",
+ "tvos-ipc",
+ "tvos-policy",
+]
+
+[[package]]
 name = "tvos-init"
 version = "0.1.0"
 dependencies = [
@@ -4468,9 +4482,29 @@ dependencies = [
 name = "tvos-settings"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "log",
  "serde",
  "toml 0.8.23",
+ "tvos-ipc",
+ "tvos-watch",
+]
+
+[[package]]
+name = "tvos-settings-app"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "slint",
+ "tvos-app",
+ "tvos-app-build",
+ "tvos-display",
+ "tvos-input",
+ "tvos-ipc",
+ "tvos-policy",
+ "tvos-settings",
  "tvos-watch",
 ]
 
@@ -4485,9 +4519,11 @@ dependencies = [
  "log",
  "png 0.17.16",
  "serde",
+ "serde_json",
  "slint",
  "slint-build",
  "toml 0.8.23",
+ "tvos-app",
  "tvos-app-build",
  "tvos-display",
  "tvos-input",
@@ -4495,6 +4531,7 @@ dependencies = [
  "tvos-media",
  "tvos-policy",
  "tvos-settings",
+ "tvos-watch",
 ]
 
 [[package]]

@@ -6,13 +6,11 @@
 //! - `headless` renders to PNG files from a scripted key sequence (tests)
 
 mod app;
+mod apps;
 mod data;
-mod diagnostics;
 mod featured;
-mod files;
 mod keyboard;
 mod keys;
-mod labels;
 mod nav;
 mod platform;
 mod services;

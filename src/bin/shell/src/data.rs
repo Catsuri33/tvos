@@ -1,31 +1,6 @@
-//! The app catalog: the apps built into the shell.
+//! Small helpers shared by the views.
 
 use slint::Color;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Builtin {
-    Files,
-    Settings,
-}
-
-pub struct App {
-    pub name: &'static str,
-    pub color: u32,
-    pub mono: &'static str,
-    pub icon: Icon,
-    pub builtin: Builtin,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Icon {
-    Folder,
-    Gear,
-}
-
-pub const APPS: &[App] = &[
-    App { name: "Files", color: 0x1E7A50, mono: "Fi", icon: Icon::Folder, builtin: Builtin::Files },
-    App { name: "Settings", color: 0x3A404A, mono: "Se", icon: Icon::Gear, builtin: Builtin::Settings },
-];
 
 pub fn rgb(c: u32) -> Color {
     Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)

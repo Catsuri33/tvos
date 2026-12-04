@@ -18,6 +18,29 @@ export struct AppEntry {
     color: color,
     icon: string,
     mono: string,
+    // The app's own picture for its tile (its manifest's icon_file).
+    has-picture: bool,
+    picture: image,
+}
+
+// A card in one of Home's rows: a title an app published.
+export struct HomeCard {
+    title: string,
+    subtitle: string,
+    has-picture: bool,
+    picture: image,
+    // How much was watched, 0 to 1; below 0: no bar.
+    progress: float,
+    // The app's colour, behind a card without a picture.
+    color: color,
+}
+
+// One of Home's rows, under the apps: a channel an app published.
+export struct HomeRow {
+    title: string,
+    // The app it comes from.
+    app: string,
+    cards: [HomeCard],
 }
 
 // One notification in the quick settings' history.

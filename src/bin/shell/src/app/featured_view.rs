@@ -16,18 +16,52 @@ pub(super) struct FeaturedView {
     pub(super) next_at: Option<Instant>,
     /// The thread loading them, until headless renders wait for it.
     pub(super) loading: Option<std::thread::JoinHandle<()>>,
+    /// Bumped on every reload: titles of an earlier one are dropped.
+    pub(super) generation: u64,
 }
 
 impl Shell {
+    /// (Re)load every featured title: those apps published (in app
+    /// order), then the system's stand-ins.
     pub(super) fn load_featured(&mut self) {
+        self.featured.generation += 1;
+        let generation = self.featured.generation;
+        self.m_featured.set_vec(Vec::new());
+        self.featured.count = 0;
+        self.featured.index = 0;
+        self.featured.next_at = None;
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_featured_index(0);
+        }
+        let order = self.app_order();
+        let from_apps: Vec<featured::Item> = self
+            .apps
+            .content
+            .featured(&order.iter().map(String::as_str).collect::<Vec<_>>())
+            .into_iter()
+            .filter_map(|(_, i)| Some(featured::from_app(&i.title, i.featured.as_ref()?)))
+            .collect();
         let dir = featured::dir();
+        let show = move |f: Featured| {
+            on_ui(move |s| {
+                if s.featured.generation == generation {
+                    s.featured_loaded(f)
+                }
+            })
+        };
         self.featured.loading = std::thread::Builder::new()
             .name("featured".into())
             .spawn(move || {
                 // Each title goes up as soon as it is decoded: Home shows
                 // the first while the others are still decoding.
-                let n = featured::load_each(&dir, |f| on_ui(move |s| s.featured_loaded(f)));
-                log::info!("featured: {n} titles from {}", dir.display());
+                let apps = from_apps.len();
+                for item in from_apps {
+                    if let Some(f) = featured::prepare(item, std::path::Path::new("/")) {
+                        show(f);
+                    }
+                }
+                let n = featured::load_each(&dir, show);
+                log::info!("featured: {apps} from apps, {n} from {}", dir.display());
             })
             .ok();
     }

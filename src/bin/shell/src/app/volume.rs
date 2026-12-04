@@ -85,9 +85,10 @@ impl Shell {
         // Written a moment after the last step (the shell's tick), not at
         // each of the 8 steps a second of a held key; the player hears of
         // it at once.
-        self.store.update_later(|s| {
-            let fresh = s.new_audio_device(&v.name);
-            s.audio_devices.entry(v.id.clone()).or_insert(fresh).volume_percent = Some(percent);
+        let (id, name) = (v.id.clone(), v.name.clone());
+        self.store.update_later(move |s| {
+            let fresh = s.new_audio_device(&name);
+            s.audio_devices.entry(id.clone()).or_insert(fresh).volume_percent = Some(percent);
         });
         if self.player.state.is_some_and(|s| s != PlaybackState::Idle) {
             self.services.player(PlayerCommand::Volume { output: v.id.clone(), percent });

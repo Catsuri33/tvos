@@ -12,12 +12,10 @@ pub enum Screen {
     Splash,
     Home,
     AllApps,
-    Settings,
+    /// An app, full screen: it gets the actions (decision 0022).
+    App,
     Player,
-    Files,
-    /// One setting's options, each with what it does (opened from Settings).
-    Choice,
-    /// Text entry with the on-screen keyboard (Wi-Fi password).
+    /// Text entry with the system keyboard, for an app.
     Keyboard,
 }
 
@@ -27,11 +25,9 @@ impl Screen {
             Screen::Splash => 0,
             Screen::Home => 1,
             Screen::AllApps => 2,
-            Screen::Settings => 3,
+            Screen::App => 3,
             Screen::Player => 4,
-            Screen::Files => 5,
-            Screen::Choice => 6,
-            Screen::Keyboard => 7,
+            Screen::Keyboard => 5,
         }
     }
 }
@@ -40,6 +36,8 @@ impl Screen {
 pub enum HomeZone {
     Top,
     Apps,
+    /// The rows of what apps publish, under the apps.
+    Rows,
 }
 
 impl HomeZone {
@@ -47,6 +45,7 @@ impl HomeZone {
         match self {
             HomeZone::Top => 0,
             HomeZone::Apps => 1,
+            HomeZone::Rows => 2,
         }
     }
 }
@@ -69,18 +68,6 @@ pub const ALL_APPS_COLUMNS: usize = 6;
 /// Scroll steps of the player's information panel (the panel clamps to
 /// its content).
 pub const PLAYER_INFO_MAX_SCROLL: usize = 12;
-
-/// Settings categories, in the order of the navigation list.
-pub const CAT_NETWORK: usize = 0;
-pub const CAT_DISPLAY: usize = 1;
-pub const CAT_SOUND: usize = 2;
-/// Remotes & devices: Bluetooth pairing, the input devices read and the
-/// keyboard layout.
-pub const CAT_DEVICES: usize = 3;
-pub const CAT_ACCESSIBILITY: usize = 4;
-pub const CAT_SYSTEM: usize = 5;
-pub const CAT_DIAGNOSTICS: usize = 6;
-pub const CAT_COUNT: usize = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogKind {
@@ -107,23 +94,15 @@ pub struct Dialog {
     pub focus: usize,
 }
 
-/// Sizes of the lists the focus moves through. Supplied by the app, since
-/// they depend on data (apps installed, network rows, ...).
+/// Sizes of the lists the focus moves through. Supplied by the shell,
+/// since they depend on data (apps installed, what they publish, ...).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Counts {
     /// App tiles on Home, including the trailing "All apps" tile.
     pub home_apps: usize,
     pub all_apps: usize,
-    /// Focusable rows in the open settings category's detail pane.
-    pub setting_rows: usize,
-    /// Drives in Files, entries in the open folder, and how deep that
-    /// folder is below the drive's root (0 = root).
-    pub files_volumes: usize,
-    pub files_rows: usize,
-    pub files_depth: usize,
-    /// Options on the Choice screen; `false` = unavailable (greyed out,
-    /// focus skips it).
-    pub choice_enabled: Vec<bool>,
+    /// Cards in each of Home's content rows.
+    pub home_rows: Vec<usize>,
     /// Options of the quick settings' audio output list (`false` =
     /// unavailable), while it is open.
     pub quick_audio: Vec<bool>,
@@ -142,11 +121,14 @@ pub enum Effect {
     Moved,
     /// Launch app `i` (index into the full app list).
     LaunchApp(usize),
-    /// OK on settings row `row` of the open category.
-    ActivateSetting { row: usize },
-    /// Back on a settings sub-page (an audio device's settings): the
-    /// category's own rows are shown again.
-    CloseSubPage,
+    /// An action for the app on screen.
+    AppAction(Action),
+    /// Open a URI with the app that handles it.
+    OpenUri(&'static str),
+    /// OK on card `card` of Home's content row `row`.
+    OpenCard { row: usize, card: usize },
+    /// Home: every app is left (and stopped).
+    WentHome,
     /// OK on the Audio output tile: open its list of devices.
     QuickAudioOpen,
     /// Option `i` chosen in the quick settings' audio output list.
@@ -173,12 +155,6 @@ pub enum Effect {
     PickTrack(usize),
     Volume(i32),
     Mute,
-    /// OK on entry `i` of the open folder.
-    FilesOpen(usize),
-    /// Back inside a folder: go to its parent.
-    FilesParent,
-    /// Option `i` chosen on the Choice screen.
-    Choose(usize),
     /// Answer to "Keep this refresh rate?" (Back and timeouts mean no).
     ConfirmMode(bool),
     /// OK on on-screen keyboard key (row, col).
@@ -195,6 +171,8 @@ pub struct Nav {
     pub home_zone: HomeZone,
     pub home_top: usize,
     pub home_app: usize,
+    /// Focused card in Home's content rows: (row, card).
+    pub home_card: (usize, usize),
     /// Focused tile in the All apps grid.
     pub all_apps: usize,
     pub quick: usize,
@@ -204,27 +182,15 @@ pub struct Nav {
     /// Focus is in the quick settings' notifications: 0 = "Clear all",
     /// i + 1 = notification i (newest first).
     pub quick_notif: Option<usize>,
-    pub settings_cat: usize,
-    pub settings_row: usize,
-    pub settings_in_detail: bool,
-    /// A sub-page of the category is open in the detail pane (an audio
-    /// device's settings), opened from this row of the category.
-    pub settings_sub: Option<usize>,
     /// The player's information panel is open, scrolled this many steps.
     pub player_info: bool,
     pub player_info_scroll: usize,
     /// The player's audio and subtitle list is open, this row focused.
     pub player_tracks: Option<usize>,
-    /// Files: drive focused in the left pane, whether focus is in the folder
-    /// listing, and the entry focused there.
-    pub files_volume: usize,
-    pub files_in_list: bool,
-    pub files_row: usize,
-    /// Focused option on the Choice screen.
-    pub choice_focus: usize,
     /// Focused on-screen keyboard key (row, col).
     pub keyboard_focus: (usize, usize),
-    /// Screen to return to when leaving Settings or the player.
+    /// Screens to return to: Back out of an app, the player or the
+    /// keyboard. One `App` here (and on screen) per app on the stack.
     back_stack: Vec<Screen>,
 }
 
@@ -248,21 +214,14 @@ impl Nav {
             home_zone: HomeZone::Apps,
             home_top: TOP_QUICK,
             home_app: 0,
+            home_card: (0, 0),
             all_apps: 0,
             quick: QS_NETWORK,
             quick_audio: None,
             quick_notif: None,
-            settings_cat: CAT_DISPLAY,
-            settings_row: 0,
-            settings_in_detail: false,
-            settings_sub: None,
             player_info: false,
             player_info_scroll: 0,
             player_tracks: None,
-            files_volume: 0,
-            files_in_list: false,
-            files_row: 0,
-            choice_focus: 0,
             keyboard_focus: (1, 0),
             back_stack: Vec::new(),
         }
@@ -295,41 +254,48 @@ impl Nav {
         self.home_zone = HomeZone::Apps;
     }
 
-    /// Open Settings on `category`, focus in its rows (`clamp` moves it to
-    /// the category list if the category has none).
-    pub fn open_settings(&mut self, category: usize) {
-        self.quick_open = false;
-        self.settings_cat = category.min(CAT_COUNT - 1);
-        self.settings_row = 0;
-        self.settings_sub = None;
-        self.settings_in_detail = true;
-        self.go(Screen::Settings);
-    }
-
-    /// Open a sub-page from the focused settings row; its rows are counted
-    /// in `setting_rows` from now on.
-    pub fn open_sub_page(&mut self) {
-        self.settings_sub = Some(self.settings_row);
-        self.settings_row = 0;
-    }
-
     pub fn open_all_apps(&mut self) {
         self.quick_open = false;
         self.all_apps = 0;
         self.go(Screen::AllApps);
     }
 
-    /// Open Files with focus on the drives.
-    pub fn open_files(&mut self) {
+    /// An app comes on screen, over what was there (another app too).
+    pub fn open_app(&mut self) {
         self.quick_open = false;
-        self.files_in_list = false;
-        self.go(Screen::Files);
+        self.back_stack.push(self.screen);
+        self.screen = Screen::App;
     }
 
-    /// Open the Choice screen with focus on option `focus` (the current one).
-    pub fn open_choice(&mut self, focus: usize) {
-        self.choice_focus = focus;
-        self.go(Screen::Choice);
+    /// The app on screen is gone: back to what was under it.
+    pub fn close_app(&mut self) {
+        if self.screen == Screen::App {
+            self.go_back();
+        }
+    }
+
+    /// How many apps are on the stack (on screen or under it).
+    pub fn apps_open(&self) -> usize {
+        self.back_stack.iter().chain(std::iter::once(&self.screen)).filter(|s| **s == Screen::App).count()
+    }
+
+    /// Back to the `n`th app on the stack (0: the first opened), dropping
+    /// whatever was opened over it.
+    pub fn back_to_app(&mut self, n: usize) {
+        let mut seen = 0;
+        let mut all = std::mem::take(&mut self.back_stack);
+        all.push(self.screen);
+        for (i, s) in all.iter().enumerate() {
+            if *s == Screen::App {
+                if seen == n {
+                    all.truncate(i + 1);
+                    break;
+                }
+                seen += 1;
+            }
+        }
+        self.screen = all.pop().unwrap_or(Screen::Home);
+        self.back_stack = all;
     }
 
     /// Open the keyboard screen with focus on the first letter.
@@ -386,16 +352,15 @@ impl Nav {
         let clamp = |i: &mut usize, len: usize| *i = (*i).min(len.saturating_sub(1));
         clamp(&mut self.home_app, c.home_apps);
         clamp(&mut self.all_apps, c.all_apps);
-        clamp(&mut self.settings_row, c.setting_rows);
-        if self.settings_in_detail && c.setting_rows == 0 {
-            self.settings_in_detail = false;
-        }
-        clamp(&mut self.files_volume, c.files_volumes);
-        clamp(&mut self.files_row, c.files_rows);
-        // An empty sub-folder keeps focus in the listing so Back reaches the
-        // parent; an empty drive root (or no drive) hands it to the drives.
-        if self.files_in_list && (c.files_volumes == 0 || (c.files_rows == 0 && c.files_depth == 0)) {
-            self.files_in_list = false;
+        let rows = c.home_rows.len();
+        if rows == 0 {
+            self.home_card = (0, 0);
+            if self.home_zone == HomeZone::Rows {
+                self.home_zone = HomeZone::Apps;
+            }
+        } else {
+            let row = self.home_card.0.min(rows - 1);
+            self.home_card = (row, self.home_card.1.min(c.home_rows[row].saturating_sub(1)));
         }
     }
 
@@ -403,10 +368,11 @@ impl Nav {
         // Global keys first.
         match action {
             Action::Home => {
-                // Leaving the player stops what plays, as Back does.
+                // Leaving the player stops what plays, as Back does; the
+                // apps are left too.
                 let playing = self.screen == Screen::Player;
                 self.go_home();
-                return vec![if playing { Effect::StopPlayback } else { Effect::Moved }];
+                return if playing { vec![Effect::StopPlayback, Effect::WentHome] } else { vec![Effect::WentHome] };
             }
             Action::VolumeUp => return vec![Effect::Volume(1)],
             Action::VolumeDown => return vec![Effect::Volume(-1)],
@@ -436,10 +402,8 @@ impl Nav {
             Screen::Splash => vec![],
             Screen::Home => self.handle_home(action, c),
             Screen::AllApps => self.handle_all_apps(action, c),
-            Screen::Settings => self.handle_settings(action, c),
+            Screen::App => vec![Effect::AppAction(action)],
             Screen::Player => self.handle_player(action, c),
-            Screen::Files => self.handle_files(action, c),
-            Screen::Choice => self.handle_choice(action, c),
             Screen::Keyboard => self.handle_keyboard(action, c),
         }
     }
@@ -467,82 +431,6 @@ impl Nav {
                 vec![Effect::Moved]
             }
             None => vec![],
-        }
-    }
-
-    fn handle_choice(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
-        match action {
-            Action::Up | Action::Down => {
-                let d: i64 = if action == Action::Up { -1 } else { 1 };
-                // Next available option in that direction; unavailable ones
-                // are explained on screen but can't take focus.
-                let mut i = self.choice_focus as i64 + d;
-                while i >= 0 && (i as usize) < c.choice_enabled.len() {
-                    if c.choice_enabled[i as usize] {
-                        self.choice_focus = i as usize;
-                        return vec![Effect::Moved];
-                    }
-                    i += d;
-                }
-                vec![]
-            }
-            Action::Ok if c.choice_enabled.get(self.choice_focus) == Some(&true) => {
-                let i = self.choice_focus;
-                self.go_back();
-                vec![Effect::Choose(i)]
-            }
-            Action::Back | Action::Left => {
-                self.go_back();
-                vec![Effect::Moved]
-            }
-            _ => vec![],
-        }
-    }
-
-    fn handle_files(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
-        let moved = vec![Effect::Moved];
-        if !self.files_in_list {
-            return match action {
-                Action::Up | Action::Down => {
-                    let d = if action == Action::Up { -1 } else { 1 };
-                    match step(self.files_volume, c.files_volumes, d) {
-                        Some(i) => {
-                            self.files_volume = i;
-                            self.files_row = 0;
-                            moved
-                        }
-                        None => vec![],
-                    }
-                }
-                Action::Right | Action::Ok if c.files_volumes > 0 && (c.files_rows > 0 || c.files_depth > 0) => {
-                    self.files_in_list = true;
-                    moved
-                }
-                Action::Back => {
-                    self.go_back();
-                    moved
-                }
-                _ => vec![],
-            };
-        }
-        match action {
-            Action::Up | Action::Down => {
-                let d = if action == Action::Up { -1 } else { 1 };
-                match step(self.files_row, c.files_rows, d) {
-                    Some(i) => {
-                        self.files_row = i;
-                        moved
-                    }
-                    None => vec![],
-                }
-            }
-            Action::Ok if c.files_rows > 0 => vec![Effect::FilesOpen(self.files_row)],
-            Action::Back if c.files_depth > 0 => vec![Effect::FilesParent],
-            Action::Left | Action::Back => {
-                self.files_in_list = false;
-                moved
-            }
-            _ => vec![],
         }
     }
 
@@ -687,8 +575,8 @@ impl Nav {
             }
             Action::Ok => match q {
                 QS_NETWORK => {
-                    self.open_settings(CAT_NETWORK);
-                    vec![Effect::Moved]
+                    self.quick_open = false;
+                    vec![Effect::OpenUri("settings:network")]
                 }
                 QS_AUDIO => vec![Effect::QuickAudioOpen],
                 QS_POWER_OFF => vec![Effect::Poweroff],
@@ -698,8 +586,8 @@ impl Nav {
                     vec![Effect::Sleep]
                 }
                 _ => {
-                    self.open_settings(CAT_DISPLAY);
-                    vec![Effect::Moved]
+                    self.quick_open = false;
+                    vec![Effect::OpenUri("settings:")]
                 }
             },
             _ => vec![],
@@ -724,15 +612,13 @@ impl Nav {
                 self.home_zone = Apps;
                 moved
             }
-            (Top, Action::Ok) => {
-                match self.home_top {
-                    TOP_SETTINGS => self.open_settings(CAT_DISPLAY),
-                    _ => {
-                        self.open_quick();
-                    }
+            (Top, Action::Ok) => match self.home_top {
+                TOP_SETTINGS => vec![Effect::OpenUri("settings:")],
+                _ => {
+                    self.open_quick();
+                    moved
                 }
-                moved
-            }
+            },
             (Apps, Action::Left | Action::Right) => {
                 let d = if action == Action::Left { -1 } else { 1 };
                 match step(self.home_app, c.home_apps, d) {
@@ -746,6 +632,40 @@ impl Nav {
             (Apps, Action::Up) => {
                 self.home_zone = Top;
                 moved
+            }
+            (Apps, Action::Down) if !c.home_rows.is_empty() => {
+                self.home_zone = Rows;
+                self.home_card = (0, 0);
+                moved
+            }
+            (Rows, Action::Up) if self.home_card.0 == 0 => {
+                self.home_zone = Apps;
+                moved
+            }
+            (Rows, Action::Up | Action::Down) => {
+                let d = if action == Action::Up { -1 } else { 1 };
+                match step(self.home_card.0, c.home_rows.len(), d) {
+                    Some(r) => {
+                        // The same column, as far as the row goes.
+                        self.home_card = (r, self.home_card.1.min(c.home_rows[r].saturating_sub(1)));
+                        moved
+                    }
+                    None => vec![],
+                }
+            }
+            (Rows, Action::Left | Action::Right) => {
+                let d = if action == Action::Left { -1 } else { 1 };
+                let len = c.home_rows.get(self.home_card.0).copied().unwrap_or(0);
+                match step(self.home_card.1, len, d) {
+                    Some(i) => {
+                        self.home_card.1 = i;
+                        moved
+                    }
+                    None => vec![],
+                }
+            }
+            (Rows, Action::Ok) if c.home_rows.get(self.home_card.0).is_some_and(|&n| self.home_card.1 < n) => {
+                vec![Effect::OpenCard { row: self.home_card.0, card: self.home_card.1 }]
             }
             (Apps, Action::Ok) => {
                 if self.home_app + 1 == c.home_apps {
@@ -791,57 +711,6 @@ impl Nav {
                 vec![Effect::Moved]
             }
             None => vec![],
-        }
-    }
-
-    fn handle_settings(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
-        let moved = vec![Effect::Moved];
-        if !self.settings_in_detail {
-            return match action {
-                Action::Up | Action::Down => {
-                    let d = if action == Action::Up { -1 } else { 1 };
-                    match step(self.settings_cat, CAT_COUNT, d) {
-                        Some(i) => {
-                            self.settings_cat = i;
-                            self.settings_row = 0;
-                            moved
-                        }
-                        None => vec![],
-                    }
-                }
-                Action::Right | Action::Ok if c.setting_rows > 0 => {
-                    self.settings_in_detail = true;
-                    self.settings_row = 0;
-                    moved
-                }
-                Action::Back => {
-                    self.go_back();
-                    moved
-                }
-                _ => vec![],
-            };
-        }
-        match action {
-            Action::Up | Action::Down => {
-                let d = if action == Action::Up { -1 } else { 1 };
-                match step(self.settings_row, c.setting_rows, d) {
-                    Some(i) => {
-                        self.settings_row = i;
-                        moved
-                    }
-                    None => vec![],
-                }
-            }
-            Action::Left | Action::Back if self.settings_sub.is_some() => {
-                self.settings_row = self.settings_sub.take().unwrap_or(0);
-                vec![Effect::CloseSubPage]
-            }
-            Action::Left | Action::Back => {
-                self.settings_in_detail = false;
-                moved
-            }
-            Action::Ok => vec![Effect::ActivateSetting { row: self.settings_row }],
-            _ => vec![],
         }
     }
 
@@ -917,11 +786,7 @@ mod tests {
         Counts {
             home_apps: 8,
             all_apps: 14,
-            setting_rows: 5,
-            files_volumes: 2,
-            files_rows: 3,
-            files_depth: 0,
-            choice_enabled: vec![true, false, true],
+            home_rows: vec![3, 1],
             quick_audio: vec![true, true, false, true],
             notifications: 3,
             player_tracks: 4,
@@ -951,12 +816,9 @@ mod tests {
         assert_eq!(n.home_zone, HomeZone::Top);
         n.handle(Action::Right, &c);
         assert_eq!(n.home_top, TOP_SETTINGS);
-        n.handle(Action::Ok, &c);
-        assert_eq!(n.screen, Screen::Settings);
-        assert!(n.settings_in_detail);
-        n.handle(Action::Back, &c);
-        n.handle(Action::Back, &c);
-        assert_eq!(n.screen, Screen::Home);
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::OpenUri("settings:")]);
+        n.handle(Action::Down, &c);
+        assert_eq!(n.home_zone, HomeZone::Apps);
     }
 
     #[test]
@@ -1068,42 +930,6 @@ mod tests {
     }
 
     #[test]
-    fn settings_category_without_rows_stays_in_nav() {
-        let mut c = counts();
-        let mut n = booted();
-        n.open_settings(CAT_NETWORK);
-        assert!(n.settings_in_detail);
-        n.handle(Action::Left, &c);
-        n.handle(Action::Down, &c); // Display
-        n.handle(Action::Down, &c); // Sound
-        n.handle(Action::Down, &c); // Remotes & devices
-        c.setting_rows = 0; // counted for the category now in focus
-        assert!(n.handle(Action::Right, &c).is_empty());
-        assert!(!n.settings_in_detail);
-        // Opened straight on a category without rows: clamp hands focus to
-        // the category list.
-        n.open_settings(CAT_ACCESSIBILITY);
-        n.clamp(&c);
-        assert!(!n.settings_in_detail);
-    }
-
-    #[test]
-    fn back_from_a_sub_page_returns_to_its_row() {
-        let c = counts();
-        let mut n = Nav::new();
-        n.open_settings(CAT_SOUND);
-        n.handle(Action::Down, &c);
-        n.handle(Action::Down, &c);
-        n.open_sub_page();
-        assert_eq!((n.settings_row, n.settings_sub), (0, Some(2)));
-        assert_eq!(n.handle(Action::Back, &c), vec![Effect::CloseSubPage]);
-        assert_eq!((n.settings_row, n.settings_sub, n.settings_in_detail), (2, None, true));
-        // A second Back leaves the detail pane as usual.
-        n.handle(Action::Back, &c);
-        assert!(!n.settings_in_detail);
-    }
-
-    #[test]
     fn player_info_panel_opens_scrolls_and_closes_without_stopping() {
         let c = counts();
         let mut n = booted();
@@ -1123,16 +949,6 @@ mod tests {
         // The remote's Info key opens it too.
         n.handle(Action::Info, &c);
         assert!(n.player_info);
-    }
-
-    #[test]
-    fn settings_ok_activates_row() {
-        let c = counts();
-        let mut n = booted();
-        n.open_settings(CAT_DISPLAY);
-        n.handle(Action::Down, &c);
-        n.handle(Action::Down, &c);
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::ActivateSetting { row: 2 }]);
     }
 
     #[test]
@@ -1160,18 +976,18 @@ mod tests {
         let c = counts();
         let mut n = booted();
         n.open_player();
-        assert_eq!(n.handle(Action::Home, &c), vec![Effect::StopPlayback]);
+        assert_eq!(n.handle(Action::Home, &c), vec![Effect::StopPlayback, Effect::WentHome]);
         assert_eq!(n.screen, Screen::Home);
         // Elsewhere, Home only goes home.
-        n.open_settings(CAT_SYSTEM);
-        assert_eq!(n.handle(Action::Home, &c), vec![Effect::Moved]);
+        n.open_app();
+        assert_eq!(n.handle(Action::Home, &c), vec![Effect::WentHome]);
     }
 
     #[test]
     fn home_key_resets_everything() {
         let c = counts();
         let mut n = booted();
-        n.open_settings(CAT_SYSTEM);
+        n.open_app();
         n.open_power_dialog();
         n.handle(Action::Home, &c);
         assert_eq!(n.screen, Screen::Home);
@@ -1182,9 +998,9 @@ mod tests {
     fn menu_opens_quick_settings_everywhere_but_player() {
         let c = counts();
         let mut n = booted();
-        n.open_settings(CAT_DISPLAY);
+        n.open_app();
         n.handle(Action::Menu, &c);
-        assert!(n.quick_open);
+        assert!(n.quick_open, "the app never gets Menu");
         n.handle(Action::Back, &c);
         n.open_player();
         assert_eq!(n.handle(Action::Menu, &c), vec![Effect::PlayerTracks]);
@@ -1224,73 +1040,6 @@ mod tests {
     }
 
     #[test]
-    fn files_drives_then_listing() {
-        let mut c = counts();
-        let mut n = booted();
-        n.open_files();
-        assert_eq!(n.screen, Screen::Files);
-        assert!(!n.files_in_list);
-        n.handle(Action::Down, &c);
-        assert_eq!(n.files_volume, 1);
-        assert!(n.handle(Action::Down, &c).is_empty(), "no wrap past the last drive");
-        n.handle(Action::Right, &c);
-        assert!(n.files_in_list);
-        n.handle(Action::Down, &c);
-        n.handle(Action::Down, &c);
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::FilesOpen(2)]);
-        // Inside a folder, Back goes to the parent; Left always to the drives.
-        c.files_depth = 1;
-        assert_eq!(n.handle(Action::Back, &c), vec![Effect::FilesParent]);
-        n.handle(Action::Left, &c);
-        assert!(!n.files_in_list);
-        n.handle(Action::Back, &c);
-        assert_eq!(n.screen, Screen::Home);
-    }
-
-    #[test]
-    fn files_empty_states() {
-        let mut c = counts();
-        let mut n = booted();
-        n.open_files();
-        c.files_rows = 0;
-        assert!(n.handle(Action::Ok, &c).is_empty(), "empty drive root can't be entered");
-        // Empty sub-folder: focus stays in the listing, Back leaves it.
-        c.files_depth = 1;
-        n.files_in_list = true;
-        n.clamp(&c);
-        assert!(n.files_in_list);
-        assert!(n.handle(Action::Ok, &c).is_empty());
-        assert_eq!(n.handle(Action::Back, &c), vec![Effect::FilesParent]);
-        // The drive goes away: focus returns to the (empty) drive list.
-        c.files_volumes = 0;
-        n.clamp(&c);
-        assert!(!n.files_in_list);
-        assert!(n.handle(Action::Right, &c).is_empty());
-    }
-
-    #[test]
-    fn choice_screen_skips_unavailable_options() {
-        let c = counts(); // options: available, unavailable, available
-        let mut n = booted();
-        n.open_settings(CAT_DISPLAY);
-        n.open_choice(0);
-        assert_eq!(n.screen, Screen::Choice);
-        n.handle(Action::Down, &c);
-        assert_eq!(n.choice_focus, 2, "the unavailable option is skipped");
-        assert!(n.handle(Action::Down, &c).is_empty());
-        n.handle(Action::Up, &c);
-        assert_eq!(n.choice_focus, 0);
-        n.choice_focus = 1; // even if focus lands there somehow, OK does nothing
-        assert!(n.handle(Action::Ok, &c).is_empty());
-        n.choice_focus = 2;
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Choose(2)]);
-        assert_eq!(n.screen, Screen::Settings, "choosing returns to Settings");
-        n.open_choice(0);
-        n.handle(Action::Back, &c);
-        assert_eq!(n.screen, Screen::Settings);
-    }
-
-    #[test]
     fn confirm_refresh_rate_dialog() {
         let c = counts();
         let mut n = booted();
@@ -1307,7 +1056,7 @@ mod tests {
     fn keyboard_screen() {
         let c = counts();
         let mut n = booted();
-        n.open_settings(CAT_NETWORK);
+        n.open_app();
         n.open_keyboard();
         assert_eq!(n.screen, Screen::Keyboard);
         assert_eq!(n.handle(Action::Ok, &c), vec![Effect::KeyPress(1, 0)], "starts on 'q'");
@@ -1315,17 +1064,59 @@ mod tests {
         n.handle(Action::Down, &c);
         assert_eq!(n.keyboard_focus, (2, 1), "'w' down is 's'");
         assert_eq!(n.handle(Action::Back, &c), vec![Effect::KeyboardCancel]);
-        assert_eq!(n.screen, Screen::Settings);
+        assert_eq!(n.screen, Screen::App, "back to the app that asked");
     }
 
     #[test]
-    fn clamp_after_rows_shrink() {
-        let mut c = counts();
+    fn apps_get_their_actions_and_stack() {
+        let c = counts();
         let mut n = booted();
-        n.open_settings(CAT_NETWORK);
-        n.settings_row = 4;
-        c.setting_rows = 2;
-        n.clamp(&c);
-        assert_eq!(n.settings_row, 1);
+        n.open_app();
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::AppAction(Action::Back)], "Back is the app's to decide");
+        assert_eq!(n.handle(Action::Info, &c), vec![Effect::AppAction(Action::Info)]);
+        assert_eq!(n.handle(Action::VolumeUp, &c), vec![Effect::Volume(1)], "volume stays the system's");
+        // An app opens another (a link); the player plays over the second.
+        n.open_app();
+        n.open_player();
+        assert_eq!(n.apps_open(), 2);
+        n.leave_player();
+        assert_eq!(n.screen, Screen::App);
+        n.close_app();
+        assert_eq!((n.screen, n.apps_open()), (Screen::App, 1));
+        n.close_app();
+        assert_eq!((n.screen, n.apps_open()), (Screen::Home, 0));
+        // Back to the first of three apps: those over it are dropped.
+        n.open_app();
+        n.open_app();
+        n.open_keyboard();
+        n.back_to_app(0);
+        assert_eq!((n.screen, n.apps_open()), (Screen::App, 1));
+        n.close_app();
+        assert_eq!(n.screen, Screen::Home);
+    }
+
+    #[test]
+    fn home_rows_under_the_apps() {
+        let c = counts(); // rows of 3 and 1 cards
+        let mut n = booted();
+        n.handle(Action::Down, &c);
+        assert_eq!((n.home_zone, n.home_card), (HomeZone::Rows, (0, 0)));
+        n.handle(Action::Right, &c);
+        n.handle(Action::Right, &c);
+        assert!(n.handle(Action::Right, &c).is_empty(), "end of the row");
+        n.handle(Action::Down, &c);
+        assert_eq!(n.home_card, (1, 0), "the next row holds one card");
+        assert!(n.handle(Action::Down, &c).is_empty());
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::OpenCard { row: 1, card: 0 }]);
+        n.handle(Action::Up, &c);
+        n.handle(Action::Up, &c);
+        assert_eq!(n.home_zone, HomeZone::Apps);
+        // The rows go away (their app unpublished them): focus to the apps.
+        n.home_zone = HomeZone::Rows;
+        n.clamp(&Counts { home_rows: vec![], ..counts() });
+        assert_eq!(n.home_zone, HomeZone::Apps);
+        let none = Counts { home_rows: vec![], ..counts() };
+        n.handle(Action::Down, &none);
+        assert_eq!(n.home_zone, HomeZone::Apps, "no rows: nothing below the apps");
     }
 }

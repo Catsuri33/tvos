@@ -1,5 +1,6 @@
 //! Display: KMS output, EDID, and the mode policy.
 
+pub mod caps;
 pub mod edid;
 pub mod hdr;
 pub mod kms;

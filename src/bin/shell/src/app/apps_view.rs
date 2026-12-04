@@ -1,0 +1,523 @@
+//! Apps on screen (decision 0022): starting them, the stack of those open,
+//! what they draw, the actions and events they get, what they ask, and
+//! what they publish for Home.
+
+use super::*;
+use crate::apps::content::Content;
+use crate::apps::process::{Running, Start};
+use crate::apps::Registry;
+use crate::{HomeCard, HomeRow};
+use tvos_ipc::app::{AppInfo, AppRequest, ChannelKind, PlayRequest, PlaybackResult, Preferences, TextRequest, Tone};
+
+/// Card pictures on Home: 16:9, at their size on the stage.
+const CARD: (u32, u32) = (400, 225);
+
+#[derive(Default)]
+pub(super) struct AppsView {
+    pub(super) registry: Registry,
+    pub(super) stop_timeout: Duration,
+    pub(super) content: Content,
+    /// Open apps, the first opened first: the last is on screen (or under
+    /// the player or the keyboard).
+    pub(super) running: Vec<Running>,
+    next_generation: u64,
+    /// What Home's rows show: (app id, channel id), and each card's URI.
+    pub(super) rows: Vec<(String, Vec<String>)>,
+    /// Card pictures, decoded, by path (`None`: it didn't load).
+    pictures: std::collections::HashMap<String, Option<slint::Image>>,
+    /// The app on screen and whether it was told it is seen.
+    visible: Option<(u64, bool)>,
+    /// The preferences apps were last told.
+    preferences: Option<Preferences>,
+    /// The size apps draw at, as last told.
+    size: Option<(u32, u32, f32)>,
+}
+
+impl Shell {
+    /// Load the apps and what they published; fill Home and All apps.
+    pub(super) fn apps_init(&mut self, ui: &AppWindow) {
+        let policy = match tvos_policy::AppsPolicy::load() {
+            Ok(p) => Some(p),
+            Err(e) => {
+                log::error!("{e}");
+                None
+            }
+        };
+        self.apps.registry = policy.as_ref().map(Registry::load).unwrap_or_default();
+        self.apps.stop_timeout = Duration::from_millis(policy.map_or(1000, |p| p.stop_timeout_ms));
+        self.apps.content = Content::load(&Content::dir());
+        let tiles: Vec<AppEntry> = self
+            .apps
+            .registry
+            .apps
+            .iter()
+            .map(|a| {
+                let m = &a.manifest;
+                let picture = m.icon_file.as_ref().and_then(|p| match image::open(p) {
+                    Ok(img) => {
+                        let img = img.into_rgba8();
+                        let (w, h) = img.dimensions();
+                        Some(slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(img.as_raw(), w, h)))
+                    }
+                    Err(e) => {
+                        log::warn!("apps: {}: {e}", p.display());
+                        None
+                    }
+                });
+                AppEntry {
+                    name: m.name.as_str().into(),
+                    color: data::rgb(m.color),
+                    icon: m.icon.as_deref().map(|i| icon(i, ui)).unwrap_or_default(),
+                    mono: m.mono.as_str().into(),
+                    has_picture: picture.is_some(),
+                    picture: picture.unwrap_or_default(),
+                }
+            })
+            .collect();
+        let tiles = ModelRc::new(VecModel::from(tiles));
+        ui.set_home_apps(tiles.clone());
+        ui.set_all_apps(tiles);
+        self.home_rows_changed();
+    }
+
+    /// Every app's id, in Home's order.
+    pub(super) fn app_order(&self) -> Vec<String> {
+        self.apps.registry.apps.iter().map(|a| a.manifest.id.clone()).collect()
+    }
+
+    /// Some app runs (headless renders then wait in real time).
+    pub fn apps_running(&self) -> bool {
+        !self.apps.running.is_empty()
+    }
+
+    pub(super) fn running(&self, generation: u64) -> Option<&Running> {
+        self.apps.running.iter().find(|r| r.generation == generation)
+    }
+
+    /// Settings > Apps' list: every app, and the folders that failed.
+    pub(super) fn app_infos(&self) -> Vec<AppInfo> {
+        let r = &self.apps.registry;
+        let mut v: Vec<AppInfo> = r
+            .apps
+            .iter()
+            .map(|a| {
+                let m = &a.manifest;
+                AppInfo {
+                    id: m.id.clone(),
+                    name: m.name.clone(),
+                    version: m.version.clone(),
+                    source: a.source,
+                    dir: m.dir.to_string_lossy().into_owned(),
+                    handles: m.handles.iter().map(|p| p.to_string()).collect(),
+                    default_for: r.defaults_of(&m.id),
+                    running: self.apps.running.iter().any(|x| x.id == m.id),
+                    channels: self.apps.content.channels(&m.id),
+                    error: None,
+                }
+            })
+            .collect();
+        v.extend(r.broken.iter().map(|b| AppInfo {
+            id: String::new(),
+            name: b.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            version: String::new(),
+            source: b.source,
+            dir: b.dir.to_string_lossy().into_owned(),
+            handles: vec![],
+            default_for: vec![],
+            running: false,
+            channels: 0,
+            error: Some(b.error.clone()),
+        }));
+        v
+    }
+
+    /// The size apps draw at: the stage at the window's scale.
+    fn app_size(&self) -> (u32, u32, f32) {
+        let scale = self.ui.upgrade().map_or(1.0, |ui| ui.window().scale_factor()).clamp(0.5, 2.0);
+        ((1920.0 * scale).round() as u32, (1080.0 * scale).round() as u32, scale)
+    }
+
+    fn preferences(&self) -> Preferences {
+        Preferences { reduce_motion: self.store.get().reduce_motion }
+    }
+
+    /// Start app `i` of Home's list (Home, All apps).
+    pub(super) fn launch_index(&mut self, i: usize) {
+        if let Some(id) = self.apps.registry.apps.get(i).map(|a| a.manifest.id.clone()) {
+            self.launch(&id, None);
+        }
+    }
+
+    /// Show app `id` with `uri` (`None`: its start screen): the one already
+    /// open, back on top, else a new one.
+    pub(super) fn launch(&mut self, id: &str, uri: Option<String>) {
+        if let Some(k) = self.apps.running.iter().position(|r| r.id == id && !r.stopping) {
+            // Open already: back to it, closing what was opened over it.
+            self.nav.back_to_app(k);
+            for mut r in self.apps.running.drain(k + 1..) {
+                r.stop(self.apps.stop_timeout);
+            }
+            self.player_left_for_app();
+            if uri.is_some() {
+                self.apps.running[k].send(&AppEvent::Open { uri });
+            }
+            return;
+        }
+        let Some(entry) = self.apps.registry.get(id).cloned() else {
+            return self.toast(format!("{id} isn't installed"), 2);
+        };
+        self.apps.next_generation += 1;
+        let (width, height, scale) = self.app_size();
+        let start = Start { generation: self.apps.next_generation, width, height, scale, preferences: self.preferences() };
+        match Running::spawn(&entry, start, crate::service_sink()) {
+            Ok(r) => {
+                r.send(&AppEvent::Open { uri });
+                self.apps.running.push(r);
+                self.nav.open_app();
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_app_name(entry.manifest.name.as_str().into());
+                    ui.set_app_color(data::rgb(entry.manifest.color));
+                    ui.set_app_frame(Default::default());
+                    ui.set_app_has_frame(false);
+                }
+                self.system_news();
+            }
+            Err(e) => {
+                log::error!("apps: can't start {id}: {e}");
+                self.toast(format!("{} couldn't start", entry.manifest.name), 2);
+            }
+        }
+    }
+
+    /// The player was on screen and an app comes over it: playback stops.
+    fn player_left_for_app(&mut self) {
+        if self.player.state.is_some() && self.nav.screen != Screen::Player {
+            self.stop_playback();
+        }
+    }
+
+    /// Open `uri` with the app that handles it.
+    pub(super) fn open_uri(&mut self, uri: &str) {
+        match self.apps.registry.resolve(uri).map(|a| a.manifest.id.clone()) {
+            Some(id) => self.launch(&id, Some(uri.to_string())),
+            None => {
+                let scheme = uri.split(':').next().unwrap_or(uri);
+                self.flash(format!("No app opens {scheme} links"), 1);
+            }
+        }
+    }
+
+    /// OK on a card of Home's rows.
+    pub(super) fn open_card(&mut self, row: usize, card: usize) {
+        if let Some(uri) = self.apps.rows.get(row).and_then(|(_, uris)| uris.get(card)).cloned() {
+            self.open_uri(&uri);
+        }
+    }
+
+    /// The app on screen gets an action.
+    pub(super) fn app_action(&mut self, action: Action) {
+        if let Some(r) = self.apps.running.last() {
+            r.send(&AppEvent::Action { action, repeat: self.repeat });
+        }
+    }
+
+    /// Home: every app is stopped.
+    pub(super) fn stop_all_apps(&mut self) {
+        for mut r in self.apps.running.drain(..).rev() {
+            r.stop(self.apps.stop_timeout);
+        }
+        self.system_news();
+    }
+
+    /// The app on top closes: back to what was under it.
+    fn close_top(&mut self) {
+        let Some(mut r) = self.apps.running.pop() else { return };
+        if self.player.owner.as_ref().is_some_and(|(g, _)| *g == r.generation) && self.player.state.is_some() {
+            self.stop_playback();
+        }
+        r.stop(self.apps.stop_timeout);
+        // The keyboard or the player over it go with it.
+        self.nav.back_to_app(self.apps.running.len());
+        self.nav.close_app();
+        self.after_apps_changed();
+    }
+
+    /// The app on top changed: show its last frame.
+    fn after_apps_changed(&mut self) {
+        if let (Some(ui), Some(r)) = (self.ui.upgrade(), self.apps.running.last()) {
+            ui.set_app_has_frame(r.frame.is_some());
+            ui.set_app_frame(r.frame.clone().unwrap_or_default());
+            if let Some(a) = self.apps.registry.get(&r.id) {
+                ui.set_app_name(a.manifest.name.as_str().into());
+                ui.set_app_color(data::rgb(a.manifest.color));
+            }
+        }
+        self.system_news();
+    }
+
+    /// An app's process ended.
+    pub(super) fn app_exited(&mut self, generation: u64, ok: bool, how: String) {
+        let Some(k) = self.apps.running.iter().position(|r| r.generation == generation) else { return };
+        let name = self.apps.registry.get(&self.apps.running[k].id).map(|a| a.manifest.name.clone()).unwrap_or_default();
+        // It and whatever was opened over it go.
+        self.nav.back_to_app(k);
+        for mut r in self.apps.running.drain(k + 1..) {
+            r.stop(self.apps.stop_timeout);
+        }
+        self.apps.running.pop();
+        self.nav.close_app();
+        if !ok {
+            self.toast(format!("{name} stopped unexpectedly ({how})"), 2);
+        } else {
+            log::info!("apps: {name} exited by itself");
+        }
+        self.after_apps_changed();
+    }
+
+    /// A frame from an app.
+    pub(super) fn app_frame(&mut self, generation: u64, frame: slint::SharedPixelBuffer<slint::Rgba8Pixel>) {
+        let top = self.apps.running.last().map(|r| r.generation);
+        let Some(r) = self.apps.running.iter_mut().find(|r| r.generation == generation) else { return };
+        let image = slint::Image::from_rgba8_premultiplied(frame);
+        r.frame = Some(image.clone());
+        if top == Some(generation) {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.set_app_frame(image);
+                ui.set_app_has_frame(true);
+            }
+        }
+    }
+
+    /// What an app asks.
+    pub(super) fn app_request(&mut self, generation: u64, req: AppRequest) {
+        let Some(r) = self.running(generation) else { return };
+        if r.stopping {
+            return;
+        }
+        let id = r.id.clone();
+        let top = self.apps.running.last().is_some_and(|t| t.generation == generation);
+        match req {
+            AppRequest::Hello { .. } | AppRequest::Frame { .. } => {}
+            AppRequest::Close if top => self.close_top(),
+            AppRequest::Close => log::info!("apps: {id} asked to close while not on top; ignored"),
+            AppRequest::OpenUri { uri } => self.open_uri(&uri),
+            AppRequest::Play(p) if top => self.app_play(generation, p),
+            AppRequest::Play(_) => log::info!("apps: {id} asked to play while not on screen; ignored"),
+            AppRequest::Publish { channel } => match self.apps.content.publish(&id, channel) {
+                Ok(true) => self.content_changed(),
+                Ok(false) => {}
+                Err(e) => log::warn!("apps: {id}: channel refused: {e}"),
+            },
+            AppRequest::Unpublish { id: channel } => match self.apps.content.unpublish(&id, &channel) {
+                Ok(true) => self.content_changed(),
+                Ok(false) => {}
+                Err(e) => log::warn!("apps: {id}: {e}"),
+            },
+            AppRequest::Notify { text, tone, history } => {
+                let tone = match tone {
+                    Tone::Success => 0,
+                    Tone::Info => 1,
+                    Tone::Warning => 2,
+                };
+                if history {
+                    self.toast(text, tone)
+                } else {
+                    self.flash(text, tone)
+                }
+            }
+            AppRequest::TextInput(t) if top => self.open_text_input(generation, t),
+            AppRequest::TextInput(t) => {
+                if let Some(r) = self.running(generation) {
+                    r.send(&AppEvent::TextEntered { id: t.id, text: None });
+                }
+            }
+            AppRequest::System(s) => self.system_request(generation, s),
+        }
+    }
+
+    /// The system keyboard, for the app on top.
+    fn open_text_input(&mut self, generation: u64, request: TextRequest) {
+        self.keyboard = KeyboardView { app: Some(generation), text: request.initial.clone(), request, ..Default::default() };
+        self.nav.open_keyboard();
+    }
+
+    /// The keyboard closed: the app gets the text, or nothing.
+    pub(super) fn text_entered(&mut self, text: Option<String>) {
+        let kb = std::mem::take(&mut self.keyboard);
+        if let Some(r) = kb.app.and_then(|g| self.running(g)) {
+            r.send(&AppEvent::TextEntered { id: kb.request.id, text });
+        }
+    }
+
+    /// Play for an app, with the system player.
+    fn app_play(&mut self, generation: u64, p: PlayRequest) {
+        self.player.owner = Some((generation, p.url.clone()));
+        self.player.start_ms = p.start_ms;
+        self.start_playback(p.url, NowPlaying { title: p.title, subtitle: p.subtitle });
+    }
+
+    /// Playback the app of `owner` asked for ended: tell it where.
+    pub(super) fn playback_ended(&mut self, finished: bool, error: Option<String>) {
+        let Some((generation, url)) = self.player.owner.take() else { return };
+        let duration_ms = self.player.info.as_ref().map_or(0, |i| i.duration_ms);
+        let position_ms = if finished { duration_ms } else { self.player.position_ms };
+        if let Some(r) = self.running(generation) {
+            r.send(&AppEvent::PlaybackEnded(PlaybackResult { url, position_ms, duration_ms, finished, error }));
+        }
+    }
+
+    /// What apps publish changed: Home's rows, and its featured titles if
+    /// theirs changed.
+    fn content_changed(&mut self) {
+        self.home_rows_changed();
+        let order = self.app_order();
+        let order: Vec<&str> = order.iter().map(String::as_str).collect();
+        let featured: Vec<_> = self.apps.content.featured(&order).into_iter().map(|(a, i)| (a.to_string(), i.clone())).collect();
+        if featured != self.apps_featured {
+            self.apps_featured = featured;
+            self.load_featured();
+        }
+        self.system_news();
+    }
+
+    /// Rebuild Home's rows from what is published, decoding pictures not
+    /// seen yet (off the UI thread: the cards show without them meanwhile).
+    pub(super) fn home_rows_changed(&mut self) {
+        let order = self.app_order();
+        let order: Vec<&str> = order.iter().map(String::as_str).collect();
+        let rows = self.apps.content.rows(&order);
+        let mut missing = Vec::new();
+        let mut model = Vec::new();
+        self.apps.rows.clear();
+        for (app, channel) in rows {
+            let entry = self.apps.registry.get(app);
+            let color = entry.map_or(slint::Color::from_rgb_u8(0x3A, 0x40, 0x4A), |a| data::rgb(a.manifest.color));
+            let title = match channel.kind {
+                ChannelKind::ContinueWatching if channel.title.is_empty() => "Continue watching".to_string(),
+                ChannelKind::UpNext if channel.title.is_empty() => "Up next".to_string(),
+                ChannelKind::Trending if channel.title.is_empty() => "Trending".to_string(),
+                _ => channel.title.clone(),
+            };
+            let cards: Vec<HomeCard> = channel
+                .items
+                .iter()
+                .map(|i| {
+                    let picture = i.image.as_ref().and_then(|p| match self.apps.pictures.get(p) {
+                        Some(img) => img.clone(),
+                        None => {
+                            missing.push(p.clone());
+                            None
+                        }
+                    });
+                    HomeCard {
+                        title: i.title.as_str().into(),
+                        subtitle: i.subtitle.as_str().into(),
+                        has_picture: picture.is_some(),
+                        picture: picture.unwrap_or_default(),
+                        progress: i.progress.map_or(-1.0, |p| p.clamp(0.0, 1.0)),
+                        color,
+                    }
+                })
+                .collect();
+            self.apps.rows.push((app.to_string(), channel.items.iter().map(|i| i.uri.clone()).collect()));
+            model.push(HomeRow {
+                title: title.into(),
+                app: entry.map(|a| a.manifest.name.as_str()).unwrap_or(app).into(),
+                cards: ModelRc::new(VecModel::from(cards)),
+            });
+        }
+        self.m_home_rows.set_vec(model);
+        missing.sort();
+        missing.dedup();
+        if !missing.is_empty() {
+            for p in &missing {
+                // Decoding: not asked for again meanwhile.
+                self.apps.pictures.insert(p.clone(), None);
+            }
+            std::thread::Builder::new()
+                .name("cards".into())
+                .spawn(move || {
+                    let decoded: Vec<(String, Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>>)> =
+                        missing.into_iter().map(|p| {
+                            let img = card_picture(&p);
+                            (p, img)
+                        }).collect();
+                    on_ui(move |s| {
+                        for (p, img) in decoded {
+                            s.apps.pictures.insert(p, img.map(slint::Image::from_rgb8));
+                        }
+                        s.home_rows_changed();
+                    });
+                })
+                .ok();
+        }
+    }
+
+    /// Tell apps what changed for them: whether they are seen, the
+    /// preferences, the size to draw at. Called on every sync.
+    pub(super) fn sync_apps(&mut self) {
+        let seen = self.apps.running.last().map(|r| (r.generation, self.nav.screen == Screen::App && !self.asleep));
+        if seen != self.apps.visible {
+            // The one that was seen, now under another app.
+            if let Some((old, true)) = self.apps.visible.filter(|v| seen.is_none_or(|s| s.0 != v.0)) {
+                if let Some(r) = self.running(old) {
+                    r.send(&AppEvent::Visible { visible: false });
+                }
+            }
+            if let Some((g, v)) = seen {
+                if let Some(r) = self.running(g) {
+                    r.send(&AppEvent::Visible { visible: v });
+                }
+            }
+            self.apps.visible = seen;
+        }
+        let prefs = self.preferences();
+        if self.apps.preferences.as_ref() != Some(&prefs) {
+            if self.apps.preferences.is_some() {
+                for r in &self.apps.running {
+                    r.send(&AppEvent::Preferences(prefs.clone()));
+                }
+            }
+            self.apps.preferences = Some(prefs);
+        }
+    }
+
+    /// The screen's resolution changed: apps draw at the new scale.
+    pub(super) fn apps_resized(&mut self) {
+        let size = self.app_size();
+        if self.apps.size == Some(size) {
+            return;
+        }
+        let first = self.apps.size.is_none();
+        self.apps.size = Some(size);
+        if !first {
+            for r in &self.apps.running {
+                r.send(&AppEvent::Resize { width: size.0, height: size.1, scale: size.2 });
+            }
+        }
+    }
+}
+
+/// A card picture: scaled to fill 16:9 and cropped in the middle.
+fn card_picture(path: &str) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>> {
+    let img = match image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) {
+        Ok(r) => match r.decode() {
+            Ok(i) => i.into_rgb8(),
+            Err(e) => {
+                log::warn!("apps: {path}: {e}");
+                return None;
+            }
+        },
+        Err(e) => {
+            log::warn!("apps: {path}: {e}");
+            return None;
+        }
+    };
+    let (w, h) = img.dimensions();
+    let (cw, ch) = CARD;
+    let scale = (cw as f64 / w as f64).max(ch as f64 / h as f64);
+    let (tw, th) = (((w as f64 * scale).round() as u32).max(cw), ((h as f64 * scale).round() as u32).max(ch));
+    let scaled = image::imageops::thumbnail(&img, tw, th);
+    let cropped = image::imageops::crop_imm(&scaled, (tw - cw) / 2, (th - ch) / 2, cw, ch).to_image();
+    Some(slint::SharedPixelBuffer::clone_from_slice(cropped.as_raw(), cw, ch))
+}

@@ -57,8 +57,8 @@ fn advance(ms: u64) {
         }
         slint::platform::update_timers_and_animations();
         left -= step;
-        if live() {
-            // Real services answer in real time.
+        if live() || with_shell(|s| s.apps_running()).unwrap_or(false) {
+            // Real services and apps answer in real time.
             std::thread::sleep(Duration::from_millis(step));
         }
     }
@@ -240,7 +240,6 @@ pub fn run(script: &str, connect: bool) {
     ui.show().expect("show");
     let svc = if connect { services::Services::start(crate::service_sink()) } else { services::Services::disconnected() };
     crate::start(&ui, svc, Rc::new(app::NoHost), None);
-    with_shell(|s| s.files_sync = true);
     // Home's pictures, before the first frame.
     if let Some(t) = with_shell(|s| s.featured_loading()).flatten() {
         let _ = t.join();
@@ -408,46 +407,6 @@ pub fn run(script: &str, connect: bool) {
                     networks: vec![
                         WifiNetwork { ssid: "Living Room".into(), security: WifiSecurity::Psk, signal_dbm: -48, known: true, connected: true },
                         WifiNetwork { ssid: "Neighbour 5G".into(), security: WifiSecurity::Psk, signal_dbm: -83, known: false, connected: false },
-                    ],
-                    last_error: None,
-                }),
-            };
-            with_shell(|s| s.update(services::Update::Net(Some(status))));
-            advance(300);
-        } else if step == "input-demo" {
-            // What Settings > Remotes & devices lists on a box with a few devices.
-            use tvos_input::{Bus, DeviceKind, InputDevice};
-            let dev = |name: &str, kind, bus| InputDevice { name: name.into(), kind, bus };
-            let list = vec![
-                dev("Logitech K120", DeviceKind::Keyboard, Bus::Usb),
-                dev("Logitech K120 Consumer Control", DeviceKind::Remote, Bus::Usb),
-                dev("Xbox Wireless Controller", DeviceKind::Gamepad, Bus::Bluetooth),
-                dev("SMK Bluetooth Remote", DeviceKind::Remote, Bus::Bluetooth),
-            ];
-            with_shell(|s| s.update(services::Update::InputDevices(list)));
-            advance(300);
-        } else if step == "wifi-demo" {
-            use tvos_ipc::*;
-            let net = |ssid: &str, security, signal_dbm, known, connected| WifiNetwork {
-                ssid: ssid.into(),
-                security,
-                signal_dbm,
-                known,
-                connected,
-            };
-            let status = NetStatus {
-                interfaces: vec![],
-                wifi: Some(WifiStatus {
-                    device: "wlan0".into(),
-                    enabled: true,
-                    state: WifiState::Disconnected,
-                    scanning: false,
-                    networks: vec![
-                        net("Living Room", WifiSecurity::Psk, -48, true, false),
-                        net("TVOS-Test", WifiSecurity::Psk, -60, false, false),
-                        net("Cafe Guest", WifiSecurity::Open, -70, false, false),
-                        net("Office", WifiSecurity::Enterprise, -74, false, false),
-                        net("Neighbour 5G", WifiSecurity::Psk, -83, false, false),
                     ],
                     last_error: None,
                 }),

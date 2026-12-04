@@ -1,0 +1,18 @@
+[package]
+name = "tvos-files"
+description = "Files: the system app that browses USB drives and plays what's on them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+tvos-app.workspace = true
+tvos-ipc.workspace = true
+tvos-policy.workspace = true
+
+[build-dependencies]
+tvos-app-build.workspace = true

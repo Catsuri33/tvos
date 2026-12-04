@@ -29,6 +29,11 @@ pub(super) struct PlayerView {
     pub(super) signal: DynamicRange,
     /// The display refused this title's frames on a plane: why.
     pub(super) plane_refused: String,
+    /// The app that asked for it (its run) and the URL: told where
+    /// playback stopped.
+    pub(super) owner: Option<(u64, String)>,
+    /// Where to start, once it has opened (ms).
+    pub(super) start_ms: u64,
 }
 
 /// One line of the player's information panel.
@@ -206,6 +211,12 @@ impl Shell {
                     self.send_output();
                 }
                 self.player.info = Some(info);
+                // From where the viewer stopped last time.
+                let start = std::mem::take(&mut self.player.start_ms);
+                if start > 0 {
+                    self.player.position_ms = start;
+                    self.services.player(PlayerCommand::Seek { position_ms: start });
+                }
                 // Start only after the mode switch: TVs blank while they resync.
                 self.services.player(PlayerCommand::Play);
             }
@@ -213,15 +224,17 @@ impl Shell {
                 self.player.state = Some(state);
                 if state == PlaybackState::Ended && self.nav.screen == Screen::Player {
                     self.stop_playback();
+                    self.playback_ended(true, None);
                 }
             }
             PlayerEvent::Position { position_ms } => self.player.position_ms = position_ms,
             PlayerEvent::Frame => {}
             PlayerEvent::Tracks { audio, subtitle } => self.player.tracks = (audio, subtitle),
             PlayerEvent::Error { message } => {
-                self.toast(message, 2);
+                self.toast(message.clone(), 2);
                 if self.nav.screen == Screen::Player {
                     self.stop_playback();
+                    self.playback_ended(false, Some(message));
                 }
             }
         }
@@ -501,7 +514,7 @@ impl Shell {
                     t.push(a.profile.clone());
                 }
                 t.push(if a.layout.is_empty() { format!("{} ch", a.channels) } else { a.layout.clone() });
-                t.push(crate::labels::rate(a.sample_rate));
+                t.push(tvos_settings::labels::rate(a.sample_rate));
                 if let Some(k) = a.bitrate_kbps {
                     t.push(kbps_text(k));
                 }
@@ -513,7 +526,7 @@ impl Shell {
                 match (&a.device, out) {
                     (Some(dev), Some(o)) => {
                         let name = self.store.get().audio_name(&o.id, &o.name);
-                        line("AUDIO", "Device", format!("{name} · {} · {dev}", crate::labels::output_kind(o.kind)), false)
+                        line("AUDIO", "Device", format!("{name} · {} · {dev}", tvos_settings::labels::output_kind(o.kind)), false)
                     }
                     (Some(dev), None) => line("AUDIO", "Device", dev.clone(), false),
                     (None, _) => line("AUDIO", "Device", "None".into(), true),
@@ -523,11 +536,11 @@ impl Shell {
                     line(
                         "AUDIO",
                         "Decoding",
-                        format!("None: sent as is, {} · {} ch · {}", a.output_format, a.output_channels, crate::labels::rate(a.output_rate)),
+                        format!("None: sent as is, {} · {} ch · {}", a.output_format, a.output_channels, tvos_settings::labels::rate(a.output_rate)),
                         false,
                     );
                 } else {
-                    let mut dec = format!("Software → PCM {} · {} ch · {}", a.output_format, a.output_channels, crate::labels::rate(a.output_rate));
+                    let mut dec = format!("Software → PCM {} · {} ch · {}", a.output_format, a.output_channels, tvos_settings::labels::rate(a.output_rate));
                     if a.output_channels < a.channels {
                         dec.push_str(&format!(" · downmix from {} ch", a.channels));
                     }
