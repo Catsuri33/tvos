@@ -1,0 +1,400 @@
+//! Messages between an app and the shell (decision 0022).
+//!
+//! The shell starts every app itself and talks to it over a socket pair it
+//! made for that app: one JSON document per line, like every other TV OS
+//! socket. The app never connects anywhere to reach the shell, so the
+//! shell always knows which app a message comes from.
+//!
+//! What an app sends is an [`AppRequest`], what it receives an
+//! [`AppEvent`]. Apps use them through the `tvos-app` crate, which is the
+//! documented API (docs/apps/); these types are its wire format.
+
+use crate::Action;
+use serde::{Deserialize, Serialize};
+
+/// Bumped when a change would break apps built against an older one. The
+/// shell refuses an app that speaks another version.
+pub const APP_PROTOCOL: u32 = 1;
+
+/// The file descriptor the shell gives an app for its socket.
+pub const APP_SOCKET_FD: i32 = 3;
+/// The file descriptor of the app's surface: shared memory the app draws
+/// its frames into (`Welcome::surface_bytes` long).
+pub const APP_SURFACE_FD: i32 = 4;
+
+// ------------------------------------------------------------ app → shell
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum AppRequest {
+    /// First message: the protocol the app speaks.
+    Hello { protocol: u32 },
+    /// The surface holds a new frame: `width` x `height` premultiplied
+    /// RGBA pixels, `stride` pixels per row, from its first byte. Only the
+    /// `damage` rectangles changed since the last frame (all of it for the
+    /// first). The app doesn't touch the surface again until `FrameDone`.
+    Frame { width: u32, height: u32, stride: u32, damage: Vec<Rect> },
+    /// The viewer is done with the app (Back on its first screen): the
+    /// shell shows what was on screen before and stops the app.
+    Close,
+    /// Open a URI with the app that handles it (this one included).
+    OpenUri { uri: String },
+    /// Play a video or a song with the system player. The shell takes the
+    /// screen; `PlaybackEnded` says when and where it stopped.
+    Play(PlayRequest),
+    /// Show `channel` on Home, in place of the app's channel with the same
+    /// id. Kept by the shell (on the data partition) until the app removes
+    /// or replaces it, whether the app is running or not.
+    Publish { channel: Channel },
+    /// Remove one of the app's channels.
+    Unpublish { id: String },
+    /// A toast. `history`: also kept in Quick settings' notifications
+    /// (for what the viewer may have missed), else shown only.
+    Notify { text: String, tone: Tone, history: bool },
+    /// Ask the viewer for text with the system keyboard. Answered by
+    /// `TextEntered` with the same `id`.
+    TextInput(TextRequest),
+    /// The system API: allowed to system apps only (decision 0022).
+    System(SystemRequest),
+}
+
+/// A rectangle of the surface, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tone {
+    Success,
+    #[default]
+    Info,
+    Warning,
+}
+
+/// What to play, for the system player.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayRequest {
+    /// What the player opens: `file:///…`, `http(s)://…`, anything FFmpeg
+    /// reads.
+    pub url: String,
+    /// Shown by the player's controls and information panel.
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    /// Where to start, in ms from the beginning.
+    #[serde(default)]
+    pub start_ms: u64,
+}
+
+/// Where playback stopped, sent to the app that asked for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlaybackResult {
+    pub url: String,
+    /// The last position reached, in ms.
+    pub position_ms: u64,
+    /// The title's length; 0 when unknown (a stream).
+    pub duration_ms: u64,
+    /// It played to the end.
+    pub finished: bool,
+    /// It couldn't be played: why, in words for the viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// A text field the system keyboard fills.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextRequest {
+    pub id: u32,
+    /// "Wi-Fi password", "Name".
+    pub title: String,
+    /// Under the title: what it is for ("for TVOS-Test").
+    #[serde(default)]
+    pub subtitle: String,
+    /// What the field holds when it opens.
+    #[serde(default)]
+    pub initial: String,
+    /// Typed text is hidden and never logged (a password).
+    #[serde(default)]
+    pub secret: bool,
+    /// Fewer characters than this can't be submitted (a WPA password: 8).
+    #[serde(default)]
+    pub min_len: u32,
+    /// The most characters it takes; 0: no limit.
+    #[serde(default)]
+    pub max_len: u32,
+}
+
+// ------------------------------------------------------------- content ----
+
+/// A row of titles an app publishes for Home.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Channel {
+    /// Unique within the app.
+    pub id: String,
+    pub kind: ChannelKind,
+    /// The row's heading on Home. Ignored for `Featured`.
+    #[serde(default)]
+    pub title: String,
+    pub items: Vec<ContentItem>,
+}
+
+/// What a channel is: decides where Home shows it and in which order
+/// (decision 0022).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChannelKind {
+    /// Full screen, in turn with the other featured titles.
+    Featured,
+    /// Titles the viewer started and didn't finish.
+    ContinueWatching,
+    /// The next episode of something being watched.
+    UpNext,
+    Trending,
+    /// Anything else, under the app's own title.
+    Other,
+}
+
+/// One title in a channel.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ContentItem {
+    /// Unique within the channel.
+    pub id: String,
+    pub title: String,
+    /// Under the title on its card ("S2 · E4", "MOVIES · Holidays").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subtitle: String,
+    /// Opened when the viewer picks it (with the app that handles it).
+    pub uri: String,
+    /// Card picture, 16:9: an absolute path the shell can read (PNG, JPEG
+    /// or WebP), in the app's data folder or its own files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// How much was watched, 0 to 1 (Continue watching).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f32>,
+    /// Featured only: what Home shows full screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub featured: Option<FeaturedDetails>,
+}
+
+/// A featured title's details, as Home shows them (decision 0016).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct FeaturedDetails {
+    /// "movie" or "series".
+    pub kind: String,
+    pub year: u32,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_min: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seasons: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<String>,
+    pub overview: String,
+    /// Full screen picture (absolute path, PNG, JPEG or WebP).
+    pub backdrop: String,
+    /// The title as a picture with a transparent background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
+}
+
+// ------------------------------------------------------------ shell → app
+
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum AppEvent {
+    /// First message, answering `Hello`.
+    Welcome(Welcome),
+    /// Show `uri` (`None`: the app's start screen). Sent after `Welcome`,
+    /// and again whenever the viewer opens a URI the app handles while it
+    /// runs.
+    Open { uri: Option<String> },
+    /// A remote action for the app. Home, Menu, volume and power are the
+    /// system's and never reach it. `repeat`: the key is held.
+    Action { action: Action, repeat: bool },
+    /// The shell has the last frame: the surface is the app's again.
+    FrameDone,
+    /// The scale changed (the screen's resolution did): frames are drawn
+    /// at `width` x `height` from now on.
+    Resize { width: u32, height: u32, scale: f32 },
+    /// The app is on screen (`true`), or covered by the player or the
+    /// system keyboard (`false`): nothing it draws is seen meanwhile.
+    Visible { visible: bool },
+    /// The viewer's preferences changed.
+    Preferences(Preferences),
+    /// Playback started with `Play` ended.
+    PlaybackEnded(PlaybackResult),
+    /// The system keyboard closed: the text, or `None` if the viewer left.
+    TextEntered { id: u32, text: Option<String> },
+    /// The app is about to be stopped: save what must be kept now. It is
+    /// killed a second later if it hasn't exited.
+    Stop,
+    /// The system API's events (system apps only).
+    System(SystemEvent),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Welcome {
+    pub protocol: u32,
+    /// Its id, from its manifest.
+    pub app_id: String,
+    /// The size to draw frames at: the 1920x1080 stage times `scale`.
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+    /// How long the surface is, in bytes.
+    pub surface_bytes: u64,
+    /// The app's own folder on the data partition, created for it.
+    pub data_dir: String,
+    pub preferences: Preferences,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Preferences {
+    /// Accessibility: no movement, cross-fades only.
+    pub reduce_motion: bool,
+}
+
+// --------------------------------------------------------------- system ----
+
+/// What only system apps may ask (decision 0022).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum SystemRequest {
+    /// Send `Display`, `InputDevices` and `Apps` now and whenever they
+    /// change.
+    Subscribe,
+    /// Run the menus at this resolution and refresh rate (`None`: Auto,
+    /// the policy's choice), as Settings > Display offers them. The shell
+    /// switches, asks the viewer to keep it (going back by itself if they
+    /// can't answer) and saves it only if kept: `ModeResult` says how it
+    /// went.
+    SetUiMode { resolution: Option<(u32, u32)>, refresh_hz: Option<f64> },
+    /// Sleep, restart or power off, as Quick settings does it.
+    Power { action: PowerAction },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PowerAction {
+    Sleep,
+    Restart,
+    PowerOff,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum SystemEvent {
+    /// The output the shell drives; `None` when it owns none (a desktop
+    /// window).
+    Display { display: Option<DisplayInfo> },
+    /// Remotes, keyboards and controllers the shell reads; `None` where
+    /// keys come from a window or a script instead.
+    InputDevices { devices: Option<Vec<InputDeviceInfo>> },
+    /// Every app the system knows.
+    Apps { apps: Vec<AppInfo> },
+    /// How `SetUiMode` went: `kept` if the viewer kept it; `message` says
+    /// what happened, for a toast.
+    ModeResult { kept: bool, message: String },
+}
+
+/// A display mode on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WireMode {
+    pub width: u32,
+    pub height: u32,
+    pub refresh: f64,
+}
+
+/// The output, as Settings shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisplayInfo {
+    pub connector: String,
+    pub tv_name: Option<String>,
+    pub mode: WireMode,
+    pub ui_mode: WireMode,
+    pub auto_mode: WireMode,
+    pub offered: Vec<WireMode>,
+    pub native: Option<(u32, u32)>,
+    pub hdr_pq: bool,
+    pub hdr_hlg: bool,
+    pub tv_vrr: Option<(f64, f64)>,
+    pub vrr_capable: bool,
+    /// The TV's EDID as read, for the app to parse.
+    pub edid: Option<Vec<u8>>,
+    pub driver: String,
+    pub max_bpc: Option<(u64, u64)>,
+    pub hdr_metadata: bool,
+    pub video_planes: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputDeviceInfo {
+    pub name: String,
+    /// "keyboard", "gamepad" or "remote".
+    pub kind: String,
+    /// "usb", "bluetooth", "built-in", "virtual" or "other".
+    pub bus: String,
+}
+
+/// An app as Settings > Apps lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    /// Built into the system, or installed (and from where).
+    pub source: AppSource,
+    /// The folder its manifest is in.
+    pub dir: String,
+    /// The URIs it opens, as written in its manifest ("file", "tmdb://movie").
+    pub handles: Vec<String>,
+    /// The URI patterns it is the one to open (others may handle them too).
+    pub default_for: Vec<String>,
+    pub running: bool,
+    /// Channels it shows on Home.
+    pub channels: usize,
+    /// What's wrong with its manifest, if it couldn't be loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppSource {
+    /// Part of the system image (`/usr/share/tvos/apps`).
+    System,
+    /// Installed on the data partition (`/data/apps`).
+    Installed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_format() {
+        let r = AppRequest::Frame { width: 1920, height: 1080, stride: 1920, damage: vec![Rect { x: 0, y: 0, w: 10, h: 10 }] };
+        let line = serde_json::to_string(&r).unwrap();
+        assert!(line.starts_with(r#"{"type":"frame","width":1920"#), "{line}");
+        assert_eq!(serde_json::from_str::<AppRequest>(&line).unwrap(), r);
+        let e = AppEvent::Action { action: Action::Ok, repeat: false };
+        assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"type":"action","action":"ok","repeat":false}"#);
+        let p = AppRequest::Play(PlayRequest { url: "file:///a.mkv".into(), title: "A".into(), subtitle: String::new(), start_ms: 5 });
+        let line = serde_json::to_string(&p).unwrap();
+        assert_eq!(serde_json::from_str::<AppRequest>(&line).unwrap(), p);
+    }
+
+    #[test]
+    fn content_items_omit_what_they_dont_have() {
+        let i = ContentItem { id: "1".into(), title: "T".into(), uri: "file:///x".into(), ..Default::default() };
+        assert_eq!(serde_json::to_string(&i).unwrap(), r#"{"id":"1","title":"T","uri":"file:///x"}"#);
+    }
+}

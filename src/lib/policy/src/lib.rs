@@ -542,6 +542,74 @@ impl Keymap {
     }
 }
 
+// ------------------------------------------------------------------ apps ---
+
+/// Which apps the system knows, where they show, and which one opens a URI
+/// several apps handle (decision 0022).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppsPolicy {
+    /// Folders holding one folder per app with its `app.toml`, in this
+    /// order: an id found again in a later folder is refused. The first
+    /// is the system's own apps; the others are installed apps.
+    pub dirs: Vec<PathBuf>,
+    /// Home and All apps show these apps first, in this order; any other
+    /// app after them, by name.
+    #[serde(default)]
+    pub order: Vec<String>,
+    /// The app that opens URIs matching a pattern (`scheme` or
+    /// `scheme://host[/path]`) when several apps handle them. Without an
+    /// entry, the most specific handler wins, then a system app, then the
+    /// first by id.
+    #[serde(default)]
+    pub uri: std::collections::BTreeMap<String, String>,
+    /// How long a stopped app has to exit before it is killed, in ms.
+    pub stop_timeout_ms: u64,
+}
+
+impl AppsPolicy {
+    pub fn load() -> Result<Self> {
+        Self::load_from(&policy_dir().join("apps.toml"))
+    }
+
+    pub fn load_from(path: &Path) -> Result<Self> {
+        let p: Self = load(path)?;
+        p.validate(path)?;
+        Ok(p)
+    }
+
+    pub fn parse(path: &Path, text: &str) -> Result<Self> {
+        let p: Self = parse(path, text)?;
+        p.validate(path)?;
+        Ok(p)
+    }
+
+    fn validate(&self, path: &Path) -> Result<()> {
+        if self.dirs.is_empty() {
+            return Err(invalid(path, "dirs must name at least the system apps' folder"));
+        }
+        if let Some(d) = self.dirs.iter().find(|d| !d.is_absolute()) {
+            return Err(invalid(path, format!("{} is not an absolute path", d.display())));
+        }
+        if let Some(p) = self.uri.keys().find(|p| p.is_empty() || p.contains(char::is_whitespace)) {
+            return Err(invalid(path, format!("bad URI pattern `{p}`")));
+        }
+        if !(100..=10_000).contains(&self.stop_timeout_ms) {
+            return Err(invalid(path, "stop_timeout_ms must be between 100 and 10000"));
+        }
+        Ok(())
+    }
+
+    /// `dirs` with `$TVOS_APPS_DIRS` (colon separated) in their place when
+    /// set: desktop development runs the apps from the source tree.
+    pub fn app_dirs(&self) -> Vec<PathBuf> {
+        match std::env::var_os("TVOS_APPS_DIRS") {
+            Some(v) => std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).collect(),
+            None => self.dirs.clone(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -625,5 +693,13 @@ mod tests {
     fn display_policy_rejects_empty_ui() {
         let text = "outputs = [\"HDMI-A\"]\nkeep_firmware_mode = true\nui = []\nplayback = []\n[refresh_matching]\ntolerance_hz = 0.01\nallow_multiples = true\nlinger_secs = 1\nvrr = false\n";
         assert!(DisplayPolicy::parse(Path::new("d.toml"), text).is_err());
+    }
+
+    #[test]
+    fn apps_policy_in_the_repo_loads() {
+        let p = AppsPolicy::load_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/apps.toml")).unwrap();
+        assert_eq!(p.dirs[0], Path::new("/usr/share/tvos/apps"));
+        assert!(AppsPolicy::parse(Path::new("x"), "dirs = [\"apps\"]\nstop_timeout_ms = 1000").is_err(), "relative dir");
+        assert!(AppsPolicy::parse(Path::new("x"), "dirs = [\"/a\"]\nstop_timeout_ms = 5").is_err(), "timeout");
     }
 }

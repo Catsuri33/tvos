@@ -1,3 +1,6 @@
+import { SettingRow, ChoiceRow, DialogOption, NavEntry } from "@tvos/types.slint";
+export { SettingRow, ChoiceRow, DialogOption, NavEntry }
+
 // A featured film or series, full screen on Home.
 export struct FeaturedItem {
     title: string,
@@ -42,17 +45,6 @@ export struct InfoRow {
     warn: bool,
 }
 
-export struct SettingRow {
-    header: string,      // section header shown above this row, if any
-    label: string,
-    value: string,
-    description: string, // revealed when focused
-    icon: string,
-    kind: int,           // see ListRow
-    on: bool,
-    tone: int,
-}
-
 export struct QuickTileData {
     label: string,
     value: string,
@@ -70,19 +62,3 @@ export struct KeyCap {
     enabled: bool,
 }
 
-export struct ChoiceRow {
-    label: string,
-    description: string, // what it does, or why it's unavailable
-    available: bool,
-    selected: bool,      // the option in effect
-}
-
-export struct DialogOption {
-    label: string,
-    danger: bool,
-}
-
-export struct NavEntry {
-    label: string,
-    icon: string,
-}

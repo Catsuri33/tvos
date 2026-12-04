@@ -1,0 +1,27 @@
+# Apps (decision 0022): where they are, where they show, and which one opens
+# a link several of them can open.
+#
+# Every app is a folder holding its manifest, app.toml (docs/apps/manifest.md).
+
+# Folders of apps, in this order. The first holds the apps that come with
+# the system (read-only root): only they may use the system API. The others
+# hold installed apps. An app id found again in a later folder is refused:
+# an installed app can't take a system app's place.
+dirs = ["/usr/share/tvos/apps", "/data/apps"]
+
+# Home and All apps show these first, in this order; any other app after
+# them, by name.
+order = ["tvos.files", "tvos.settings"]
+
+# A stopped app (the viewer left it) has this long to save and exit before
+# it is killed, in ms.
+stop_timeout_ms = 1000
+
+# When several apps open the same links: which one does. The key is a
+# pattern, `scheme` or `scheme://host` or `scheme://host/path`; the most
+# specific pattern that matches a link decides. Without an entry here, the
+# app whose own pattern is most specific opens it, then a system app before
+# an installed one, then the first by id.
+[uri]
+"file" = "tvos.files"
+"settings" = "tvos.settings"

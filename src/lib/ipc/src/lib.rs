@@ -8,6 +8,7 @@
 //! The message types are the contract between processes. Nothing outside this
 //! crate is allowed to invent ad-hoc messages.
 
+pub mod app;
 pub mod logger;
 pub mod proto;
 mod publisher;

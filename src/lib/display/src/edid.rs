@@ -33,6 +33,8 @@ pub struct Edid {
     pub interface: Option<&'static str>,
     /// The CTA-861 extension, present on every TV.
     pub cta: Option<Cta>,
+    /// The bytes as read, for another process to parse (Settings).
+    pub raw: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -226,6 +228,7 @@ pub fn parse(data: &[u8]) -> Result<Edid, EdidError> {
     }
 
     Ok(Edid {
+        raw: data.to_vec(),
         manufacturer,
         product_code,
         name,

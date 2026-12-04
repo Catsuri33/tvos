@@ -1,0 +1,9 @@
+[package]
+name = "tvos-app-build"
+description = "Build-script helper for TV OS apps: compiles their .slint UI with the system's design system importable as @tvos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+slint-build = "=1.19.1"

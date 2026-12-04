@@ -4290,6 +4290,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-app"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "png 0.17.16",
+ "serde",
+ "serde_json",
+ "slint",
+ "toml 0.8.23",
+ "tvos-ipc",
+]
+
+[[package]]
+name = "tvos-app-build"
+version = "0.1.0"
+dependencies = [
+ "slint-build",
+]
+
+[[package]]
 name = "tvos-audiod"
 version = "0.1.0"
 dependencies = [
@@ -4467,6 +4488,7 @@ dependencies = [
  "slint",
  "slint-build",
  "toml 0.8.23",
+ "tvos-app-build",
  "tvos-display",
  "tvos-input",
  "tvos-ipc",
