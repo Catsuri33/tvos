@@ -390,7 +390,11 @@ impl BluetoothPolicy {
 
     /// bluez-alsa's arguments for these codecs, LDAC rate and profiles
     /// (`-p` left out when `profiles` is false: the caller gives its own).
-    pub fn bluealsa_args(&self, profiles: bool) -> Vec<String> {
+    /// `built`: the codecs this bluealsa has (`bluealsa --help`); one the
+    /// policy lists that it lacks is left out, never passed (bluealsa
+    /// refuses to start on a codec it doesn't know).
+    pub fn bluealsa_args(&self, profiles: bool, built: &[String]) -> Vec<String> {
+        let has = |c: &str| built.iter().any(|b| b.eq_ignore_ascii_case(c));
         let mut a = Vec::new();
         if profiles {
             for p in &self.profiles {
@@ -399,7 +403,7 @@ impl BluetoothPolicy {
         }
         // bluez-alsa turns AAC on by itself; every other one is off unless
         // named. SBC can't be turned off.
-        for c in BT_CODECS.iter().filter(|c| **c != "SBC") {
+        for c in BT_CODECS.iter().filter(|c| **c != "SBC" && has(c)) {
             let on = self.codecs.iter().any(|x| x == c);
             match (on, *c) {
                 (true, _) => a.extend(["-c".to_string(), c.to_string()]),
@@ -407,7 +411,7 @@ impl BluetoothPolicy {
                 (false, _) => {}
             }
         }
-        if self.codecs.iter().any(|c| c == "LDAC") {
+        if self.codecs.iter().any(|c| c == "LDAC") && has("LDAC") {
             let q = match self.ldac_quality {
                 LdacQuality::Adaptive => {
                     a.push("--ldac-abr".into());
@@ -551,17 +555,20 @@ mod tests {
         let p = BluetoothPolicy::load_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/bluetooth.toml")).unwrap();
         assert_eq!(p.auto_codec(&["SBC".into(), "AAC".into(), "aptX".into()]).map(String::as_str), Some("aptX"));
         assert_eq!(p.auto_codec(&["SBC".into(), "FastStream".into()]).map(String::as_str), Some("SBC"), "FastStream only by choice");
-        let args = p.bluealsa_args(true).join(" ");
+        let all: Vec<String> = BT_CODECS.iter().map(|c| c.to_string()).collect();
+        let args = p.bluealsa_args(true, &all).join(" ");
         assert!(args.starts_with("-p a2dp-source "), "{args}");
         assert!(args.contains("-c LDAC") && args.contains("-c aptX-HD") && args.contains("--ldac-abr --ldac-quality=high"), "{args}");
         assert!(!args.contains("Opus"), "{args}");
+        // A bluealsa built with SBC only: no codec flag at all.
+        assert_eq!(p.bluealsa_args(true, &["SBC".into()]), vec!["-p", "a2dp-source"]);
         let path = std::env::temp_dir().join(format!("bt-policy-{}.toml", std::process::id()));
         std::fs::write(&path, "codecs = [\"MP3\"]\nldac_quality = \"high\"\nprofiles = [\"a2dp-source\"]\n").unwrap();
         assert!(BluetoothPolicy::load_from(&path).is_err(), "unknown codec");
         std::fs::write(&path, "codecs = [\"AAC\"]\nldac_quality = \"high\"\nprofiles = [\"a2dp-source\"]\n").unwrap();
         let p = BluetoothPolicy::load_from(&path).unwrap();
         assert_eq!(p.codecs, vec!["AAC", "SBC"]);
-        assert_eq!(p.bluealsa_args(false), Vec::<String>::new().into_iter().chain(["-c".into(), "AAC".into()]).collect::<Vec<String>>());
+        assert_eq!(p.bluealsa_args(false, &all), vec!["-c", "AAC"]);
         let _ = std::fs::remove_file(path);
     }
 

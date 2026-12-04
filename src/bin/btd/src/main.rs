@@ -851,12 +851,41 @@ fn exec_bluealsa(extra: &[String]) -> ! {
         }
     };
     let own_profiles = extra.iter().any(|a| a == "-p" || a.starts_with("--profile"));
-    let mut args = policy.bluealsa_args(!own_profiles);
+    let built = match std::process::Command::new("/usr/bin/bluealsa").arg("--help").output() {
+        Ok(o) => built_codecs(&String::from_utf8_lossy(&o.stdout)),
+        Err(e) => {
+            log::error!("can't ask bluealsa its codecs: {e}");
+            vec![]
+        }
+    };
+    let missing: Vec<&String> = policy.codecs.iter().filter(|c| !built.iter().any(|b| b.eq_ignore_ascii_case(c))).collect();
+    if !missing.is_empty() {
+        log::warn!("bluetooth.toml lists codecs this bluealsa wasn't built with: {missing:?}; left out (built: {built:?})");
+    }
+    let mut args = policy.bluealsa_args(!own_profiles, &built);
     args.extend(extra.iter().cloned());
     log::info!("bluealsa {}", args.join(" "));
     let e = std::process::Command::new("/usr/bin/bluealsa").args(&args).exec();
     log::error!("can't run bluealsa: {e}");
     std::process::exit(1);
+}
+
+/// The A2DP codecs a bluealsa was built with, from `bluealsa --help`
+/// ("Available BT audio codecs:", then "a2dp-source:" and "a2dp-sink:"
+/// lines listing them).
+fn built_codecs(help: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for line in help.lines().skip_while(|l| !l.starts_with("Available BT audio codecs")) {
+        let line = line.trim();
+        if let Some(list) = line.strip_prefix("a2dp-source:").or_else(|| line.strip_prefix("a2dp-sink:")) {
+            for c in list.split(',').map(str::trim).filter(|c| !c.is_empty()) {
+                if !v.iter().any(|x| x.eq_ignore_ascii_case(c)) {
+                    v.push(c.to_string());
+                }
+            }
+        }
+    }
+    v
 }
 
 fn main() {
@@ -929,6 +958,13 @@ mod tests {
             audio: false,
             profiles: vec![],
         }
+    }
+
+    #[test]
+    fn codecs_bluealsa_was_built_with() {
+        let help = "Usage:\n  bluealsa [OPTION]...\n\nAvailable BT audio codecs:\n  a2dp-source:\tSBC, MPEG24, aptX, aptX-HD\n  a2dp-sink:\tSBC, MPEG24, FastStream\n  hfp-*:\tCVSD, LC3-SWB\n";
+        assert_eq!(built_codecs(help), vec!["SBC", "MPEG24", "aptX", "aptX-HD", "FastStream"]);
+        assert!(built_codecs("no list here").is_empty());
     }
 
     #[test]
