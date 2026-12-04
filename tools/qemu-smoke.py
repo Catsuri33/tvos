@@ -163,7 +163,9 @@ try:
 
     q.key("right", "right")
     q.shot("03-home-apps-focus")
+    launched = mark()
     q.key("up", "right", "ret")  # the top bar's Settings button
+    check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     time.sleep(0.6)
     q.shot("05-settings-display")
     # Resolution, on its own screen: every resolution the simulated TV
@@ -296,7 +298,9 @@ try:
     check(wait_for("audiod info: output usb:", 15), "audiod found the USB audio device")
     check(wait_for("QEMU USB Audio, hw:1,0) [active]", 5), "the USB audio device is in use (plugged in last)")
     time.sleep(2.5)  # the shell's next audiod poll
+    launched = mark()
     q.key("home", "up", "right", "ret", "left", "down", "right")  # Settings > Sound
+    check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     time.sleep(0.6)
     q.shot("09c-settings-sound")
     q.key("down", "ret")  # the device's page (in use: first in the list)
@@ -329,7 +333,9 @@ try:
     # and it becomes the active audio output.
     check(wait_for("bt: connected to bluetoothd", 5) and wait_for("bt: adapter /org/bluez/hci0", 10),
           "btd registered its agent and found the box's adapter")
+    launched = mark()
     q.key("up", "right", "ret", "left", "down", "down")  # Settings > Remotes & devices
+    check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     check(wait_for("bt: found TVOS Test Speaker", 30), "the scan found the virtual speaker")
     time.sleep(1.5)
     q.shot("09g-bluetooth-found")
@@ -419,7 +425,9 @@ try:
 
     # Open the layout choice with a remote which advertises KEY_OK but no
     # KEY_ENTER. Choose French through a gamepad hat and its South button.
+    launched = mark()
     q.key("home", "up", "right", "ret", "left", "down", "down", "right")
+    check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     q.key(*["down"] * 30)  # Keyboard layout is always the last row
     input_bin = os.path.join(OUT, "input-fixture")
     subprocess.run([os.path.join(HOST, "..", "bin", "x86_64-linux-gcc"),
@@ -451,7 +459,9 @@ try:
 
     # The speaker is still the active output. Its Name field shows that
     # the physical position for Q now types A, and the number row types é.
+    launched = mark()
     q.key("up", "right", "ret", "left", "down", "right")  # Settings > Sound
+    check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     q.key("down", "ret", "down", "ret")  # active output > Name
     q.key("c", "q", "f", "2", "caps_lock", "2", "caps_lock")
     q.chord("ctrl", "h")  # emits neither text nor the Home shortcut
@@ -483,7 +493,9 @@ try:
     check('Some("TRIP")' in log, "exFAT label read")
     time.sleep(1)
     q.shot("11-toast-drive-connected")
+    launched = mark()
     q.key("home", "left", "left", "ret")  # Files: the first app on Home
+    check(wait_for("apps: tvos.files drew its first frame", 15, launched), "Files started as its own process and drew")
     time.sleep(0.8)
     q.shot("12-files-drives")
     q.key("right", "down", "down", "ret")  # TV Shows (folders: Movies, Photos, TV Shows)

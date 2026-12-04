@@ -285,6 +285,9 @@ impl Shell {
         let top = self.apps.running.last().map(|r| r.generation);
         let Some(r) = self.apps.running.iter_mut().find(|r| r.generation == generation) else { return };
         let image = slint::Image::from_rgba8_premultiplied(frame);
+        if r.frame.is_none() {
+            log::info!("apps: {} drew its first frame", r.id);
+        }
         r.frame = Some(image.clone());
         if top == Some(generation) {
             if let Some(ui) = self.ui.upgrade() {
