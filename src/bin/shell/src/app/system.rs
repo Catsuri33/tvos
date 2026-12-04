@@ -292,6 +292,7 @@ impl Shell {
     /// viewer to keep it.
     pub(super) fn pick_mode(&mut self, size: Option<(u32, u32)>, hz: Option<f64>, app: Option<u64>) {
         let (Some(previous), Some(mode)) = (self.display().map(|d| d.ui_mode), self.mode_for(size, hz)) else {
+            log::warn!("display: no mode for {size:?} at {hz:?} Hz");
             return self.mode_result(app, false, "No display is owned here".into());
         };
         if mode == previous {
@@ -497,6 +498,7 @@ impl Shell {
             r.kill();
             return;
         }
+        log::info!("apps: {} asks {req:?}", r.id);
         match req {
             SystemRequest::Subscribe => {
                 r.system_events = true;

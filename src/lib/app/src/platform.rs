@@ -349,7 +349,11 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
             };
             conn.set_read_timeout(None)?;
             let surface = Surface::map(APP_SURFACE_FD, welcome.surface_bytes)?;
-            let mut reader = conn.try_clone()?;
+            // The reader keeps this connection: what came in after the
+            // welcome may already be in its buffer. Requests go out on a
+            // copy.
+            let writer = conn.try_clone()?;
+            let mut reader = conn;
             let events = tx.clone();
             std::thread::Builder::new()
                 .name("shell".into())
@@ -366,7 +370,7 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
                     }
                     let _ = events.send(Msg::Closed);
                 })?;
-            let link = Link(Rc::new(Some(RefCell::new(conn))));
+            let link = Link(Rc::new(Some(RefCell::new(writer))));
             (link.clone(), welcome, Run::Shell { surface: RefCell::new(surface), link })
         }
     };
