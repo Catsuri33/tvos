@@ -25,7 +25,8 @@ with its reasons: see the [decision records](docs/decisions/).
 
 > [!WARNING]
 > TV OS is experimental. The only apps are Files and Settings: there are no
-> streaming apps, no media library and no automatic updates yet. See
+> streaming apps yet (apps can be written: see [docs/apps](docs/apps/)), no
+> media library and no automatic updates. See
 > [what's missing](#not-yet).
 
 ## Try it in a virtual machine
@@ -97,6 +98,7 @@ PC's boot menu, often F12, F10 or Esc.
 | **Input** | Remotes, keyboards and game controllers over USB ([0005](docs/decisions/0005-usb-devices.md), [0018](docs/decisions/0018-input-devices.md)) or Bluetooth ([0011](docs/decisions/0011-bluetooth.md)); the TV's own remote through HDMI-CEC |
 | **Network** | Ethernet, and, on the `intel` board, Wi-Fi with WPA2/WPA3 Personal ([0009](docs/decisions/0009-wifi.md)) |
 | **Interface** | Made for a D-pad at three metres; Home, Quick settings with notifications, and Diagnostics showing what the TV and audio devices report |
+| **Apps** | Each app its own process drawing its own UI, with the system's player, rows on Home and links between apps; Files and Settings are apps; an app can live in its own repository ([0022](docs/decisions/0022-apps.md), [docs/apps](docs/apps/)) |
 
 ### Not yet
 
@@ -145,12 +147,14 @@ flowchart TD
 
 - **The shell owns the screen.** It drives KMS and reads evdev directly;
   Slint only renders ([0002](docs/decisions/0002-shell-owns-display.md)).
+  Apps draw their own UI into memory the shell shows, and get actions,
+  never devices ([0022](docs/decisions/0022-apps.md)).
 - **Sound goes straight to ALSA**, with no sound server to resample or
   reroute it; the player resamples only when the output needs it ([0001](docs/decisions/0001-no-pipewire.md)).
 - **No kernel modules, no udev, no systemd.** If a driver isn't chosen at
   build time, it isn't there ([0006](docs/decisions/0006-no-udev-no-systemd.md)).
-- **Policy is data.** Display modes, audio formats, storage and key maps are
-  TOML files in [`policy/`](policy/).
+- **Policy is data.** Display modes, audio formats, storage, key maps and
+  apps are TOML files in [`policy/`](policy/).
 
 [docs/architecture.md](docs/architecture.md) has the whole picture.
 
@@ -203,11 +207,14 @@ buildroot/   Buildroot, pinned, never edited
 external/    BR2_EXTERNAL: defconfigs, boards (kernel configs, images), packages
 src/         Rust workspace
   bin/       init, shell, player, netd, btd, devd, audiod, cecd
-  lib/       display, media, av, alsa, dbus, input, ipc, policy, settings
-  ui/        .slint files: theme tokens, components, screens
+  apps/      the system's apps: files, settings
+  lib/       display, media, av, alsa, dbus, input, ipc, policy, settings,
+             app (the app SDK, with the design system's .slint files), app-build
+  ui/        the shell's .slint screens
+examples/    an app built outside the workspace
 policy/      what the box supports, as data
 assets/      fonts, featured titles
-docs/        architecture and decision records
+docs/        architecture, decision records, the app API (docs/apps)
 tools/       configure, flash, test and development scripts
 tests/       media expectations, hardware test plans
 ```

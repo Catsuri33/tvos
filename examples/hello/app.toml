@@ -1,0 +1,10 @@
+# Copy this folder's app.toml and the built program (as bin/hello) into
+# /data/apps/hello on the box, and Home shows it after the next start.
+id = "org.example.hello"
+name = "Hello"
+version = "0.1.0"
+exec = "bin/hello"
+color = "#6A4BC4"
+mono = "He"
+# hello://item/2 opens item 2 (Home's row of its titles links there).
+handles = ["hello"]

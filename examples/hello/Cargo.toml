@@ -1,0 +1,22 @@
+# An app outside the TV OS workspace, built the way an app in its own
+# repository is (docs/apps/building.md). Here the SDK comes from this
+# checkout; in an app's own repository it comes from git:
+#
+#   tvos-app = { git = "https://github.com/RichardDorian/tvos" }
+#   tvos-app-build = { git = "https://github.com/RichardDorian/tvos" }
+
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tvos-app = { path = "../../src/lib/app" }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+
+[build-dependencies]
+tvos-app-build = { path = "../../src/lib/app-build" }
+
+# Not a member of src/'s workspace.
+[workspace]

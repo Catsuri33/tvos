@@ -34,6 +34,8 @@ pub(super) struct PlayerView {
     pub(super) owner: Option<(u64, String)>,
     /// Where to start, once it has opened (ms).
     pub(super) start_ms: u64,
+    /// Why it stopped, when it failed: for the app that asked.
+    pub(super) error: Option<String>,
 }
 
 /// One line of the player's information panel.
@@ -151,6 +153,11 @@ impl Shell {
     }
 
     pub(super) fn stop_playback(&mut self) {
+        // The app that asked hears where it stopped (before what is known
+        // of the title is dropped).
+        let finished = self.player.state == Some(PlaybackState::Ended);
+        let error = self.player.error.take();
+        self.playback_ended(finished, error);
         self.services.player(PlayerCommand::Stop);
         self.host.video(None);
         self.player.video = false;
@@ -224,7 +231,6 @@ impl Shell {
                 self.player.state = Some(state);
                 if state == PlaybackState::Ended && self.nav.screen == Screen::Player {
                     self.stop_playback();
-                    self.playback_ended(true, None);
                 }
             }
             PlayerEvent::Position { position_ms } => self.player.position_ms = position_ms,
@@ -233,8 +239,8 @@ impl Shell {
             PlayerEvent::Error { message } => {
                 self.toast(message.clone(), 2);
                 if self.nav.screen == Screen::Player {
+                    self.player.error = Some(message);
                     self.stop_playback();
-                    self.playback_ended(false, Some(message));
                 }
             }
         }

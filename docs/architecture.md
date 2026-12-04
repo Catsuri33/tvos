@@ -14,6 +14,7 @@ settings we control; own the code wherever policy lives.
 | PID 1 | `tvos-init`: mounts, ordered start, supervision, shutdown | `/etc/tvos/services.toml` |
 | Policy | display modes, audio formats, storage, keymaps | `policy/*.toml` |
 | Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd` | our code |
+| Apps | Files, Settings, installed apps: processes the shell starts, each drawing its own UI | `/usr/share/tvos/apps`, `/data/apps`, `policy/apps.toml` |
 | Third-party daemons | `dbus-daemon`, `iwd` (Wi-Fi), `bluetoothd` (BlueZ), `bluealsa` (A2DP) | started and supervised by init; driven by netd, btd and audiod |
 | UI | Slint, used only as a renderer; we own KMS and evdev | `src/ui/*.slint` |
 
@@ -37,6 +38,11 @@ settings we control; own the code wherever policy lives.
 
 * Every process owns one socket, `/run/tvos/<name>.sock`. Messages are the
   enums in `src/lib/ipc/src/proto.rs`, one JSON document per line.
+* Apps (decision 0022) are started by the shell, not init, while they are
+  on screen: each gets a socket pair (fd 3) and shared memory to draw in
+  (fd 4). They draw their own UI with Slint; the shell shows it under its
+  overlays and gives them the remote's actions. Files and Settings are
+  apps; their API, `tvos-app`, is documented in [docs/apps](apps/).
 * The shell owns the display (decision 0002). The player decodes into a
   shared frame ring and sends position and stream info; the shell shows
   each frame when it is due and decides display mode changes (decisions
@@ -58,15 +64,19 @@ settings we control; own the code wherever policy lives.
 
 ## The UI
 
-`src/ui/` holds the design system as Slint: `theme.slint` (tokens from the
+`src/lib/app/ui/` holds the design system as Slint, shared by the shell
+and every app (imported as `@tvos`): `theme.slint` (tokens from the
 "TV OS — Launcher & Design System" canvas), `components.slint` (buttons,
 tiles, rows, switches, nav items, quick tiles, hints, toasts, dialog
-buttons) and one file per screen. Everything is drawn at 1920x1080 and
-scaled by the window scale factor for 2160p.
+buttons), `types.slint` and `choice.slint`. The shell's own screens are in
+`src/ui/` (Home, All apps, Quick settings, the player, the system
+keyboard); each app has its own in `src/apps/<app>/ui/`. Everything is
+drawn at 1920x1080 and scaled by the window scale factor for 2160p.
 
-All focus and navigation logic is a pure state machine in
-`src/bin/shell/src/nav.rs`; the `.slint` files only render it. That keeps
-D-pad behaviour unit-tested and the views dumb.
+All focus and navigation logic is a pure state machine: the shell's in
+`src/bin/shell/src/nav.rs`, each app's in its own code (Settings:
+`src/apps/settings/src/nav.rs`); the `.slint` files only render it. That
+keeps D-pad behaviour unit-tested and the views dumb.
 
 Backends (`src/bin/shell/src/platform/`):
 
@@ -115,7 +125,8 @@ Stated plainly so nothing pretends otherwise:
   curves, HLG, drivers without the VA-API filter (AMD) and frames that
   can't go on a display plane use the CPU (decisions 0012, 0017).
 * **A media library, search, profiles, a photo viewer.** The only apps
-  are Files and Settings.
+  are Files and Settings; installed apps are copied by hand into
+  `/data/apps` (no store, no sandbox yet: decision 0022).
 * **UI sounds.**
 * **Updates** (A/B with RAUC or SWUpdate).
 * **Raspberry Pi 5 target.** Only the board notes exist.

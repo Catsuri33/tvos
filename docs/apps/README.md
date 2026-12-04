@@ -1,0 +1,55 @@
+# Writing apps for TV OS
+
+An app is a program of its own, with a manifest, that the shell starts
+when the viewer opens it. It draws its own UI with [Slint](https://slint.dev)
+and the system's design system; the shell shows it full screen, gives it
+the remote's actions and keeps the volume, Quick settings and the toasts
+over it. Files and Settings are apps like any other, in `src/apps/`
+([decision 0022](../decisions/0022-apps.md)).
+
+The API is the `tvos-app` crate (`src/lib/app`) and the build helper
+`tvos-app-build` (`src/lib/app-build`). An app can live in its own
+repository: [examples/hello](../../examples/hello) is one, built outside
+this workspace.
+
+| Page | What it covers |
+|---|---|
+| [Building an app](building.md) | The crate, `build.rs`, installing it, a first app |
+| [The manifest](manifest.md) | `app.toml`: id, name, program, tile, URIs |
+| [UI and input](ui-and-input.md) | `start`, `run`, events, actions, focus, the design system, text entry |
+| [Video player](player.md) | `play`, `PlaybackEnded`, resuming |
+| [Content for Home](content.md) | `publish`: featured titles, Continue watching, rows |
+| [URIs](uri.md) | Opening links, and the links an app opens |
+| [Notifications](notifications.md) | `flash`, `notify` |
+| [System API](system.md) | What only system apps may ask |
+| [Testing](testing.md) | Headless runs and screenshots |
+| [Protocol](protocol.md) | The messages under the API, for the curious |
+
+## The life of an app
+
+1. The viewer opens it: its tile on Home or All apps, or a link it opens
+   (a card on Home, another app).
+2. The shell starts its program with a socket (fd 3) and a surface
+   (fd 4). `tvos_app::start()` connects to them.
+3. The app gets `Event::Open(None)` (its start screen) or
+   `Event::Open(Some(uri))`, and draws. Its tile shows until its first
+   frame.
+4. It gets actions while it is on screen; `Visible(false)` while the
+   player or the system keyboard covers it.
+5. Back on its first screen: it calls `app.close()`. Or the viewer presses
+   Home. Either way it gets `Event::Stop`, `run()` returns, and it has a
+   second (`stop_timeout_ms` in `policy/apps.toml`) to exit before it is
+   killed.
+
+Nothing runs in the background. What the app wants Home to show while it
+isn't running, it publishes ([content](content.md)); the shell keeps it.
+
+## Rules
+
+- Draw everything at 1920x1080 in Slint's logical pixels; the shell sets
+  the scale for 4K. Use the design system's tokens (`Theme`) and
+  components, so the app looks and moves like the system.
+- Never block the UI thread: work goes on threads, results come back with
+  `slint::invoke_from_event_loop`.
+- Back always goes back, and on the first screen it closes the app.
+- Keep what must survive in `app.data_dir()`; it is the app's alone.

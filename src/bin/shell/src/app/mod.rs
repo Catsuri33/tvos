@@ -533,7 +533,6 @@ impl Shell {
             return;
         }
         let quick_was_open = self.nav.quick_open;
-        let player_was_open = self.nav.screen == Screen::Player;
         let counts = self.counts();
         let effects = self.nav.handle(action, &counts);
         for e in effects {
@@ -543,10 +542,6 @@ impl Shell {
         if quick_was_open && !self.nav.quick_open && self.notifications.iter().any(|n| !n.read) {
             self.notifications.iter_mut().for_each(|n| n.read = true);
             self.notifications_version += 1;
-        }
-        // The player closed (Back, Home): the app that asked hears where.
-        if player_was_open && self.nav.screen != Screen::Player && self.player.state.is_none() {
-            self.playback_ended(false, None);
         }
         // Home or Power closed "Keep this refresh rate?" without an answer.
         if self.mode_confirm.is_some() && !matches!(self.nav.dialog, Some(d) if d.kind == DialogKind::ConfirmMode) {
