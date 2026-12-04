@@ -19,6 +19,9 @@ CONFIG_TIMERFD=y
 CONFIG_EVENTFD=y
 CONFIG_SHMEM=y
 CONFIG_INOTIFY_USER=y
+# flock(2): settings.toml has several writers (the shell and Settings), each
+# change made under a lock (decision 0022).
+CONFIG_FILE_LOCKING=y
 CONFIG_POSIX_TIMERS=y
 CONFIG_BINFMT_ELF=y
 CONFIG_KALLSYMS=y

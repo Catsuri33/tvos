@@ -467,12 +467,25 @@ impl Shell {
             SystemEvent::InputDevices { devices: news.1.clone() },
             SystemEvent::Apps { apps: news.2.clone() },
         ];
+        self.send_news(&events);
+        self.apps.news = Some(news);
+    }
+
+    /// The system's news as it is now.
+    pub(super) fn system_news_events(&self) -> [SystemEvent; 3] {
+        [
+            SystemEvent::Display { display: self.display_info() },
+            SystemEvent::InputDevices { devices: self.input_devices_info() },
+            SystemEvent::Apps { apps: self.app_infos() },
+        ]
+    }
+
+    fn send_news(&self, events: &[SystemEvent]) {
         for r in self.apps.running.iter().filter(|r| r.system_events) {
-            for e in &events {
+            for e in events {
                 r.send(&AppEvent::System(e.clone()));
             }
         }
-        self.apps.news = Some(news);
     }
 
     /// A system API request from the app of run `generation`.

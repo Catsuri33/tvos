@@ -177,10 +177,18 @@ impl Shell {
         let (width, height, scale) = self.app_size();
         let start = Start { generation: self.apps.next_generation, width, height, scale, preferences: self.preferences() };
         match Running::spawn(&entry, start, crate::service_sink()) {
-            Ok(r) => {
+            Ok(mut r) => {
                 // Over the player or the keyboard (a link from another
                 // app): they close first.
                 self.leave_overlays();
+                // A system app has the system's news before anything else
+                // (keys pressed while it starts are queued behind it).
+                if entry.system() {
+                    r.system_events = true;
+                    for e in self.system_news_events() {
+                        r.send(&AppEvent::System(e));
+                    }
+                }
                 r.send(&AppEvent::Open { uri });
                 self.apps.running.push(r);
                 self.nav.open_app();
