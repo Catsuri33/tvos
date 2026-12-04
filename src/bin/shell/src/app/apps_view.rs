@@ -385,7 +385,12 @@ impl Shell {
         }
         self.player.owner = Some((generation, p.url.clone()));
         self.player.start_ms = p.start_ms;
-        if !self.start_playback(p.url, NowPlaying { title: p.title, subtitle: p.subtitle }) {
+        // A file URI is escaped (`%20`); the player opens the path as it is.
+        let url = match tvos_app::uri::file_path(&p.url) {
+            Some(path) => format!("file://{}", path.display()),
+            None => p.url,
+        };
+        if !self.start_playback(url, NowPlaying { title: p.title, subtitle: p.subtitle }) {
             self.playback_ended(false, Some("The player service isn't running".into()));
         }
     }

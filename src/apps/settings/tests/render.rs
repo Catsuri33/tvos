@@ -39,3 +39,21 @@ fn settings_focused_row_is_white() {
     // Idle rows keep surface-2.
     assert_eq!(pixel(&p, 1200, 288), [0x1E, 0x22, 0x28]);
 }
+
+#[test]
+fn focus_stays_on_its_row_when_devices_appear() {
+    // On Keyboard layout (the last row of Remotes & devices), a remote
+    // shows up in the list above it: OK still opens the layouts.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
+    std::fs::create_dir_all(&dir).unwrap();
+    let event = dir.join("devices.json");
+    std::fs::write(
+        &event,
+        r#"{"type":"system","news":"input-devices","devices":[{"name":"Remote","kind":"remote","bus":"bluetooth"},{"name":"Keyboard","kind":"keyboard","bus":"usb"}]}"#,
+    )
+    .unwrap();
+    let downs = vec!["down"; 30].join(" ");
+    render("devices", &format!("tv left down down right {downs} event:{} ok down ok", event.display()));
+    let saved = std::fs::read_to_string(dir.join("data-devices/settings.toml")).unwrap();
+    assert!(saved.contains("keyboard_layout = \"french\""), "{saved}");
+}

@@ -338,11 +338,11 @@ impl Settings {
                 }
             }
             Event::TextEntered { id, text } => self.text_entered(id, text),
-            Event::System(e) => match e {
-                SystemEvent::Display { display } => self.display = display.map(|d| Rc::new(DisplayState::from_info(d))),
+            Event::System(e) => self.keep_focus(|s| match e {
+                SystemEvent::Display { display } => s.display = display.map(|d| Rc::new(DisplayState::from_info(d))),
                 SystemEvent::InputDevices { devices } => {
                     use tvos_input::{Bus, DeviceKind, InputDevice};
-                    self.input_devices = devices.map(|list| {
+                    s.input_devices = devices.map(|list| {
                         list.into_iter()
                             .map(|d| InputDevice {
                                 kind: match d.kind.as_str() {
@@ -362,10 +362,10 @@ impl Settings {
                             .collect()
                     })
                 }
-                SystemEvent::Apps { apps } => self.apps = apps,
+                SystemEvent::Apps { apps } => s.apps = apps,
                 // The shell said how it went (a toast).
                 SystemEvent::ModeResult { .. } => {}
-            },
+            }),
             Event::Stop => {
                 if self.bt_scan.take().is_some() {
                     self.bt_request(BtRequest::Scan { on: false });
@@ -413,17 +413,24 @@ impl Settings {
     /// vanish (a network joins, an interface gets an address): focus stays
     /// on the same item.
     pub fn update(&mut self, u: Update) {
-        let focused = self.rows.get(self.nav.settings_row).cloned().filter(|id| *id != RowId::Info);
-        match u {
-            Update::Net(n) => self.net = n,
-            Update::Bt(b) => self.bt = b,
-            Update::Audio(a) => self.audio = a,
-            Update::Services(s) => self.init_services = s,
-            Update::Cec(c) => self.cec = c,
+        self.keep_focus(|s| match u {
+            Update::Net(n) => s.net = n,
+            Update::Bt(b) => s.bt = b,
+            Update::Audio(a) => s.audio = a,
+            Update::Services(list) => s.init_services = list,
+            Update::Cec(c) => s.cec = c,
             Update::SettingsFile => {
-                self.store.refresh();
+                s.store.refresh();
             }
-        }
+        });
+    }
+
+    /// Change what the rows show with `f`, focus staying on the same row
+    /// where rows above it came or went (a device plugged in, a network
+    /// found).
+    fn keep_focus(&mut self, f: impl FnOnce(&mut Self)) {
+        let focused = self.rows.get(self.nav.settings_row).cloned().filter(|id| *id != RowId::Info);
+        f(self);
         if let Some(id) = focused {
             let ids = self.build_rows(self.nav.settings_cat).2;
             if let Some(i) = ids.iter().position(|x| *x == id) {
