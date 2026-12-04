@@ -91,7 +91,7 @@ PC's boot menu, often F12, F10 or Esc.
 | | |
 | --- | --- |
 | **Picture** | Refresh rate matched to the content, VRR where the GPU drives it ([0004](docs/decisions/0004-refresh-rate.md)); HDR10 and HLG output ([0013](docs/decisions/0013-hdr-output.md)), or tone mapping with four curves on SDR screens ([0012](docs/decisions/0012-tone-mapping.md)); on Intel, GPU-decoded frames go to a display plane without a copy ([0017](docs/decisions/0017-video-planes.md)) |
-| **Sound** | Dolby Digital, Dolby Digital Plus, TrueHD, DTS and DTS-HD passthrough over HDMI ([0014](docs/decisions/0014-audio-passthrough.md)); HDMI, analog, USB and Bluetooth outputs, each with its own settings ([0010](docs/decisions/0010-audio-per-device.md)); volume of outputs that get PCM only ([0015](docs/decisions/0015-volume.md)), otherwise on the TV or receiver |
+| **Sound** | Dolby Digital, Dolby Digital Plus, TrueHD, DTS and DTS-HD passthrough over HDMI ([0014](docs/decisions/0014-audio-passthrough.md)); HDMI, analog, USB and Bluetooth outputs, each with its own settings ([0010](docs/decisions/0010-audio-per-device.md)); volume of outputs that get PCM only ([0015](docs/decisions/0015-volume.md)), otherwise on the TV or receiver; Bluetooth codecs SBC, AAC, aptX, aptX HD and LDAC, chosen per device ([0021](docs/decisions/0021-bluetooth-codecs-profiles.md)) |
 | **Playback** | One FFmpeg-based player with our own clock and A/V sync; audio and subtitle track choice ([0003](docs/decisions/0003-player.md)) |
 | **Files** | FAT32, exFAT, NTFS and ext4, on USB and internal drives, mounted read-only ([0008](docs/decisions/0008-user-drives.md)) |
 | **Input** | Remotes, keyboards and game controllers over USB ([0005](docs/decisions/0005-usb-devices.md), [0018](docs/decisions/0018-input-devices.md)) or Bluetooth ([0011](docs/decisions/0011-bluetooth.md)); the TV's own remote through HDMI-CEC |
@@ -104,8 +104,8 @@ PC's boot menu, often F12, F10 or Esc.
   profiles, a photo viewer. Home's featured titles are a fixed list
   ([0016](docs/decisions/0016-home-featured.md)).
 - **Playback:** picture subtitles in separate files (`.sup`, `.idx`/`.sub`).
-- **Connectivity:** Enterprise Wi-Fi, Bluetooth headset microphones,
-  Bluetooth codecs beyond SBC.
+- **Connectivity:** Enterprise Wi-Fi, anything that uses a Bluetooth
+  headset's microphone (the profile is there, off), Bluetooth LE Audio.
 - **System:** updates, UI sounds, Raspberry Pi 5.
 
 ## Controls

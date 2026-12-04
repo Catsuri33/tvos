@@ -4320,6 +4320,7 @@ dependencies = [
  "log",
  "tvos-dbus",
  "tvos-ipc",
+ "tvos-policy",
  "tvos-settings",
  "zbus",
 ]

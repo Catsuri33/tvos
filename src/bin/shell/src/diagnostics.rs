@@ -356,6 +356,13 @@ fn device_lines(o: &AudioOutput, active: bool) -> Vec<Line> {
         l.description = join(&[rates_label(&f.rates), bits_label(&f.bits), f.max_kbps.map(|k| format!("up to {k} kbit/s")).unwrap_or_default()]);
         out.push(l);
     }
+    if !o.codecs.is_empty() {
+        // The codec in use is the format above (with its rate and bits);
+        // bluez-alsa doesn't report the bit rate.
+        let mut l = line("Codecs offered", o.codecs.join(", "));
+        l.description = "What this device and the box both take, in the order Auto prefers them.".into();
+        out.push(l);
+    }
     if !d.sample_formats.is_empty() {
         out.push(line("Sample formats", d.sample_formats.join(", ")));
     }

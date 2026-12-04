@@ -18,3 +18,20 @@ define TVOS_LINUX_BOARD_FIRMWARE
 endef
 LINUX_PRE_BUILD_HOOKS += TVOS_LINUX_BOARD_FIRMWARE
 endif
+
+# bluez-alsa (Buildroot's package) builds AAC, aptX, Opus and mSBC when their
+# libraries are there, but has no switch for FastStream (no library), LDAC
+# or LC3-SWB: they are turned on here (decision 0021). This file is read
+# after Buildroot's packages, so a late dependency wouldn't order the
+# builds; the configure step is ordered after the libraries explicitly.
+BLUEZ_ALSA_CONF_OPTS += --enable-faststream
+ifeq ($(BR2_PACKAGE_LIBLDAC),y)
+BLUEZ_ALSA_CONF_OPTS += --enable-ldac
+BLUEZ_ALSA_DEPENDENCIES += libldac
+$(BLUEZ_ALSA_TARGET_CONFIGURE): | libldac
+endif
+ifeq ($(BR2_PACKAGE_LIBLC3),y)
+BLUEZ_ALSA_CONF_OPTS += --enable-lc3-swb
+BLUEZ_ALSA_DEPENDENCIES += liblc3
+$(BLUEZ_ALSA_TARGET_CONFIGURE): | liblc3
+endif

@@ -1,0 +1,12 @@
+config BR2_PACKAGE_LIBLDAC
+	bool "libldac"
+	depends on !BR2_STATIC_LIBS
+	help
+	  Sony's LDAC Bluetooth audio encoder (AOSP's libldac, Apache-2.0),
+	  with its adaptive bit rate module, as packaged by ldacBT. bluez-alsa
+	  sends LDAC to headphones that take it (decision 0021).
+
+	  https://github.com/EHfive/ldacBT
+
+comment "libldac needs a toolchain w/ dynamic library"
+	depends on BR2_STATIC_LIBS

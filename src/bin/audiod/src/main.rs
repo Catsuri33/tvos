@@ -21,6 +21,7 @@
 
 mod bluetooth;
 mod events;
+mod receiver;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -106,6 +107,8 @@ fn output(
             latency_ms: caps.latency_ms,
             sample_formats: caps.sample_formats.clone(),
         },
+        codec: None,
+        codecs: vec![],
     }
 }
 
@@ -118,7 +121,7 @@ fn scan(
     arrivals: &mut Arrivals,
     unmuted: &mut Unmuted,
     proc_asound: &Path,
-    bluealsa: Option<(&zbus::blocking::Connection, &tvos_dbus::Objects)>,
+    bluetooth: &[bluetooth::BtOutput],
 ) -> AudioStatus {
     let mut outputs: Vec<AudioOutput> = Vec::new();
     // Order of appearance decides Auto at boot (the last one wins): built-in
@@ -159,8 +162,12 @@ fn scan(
         outputs.push(output(policy, settings, usb.device_id(), usb.name.clone(), OutputKind::Usb, &usb.caps, Some(format!("hw:{},0", usb.card))));
     }
     // Bluetooth headphones and speakers, in the order they connected.
-    for bt in bluealsa.map(|(c, objs)| bluetooth::outputs(c, objs)).unwrap_or_default() {
-        outputs.push(output(policy, settings, bt.device_id(), bt.name.clone(), OutputKind::Bluetooth, &bt.caps, Some(bt.pcm.clone())));
+    for bt in bluetooth {
+        outputs.push(AudioOutput {
+            codec: Some(bt.codec.clone()),
+            codecs: bt.codecs.clone(),
+            ..output(policy, settings, bt.device_id(), bt.name.clone(), OutputKind::Bluetooth, &bt.caps, Some(bt.pcm.clone()))
+        });
     }
     // Two identical devices: the second gets a suffix so each has its own id.
     let mut seen: HashMap<String, u32> = HashMap::new();
@@ -216,15 +223,28 @@ fn main() {
             // The shell writes the settings.
             let w = wake.clone();
             let mut settings = tvos_settings::Reader::watched(move || w.wake());
+            // Codecs and their order (decision 0021); without it, each
+            // device keeps the codec bluez-alsa agreed.
+            let bt_policy = tvos_policy::BluetoothPolicy::load().map_err(|e| log::error!("{e}")).ok();
+            let mut asked = HashMap::new();
+            let receive = bt_policy.as_ref().is_some_and(|p| p.profiles.iter().any(|x| x == "a2dp-sink"));
+            let mut receiver = receiver::Receiver::default();
             loop {
                 let conn = bus.get();
                 let objs = bluealsa.objects();
-                let bt = conn.as_ref().zip(objs.as_ref());
-                let s = scan(&policy, settings.get(), &mut arrivals, &mut unmuted, Path::new("/proc/asound"), bt);
+                let bt = match conn.as_ref().zip(objs.as_ref()) {
+                    Some((c, o)) => {
+                        let outs = bluetooth::outputs(c, o, bt_policy.as_ref());
+                        bluetooth::apply_codecs(c, &outs, settings.get(), bt_policy.as_ref(), &mut asked);
+                        outs
+                    }
+                    None => vec![],
+                };
+                let s = scan(&policy, settings.get(), &mut arrivals, &mut unmuted, Path::new("/proc/asound"), &bt);
                 if last.as_ref() != Some(&s) {
                     for o in &s.outputs {
                         log::info!(
-                            "output {} ({:?}, {}, {}){}: passthrough {:?} of {:?}, up to {} channels, PCM {} Hz {} bits, delay {} ms",
+                            "output {} ({:?}, {}, {}){}: passthrough {:?} of {:?}, up to {} channels, PCM {} Hz {} bits, delay {} ms{}",
                             o.id,
                             o.kind,
                             o.name,
@@ -235,15 +255,18 @@ fn main() {
                             o.max_pcm_channels,
                             o.pcm_rate.map_or("auto".into(), |r| r.to_string()),
                             o.pcm_sample_bits.map_or("auto".into(), |b| b.to_string()),
-                            o.delay_ms
+                            o.delay_ms,
+                            o.codec.as_ref().map_or(String::new(), |c| format!(", codec {c} of {:?}", o.codecs))
                         );
                     }
                     if s.outputs.is_empty() {
                         log::info!("no audio output connected");
                     }
                     last = Some(s.clone());
-                    shared.lock().unwrap().set_status(s);
+                    shared.lock().unwrap().set_status(s.clone());
                 }
+                let active_pcm = s.active.as_ref().and_then(|id| s.outputs.iter().find(|o| &o.id == id)).and_then(|o| o.pcm.as_deref());
+                receiver.update(receive, active_pcm);
                 wake.wait(None);
             }
         });

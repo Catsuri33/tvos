@@ -156,6 +156,11 @@ pub struct AudioDevice {
     /// not set yet, the level audio-formats.toml starts its kind at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume_percent: Option<u32>,
+    /// Bluetooth: the A2DP codec (bluez-alsa's name: AAC, aptX, LDAC...).
+    /// None: Auto, the first one bluetooth.toml prefers that the device
+    /// takes. A codec the device doesn't take counts as Auto.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
     /// Keys this build doesn't know (written by a newer one): kept as they
     /// are, so going back to an older build loses nothing.
     #[serde(flatten)]
@@ -178,6 +183,7 @@ impl Default for AudioDevice {
             pcm_bits: 0,
             pcm_channels: 0,
             volume_percent: None,
+            codec: None,
             unknown: toml::Table::new(),
         }
     }
@@ -258,6 +264,11 @@ pub struct Settings {
     /// connects by itself when in range.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bt_auto_connect_off: Vec<String>,
+    /// Profiles switched off per paired device (address → "audio",
+    /// "calls", "remote"): btd disconnects them whenever the device
+    /// connects. Everything the device offers is on otherwise.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub bt_profiles_off: std::collections::BTreeMap<String, Vec<String>>,
     /// Keys this build doesn't know (written by a newer one, before a
     /// rollback): kept as they are and written back, never a reason to
     /// throw the file away.
@@ -284,6 +295,7 @@ impl Default for Settings {
             wifi_enabled: true,
             bluetooth_enabled: true,
             bt_auto_connect_off: Vec::new(),
+            bt_profiles_off: Default::default(),
             unknown: toml::Table::new(),
         }
     }

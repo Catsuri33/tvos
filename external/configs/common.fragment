@@ -42,14 +42,24 @@ BR2_PACKAGE_TVOS=y
 BR2_PACKAGE_IWD=y
 
 # Bluetooth: BlueZ pairs and connects (controllers and keyboards through
-# HID and HID over GATT), bluez-alsa plays to headphones (A2DP, SBC).
-# btd drives both; see docs/decisions/0011-bluetooth.md.
+# HID and HID over GATT), bluez-alsa plays to headphones (A2DP). btd drives
+# both; see docs/decisions/0011-bluetooth.md. bluez-alsa builds each A2DP
+# codec whose library is here (decision 0021): AAC (fdk-aac), aptX and
+# aptX HD (libopenaptx), LDAC (libldac, our package), Opus; FastStream
+# needs none. LC3-SWB (liblc3) is for calls (HFP), off unless the policy
+# turns the profile on. Which codecs run, and in which order Auto prefers
+# them: policy/bluetooth.toml.
 BR2_PACKAGE_BLUEZ5_UTILS=y
 BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_AUDIO=y
 BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HID=y
 BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HOG=y
 # BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_NETWORK is not set
 BR2_PACKAGE_BLUEZ_ALSA=y
+BR2_PACKAGE_FDK_AAC=y
+BR2_PACKAGE_LIBOPENAPTX=y
+BR2_PACKAGE_OPUS=y
+BR2_PACKAGE_LIBLC3=y
+BR2_PACKAGE_LIBLDAC=y
 
 # FFmpeg: only what the player (src/lib/av) uses: every decoder, demuxer,
 # parser and bitstream filter, the spdif muxer (IEC 61937 passthrough),

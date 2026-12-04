@@ -122,6 +122,15 @@ def wait_for(text, timeout, since=0):
     return False
 
 
+def wait_re(pattern, timeout, since=0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if re.search(pattern, serial_text()[since:]):
+            return True
+        time.sleep(0.2)
+    return False
+
+
 HOST = os.path.join(IMAGES, "..", "host", "sbin")
 # Factory settings every run, on a data disk of our own: the image's
 # data.ext4 is the one `just run-qemu` uses.
@@ -330,6 +339,10 @@ try:
     check(wait_for("(Bluetooth, TVOS Test Speaker, bluealsa:DEV=", 15) and
           re.search(r"TVOS Test Speaker, bluealsa:DEV=[0-9A-F:]+,PROFILE=a2dp\) \[active\]", serial_text()) is not None,
           "the speaker is an audio output, in use (connected last)")
+    # The speaker's bluez-alsa has the box's codecs but no LDAC decoder:
+    # Auto takes the next in bluetooth.toml's order (decision 0021).
+    check(wait_re(r"TVOS Test Speaker, bluealsa:DEV=\S+\) \[active\]: .*codec aptX-HD of \[", 15),
+          "Auto picked aptX HD, the best codec both sides take")
     time.sleep(1.5)
     q.shot("09h-bluetooth-paired")
     # The Bluetooth switch (the first row): off powers the adapter down and
@@ -357,6 +370,15 @@ try:
     time.sleep(2.0)
     check("disconnected" not in serial_text()[at:], "the speaker stays connected")
     q.shot("09j-bluetooth-device")
+    # Its profiles (decision 0021): Remote control off disconnects AVRCP;
+    # on again connects it.
+    at = mark()
+    q.key("down", "down", "down", "ret")  # Auto connect, Disconnect, Audio, [Remote control]
+    check(wait_for("bt: TVOS Test Speaker: remote off", 10, at), "Remote control switched off on the speaker")
+    at = mark()
+    q.key("ret")
+    check(wait_re(r"bt: TVOS Test Speaker: (remote on|can't connect remote)", 15, at), "and on again")
+    time.sleep(1.0)
     q.key("left", "up")            # back to the list, the Bluetooth switch
     at = mark()
     q.key("ret")
@@ -436,6 +458,14 @@ try:
     q.chord("ctrl", "alt", "0")  # AltGr+0 types @ in AZERTY
     q.key("ret")
     q.shot("09l-azerty-device-name")
+    # Its Codec, under Name: AAC (16 bits, which the video below checks).
+    at = mark()
+    q.key("down", "ret")  # Codec: Auto, aptX-HD, aptX, [AAC], SBC, FastStream
+    time.sleep(0.4)
+    q.shot("09m-bluetooth-codec")
+    q.key("down", "down", "down", "ret")
+    check(wait_for("bluetooth: TVOS Test Speaker now AAC", 10, at), "the speaker's Codec setting switched it to AAC")
+    check(wait_for("codec AAC of [", 10, at), "audiod reports AAC in use")
     q.key("home")
 
     # Files: hot-plug a USB stick (FAT32 "MOVIES" + exFAT "TRIP").

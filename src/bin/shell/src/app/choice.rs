@@ -12,6 +12,8 @@ pub(super) enum ChoiceKind {
     PcmRate,
     PcmBits,
     PcmChannels,
+    /// The open Bluetooth device's A2DP codec.
+    Codec,
     /// Which device sound goes to.
     AudioOutput,
     ScreenSaver,
@@ -33,6 +35,8 @@ pub(super) enum ChoiceValue {
     PcmRate(u32),
     PcmBits(u32),
     PcmChannels(u32),
+    /// None = Auto; else an index in the open device's `codecs`.
+    Codec(Option<usize>),
     /// None = Auto; else an index in `audio_device_list()`.
     AudioOutput(Option<usize>),
     ScreenSaver(u32),
@@ -371,6 +375,25 @@ impl Shell {
                         .collect(),
                 )
             }
+            ChoiceKind::Codec => {
+                let codecs = pcm.map(|o| o.codecs.clone()).unwrap_or_default();
+                let auto = self.bt_auto_codec(&codecs);
+                (
+                    "Codec",
+                    "How sound is compressed on its way to this device. Every codec here is one both the device and the box take. A change takes a moment: the sound stops, then comes back.",
+                    std::iter::once(opt(
+                        "Auto",
+                        match &auto {
+                            Some(c) => format!("The best this device takes: {c} now. Order and codecs: bluetooth.toml."),
+                            None => "The best this device takes, in the order bluetooth.toml gives.".into(),
+                        },
+                        None,
+                        ChoiceValue::Codec(None),
+                    ))
+                    .chain(codecs.iter().enumerate().map(|(i, c)| opt(c, codec_description(c).into(), None, ChoiceValue::Codec(Some(i)))))
+                    .collect(),
+                )
+            }
             ChoiceKind::AudioOutput => {
                 let list = &audio_list;
                 let latest = self.audio.as_ref().and_then(|a| {
@@ -444,6 +467,10 @@ impl Shell {
             ChoiceKind::PcmChannels => {
                 self.audio_page.as_ref().zip(pcm).map(|(id, o)| ChoiceValue::PcmChannels(pcm_effective(s.audio_device(id).pcm_channels, &o.pcm_channels)))
             }
+            ChoiceKind::Codec => self.audio_page.as_ref().zip(pcm).map(|(id, o)| {
+                let saved = s.audio_device(id).codec;
+                ChoiceValue::Codec(saved.and_then(|c| o.codecs.iter().position(|x| x.eq_ignore_ascii_case(&c))))
+            }),
             ChoiceKind::AudioOutput => Some(ChoiceValue::AudioOutput(
                 s.audio_output.as_ref().and_then(|p| audio_list.iter().position(|d| &d.0 == p)),
             )),
@@ -497,6 +524,13 @@ impl Shell {
             ChoiceValue::PcmRate(v) => self.update_audio_device(|d| d.pcm_rate = v),
             ChoiceValue::PcmBits(v) => self.update_audio_device(|d| d.pcm_bits = v),
             ChoiceValue::PcmChannels(v) => self.update_audio_device(|d| d.pcm_channels = v),
+            ChoiceValue::Codec(i) => {
+                let name = i.and_then(|i| {
+                    let id = self.audio_page.as_ref()?;
+                    self.audio.as_ref()?.outputs.iter().find(|o| &o.id == id)?.codecs.get(i).cloned()
+                });
+                self.update_audio_device(|d| d.codec = name)
+            }
             ChoiceValue::AudioOutput(dev) => self.set_audio_output(dev),
             ChoiceValue::ScreenSaver(v) => self.store.update(|s| s.screen_saver_minutes = v),
             ChoiceValue::KeyboardLayout(v) => self.store.update(|s| s.keyboard_layout = v),

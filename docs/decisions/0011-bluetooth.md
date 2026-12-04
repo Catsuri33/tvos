@@ -9,8 +9,8 @@
   through uhid (`UserspaceHID`), so the kernel's HID drivers (playstation,
   microsoft, nintendo, generic) bind them exactly as over USB, and the shell
   reads them like any other controller (decision 0005).
-- **bluez-alsa** (`bluealsa -p a2dp-source`) sends sound to headphones and
-  speakers over A2DP (SBC). It is an ALSA plugin: the player opens
+- **bluez-alsa** sends sound to headphones and speakers over A2DP, with
+  the codecs and profiles `policy/bluetooth.toml` gives (decision 0021). It is an ALSA plugin: the player opens
   `bluealsa:DEV=<address>,PROFILE=a2dp` like any PCM (wrapped in `plug`,
   which converts rate and format). The plugin's delay includes the
   Bluetooth link, so the audio clock stays right.
@@ -92,6 +92,5 @@ headphones. The headless renders use a simulated `BtStatus` (`bt-demo`).
 
 ## Not done
 
-HFP/HSP (headset microphones), AAC, aptX and LDAC (SBC only), LE Audio,
-Bluetooth volume (AVRCP absolute volume: sound is attenuated in software
-like other outputs).
+LE Audio. Codecs, the A2DP sink and HFP/HSP: decision 0021. Bluetooth
+volume stays in software like other outputs (decision 0021 says why).

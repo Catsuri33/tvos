@@ -1,0 +1,25 @@
+# Bluetooth audio (decision 0021). bluez-alsa is started with these
+# (`tvos-btd --exec-bluealsa`); a change needs bluealsa restarted
+# (Settings > Diagnostics > Services, or a reboot).
+
+# A2DP codecs bluez-alsa runs, in the order Auto prefers them when a device
+# takes several. SBC is always on: every A2DP device takes it. A codec not
+# listed is off, for every device. FastStream (low latency, about SBC's
+# quality) comes after SBC: Auto never picks it, the device's Codec setting
+# can. Names as bluez-alsa spells them; only codecs this image is built
+# with (external/configs/common.fragment).
+codecs = ["LDAC", "aptX-HD", "aptX", "AAC", "SBC", "FastStream"]
+
+# LDAC's bit rate, for every LDAC device (bluez-alsa sets it for all of
+# them, not per device): "adaptive" (990 kbps, lower when the link can't
+# keep up), "high" (990), "standard" (660) or "mobile" (330).
+ldac_quality = "adaptive"
+
+# Profiles bluez-alsa offers:
+#   a2dp-source  the box plays to headphones and speakers;
+#   a2dp-sink    a phone plays to the box, heard on the active output;
+#   hfp-ag       calls and microphone of a headset (and hsp-ag, older
+#                headsets): nothing on the box uses a microphone yet.
+# A device's page (Settings > Remotes & devices) can still turn a profile
+# off for that device.
+profiles = ["a2dp-source"]

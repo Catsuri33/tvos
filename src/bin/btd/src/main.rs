@@ -12,6 +12,8 @@
 //!     next deadline (the scan lease, an Auto connect retry) wakes it;
 //!   - forwards the shell's scan / pair / connect / disconnect / forget
 //!     requests; a pair also connects the device;
+//!   - switches off, on each connection, the profiles a device's page
+//!     turned off (`bt_profiles_off`: audio, calls, remote control);
 //!   - applies each paired device's Auto connect setting
 //!     (`bt_auto_connect_off`): on, the device is trusted (it may connect
 //!     by itself) and btd connects headphones and speakers when they come
@@ -188,7 +190,8 @@ fn status(objs: &Objects, st: &State) -> BtStatus {
                 _ => return None,
             };
             let icon: String = prop(d, "Icon").unwrap_or_default();
-            let audio = prop_strings(d, "UUIDs").iter().any(|u| u == A2DP_SINK);
+            let uuids = prop_strings(d, "UUIDs");
+            let audio = uuids.iter().any(|u| u == A2DP_SINK);
             // Nothing says what it is, but it plays sound: a speaker.
             let kind = match kind(&icon, prop(d, "Appearance"), &name) {
                 BtDeviceKind::Other if audio => BtDeviceKind::Speaker,
@@ -202,6 +205,7 @@ fn status(objs: &Objects, st: &State) -> BtStatus {
                 rssi: prop(d, "RSSI"),
                 battery: ifs.get("org.bluez.Battery1").and_then(|b| prop(b, "Percentage")),
                 audio,
+                profiles: BtProfile::offered(&uuids),
                 name,
                 address,
             })
@@ -644,6 +648,51 @@ fn auto_connect(bus: &Bus, objs: &Objects, shared: &Shared, st: &BtStatus, off: 
     }
 }
 
+// ------------------------------------------------------------- profiles ----
+
+/// Each connected paired device's profiles as its page says
+/// (`bt_profiles_off`): the ones switched off are disconnected whenever it
+/// connects (BlueZ connects everything a device offers), and connected
+/// again when switched back on. `applied`: what was done for each device
+/// this connection, so nothing is asked twice.
+fn apply_profiles(bus: &Bus, objs: &Objects, st: &BtStatus, off: &std::collections::BTreeMap<String, Vec<String>>, applied: &mut HashMap<String, Vec<BtProfile>>) {
+    for d in st.devices.iter().filter(|d| d.paired) {
+        if !d.connected {
+            applied.remove(&d.address);
+            continue;
+        }
+        let want_off: Vec<BtProfile> =
+            d.profiles.iter().copied().filter(|p| off.get(&d.address).is_some_and(|v| v.iter().any(|x| x == p.as_str()))).collect();
+        let before = applied.get(&d.address).cloned().unwrap_or_default();
+        if applied.contains_key(&d.address) && before == want_off {
+            continue;
+        }
+        let Some((path, name)) = device_path(objs, &d.address) else { continue };
+        let offered: Vec<String> = OwnedObjectPath::try_from(path.as_str())
+            .ok()
+            .and_then(|p| objs.get(&p)?.get("org.bluez.Device1").map(|d| prop_strings(d, "UUIDs")))
+            .unwrap_or_default();
+        let uuids = |p: BtProfile| p.uuids().iter().filter(|u| offered.iter().any(|x| x.eq_ignore_ascii_case(u))).map(|u| u.to_string()).collect::<Vec<_>>();
+        for p in want_off.iter().filter(|p| !before.contains(p)) {
+            for u in uuids(*p) {
+                match bus.call_method(Some(BLUEZ), path.as_str(), Some("org.bluez.Device1"), "DisconnectProfile", &(u.as_str(),)) {
+                    Ok(_) => log::info!("bt: {name}: {} off", p.as_str()),
+                    Err(e) => log::info!("bt: {name}: {} off (it wasn't connected: {e})", p.as_str()),
+                }
+            }
+        }
+        for p in before.iter().filter(|p| !want_off.contains(p)) {
+            for u in uuids(*p) {
+                match bus.call_method(Some(BLUEZ), path.as_str(), Some("org.bluez.Device1"), "ConnectProfile", &(u.as_str(),)) {
+                    Ok(_) => log::info!("bt: {name}: {} on", p.as_str()),
+                    Err(e) => log::warn!("bt: {name}: can't connect {} ({u}): {e}", p.as_str()),
+                }
+            }
+        }
+        applied.insert(d.address.clone(), want_off);
+    }
+}
+
 // ----------------------------------------------------------------- main ----
 
 /// Bluetooth forever: wait for bluetoothd, register the agent, power the
@@ -667,6 +716,7 @@ fn run(shared: Shared) {
     // and when Bluetooth is switched on, so they are tried at once.
     let mut next_try: HashMap<String, Instant> = HashMap::new();
     let mut known: HashMap<String, bool> = HashMap::new();
+    let mut profiles_applied: HashMap<String, Vec<BtProfile>> = HashMap::new();
     let mut settings = tvos_settings::Reader::watched(wake);
     let follower = BLUEZ_OBJECTS.get_or_init(|| Follower::start(system, BLUEZ, "/", wake));
     loop {
@@ -756,6 +806,8 @@ fn run(shared: Shared) {
                 if managing() && st.adapter.as_ref().is_some_and(|a| a.powered) {
                     let off = settings.get().bt_auto_connect_off.clone();
                     auto_connect(&bus, &objs, &shared, &st, &off, &mut next_try);
+                    let profiles_off = settings.get().bt_profiles_off.clone();
+                    apply_profiles(&bus, &objs, &st, &profiles_off, &mut profiles_applied);
                 }
                 shared.lock().unwrap().set_status(st);
             }
@@ -785,9 +837,34 @@ fn run(shared: Shared) {
     }
 }
 
+/// Become bluez-alsa, with the codecs, LDAC rate and profiles of
+/// `bluetooth.toml` (init runs bluealsa through this, so it supervises
+/// bluealsa itself). Arguments after `--exec-bluealsa` go to bluealsa as
+/// they are; with a `-p` among them, the policy's profiles are left out.
+fn exec_bluealsa(extra: &[String]) -> ! {
+    use std::os::unix::process::CommandExt;
+    let policy = match tvos_policy::BluetoothPolicy::load() {
+        Ok(p) => p,
+        Err(e) => {
+            log::error!("{e}");
+            std::process::exit(1);
+        }
+    };
+    let own_profiles = extra.iter().any(|a| a == "-p" || a.starts_with("--profile"));
+    let mut args = policy.bluealsa_args(!own_profiles);
+    args.extend(extra.iter().cloned());
+    log::info!("bluealsa {}", args.join(" "));
+    let e = std::process::Command::new("/usr/bin/bluealsa").args(&args).exec();
+    log::error!("can't run bluealsa: {e}");
+    std::process::exit(1);
+}
+
 fn main() {
     tvos_ipc::logger::init("btd");
     let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--exec-bluealsa") {
+        exec_bluealsa(&args[i + 1..]);
+    }
     // QEMU testbed only (services.d/bt-testbed.toml).
     if let Some(hci) = args.iter().position(|a| a == "--testbed-peer").and_then(|i| args.get(i + 1)) {
         testbed_peer(hci);
@@ -850,6 +927,7 @@ mod tests {
             rssi,
             battery: None,
             audio: false,
+            profiles: vec![],
         }
     }
 

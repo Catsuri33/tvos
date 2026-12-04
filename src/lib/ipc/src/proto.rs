@@ -533,6 +533,51 @@ pub struct BtDevice {
     pub battery: Option<u8>,
     /// It plays sound (A2DP sink): it becomes an audio output when connected.
     pub audio: bool,
+    /// The profiles it offers that can be switched off on its page.
+    #[serde(default)]
+    pub profiles: Vec<BtProfile>,
+}
+
+/// A Bluetooth profile a device's page can switch off (decision 0021).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BtProfile {
+    /// A2DP: it plays the box's sound.
+    Audio,
+    /// HFP / HSP: calls and its microphone.
+    Calls,
+    /// AVRCP: its play, pause and volume buttons.
+    Remote,
+}
+
+impl BtProfile {
+    /// Its name in the settings file.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BtProfile::Audio => "audio",
+            BtProfile::Calls => "calls",
+            BtProfile::Remote => "remote",
+        }
+    }
+
+    /// The device-side UUIDs that make it up.
+    pub fn uuids(self) -> &'static [&'static str] {
+        match self {
+            // A2DP sink.
+            BtProfile::Audio => &["0000110b-0000-1000-8000-00805f9b34fb"],
+            // HFP hands-free, HSP headset.
+            BtProfile::Calls => &["0000111e-0000-1000-8000-00805f9b34fb", "00001108-0000-1000-8000-00805f9b34fb"],
+            // AVRCP target and controller.
+            BtProfile::Remote => &["0000110c-0000-1000-8000-00805f9b34fb", "0000110e-0000-1000-8000-00805f9b34fb"],
+        }
+    }
+
+    pub const ALL: [BtProfile; 3] = [BtProfile::Audio, BtProfile::Calls, BtProfile::Remote];
+
+    /// The profiles among a device's UUIDs.
+    pub fn offered(uuids: &[String]) -> Vec<BtProfile> {
+        Self::ALL.into_iter().filter(|p| p.uuids().iter().any(|u| uuids.iter().any(|x| x.eq_ignore_ascii_case(u)))).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -697,6 +742,13 @@ pub struct AudioOutput {
     /// What the device reports about itself, for Settings > Diagnostics.
     #[serde(default)]
     pub details: AudioDetails,
+    /// Bluetooth: the codec in use (A2DP), and every codec this device and
+    /// the box both take, in the order Auto prefers them
+    /// (`bluetooth.toml`), for its Codec setting.
+    #[serde(default)]
+    pub codec: Option<String>,
+    #[serde(default)]
+    pub codecs: Vec<String>,
 }
 
 /// Everything an audio device reports: its ELD for HDMI, its USB stream

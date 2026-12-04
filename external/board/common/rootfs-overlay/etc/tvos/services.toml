@@ -70,11 +70,13 @@ name = "bluetoothd"
 exec = ["/usr/libexec/bluetooth/bluetoothd", "--nodetach"]
 env = { STATE_DIRECTORY = "/data/bluetooth" }
 
-# A2DP to headphones and speakers: encodes (SBC) and sends what the player
-# writes into its ALSA PCM. audiod lists its devices as outputs.
+# A2DP to headphones and speakers: encodes (SBC, AAC, aptX, LDAC...) and
+# sends what the player writes into its ALSA PCM. audiod lists its devices
+# as outputs. Codecs and profiles come from policy/bluetooth.toml: btd
+# reads it and becomes bluealsa (decision 0021).
 [[service]]
 name = "bluealsa"
-exec = ["/usr/bin/bluealsa", "-p", "a2dp-source"]
+exec = ["/usr/bin/tvos-btd", "--exec-bluealsa"]
 
 # Our side of Bluetooth: the agent, and the shell's view and requests.
 [[service]]

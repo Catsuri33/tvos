@@ -36,6 +36,8 @@ pub(super) enum RowId {
     BtDevice(String),
     /// On the open device's page.
     BtAutoConnect,
+    /// One of its profiles, on or off.
+    BtProfile(BtProfile),
     BtConnect,
     BtDisconnect,
     BtForget,
@@ -45,6 +47,20 @@ pub(super) enum RowId {
     RestartService(String),
     Restart,
     Poweroff,
+}
+
+/// What a Bluetooth codec is, for the Codec choice.
+pub(super) fn codec_description(codec: &str) -> &'static str {
+    match codec.to_ascii_lowercase().as_str() {
+        "sbc" => "Every Bluetooth device takes it. The most delay and the lowest quality.",
+        "aac" => "Apple's headphones and many others. Better than SBC at the same rate.",
+        "aptx" => "Qualcomm-based headphones. Close to CD quality, less delay than SBC.",
+        "aptx-hd" => "aptX at 24 bits, for headphones that take it.",
+        "ldac" => "Sony's codec, up to 990 kbps. The rate is set in bluetooth.toml (ldac_quality).",
+        "faststream" => "Low delay (some gaming headsets), about SBC's quality.",
+        "opus" => "Opus, for the few devices that take it.",
+        _ => "A codec this device and the box both take.",
+    }
 }
 
 pub(super) fn surround_description(m: SurroundMode) -> &'static str {
@@ -204,7 +220,24 @@ impl Shell {
             r.kind = kind::ACTION;
             r.description = "Switch the device on first.".into();
         }
+        // What it may use (decision 0021): only the profiles it offers.
+        let off = self.store.get().bt_profiles_off.get(&d.address).cloned().unwrap_or_default();
+        for (i, p) in d.profiles.iter().enumerate() {
+            let (label, what) = match p {
+                BtProfile::Audio => ("Audio", "Plays the box's sound."),
+                BtProfile::Calls => ("Calls & microphone", "Its microphone, for calls (HFP/HSP). Nothing on the box uses it yet."),
+                BtProfile::Remote => ("Remote control", "Its play, pause and track buttons (AVRCP)."),
+            };
+            let r = rows.push(RowId::BtProfile(*p), label, "");
+            r.kind = kind::SWITCH;
+            r.on = !off.iter().any(|x| x == p.as_str());
+            r.description = if r.on { what.to_string() } else { format!("Off: disconnected whenever it connects. {what}") }.into();
+            if i == 0 {
+                r.header = "PROFILES".into();
+            }
+        }
         let r = rows.push(RowId::BtForget, "Forget this device", "");
+        r.header = "PAIRING".into();
         r.kind = kind::ACTION;
         r.tone = tone::DANGER;
         r.description = "Removes the pairing. To use it again, pair it again from the list.".into();
@@ -386,6 +419,21 @@ impl Shell {
                             off.remove(i);
                         }
                         None => off.push(address),
+                    }
+                })
+            }
+            RowId::BtProfile(p) => {
+                let Some(address) = self.bt_page.clone() else { return };
+                self.store.update(|s| {
+                    let off = s.bt_profiles_off.entry(address.clone()).or_default();
+                    match off.iter().position(|x| x == p.as_str()) {
+                        Some(i) => {
+                            off.remove(i);
+                        }
+                        None => off.push(p.as_str().into()),
+                    }
+                    if off.is_empty() {
+                        s.bt_profiles_off.remove(&address);
                     }
                 })
             }
@@ -859,6 +907,12 @@ impl Shell {
         rows.finish()
     }
 
+    /// The codec Auto picks among `codecs` (bluetooth.toml's order).
+    pub(super) fn bt_auto_codec(&self, codecs: &[String]) -> Option<String> {
+        let policy = tvos_policy::BluetoothPolicy::load().ok()?;
+        policy.auto_codec(codecs).cloned()
+    }
+
     /// One device's own settings page.
     pub(super) fn audio_device_rows(&self, id: &str) -> (Vec<SettingRow>, Vec<RowId>) {
         let s = self.store.get();
@@ -892,8 +946,23 @@ impl Shell {
         }
         .into();
 
+        // Bluetooth: how sound gets there (decision 0021).
+        let bt = out.filter(|o| o.kind == OutputKind::Bluetooth && !o.codecs.is_empty());
+        if let Some(o) = bt {
+            let now = o.codec.clone().unwrap_or_default();
+            let chosen = dev.codec.as_ref().filter(|c| o.codecs.iter().any(|x| x.eq_ignore_ascii_case(c)));
+            let value = match chosen {
+                Some(c) => c.clone(),
+                None => format!("Auto · {now}"),
+            };
+            let r = rows.push(RowId::Choice(ChoiceKind::Codec), "Codec", value);
+            r.header = "SOUND".into();
+            r.description = format!("In use: {now}. This device takes {}.", o.codecs.join(", ")).into();
+        }
         let r = rows.push(RowId::Choice(ChoiceKind::Surround), "Surround sound", dev.surround.label());
-        r.header = "SOUND".into();
+        if bt.is_none() {
+            r.header = "SOUND".into();
+        }
         r.description = surround_description(dev.surround).into();
 
         rows.push(RowId::Choice(ChoiceKind::AudioDelay), "Audio delay", delay_label(dev.delay_ms)).description =

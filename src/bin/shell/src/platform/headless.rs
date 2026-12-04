@@ -285,6 +285,8 @@ pub fn run(script: &str, connect: bool) {
                 pcm_sample_bits: None,
                 volume_percent: pass.is_empty().then_some(50),
                 details: AudioDetails::default(),
+                codec: None,
+                codecs: vec![],
             };
             let f = |name: &str, channels, rates: &[u32], bits: &[u32], max_kbps| AudioFormatCaps {
                 name: name.into(),
@@ -330,6 +332,18 @@ pub fn run(script: &str, connect: bool) {
                         details: headset,
                         ..out("usb:046d:0a44:Logitech USB Headset", "Logitech USB Headset", OutputKind::Usb, &[], 2, "hw:1,0")
                     },
+                    AudioOutput {
+                        details: AudioDetails {
+                            connection: "Bluetooth".into(),
+                            card: "bluez-alsa".into(),
+                            chip: Some("A2DP · AAC".into()),
+                            formats: vec![f("AAC", 2, &[48000], &[16], None)],
+                            ..Default::default()
+                        },
+                        codec: Some("AAC".into()),
+                        codecs: vec!["LDAC".into(), "aptX".into(), "AAC".into(), "SBC".into()],
+                        ..out("bt:AC:80:0A:00:00:02:WH-1000XM4", "WH-1000XM4", OutputKind::Bluetooth, &[], 2, "bluealsa:DEV=AC:80:0A:00:00:02,PROFILE=a2dp")
+                    },
                 ],
                 active: Some("usb:046d:0a44:Logitech USB Headset".into()),
                 volume_method: Some(VolumeMethod::Software),
@@ -349,6 +363,7 @@ pub fn run(script: &str, connect: bool) {
                 rssi,
                 battery,
                 audio,
+                profiles: if audio { vec![BtProfile::Audio, BtProfile::Calls, BtProfile::Remote] } else { vec![] },
             };
             let status = BtStatus {
                 adapter: Some(BtAdapter { name: "TV OS".into(), address: "8C:F8:C5:12:34:56".into(), powered: true, discovering: true }),
