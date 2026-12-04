@@ -74,3 +74,11 @@ are checked against the hardware clock, so a box whose clock is wrong can
 only use HTTP. A certificate signed by a private authority is refused.
 Either way the app says the certificate isn't accepted, and doesn't advise
 typing `http://`.
+
+**Next up on Home.** The server's Next up list (the next episode of each
+show being watched) is published as Home's Up next row (decision 0022),
+ten cards at most, each episode's still kept in the app's data folder for
+Home to read. It is fetched again when the app starts signed in, after
+signing in and a few seconds after playback stops (the server has then
+heard where it stopped); signing out takes it off Home. A card opens
+`jellyfin://item/<id>`, which plays the episode from where it was left.

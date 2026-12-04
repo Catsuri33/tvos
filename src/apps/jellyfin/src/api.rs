@@ -459,6 +459,15 @@ impl Api {
         ))
     }
 
+    /// The next episode of each show being watched (Jellyfin's Next up):
+    /// the one left in the middle, else the one after the last watched.
+    pub fn next_up(&self, limit: usize) -> Result<Items, Error> {
+        self.items(&format!(
+            "/Shows/NextUp?userId={}&limit={limit}&fields=Overview&enableImageTypes=Primary&imageTypeLimit=1",
+            self.user_id()
+        ))
+    }
+
     pub fn seasons(&self, series: &str) -> Result<Items, Error> {
         self.items(&format!("/Shows/{series}/Seasons?userId={}&fields=Overview&limit={MAX_CHILDREN}", self.user_id()))
     }

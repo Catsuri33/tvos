@@ -9,3 +9,6 @@ mono = "Je"
 icon = "film"
 # The logo on its gradient, filling the tile (assets/apps/README.md).
 icon_file = "jellyfin-tile.png"
+# jellyfin://item/<id>: the cards of its Next up row on Home play that
+# episode.
+handles = ["jellyfin"]

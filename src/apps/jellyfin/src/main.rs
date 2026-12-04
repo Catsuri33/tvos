@@ -11,6 +11,7 @@
 mod api;
 mod demo;
 mod nav;
+mod next_up;
 mod session;
 
 slint::include_modules!();
@@ -52,6 +53,9 @@ const POSTER_WORKERS: usize = 3;
 const MAX_DECODE_BYTES: u64 = 48 << 20;
 /// How often the server is asked whether the code was entered, and how long.
 const CODE_POLL: Duration = Duration::from_secs(2);
+/// How long after playback stops Next up is fetched again: the server
+/// first hears where it stopped.
+const NEXT_UP_AFTER_PLAYBACK: Duration = Duration::from_secs(3);
 const CODE_LIFE: Duration = Duration::from_secs(600);
 /// Longest address, user name or password typed for a server.
 const MAX_TYPED: u32 = 128;
@@ -563,8 +567,13 @@ impl Jellyfin {
 
     fn event(&mut self, e: Event) {
         match e {
-            // Jellyfin opens no links: either way, its start.
-            Event::Open(_) => self.launched(),
+            Event::Open(uri) => {
+                self.launched();
+                // A card of Home's Next up row: play that episode.
+                if let Some(id) = uri.as_deref().and_then(next_up::item_of) {
+                    self.play_id(id.to_string());
+                }
+            }
             Event::Action { action, .. } => self.action(action),
             Event::Preferences(p) => {
                 if let Some(ui) = self.ui.upgrade() {
@@ -654,7 +663,10 @@ impl Jellyfin {
         match self.place() {
             Place::Setup if self.session.server.is_some() => self.load_users(),
             Place::Setup => {}
-            _ => self.load_section(),
+            _ => {
+                self.load_section();
+                self.refresh_next_up();
+            }
         }
     }
 
@@ -989,6 +1001,7 @@ impl Jellyfin {
         self.save();
         self.nav.reset();
         self.load_section();
+        self.refresh_next_up();
     }
 
     /// `missed`: the viewer didn't ask for it, keep it in the
@@ -999,6 +1012,9 @@ impl Jellyfin {
         self.session.user = None;
         self.save();
         self.nav.reset();
+        // Home's row was this account's.
+        self.app.unpublish(next_up::CHANNEL);
+        next_up::forget(&next_up::dir(self.app.data_dir()));
         if missed {
             self.app.notify(why, Tone::Info);
         } else {
@@ -1402,7 +1418,44 @@ impl Jellyfin {
         if self.playing.as_ref().is_some_and(|p| p.url == r.url) {
             self.tell(Report::Stopped, r.position_ms, true);
             self.playing = None;
+            // Next up changes with what was watched, once the server has
+            // heard where it stopped.
+            slint::Timer::single_shot(NEXT_UP_AFTER_PLAYBACK, || with(|j| j.refresh_next_up()));
         }
+    }
+
+    /// Play item `id` from where it was left (a card on Home).
+    fn play_id(&mut self, id: String) {
+        if self.session.user.is_none() {
+            return self.app.flash("Sign in to Jellyfin to play it", Tone::Info);
+        }
+        self.ask(
+            move |api| api.item(&id),
+            |j, r| match r {
+                Ok(item) => {
+                    let at = item.resume_ms();
+                    j.play(item, at);
+                }
+                Err(e) => j.app.flash(explain(&e), Tone::Warning),
+            },
+        );
+    }
+
+    /// Fetch Next up and put it on Home (an empty list takes the row off).
+    fn refresh_next_up(&mut self) {
+        if self.session.user.is_none() {
+            return;
+        }
+        let dir = next_up::dir(self.app.data_dir());
+        self.ask(
+            move |api| next_up::fetch(&api, &dir),
+            |j, r| match r {
+                Ok(items) if items.is_empty() => j.app.unpublish(next_up::CHANNEL),
+                Ok(items) => j.app.publish(next_up::channel(&items)),
+                // Home keeps the row it had.
+                Err(e) => log::warn!("jellyfin: Next up: {}", explain(&e)),
+            },
+        );
     }
 
     /// The app is stopped: give the server a moment to hear where playback
