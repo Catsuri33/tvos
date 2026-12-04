@@ -332,6 +332,10 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
                 return Err(Error::NotStarted);
             }
             use std::os::fd::FromRawFd;
+            // Programs the app starts don't get the socket or the surface.
+            for fd in [APP_SOCKET_FD, APP_SURFACE_FD] {
+                unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+            }
             let stream = unsafe { std::os::unix::net::UnixStream::from_raw_fd(APP_SOCKET_FD) };
             let mut conn = Connection::new(stream)?;
             conn.send(&AppRequest::Hello { protocol: APP_PROTOCOL })?;

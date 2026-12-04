@@ -103,10 +103,11 @@ impl Shell {
     }
 
     /// Everything that plays goes through here: one player, one screen.
-    pub(super) fn start_playback(&mut self, uri: String, now: NowPlaying) {
+    /// Whether it could start.
+    pub(super) fn start_playback(&mut self, uri: String, now: NowPlaying) -> bool {
         if !self.player.connected && !self.try_player() {
             self.toast("The player service isn't running", 2);
-            return;
+            return false;
         }
         self.player.now = Some(now);
         self.player.stats = None;
@@ -124,6 +125,7 @@ impl Shell {
         self.revert_mode_at = None;
         self.nav.open_player();
         self.show_controls();
+        true
     }
 
     /// Tell the player the screen its frames are for: size, signal, and

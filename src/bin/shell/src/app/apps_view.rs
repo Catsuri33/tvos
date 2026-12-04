@@ -159,14 +159,15 @@ impl Shell {
     pub(super) fn launch(&mut self, id: &str, uri: Option<String>) {
         if let Some(k) = self.apps.running.iter().position(|r| r.id == id && !r.stopping) {
             // Open already: back to it, closing what was opened over it.
+            self.leave_overlays();
             self.nav.back_to_app(k);
             for mut r in self.apps.running.drain(k + 1..) {
                 r.stop(self.apps.stop_timeout);
             }
-            self.player_left_for_app();
             if uri.is_some() {
                 self.apps.running[k].send(&AppEvent::Open { uri });
             }
+            self.after_apps_changed();
             return;
         }
         let Some(entry) = self.apps.registry.get(id).cloned() else {
@@ -177,6 +178,9 @@ impl Shell {
         let start = Start { generation: self.apps.next_generation, width, height, scale, preferences: self.preferences() };
         match Running::spawn(&entry, start, crate::service_sink()) {
             Ok(r) => {
+                // Over the player or the keyboard (a link from another
+                // app): they close first.
+                self.leave_overlays();
                 r.send(&AppEvent::Open { uri });
                 self.apps.running.push(r);
                 self.nav.open_app();
@@ -195,9 +199,15 @@ impl Shell {
         }
     }
 
-    /// The player was on screen and an app comes over it: playback stops.
-    fn player_left_for_app(&mut self) {
-        if self.player.state.is_some() && self.nav.screen != Screen::Player {
+    /// The player and the keyboard close (an app comes over them, or the
+    /// app under them goes): playback stops and tells its app where; the
+    /// app that asked for text gets none.
+    fn leave_overlays(&mut self) {
+        if self.nav.screen == Screen::Keyboard {
+            self.nav.close_keyboard();
+            self.text_entered(None);
+        }
+        if self.player.state.is_some() {
             self.stop_playback();
         }
     }
@@ -266,6 +276,7 @@ impl Shell {
         let Some(k) = self.apps.running.iter().position(|r| r.generation == generation) else { return };
         let name = self.apps.registry.get(&self.apps.running[k].id).map(|a| a.manifest.name.clone()).unwrap_or_default();
         // It and whatever was opened over it go.
+        self.leave_overlays();
         self.nav.back_to_app(k);
         for mut r in self.apps.running.drain(k + 1..) {
             r.stop(self.apps.stop_timeout);
@@ -360,9 +371,15 @@ impl Shell {
 
     /// Play for an app, with the system player.
     fn app_play(&mut self, generation: u64, p: PlayRequest) {
+        // Something plays already: it stops, and its app hears where.
+        if self.player.state.is_some() {
+            self.stop_playback();
+        }
         self.player.owner = Some((generation, p.url.clone()));
         self.player.start_ms = p.start_ms;
-        self.start_playback(p.url, NowPlaying { title: p.title, subtitle: p.subtitle });
+        if !self.start_playback(p.url, NowPlaying { title: p.title, subtitle: p.subtitle }) {
+            self.playback_ended(false, Some("The player service isn't running".into()));
+        }
     }
 
     /// Playback the app of `owner` asked for ended: tell it where.

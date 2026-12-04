@@ -24,7 +24,8 @@ endif
 TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude buildroot --exclude output --exclude 'output-*' \
 	--exclude src/target --exclude .git --exclude docs --exclude tests \
-	--exclude dl --exclude shots --exclude target-data --exclude tools
+	--exclude dl --exclude shots --exclude target-data --exclude tools \
+	--exclude examples
 
 TVOS_BINS = init shell player netd btd devd audiod cecd files settings
 

@@ -349,7 +349,7 @@ pub struct Store {
     path: PathBuf,
     settings: Settings,
     /// What is on disk, as last read or written: the time and size it had.
-    stamp: Option<(std::time::SystemTime, u64)>,
+    stamp: Option<(std::time::SystemTime, u64, u64)>,
     /// Changed in memory (`update_later`) and not written yet: since when,
     /// and the changes.
     dirty_since: Option<std::time::Instant>,
@@ -360,8 +360,11 @@ pub struct Store {
 /// one write, not one per step.
 pub const DEFERRED_WRITE: std::time::Duration = std::time::Duration::from_secs(1);
 
-fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
-    std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
+/// Every write makes a new file (renamed over the old one): its inode
+/// tells writes apart even within one tick of the clock.
+fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())))
 }
 
 /// The file's settings. A missing file means defaults; a corrupt file is
@@ -449,13 +452,20 @@ impl Store {
     /// Change settings and persist them (with any change still pending),
     /// on top of the file as it is now.
     pub fn update(&mut self, f: impl Fn(&mut Settings) + Send + 'static) -> std::io::Result<()> {
+        // Compared with the file as it is, not an old copy of it.
+        self.refresh();
         let mut probe = self.settings.clone();
         f(&mut probe);
         if probe == self.settings && self.pending.is_empty() {
             return Ok(());
         }
         self.pending.push(Box::new(f));
-        self.write()
+        let r = self.write();
+        if r.is_err() {
+            // Not saved, and the caller says so: not applied later either.
+            self.pending.pop();
+        }
+        r
     }
 
     /// Change settings in memory now, write them `DEFERRED_WRITE` after
@@ -463,6 +473,7 @@ impl Store {
     /// times a second, each write being two fsyncs. Other processes see
     /// the change once written.
     pub fn update_later(&mut self, f: impl Fn(&mut Settings) + Send + 'static) {
+        self.refresh();
         let mut next = self.settings.clone();
         f(&mut next);
         if next != self.settings {
@@ -525,8 +536,8 @@ impl Store {
 /// `get` instead, for callers without a loop to wake.
 pub struct Reader {
     path: PathBuf,
-    /// Modification time and size of the copy in memory.
-    stamp: Option<(std::time::SystemTime, u64)>,
+    /// Modification time, size and inode of the copy in memory.
+    stamp: Option<(std::time::SystemTime, u64, u64)>,
     settings: Settings,
     /// Watched: set when the file changed since the last `get`.
     changed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -580,7 +591,7 @@ impl Reader {
             Some(_) => true,
             None => false,
         };
-        let stamp = std::fs::metadata(&self.path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+        let stamp = stamp(&self.path);
         if told || stamp != self.stamp {
             self.stamp = stamp;
             self.settings = match std::fs::read_to_string(&self.path) {
