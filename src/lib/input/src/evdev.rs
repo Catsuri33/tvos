@@ -608,7 +608,7 @@ impl EvdevReader {
                 let action = dev.pad.as_ref().and_then(|_| self.gamepad.get(&code))
                     .or_else(|| self.keymap.get(&code)).copied();
                 if value != 1 {
-                    if value == 0 && action == Some(Action::Ok) {
+                    if value == 0 && matches!(action, Some(Action::Ok | Action::Home)) {
                         out.push(InputEvent { action, release: true, ..Default::default() });
                     }
                     continue;
@@ -738,6 +738,15 @@ mod tests {
         out.clear();
         r.feed(0, &[key(103, 1), syn(SYN_REPORT), key(103, 0), syn(SYN_REPORT)], Instant::now(), &mut out);
         assert_eq!(out.len(), 1, "Up: its press only");
+    }
+
+    #[test]
+    fn home_reports_its_release() {
+        let mut r = reader_with_two_keyboards();
+        let mut out = vec![];
+        r.feed(0, &[key(102, 1), syn(SYN_REPORT), key(102, 0), syn(SYN_REPORT)], Instant::now(), &mut out); // KEY_HOME
+        let events: Vec<_> = out.iter().map(|e| (e.action, e.release)).collect();
+        assert_eq!(events, [(Some(tvos_ipc::Action::Home), false), (Some(tvos_ipc::Action::Home), true)]);
     }
 
     #[test]

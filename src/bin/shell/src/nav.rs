@@ -365,6 +365,19 @@ impl Nav {
         self.quick_notif = None;
     }
 
+    /// Home held (decision 0025): quick settings over whatever is on
+    /// screen, the player and apps included. A dialog closes, a tile being
+    /// moved goes back to its place.
+    pub fn home_held(&mut self) -> Vec<Effect> {
+        if self.screen == Screen::Splash {
+            return vec![];
+        }
+        self.dialog = None;
+        let moving = std::mem::take(&mut self.home_moving);
+        self.open_quick();
+        vec![if moving { Effect::MoveDone(false) } else { Effect::Moved }]
+    }
+
     /// Open the audio output list in quick settings, focus on `focus`.
     pub fn open_quick_audio(&mut self, focus: usize) {
         self.quick_audio = Some(focus);
@@ -1058,6 +1071,28 @@ mod tests {
         n.open_app();
         assert_eq!(n.handle(Action::Power, &c), vec![Effect::PowerButton]);
         assert!(n.dialog.is_none(), "the shell opens the menu only if set to");
+    }
+
+    #[test]
+    fn holding_home_opens_quick_settings_over_anything() {
+        let mut n = booted();
+        n.open_player();
+        assert_eq!(n.home_held(), vec![Effect::Moved]);
+        assert!(n.quick_open);
+        assert_eq!(n.screen, Screen::Player, "the player stays under the panel");
+        let mut n = booted();
+        n.open_app();
+        n.open_power_dialog();
+        n.home_held();
+        assert!(n.quick_open && n.dialog.is_none());
+        let mut n = booted();
+        n.home_moving = true;
+        assert_eq!(n.home_held(), vec![Effect::MoveDone(false)]);
+        assert!(!n.home_moving);
+        let mut n = Nav::default();
+        assert_eq!(n.screen, Screen::Splash);
+        assert_eq!(n.home_held(), vec![]);
+        assert!(!n.quick_open);
     }
 
     #[test]

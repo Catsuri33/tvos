@@ -45,8 +45,9 @@ system's 8 steps a second.
 
 The app gets `Up`, `Down`, `Left`, `Right`, `Ok`, `Back`, `PlayPause`,
 `Play`, `Pause`, `Stop`, `FastForward`, `Rewind`, `Info` and `Tracks`.
-The system keeps `Home` (back to Home, every app stopped), `Menu` (Quick
-settings), `VolumeUp`, `VolumeDown`, `Mute` and `Power`.
+The system keeps `Home` (pressed: back to Home, every app stopped; held:
+Quick settings over the app), `Menu` (Quick settings), `VolumeUp`,
+`VolumeDown`, `Mute` and `Power`.
 
 Back is the app's: it goes back one screen, and on the first one the app
 calls `app.close()`.

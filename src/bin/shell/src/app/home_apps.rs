@@ -8,6 +8,10 @@ use super::*;
 /// press opens the app, when OK is released.
 pub(super) const HOLD: Duration = Duration::from_millis(500);
 
+/// How long Home is held before quick settings open (decision 0025). A
+/// shorter press goes Home, when Home is released.
+pub(super) const HOME_HOLD: Duration = Duration::from_millis(500);
+
 /// A tile being moved: Home's row as it was before, to go back to.
 pub(super) struct Moving {
     pub(super) before: Vec<String>,
@@ -84,6 +88,40 @@ impl Shell {
     /// When holding OK opens the options.
     pub(super) fn hold_due(&self) -> Option<Instant> {
         self.ok_held_since.map(|t| t + HOLD)
+    }
+
+    /// Home went down (from a source that reports its release: evdev, the
+    /// desktop window, a script). It waits: released soon it goes Home,
+    /// held it opens quick settings. Asleep, the key only wakes the box, as
+    /// any key does. Whether it was taken.
+    pub(super) fn home_pressed(&mut self) -> bool {
+        if self.asleep || self.nav.screen == Screen::Splash {
+            return false;
+        }
+        self.home_held_since = Some(Instant::now());
+        self.arm_tick();
+        true
+    }
+
+    /// Home went up: a short press goes Home.
+    pub(super) fn home_released(&mut self) {
+        if self.home_held_since.take().is_some() {
+            self.action(Action::Home);
+        }
+    }
+
+    /// Home held long enough: quick settings (from `tick`).
+    pub(super) fn home_hold_check(&mut self, now: Instant) -> bool {
+        match self.home_held_since {
+            Some(t) if now.duration_since(t) >= HOME_HOLD => {
+                self.home_held_since = None;
+                self.last_input = now;
+                self.cache = None;
+                self.navigate(|nav, _| nav.home_held());
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The focused app tile's options.

@@ -32,8 +32,8 @@ pub struct InputEvent {
     /// `true` for synthesized repeats while a key is held.
     pub repeat: bool,
     /// The key that gave `action` went up (nothing else is set but
-    /// `action`). Only OK's release is reported: the shell tells a press
-    /// from a hold with it (decision 0023).
+    /// `action`). Only OK's and Home's releases are reported: the shell
+    /// tells a press from a hold with them (decisions 0023, 0025).
     pub release: bool,
 }
 

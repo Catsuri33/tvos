@@ -207,6 +207,9 @@ pub struct Shell {
     /// OK went down on an app tile then: released soon, it opens the app;
     /// held, its options.
     ok_held_since: Option<Instant>,
+    /// Home went down then: released soon, it goes Home; held, quick
+    /// settings open (decision 0025).
+    home_held_since: Option<Instant>,
     /// The app whose options are open.
     app_menu: Option<String>,
     /// A tile is being moved along Home's row.
@@ -364,6 +367,7 @@ impl Shell {
             home_ids: Vec::new(),
             m_home_apps: Rc::new(VecModel::default()),
             ok_held_since: None,
+            home_held_since: None,
             app_menu: None,
             home_move: None,
             input_devices: None,
@@ -550,9 +554,15 @@ impl Shell {
             self.sync();
             return;
         }
+        self.navigate(|nav, counts| nav.handle(action, counts));
+    }
+
+    /// A change of place in `nav`, its effects applied and what follows
+    /// from them, then the window.
+    fn navigate(&mut self, f: impl FnOnce(&mut Nav, &Counts) -> Vec<Effect>) {
         let quick_was_open = self.nav.quick_open;
         let counts = self.counts();
-        let effects = self.nav.handle(action, &counts);
+        let effects = f(&mut self.nav, &counts);
         for e in effects {
             self.apply(e);
         }
@@ -899,7 +909,7 @@ impl Shell {
                 }
             }
         }
-        if self.hold_check(now) {
+        if self.hold_check(now) || self.home_hold_check(now) {
             return;
         }
         self.tick_rest(now);
@@ -933,6 +943,7 @@ impl Shell {
             on(self.nav.screen == Screen::Player, self.player.controls_until),
             on(playing, self.player.progress_at),
             self.hold_due(),
+            self.home_held_since.map(|t| t + HOME_HOLD),
         ]
         .into_iter()
         .flatten()

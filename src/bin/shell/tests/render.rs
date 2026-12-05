@@ -79,6 +79,19 @@ fn quick_settings_panel_slides_in() {
 }
 
 #[test]
+fn holding_home_opens_quick_settings_and_tapping_it_goes_home() {
+    // From All apps (the last tile on Home's row): Home held opens quick
+    // settings over it.
+    let p = render("home-hold", "boot right right right ok home-hold wait:400");
+    assert_eq!(pixel(&p, 1900, 700), SURFACE_1, "panel surface at the right edge");
+    assert_eq!(pixel(&p, 1450, 300), FOCUS, "first tile focused");
+    // Tapped, it goes Home: no panel, focus back on Home's All apps tile.
+    let p = render("home-tap", "boot right right right ok home-tap wait:400");
+    assert_ne!(pixel(&p, 1900, 700), SURFACE_1, "no panel");
+    assert_eq!(pixel(&p, 801, 919), FOCUS, "focus ring on Home's All apps tile");
+}
+
+#[test]
 fn holding_ok_on_a_tile_takes_it_off_home() {
     // Hold OK on Files: its options; Remove from Home.
     let p = render("home-remove", "boot hold down ok");

@@ -253,16 +253,19 @@ pub fn run(script: &str, connect: bool) {
             // Underscores stand for spaces (steps are split on whitespace).
             with_shell(|s| s.type_text(&text.replace('_', " ")));
             advance(300);
-        } else if step == "hold" || step == "tap" {
-            // OK held down for 0.7 s, or tapped (0.1 s), as a remote does:
-            // on an app tile, the hold opens its options, the tap the app.
-            let ok = |release| tvos_input::InputEvent { action: Some(tvos_ipc::Action::Ok), release, ..Default::default() };
-            with_shell(|s| s.input(ok(false)));
+        } else if matches!(step, "hold" | "tap" | "home-hold" | "home-tap") {
+            // OK (or Home) held down for 0.7 s, or tapped (0.1 s), as a
+            // remote does: on an app tile, holding OK opens its options,
+            // tapping it the app; holding Home opens quick settings,
+            // tapping it goes Home.
+            let action = if step.starts_with("home") { tvos_ipc::Action::Home } else { tvos_ipc::Action::Ok };
+            let key = |release| tvos_input::InputEvent { action: Some(action), release, ..Default::default() };
+            with_shell(|s| s.input(key(false)));
             // The hold is timed on the real clock: let it pass too.
-            let held = if step == "hold" { 700 } else { 100 };
+            let held = if step.ends_with("hold") { 700 } else { 100 };
             std::thread::sleep(Duration::from_millis(held));
             advance(held);
-            with_shell(|s| s.input(ok(true)));
+            with_shell(|s| s.input(key(true)));
             advance(400);
         } else if step == "featured-next" {
             with_shell(|s| s.featured_next());

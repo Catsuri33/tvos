@@ -115,19 +115,21 @@ fn run_desktop() {
     let ui = AppWindow::new().expect("create window");
     start(&ui, services::Services::start(service_sink()), Rc::new(app::NoHost), Some(Duration::from_millis(1200)));
     let shortcuts = keys::load_optional_keymap("keyboard");
+    let up_shortcuts = shortcuts.clone();
     ui.on_key(move |text, repeat| {
         let ev = keys::desktop_key(&text, repeat, &shortcuts);
         let handled = ev.action.is_some() || ev.text.is_some() || ev.erase || ev.submit;
         with_shell(|s| s.input(ev));
         handled
     });
-    ui.on_key_up(|text| {
-        // Only OK's release matters (a press or a hold on an app tile).
-        let ok = text == slint::SharedString::from(slint::platform::Key::Return).as_str();
-        if ok {
-            with_shell(|s| s.input(tvos_input::InputEvent { action: Some(tvos_ipc::Action::Ok), release: true, ..Default::default() }));
+    ui.on_key_up(move |text| {
+        // Only OK's and Home's releases matter (a press or a hold).
+        use tvos_ipc::Action;
+        let action = keys::desktop_key(&text, false, &up_shortcuts).action.filter(|a| matches!(a, Action::Ok | Action::Home));
+        if action.is_some() {
+            with_shell(|s| s.input(tvos_input::InputEvent { action, release: true, ..Default::default() }));
         }
-        ok
+        action.is_some()
     });
     ui.run().expect("event loop");
     with_shell(|s| s.flush_settings());

@@ -138,14 +138,21 @@ impl Shell {
                 return self.keyboard_edit(Key::Char(c));
             }
         }
-        // OK on an app tile: a press or a hold, told apart by its release.
+        // OK on an app tile, and Home: a press or a hold, told apart by
+        // the release.
         if ev.release {
-            if ev.action == Some(Action::Ok) {
-                self.ok_released();
+            match ev.action {
+                Some(Action::Ok) => self.ok_released(),
+                Some(Action::Home) => self.home_released(),
+                _ => {}
             }
             return;
         }
         if ev.action == Some(Action::Ok) && !ev.repeat && !typing && self.ok_pressed() {
+            self.last_input = Instant::now();
+            return;
+        }
+        if ev.action == Some(Action::Home) && !ev.repeat && self.home_pressed() {
             self.last_input = Instant::now();
             return;
         }
