@@ -58,9 +58,10 @@ pub struct Nav {
     pub settings_cat: usize,
     pub settings_row: usize,
     pub settings_in_detail: bool,
-    /// A sub-page of the category is open in the detail pane (an audio
-    /// device's settings), opened from this row of the category.
-    pub settings_sub: Option<usize>,
+    /// Sub-pages open in the detail pane (an audio device's settings),
+    /// innermost last, each with the row of the page below it that opened
+    /// it.
+    pub settings_sub: Vec<usize>,
     /// Focused option on the Choice screen.
     pub choice_focus: usize,
 }
@@ -78,7 +79,7 @@ impl Nav {
             settings_cat: CAT_DISPLAY,
             settings_row: 0,
             settings_in_detail: false,
-            settings_sub: None,
+            settings_sub: Vec::new(),
             choice_focus: 0,
         }
     }
@@ -89,15 +90,25 @@ impl Nav {
         self.screen = Screen::Settings;
         self.settings_cat = category.min(CAT_COUNT - 1);
         self.settings_row = 0;
-        self.settings_sub = None;
+        self.settings_sub.clear();
         self.settings_in_detail = true;
     }
 
     /// Open a sub-page from the focused settings row; its rows are counted
     /// in `setting_rows` from now on.
     pub fn open_sub_page(&mut self) {
-        self.settings_sub = Some(self.settings_row);
+        self.settings_sub.push(self.settings_row);
         self.settings_row = 0;
+    }
+
+    /// How many sub-pages are open (0: the category's own rows).
+    pub fn sub_depth(&self) -> usize {
+        self.settings_sub.len()
+    }
+
+    /// Close the innermost sub-page, focus back on the row that opened it.
+    pub fn close_sub_page(&mut self) {
+        self.settings_row = self.settings_sub.pop().unwrap_or(0);
     }
 
     /// Open the Choice screen with focus on option `focus` (the current one).
@@ -185,8 +196,8 @@ impl Nav {
                     None => vec![],
                 }
             }
-            Action::Left | Action::Back if self.settings_sub.is_some() => {
-                self.settings_row = self.settings_sub.take().unwrap_or(0);
+            Action::Left | Action::Back if !self.settings_sub.is_empty() => {
+                self.close_sub_page();
                 vec![Effect::CloseSubPage]
             }
             Action::Left | Action::Back => {
@@ -246,9 +257,15 @@ mod tests {
         n.handle(Action::Down, &c);
         n.handle(Action::Down, &c);
         n.open_sub_page();
-        assert_eq!((n.settings_row, n.settings_sub), (0, Some(2)));
+        assert_eq!((n.settings_row, n.sub_depth()), (0, 1));
+        // A sub-page of the sub-page: Back closes one at a time.
+        n.handle(Action::Down, &c);
+        n.open_sub_page();
+        assert_eq!(n.sub_depth(), 2);
         assert_eq!(n.handle(Action::Back, &c), vec![Effect::CloseSubPage]);
-        assert_eq!((n.settings_row, n.settings_sub, n.settings_in_detail), (2, None, true));
+        assert_eq!((n.settings_row, n.sub_depth()), (1, 1));
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::CloseSubPage]);
+        assert_eq!((n.settings_row, n.sub_depth(), n.settings_in_detail), (2, 0, true));
         // A second Back leaves the detail pane as usual.
         n.handle(Action::Back, &c);
         assert!(!n.settings_in_detail);

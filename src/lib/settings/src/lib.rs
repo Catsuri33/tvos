@@ -164,6 +164,11 @@ pub struct AudioDevice {
     /// takes. A codec the device doesn't take counts as Auto.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec: Option<String>,
+    /// The user doesn't use it (a laptop's own jack): never the audio
+    /// output, hidden from Quick settings and from Sound until Show
+    /// disabled devices.
+    #[serde(skip_serializing_if = "is_false")]
+    pub disabled: bool,
     /// Keys this build doesn't know (written by a newer one): kept as they
     /// are, so going back to an older build loses nothing.
     #[serde(flatten)]
@@ -172,6 +177,10 @@ pub struct AudioDevice {
 
 fn is_zero(v: &u32) -> bool {
     *v == 0
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 impl Default for AudioDevice {
@@ -187,6 +196,7 @@ impl Default for AudioDevice {
             pcm_channels: 0,
             volume_percent: None,
             codec: None,
+            disabled: false,
             unknown: toml::Table::new(),
         }
     }
@@ -358,6 +368,11 @@ impl Settings {
             Some(d) => d.name.clone(),
             None => String::new(),
         }
+    }
+
+    /// Whether the user disabled audio device `id`.
+    pub fn audio_device_disabled(&self, id: &str) -> bool {
+        self.audio_devices.get(id).is_some_and(|d| d.disabled)
     }
 
     /// Defaults for a newly seen device named `name`.

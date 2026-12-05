@@ -156,6 +156,9 @@ pub struct Settings {
     audio: Option<AudioStatus>,
     /// Audio device whose settings page is open (Settings > Sound > device).
     audio_page: Option<String>,
+    /// Sound > Disabled devices is open (under `audio_page`, if that is
+    /// open too).
+    disabled_page: bool,
     /// Bluetooth sub-page open in Remotes & devices.
     bt_page: Option<BtPage>,
     init_services: Option<Vec<ServiceStatus>>,
@@ -294,6 +297,7 @@ fn main() {
         net: None,
         audio: None,
         audio_page: None,
+        disabled_page: false,
         bt_page: None,
         init_services: None,
         cec: None,
@@ -336,6 +340,7 @@ impl Settings {
                 self.nav.open_settings(uri.as_deref().map_or(CAT_DISPLAY, category_of));
                 self.audio_page = None;
                 self.bt_page = None;
+                self.disabled_page = false;
                 let c = self.counts();
                 self.nav.clamp(&c);
             }
@@ -406,8 +411,13 @@ impl Settings {
                 nav::Effect::Moved => {}
                 nav::Effect::ActivateSetting { row } => self.activate_row(row),
                 nav::Effect::CloseSubPage => {
-                    self.audio_page = None;
+                    // The innermost page closes: a device's, else the
+                    // disabled devices.
                     self.bt_page = None;
+                    match self.audio_page.take() {
+                        Some(id) => self.focus_device_row(&id),
+                        None => self.disabled_page = false,
+                    }
                 }
                 nav::Effect::Choose(i) => self.choose(i),
                 nav::Effect::Close => self.app.close(),

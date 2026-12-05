@@ -29,6 +29,10 @@ pub(super) enum RowId {
     AudioDevice(String),
     DevicePassthrough(String),
     DeviceForget,
+    /// Disables the open audio device, or uses it again.
+    DeviceEnabled,
+    /// Sound: opens Disabled devices.
+    DisabledDevices,
     /// The open audio device's name: opens the keyboard.
     DeviceRename,
     WifiNetwork(String),
@@ -415,6 +419,34 @@ impl Settings {
                     })
                 }
             }
+            RowId::DeviceEnabled => {
+                let Some(id) = self.audio_page.clone() else { return };
+                let disable = !self.store.get().audio_device_disabled(&id);
+                let reported = self.audio_reported_name(&id);
+                let name = self.store.get().audio_name(&id, &reported);
+                let r = self.store.update(move |s| {
+                    let mut d = s.audio_device(&id);
+                    // Named, to be listed while unplugged.
+                    if d.name.is_empty() {
+                        d.name = reported.clone();
+                    }
+                    d.disabled = disable;
+                    s.audio_devices.insert(id.clone(), d);
+                    // Chosen as the output: Auto takes over.
+                    if disable && s.audio_output.as_ref() == Some(&id) {
+                        s.audio_output = None;
+                    }
+                });
+                if disable {
+                    self.flash(format!("{name} disabled"), 1);
+                }
+                r
+            }
+            RowId::DisabledDevices => {
+                self.disabled_page = true;
+                self.nav.open_sub_page();
+                Ok(())
+            }
             RowId::DeviceRename => {
                 let Some(id) = self.audio_page.clone() else { return };
                 let reported = self.audio_reported_name(&id);
@@ -440,7 +472,7 @@ impl Settings {
                         s.audio_output = None;
                     }
                 });
-                self.nav.settings_row = self.nav.settings_sub.take().unwrap_or(0);
+                self.nav.close_sub_page();
                 self.flash(format!("{name} forgotten"), 1);
                 r
             }
@@ -487,7 +519,7 @@ impl Settings {
                 self.bt_page = None;
                 let name = self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address.clone());
                 self.bt_request(BtRequest::Forget { address: address.clone() });
-                self.nav.settings_row = self.nav.settings_sub.take().unwrap_or(0);
+                self.nav.close_sub_page();
                 self.flash(format!("{name} forgotten"), 1);
                 self.store.update(move |s| s.bt_auto_connect_off.retain(|a| *a != address))
             }
@@ -790,7 +822,7 @@ impl Settings {
 
     /// The Bluetooth sub-page open, while it is.
     pub(super) fn bt_sub_page(&self) -> Option<BtPage> {
-        self.nav.settings_sub.and(self.bt_page.clone()).filter(|_| self.nav.settings_cat == CAT_DEVICES)
+        self.bt_page.clone().filter(|_| self.nav.sub_depth() > 0 && self.nav.settings_cat == CAT_DEVICES)
     }
 
     /// The paired device whose page is open, while it is.
@@ -803,7 +835,23 @@ impl Settings {
 
     /// The audio device whose page is open, while it is.
     pub(super) fn sub_page_device(&self) -> Option<String> {
-        self.nav.settings_sub.and(self.audio_page.clone()).filter(|_| self.nav.settings_cat == CAT_SOUND)
+        self.audio_page.clone().filter(|_| self.nav.sub_depth() > 0 && self.nav.settings_cat == CAT_SOUND)
+    }
+
+    /// Sound > Disabled devices is on screen (not a device's page over it).
+    pub(super) fn disabled_list_open(&self) -> bool {
+        self.disabled_page && self.audio_page.is_none() && self.nav.sub_depth() > 0 && self.nav.settings_cat == CAT_SOUND
+    }
+
+    /// Focus on audio device `id`'s row, wherever it is now (it moves to
+    /// Disabled devices when disabled, and back when used again); on
+    /// Sound, Disabled devices if it went there.
+    pub(super) fn focus_device_row(&mut self, id: &str) {
+        let ids = self.build_rows(self.nav.settings_cat).2;
+        let row = ids.iter().position(|x| matches!(x, RowId::AudioDevice(d) if d == id)).or_else(|| ids.iter().position(|x| *x == RowId::DisabledDevices));
+        if let Some(i) = row {
+            self.nav.settings_row = i;
+        }
     }
 
     /// Every audio device the box knows (`outputs::device_list`).
@@ -850,63 +898,94 @@ impl Settings {
     pub(super) fn sound_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         let s = self.store.get();
         let list = self.audio_device_list();
+        let disabled = tvos_settings::outputs::disabled_list(s, self.audio.as_ref());
+        let active = self.audio.as_ref().and_then(|a| a.active.clone());
         let mut rows = Rows::default();
         if list.is_empty() {
-            rows.info("No audio device", "").description =
-                "Connect a TV or AV receiver over HDMI, or a USB headset or DAC. Each one keeps its own settings.".into();
-            return rows.finish();
+            rows.info("No audio device", "").description = if disabled.is_empty() {
+                "Connect a TV or AV receiver over HDMI, or a USB headset or DAC. Each one keeps its own settings."
+            } else {
+                "Every device here is disabled. Connect another one, or use a disabled one again."
+            }
+            .into();
+        } else {
+            let name_of = |id: &str| list.iter().find(|d| d.0 == id).map(|d| d.1.clone());
+            let value = match (&s.audio_output, &active) {
+                (None, Some(a)) => format!("Auto · {}", name_of(a).unwrap_or_default()),
+                (None, None) => "Auto".into(),
+                (Some(p), a) if a.as_ref() == Some(p) => name_of(p).unwrap_or_default(),
+                (Some(p), _) => format!("{} (not connected)", name_of(p).unwrap_or_else(|| "A device".into())),
+            };
+            rows.push(RowId::Choice(ChoiceKind::AudioOutput), "Audio output", value).description =
+                "Where sound goes. Auto: the device plugged in last.".into();
         }
-        let active = self.audio.as_ref().and_then(|a| a.active.clone());
-        let name_of = |id: &str| list.iter().find(|d| d.0 == id).map(|d| d.1.clone());
-        let value = match (&s.audio_output, &active) {
-            (None, Some(a)) => format!("Auto · {}", name_of(a).unwrap_or_default()),
-            (None, None) => "Auto".into(),
-            (Some(p), a) if a.as_ref() == Some(p) => name_of(p).unwrap_or_default(),
-            (Some(p), _) => format!("{} (not connected)", name_of(p).unwrap_or_else(|| "A device".into())),
-        };
-        rows.push(RowId::Choice(ChoiceKind::AudioOutput), "Audio output", value).description =
-            "Where sound goes. Auto: the device plugged in last.".into();
-        for (i, (id, name, out)) in list.iter().enumerate() {
-            let dev = s.audio_device(id);
-            let status = match out {
-                Some(_) if active.as_ref() == Some(id) => "In use",
+        for (i, d) in list.iter().enumerate() {
+            let status = match d.2 {
+                Some(_) if active.as_ref() == Some(&d.0) => "In use",
                 Some(_) => "Connected",
                 None => "Not connected",
             };
-            let mut summary = vec![dev.surround.label().to_string()];
-            // From the saved settings, so a change shows at once (audiod
-            // reports it on its next scan).
-            if let Some(o) = out.filter(|_| dev.surround == SurroundMode::Auto) {
-                let on: Vec<&str> = o
-                    .supported_passthrough
-                    .iter()
-                    .filter(|f| !dev.passthrough_off.contains(f))
-                    .map(|f| tvos_settings::labels::passthrough_short(f))
-                    .collect();
-                if !on.is_empty() {
-                    summary.push(format!("passes through {}", on.join(", ")));
-                }
-            }
-            if dev.pcm_rate != 0 {
-                summary.push(tvos_settings::labels::rate(dev.pcm_rate));
-            }
-            if dev.pcm_bits != 0 {
-                summary.push(pcm_bits_label(dev.pcm_bits));
-            }
-            if dev.pcm_channels != 0 && dev.surround != SurroundMode::Stereo {
-                summary.push(format!("up to {}", tvos_settings::labels::channels(dev.pcm_channels)));
-            }
-            if dev.delay_ms != 0 {
-                summary.push(format!("delay {}", delay_label(dev.delay_ms)));
-            }
-            let r = rows.push(RowId::AudioDevice(id.clone()), name, status);
+            let r = self.sound_device_row(&mut rows, d, status, ui);
             if i == 0 {
                 r.header = "DEVICES".into();
             }
-            r.icon = icon(if id.starts_with("hdmi:") { "tv" } else { "volume" }, ui);
-            r.description = summary.join(" · ").into();
+        }
+        if !disabled.is_empty() {
+            let r = rows.push(RowId::DisabledDevices, "Disabled devices", disabled.len().to_string());
+            r.header = " ".into();
+            r.description = "Devices you disabled. Open one to use it again.".into();
         }
         rows.finish()
+    }
+
+    /// Sound > Disabled devices.
+    pub(super) fn disabled_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
+        let disabled = tvos_settings::outputs::disabled_list(self.store.get(), self.audio.as_ref());
+        let mut rows = Rows::default();
+        if disabled.is_empty() {
+            rows.info("No disabled device", "").description = "Every device is in use again.".into();
+        }
+        for d in &disabled {
+            self.sound_device_row(&mut rows, d, if d.2.is_some() { "Connected" } else { "Not connected" }, ui);
+        }
+        rows.finish()
+    }
+
+    /// A device on the Sound page: its name, `status` and what its
+    /// settings make of it.
+    fn sound_device_row<'r>(&self, rows: &'r mut Rows, d: &tvos_settings::outputs::Device, status: &str, ui: &SettingsWindow) -> &'r mut SettingRow {
+        let (id, name, out) = d;
+        let dev = self.store.get().audio_device(id);
+        let mut summary = vec![dev.surround.label().to_string()];
+        // From the saved settings, so a change shows at once (audiod
+        // reports it on its next scan).
+        if let Some(o) = out.filter(|_| dev.surround == SurroundMode::Auto) {
+            let on: Vec<&str> = o
+                .supported_passthrough
+                .iter()
+                .filter(|f| !dev.passthrough_off.contains(f))
+                .map(|f| tvos_settings::labels::passthrough_short(f))
+                .collect();
+            if !on.is_empty() {
+                summary.push(format!("passes through {}", on.join(", ")));
+            }
+        }
+        if dev.pcm_rate != 0 {
+            summary.push(tvos_settings::labels::rate(dev.pcm_rate));
+        }
+        if dev.pcm_bits != 0 {
+            summary.push(pcm_bits_label(dev.pcm_bits));
+        }
+        if dev.pcm_channels != 0 && dev.surround != SurroundMode::Stereo {
+            summary.push(format!("up to {}", tvos_settings::labels::channels(dev.pcm_channels)));
+        }
+        if dev.delay_ms != 0 {
+            summary.push(format!("delay {}", delay_label(dev.delay_ms)));
+        }
+        let r = rows.push(RowId::AudioDevice(id.clone()), name, status);
+        r.icon = icon(if id.starts_with("hdmi:") { "tv" } else { "volume" }, ui);
+        r.description = summary.join(" · ").into();
+        r
     }
 
     /// The codec Auto picks among `codecs` (bluetooth.toml's order).
@@ -1010,8 +1089,19 @@ impl Settings {
             }
         }
 
-        let r = rows.push(RowId::DeviceForget, "Forget this device", "");
+        let r = if dev.disabled {
+            let r = rows.push(RowId::DeviceEnabled, "Use this device again", "");
+            r.description = "Disabled: sound never goes here, and it's hidden from Sound and Quick settings.".into();
+            r
+        } else {
+            let r = rows.push(RowId::DeviceEnabled, "Disable this device", "");
+            r.tone = tone::DANGER;
+            r.description = "Sound never goes here, and it's hidden from Sound and Quick settings. Kept in Sound > Disabled devices.".into();
+            r
+        };
         r.header = " ".into();
+        r.kind = kind::ACTION;
+        let r = rows.push(RowId::DeviceForget, "Forget this device", "");
         r.kind = kind::ACTION;
         r.tone = tone::DANGER;
         r.description = "Removes its settings. It starts with the defaults when it's plugged in again.".into();
@@ -1242,6 +1332,7 @@ impl Settings {
             (Some(id), _) => self.store.get().audio_name(&id, ""),
             (_, Some(BtPage::Device(address))) => self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address),
             (_, Some(BtPage::Pair)) => "Pair a new device".into(),
+            _ if cat == CAT_SOUND && self.disabled_list_open() => "Disabled devices".into(),
             _ => CATEGORIES[cat].0.to_string(),
         };
         let Some(ui) = self.ui.upgrade() else { return (title, vec![], vec![]) };
@@ -1250,6 +1341,7 @@ impl Settings {
             CAT_DISPLAY => self.display_rows(),
             CAT_SOUND => match self.sub_page_device() {
                 Some(id) => self.audio_device_rows(&id),
+                None if self.disabled_list_open() => self.disabled_rows(&ui),
                 None => self.sound_rows(&ui),
             },
             CAT_DEVICES => match self.bt_sub_page() {

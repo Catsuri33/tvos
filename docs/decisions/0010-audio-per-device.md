@@ -38,6 +38,15 @@ Plug the headset in and its settings apply; unplug it and the TV's are
 back. Devices are remembered while unplugged (listed as "Not connected",
 still editable) until "Forget this device".
 
+**Disabled devices.** A device the user doesn't want (a laptop's own
+jack) can be disabled on its page ("Disable this device", above Forget;
+`disabled`): audiod never makes it the active output, Auto or chosen (with
+only disabled ones connected, sound goes nowhere), and it is left out of
+Quick settings and of Settings > Sound's list and Audio output. Sound >
+Disabled devices, last on Sound, lists them; "Use this device again" on a
+device's page brings it back. Disabling the chosen output sets Audio
+output back to Auto.
+
 **Identity.** A device is keyed by who it is, not where it is plugged:
 `hdmi:<EDID manufacturer+product>:<name>` from the ELD, and
 `usb:<vendor:product>:<name>` for USB audio. Moving the receiver to

@@ -4,11 +4,27 @@
 use crate::Settings;
 use tvos_ipc::{AudioOutput, AudioStatus, BtStatus};
 
-/// Every audio device the box knows: the connected ones (in use first),
-/// then the remembered ones that aren't plugged in, by name. (id, name,
-/// its output while connected).
-pub fn device_list<'a>(s: &Settings, audio: Option<&'a AudioStatus>) -> Vec<(String, String, Option<&'a AudioOutput>)> {
-    let mut out: Vec<(String, String, Option<&AudioOutput>)> = Vec::new();
+/// An audio device: (id, name, its output while connected).
+pub type Device<'a> = (String, String, Option<&'a AudioOutput>);
+
+/// Every audio device the box knows and the user hasn't disabled: the
+/// connected ones (in use first), then the remembered ones that aren't
+/// plugged in, by name.
+pub fn device_list<'a>(s: &Settings, audio: Option<&'a AudioStatus>) -> Vec<Device<'a>> {
+    let mut list = all_devices(s, audio);
+    list.retain(|d| !s.audio_device_disabled(&d.0));
+    list
+}
+
+/// The audio devices the user disabled, in the same order.
+pub fn disabled_list<'a>(s: &Settings, audio: Option<&'a AudioStatus>) -> Vec<Device<'a>> {
+    let mut list = all_devices(s, audio);
+    list.retain(|d| s.audio_device_disabled(&d.0));
+    list
+}
+
+fn all_devices<'a>(s: &Settings, audio: Option<&'a AudioStatus>) -> Vec<Device<'a>> {
+    let mut out: Vec<Device> = Vec::new();
     if let Some(a) = audio {
         let mut outs: Vec<&AudioOutput> = a.outputs.iter().collect();
         outs.sort_by_key(|o| a.active.as_ref() != Some(&o.id));
@@ -16,7 +32,7 @@ pub fn device_list<'a>(s: &Settings, audio: Option<&'a AudioStatus>) -> Vec<(Str
             out.push((o.id.clone(), s.audio_name(&o.id, &o.name), Some(o)));
         }
     }
-    let mut unplugged: Vec<(String, String, Option<&AudioOutput>)> = s
+    let mut unplugged: Vec<Device> = s
         .audio_devices
         .iter()
         .filter(|(id, _)| !out.iter().any(|o| &o.0 == *id))
@@ -50,7 +66,19 @@ pub fn bt_connectable(s: &Settings, bt: Option<&BtStatus>, id: &str) -> Option<R
 
 #[cfg(test)]
 mod tests {
-    use super::bt_address;
+    use super::{bt_address, device_list, disabled_list};
+    use crate::{AudioDevice, Settings};
+
+    #[test]
+    fn disabled_devices_are_listed_apart() {
+        let mut s = Settings::default();
+        s.audio_devices.insert("analog:jack".into(), AudioDevice { name: "Headphone jack".into(), disabled: true, ..Default::default() });
+        s.audio_devices.insert("usb:1".into(), AudioDevice { name: "Headset".into(), ..Default::default() });
+        let names = |l: Vec<super::Device>| l.into_iter().map(|d| d.1).collect::<Vec<_>>();
+        assert_eq!(names(device_list(&s, None)), ["Headset"]);
+        assert_eq!(names(disabled_list(&s, None)), ["Headphone jack"]);
+        assert!(!toml::to_string(&s.audio_devices["usb:1"]).unwrap().contains("disabled"), "not written while false");
+    }
 
     #[test]
     fn bluetooth_audio_ids() {

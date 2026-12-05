@@ -54,8 +54,9 @@ impl Arrivals {
         }
     }
 
-    fn latest(&self) -> Option<&String> {
-        self.seq.iter().max_by_key(|(_, s)| **s).map(|(id, _)| id)
+    /// The output plugged in last among those `usable` accepts.
+    fn latest(&self, usable: impl Fn(&str) -> bool) -> Option<&String> {
+        self.seq.iter().filter(|(id, _)| usable(id)).max_by_key(|(_, s)| **s).map(|(id, _)| id)
     }
 }
 
@@ -180,11 +181,14 @@ fn scan(
     }
     let ids: Vec<String> = outputs.iter().map(|o| o.id.clone()).collect();
     arrivals.update(&ids);
+    // A device the user disabled is never used, chosen or not: with only
+    // disabled ones connected, sound goes nowhere.
+    let usable = |id: &str| !settings.audio_device_disabled(id);
     let active = settings
         .audio_output
         .as_ref()
-        .filter(|p| ids.contains(p))
-        .or_else(|| arrivals.latest())
+        .filter(|p| ids.contains(p) && usable(p))
+        .or_else(|| arrivals.latest(usable))
         .cloned();
     // Sound decoded here is scaled here; bitstreams leave the volume to
     // the receiver or TV, over HDMI-CEC.
@@ -319,10 +323,12 @@ mod tests {
     fn auto_follows_the_device_plugged_in_last() {
         let mut a = Arrivals::default();
         a.update(&["hdmi:tv".into(), "usb:headset".into()]);
-        assert_eq!(a.latest().map(String::as_str), Some("usb:headset"));
+        assert_eq!(a.latest(|_| true).map(String::as_str), Some("usb:headset"));
         a.update(&["hdmi:tv".into()]);
-        assert_eq!(a.latest().map(String::as_str), Some("hdmi:tv"));
+        assert_eq!(a.latest(|_| true).map(String::as_str), Some("hdmi:tv"));
         a.update(&["hdmi:tv".into(), "usb:headset".into()]);
-        assert_eq!(a.latest().map(String::as_str), Some("usb:headset"));
+        assert_eq!(a.latest(|_| true).map(String::as_str), Some("usb:headset"));
+        // A disabled headset is skipped: Auto falls back to the TV.
+        assert_eq!(a.latest(|id| id != "usb:headset").map(String::as_str), Some("hdmi:tv"));
     }
 }
