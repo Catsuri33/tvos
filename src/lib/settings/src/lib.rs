@@ -218,6 +218,32 @@ impl KeyboardLayout {
     }
 }
 
+/// What pressing the power button (remote, keyboard, TV over CEC) does
+/// while the box is awake. Asleep, any key wakes it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PowerButton {
+    /// Screen off and the TV to standby, the box stays ready (Power > Sleep).
+    #[default]
+    Sleep,
+    /// Shut the box down at once, no question asked.
+    PowerOff,
+    /// The power menu: Sleep, Restart, Power off, Cancel.
+    Menu,
+}
+
+impl PowerButton {
+    pub const ALL: [Self; 3] = [Self::Sleep, Self::PowerOff, Self::Menu];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sleep => "Sleep",
+            Self::PowerOff => "Power off",
+            Self::Menu => "Show menu",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -227,6 +253,8 @@ pub struct Settings {
     pub tone_mapping: ToneMapping,
     /// Minutes of inactivity before the screen saver; 0 = never.
     pub screen_saver_minutes: u32,
+    /// What the power button does, see [`PowerButton`].
+    pub power_button: PowerButton,
     /// Audio settings per output device, see [`AudioDevice`].
     pub audio_devices: std::collections::BTreeMap<String, AudioDevice>,
     /// The output to use when it's connected (an `audio_devices` key).
@@ -293,6 +321,7 @@ impl Default for Settings {
             hdr: HdrMode::Auto,
             tone_mapping: ToneMapping::Natural,
             screen_saver_minutes: 10,
+            power_button: PowerButton::Sleep,
             audio_devices: Default::default(),
             audio_output: None,
             legacy_surround: None,
@@ -642,6 +671,21 @@ mod tests {
         let d = std::env::temp_dir().join(format!("tvos-settings-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d.join("settings.toml")
+    }
+
+    #[test]
+    fn power_button_defaults_to_sleep_and_round_trips() {
+        assert_eq!(Settings::default().power_button, PowerButton::Sleep);
+        let old: Settings = toml::from_str("screen_saver_minutes = 5").unwrap();
+        assert_eq!(old.power_button, PowerButton::Sleep, "files from before the setting");
+        for b in PowerButton::ALL {
+            let s = Settings { power_button: b, ..Settings::default() };
+            let text = toml::to_string(&s).unwrap();
+            assert_eq!(toml::from_str::<Settings>(&text).unwrap().power_button, b);
+        }
+        assert!(toml::to_string(&Settings { power_button: PowerButton::PowerOff, ..Settings::default() })
+            .unwrap()
+            .contains("power_button = \"power-off\""));
     }
 
     #[test]

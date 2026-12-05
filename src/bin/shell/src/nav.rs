@@ -167,6 +167,8 @@ pub enum Effect {
     Sleep,
     Restart,
     Poweroff,
+    /// The power button: sleep, power off or the power menu, as set.
+    PowerButton,
     /// Show the player controls overlay.
     PlayerControls,
     /// Open the player's audio and subtitle list (the app focuses the
@@ -402,10 +404,8 @@ impl Nav {
             Action::VolumeUp => return vec![Effect::Volume(1)],
             Action::VolumeDown => return vec![Effect::Volume(-1)],
             Action::Mute => return vec![Effect::Mute],
-            Action::Power => {
-                self.open_power_dialog();
-                return vec![Effect::Moved];
-            }
+            // What it does is the viewer's setting (power_button).
+            Action::Power => return vec![Effect::PowerButton],
             _ => {}
         }
         if self.screen == Screen::Splash {
@@ -1049,6 +1049,15 @@ mod tests {
         // Elsewhere, Home only goes home.
         n.open_app();
         assert_eq!(n.handle(Action::Home, &c), vec![Effect::WentHome]);
+    }
+
+    #[test]
+    fn power_key_leaves_the_choice_to_the_setting() {
+        let c = counts();
+        let mut n = booted();
+        n.open_app();
+        assert_eq!(n.handle(Action::Power, &c), vec![Effect::PowerButton]);
+        assert!(n.dialog.is_none(), "the shell opens the menu only if set to");
     }
 
     #[test]

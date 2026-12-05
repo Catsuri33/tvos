@@ -34,7 +34,7 @@ use tvos_app::{App, AppInfo, DisplayInfo, Event, SystemEvent, SystemRequest, Tex
 use tvos_display::Mode;
 use tvos_ipc::*;
 use tvos_policy::DisplayPolicy;
-use tvos_settings::{FrameRateMatching, HdrMode, KeyboardLayout, Store, SurroundMode, ToneMapping};
+use tvos_settings::{FrameRateMatching, HdrMode, KeyboardLayout, PowerButton, Store, SurroundMode, ToneMapping};
 
 /// The Bluetooth scan's lease (btd stops it after two minutes) is renewed
 /// this often while the page is open.

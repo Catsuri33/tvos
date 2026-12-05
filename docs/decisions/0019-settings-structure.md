@@ -13,7 +13,8 @@ place. In order, most used first:
    every input device read and its profile, the remote and controller
    maps, Keyboard layout last.
 5. **Accessibility**: Reduce motion.
-6. **System**: About, Standby (Screen saver), Power (Restart, Power off).
+6. **System**: About, Standby (Screen saver), Power (Power button, Restart,
+   Power off). Power button: Sleep (default), Power off or Show menu.
 7. **Diagnostics**: what the TV, audio devices and Bluetooth report,
    then init's services, each restartable.
 

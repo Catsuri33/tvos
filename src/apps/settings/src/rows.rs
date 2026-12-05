@@ -1035,8 +1035,9 @@ impl Settings {
         let saver = if minutes == 0 { "Never".to_string() } else { format!("After {minutes} min") };
         rows.push(RowId::Choice(ChoiceKind::ScreenSaver), "Screen saver", saver).header = "STANDBY".into();
 
+        let button = self.store.get().power_button.label();
+        rows.push(RowId::Choice(ChoiceKind::PowerButton), "Power button", button).header = "POWER".into();
         let r = rows.push(RowId::Restart, "Restart", "");
-        r.header = "POWER".into();
         r.kind = kind::ACTION;
         let r = rows.push(RowId::Poweroff, "Power off", "");
         r.kind = kind::ACTION;

@@ -17,6 +17,7 @@ pub(super) enum ChoiceKind {
     /// Which device sound goes to.
     AudioOutput,
     ScreenSaver,
+    PowerButton,
     KeyboardLayout,
     Resolution,
     RefreshRate,
@@ -40,6 +41,7 @@ pub(super) enum ChoiceValue {
     /// None = Auto; else an index in `audio_device_list()`.
     AudioOutput(Option<usize>),
     ScreenSaver(u32),
+    PowerButton(PowerButton),
     KeyboardLayout(KeyboardLayout),
     /// The UI mode: the settings to save (None = Auto) and the TV's mode
     /// they give.
@@ -380,6 +382,21 @@ impl Settings {
                     })
                     .collect(),
             ),
+            ChoiceKind::PowerButton => (
+                "Power button",
+                "What pressing the power button on the remote, a keyboard or the TV's remote does. When the box sleeps, any button wakes it.",
+                PowerButton::ALL
+                    .into_iter()
+                    .map(|b| {
+                        let description = match b {
+                            PowerButton::Sleep => "The screen and the TV turn off; the box stays ready.",
+                            PowerButton::PowerOff => "The box shuts down at once.",
+                            PowerButton::Menu => "Choose Sleep, Restart or Power off each time.",
+                        };
+                        opt(b.label(), description.into(), None, ChoiceValue::PowerButton(b))
+                    })
+                    .collect(),
+            ),
             ChoiceKind::KeyboardLayout => (
                 "Keyboard layout",
                 "Layout for physical USB and Bluetooth keyboards.",
@@ -418,6 +435,7 @@ impl Settings {
                 s.audio_output.as_ref().and_then(|p| audio_list.iter().position(|d| &d.0 == p)),
             )),
             ChoiceKind::ScreenSaver => Some(ChoiceValue::ScreenSaver(s.screen_saver_minutes)),
+            ChoiceKind::PowerButton => Some(ChoiceValue::PowerButton(s.power_button)),
             ChoiceKind::KeyboardLayout => Some(ChoiceValue::KeyboardLayout(s.keyboard_layout)),
             ChoiceKind::Resolution | ChoiceKind::RefreshRate | ChoiceKind::Wifi(_) => None, // below / above
         };
@@ -476,6 +494,7 @@ impl Settings {
             }
             ChoiceValue::AudioOutput(dev) => self.set_audio_output(dev),
             ChoiceValue::ScreenSaver(v) => self.store.update(move |s| s.screen_saver_minutes = v),
+            ChoiceValue::PowerButton(v) => self.store.update(move |s| s.power_button = v),
             ChoiceValue::KeyboardLayout(v) => self.store.update(move |s| s.keyboard_layout = v),
             ChoiceValue::UiMode { size, hz, .. } => {
                 if i != page.current {

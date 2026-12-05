@@ -20,7 +20,7 @@ use tvos_display::Mode;
 use tvos_ipc::app::AppEvent;
 use tvos_ipc::*;
 use tvos_policy::DisplayPolicy;
-use tvos_settings::{HdrMode, KeyboardLayout, Store};
+use tvos_settings::{HdrMode, KeyboardLayout, PowerButton, Store};
 
 mod apps_view;
 mod featured_view;
@@ -645,6 +645,11 @@ impl Shell {
             Effect::PickTrack(i) => self.pick_track(i),
             Effect::StopPlayback => self.stop_playback(),
             Effect::Sleep => self.sleep(true),
+            Effect::PowerButton => match self.store.get().power_button {
+                PowerButton::Sleep => self.apply(Effect::Sleep),
+                PowerButton::PowerOff => self.apply(Effect::Poweroff),
+                PowerButton::Menu => self.nav.open_power_dialog(),
+            },
             Effect::Restart => {
                 self.flush_settings();
                 self.init_request(InitRequest::Reboot)
