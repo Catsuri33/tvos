@@ -37,7 +37,7 @@ use tvos_policy::DisplayPolicy;
 use tvos_settings::{FrameRateMatching, HdrMode, KeyboardLayout, PowerButton, Store, SurroundMode, ToneMapping};
 
 /// The Bluetooth scan's lease (btd stops it after two minutes) is renewed
-/// this often while the page is open.
+/// this often while the pairing page is open.
 const BT_SCAN_RENEW: Duration = Duration::from_secs(60);
 
 /// WPA2/WPA3 Personal passwords: 8 to 63 characters.
@@ -114,6 +114,15 @@ impl DisplayState {
     }
 }
 
+/// A Bluetooth sub-page of Remotes & devices.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BtPage {
+    /// A paired device's page, by address.
+    Device(String),
+    /// Pair a new device: what the scan finds.
+    Pair,
+}
+
 /// What text asked from the system keyboard is for.
 #[derive(Debug, Clone, PartialEq)]
 enum TextFor {
@@ -147,9 +156,8 @@ pub struct Settings {
     audio: Option<AudioStatus>,
     /// Audio device whose settings page is open (Settings > Sound > device).
     audio_page: Option<String>,
-    /// Paired Bluetooth device whose page is open (Remotes & devices >
-    /// device), by address.
-    bt_page: Option<String>,
+    /// Bluetooth sub-page open in Remotes & devices.
+    bt_page: Option<BtPage>,
     init_services: Option<Vec<ServiceStatus>>,
     cec: Option<CecStatus>,
     /// Remotes, keyboards and controllers the shell reads; `None` where
@@ -161,8 +169,8 @@ pub struct Settings {
     choice: Option<ChoiceKind>,
     /// btd's view; `None` while btd isn't reachable.
     bt: Option<BtStatus>,
-    /// When btd was last asked to scan (while the Bluetooth page is
-    /// open; renewed every minute, stopped when it closes).
+    /// When btd was last asked to scan (while the pairing page is open;
+    /// renewed every minute, stopped when it closes).
     bt_scan: Option<Instant>,
     /// The ids of the rows on screen.
     rows: Vec<RowId>,
@@ -312,7 +320,7 @@ fn main() {
         services::start();
         app.system(SystemRequest::Subscribe);
     }
-    // The scan's lease, renewed while the Bluetooth page is open.
+    // The scan's lease, renewed while the pairing page is open.
     let renew = slint::Timer::default();
     renew.start(slint::TimerMode::Repeated, BT_SCAN_RENEW, || with(|s| s.bt_scan_check(Instant::now())));
     ui.show().expect("show");
@@ -541,13 +549,12 @@ impl Settings {
         }
     }
 
-    /// Look for devices to pair while the Bluetooth page is on screen (and
-    /// Bluetooth is on; not on a device's page: scanning slows its
-    /// connection down), renewing the scan's lease.
+    /// Look for devices to pair while Pair a new device is on screen (and
+    /// Bluetooth is on; nowhere else: scanning slows connections down),
+    /// renewing the scan's lease.
     fn bt_scan_check(&mut self, now: Instant) {
         let want_scan = self.nav.screen == Screen::Settings
-            && self.nav.settings_cat == CAT_DEVICES
-            && self.bt_sub_page().is_none()
+            && self.bt_sub_page() == Some(BtPage::Pair)
             && self.store.get().bluetooth_enabled
             && self.bt.as_ref().and_then(|b| b.adapter.as_ref()).is_some_and(|a| a.powered)
             && !tvos_app::headless();

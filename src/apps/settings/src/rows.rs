@@ -42,6 +42,8 @@ pub(super) enum RowId {
     BtConnect,
     BtDisconnect,
     BtForget,
+    /// Opens Pair a new device.
+    BtPairPage,
     /// A device found by the scan: pairs it.
     BtPair(String),
     BtScan,
@@ -50,6 +52,21 @@ pub(super) enum RowId {
     Poweroff,
     /// An app in Settings > Apps (its id): what it is, nothing to do yet.
     App(String),
+}
+
+/// A Bluetooth device's icon, by what it is.
+fn bt_device_icon(d: &BtDevice, ui: &SettingsWindow) -> SharedString {
+    icon(
+        match d.kind {
+            BtDeviceKind::Controller => "gamepad",
+            BtDeviceKind::Headphones => "headphones",
+            BtDeviceKind::Speaker => "volume",
+            BtDeviceKind::Keyboard => "keyboard",
+            BtDeviceKind::Remote => "remote",
+            _ => "bluetooth",
+        },
+        ui,
+    )
 }
 
 /// What a Bluetooth codec is, for the Codec choice.
@@ -180,7 +197,7 @@ impl Settings {
         let mut rows = Rows::default();
         let Some(d) = self.bt_device(address).filter(|d| d.paired) else {
             let r = rows.info("Not paired", "");
-            r.description = "This device was forgotten. To use it again, pair it from the list.".into();
+            r.description = "This device was forgotten. To use it again, pair it from Pair a new device.".into();
             return rows.finish();
         };
         let state = if d.busy {
@@ -243,7 +260,52 @@ impl Settings {
         r.header = "PAIRING".into();
         r.kind = kind::ACTION;
         r.tone = tone::DANGER;
-        r.description = "Removes the pairing. To use it again, pair it again from the list.".into();
+        r.description = "Removes the pairing. To use it again, pair it again from Pair a new device.".into();
+        rows.finish()
+    }
+
+    /// The code a keyboard being paired asks for, while it does.
+    fn bt_prompt_row(&self, rows: &mut Rows, ui: &SettingsWindow) {
+        let Some(p) = self.bt.as_ref().and_then(|b| b.prompt.as_ref()) else { return };
+        let r = rows.info(&format!("Type {} on {}", p.code, p.name), "");
+        r.header = "PAIRING".into();
+        r.tone = tone::SUCCESS;
+        r.description = "Then press Enter on it to finish pairing.".into();
+        r.icon = icon("keyboard", ui);
+    }
+
+    /// Remotes & devices > Pair a new device: what the scan finds (it
+    /// runs while this page is open), each paired by OK.
+    pub(super) fn bt_pair_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
+        let mut rows = Rows::default();
+        let adapter = self.bt.as_ref().and_then(|b| b.adapter.as_ref());
+        let Some(adapter) = adapter.filter(|a| a.powered && self.store.get().bluetooth_enabled) else {
+            let r = rows.info("Bluetooth is off", "");
+            r.description = "Turn Bluetooth on in Remotes & devices to pair a device.".into();
+            return rows.finish();
+        };
+        self.bt_prompt_row(&mut rows, ui);
+        let mut found = 0;
+        for d in self.bt.iter().flat_map(|b| &b.devices).filter(|d| !d.paired) {
+            let r = rows.push(RowId::BtPair(d.address.clone()), &d.name, if d.busy { "Pairing…" } else { "" });
+            r.icon = bt_device_icon(d, ui);
+            r.description = match d.rssi {
+                Some(dbm) => format!("{} · {}", bt_kind_label(d.kind), signal_label(dbm)),
+                None => bt_kind_label(d.kind).into(),
+            }
+            .into();
+            if found == 0 {
+                r.header = "DEVICES FOUND".into();
+            }
+            found += 1;
+        }
+        let r = rows.push(RowId::BtScan, "Search for devices", if adapter.discovering { "Searching…" } else { "" });
+        r.kind = kind::ACTION;
+        r.icon = icon("search", ui);
+        r.description = "Put the device in pairing mode first: on an Xbox controller, hold the pair button until the logo flashes fast; \
+             on a PlayStation controller, hold Create (or Share) and PS; headphones: see their manual."
+            .into();
+        r.header = if found == 0 { "DEVICES FOUND" } else { "NOT IN THE LIST?" }.into();
         rows.finish()
     }
 
@@ -289,27 +351,9 @@ impl Settings {
             accessories(&mut rows);
             return rows.finish();
         }
-        if let Some(p) = &bt.prompt {
-            let r = rows.info(&format!("Type {} on {}", p.code, p.name), "");
-            r.header = "PAIRING".into();
-            r.tone = tone::SUCCESS;
-            r.description = "Then press Enter on it to finish pairing.".into();
-            r.icon = icon("keyboard", ui);
-        }
-        let device_icon = |d: &BtDevice| {
-            icon(
-                match d.kind {
-                    BtDeviceKind::Controller => "gamepad",
-                    BtDeviceKind::Headphones => "headphones",
-                    BtDeviceKind::Speaker => "volume",
-                    BtDeviceKind::Keyboard => "keyboard",
-                    BtDeviceKind::Remote => "remote",
-                    _ => "bluetooth",
-                },
-                ui,
-            )
-        };
-        for (n, d) in bt.devices.iter().filter(|d| d.paired).enumerate() {
+        self.bt_prompt_row(&mut rows, ui);
+        let mut paired = 0;
+        for d in bt.devices.iter().filter(|d| d.paired) {
             let state = if d.busy {
                 "Connecting…"
             } else if d.connected {
@@ -323,34 +367,18 @@ impl Settings {
             };
             let r = rows.push(RowId::BtDevice(d.address.clone()), &d.name, value);
             r.tone = if d.connected { tone::SUCCESS } else { tone::NORMAL };
-            r.icon = device_icon(d);
+            r.icon = bt_device_icon(d, ui);
             r.description = bt_kind_label(d.kind).into();
-            if n == 0 {
+            if paired == 0 {
                 r.header = "PAIRED DEVICES".into();
             }
+            paired += 1;
         }
-        let mut found = 0;
-        for d in bt.devices.iter().filter(|d| !d.paired) {
-            let r = rows.push(RowId::BtPair(d.address.clone()), &d.name, if d.busy { "Pairing…" } else { "" });
-            r.icon = device_icon(d);
-            r.description = match d.rssi {
-                Some(dbm) => format!("{} · {}", bt_kind_label(d.kind), signal_label(dbm)),
-                None => bt_kind_label(d.kind).into(),
-            }
-            .into();
-            if found == 0 {
-                r.header = "PAIR A NEW DEVICE".into();
-            }
-            found += 1;
-        }
-        let r = rows.push(RowId::BtScan, "Search for devices", if adapter.discovering { "Searching…" } else { "" });
-        r.kind = kind::ACTION;
-        r.icon = icon("search", ui);
-        r.description = "Put the device in pairing mode first: on an Xbox controller, hold the pair button until the logo flashes fast; \
-             on a PlayStation controller, hold Create (or Share) and PS; headphones: see their manual."
-            .into();
-        if found == 0 {
-            r.header = "PAIR A NEW DEVICE".into();
+        let r = rows.push(RowId::BtPairPage, "Pair a new device", "");
+        r.icon = icon("bluetooth", ui);
+        r.description = "Remotes, controllers, keyboards, headphones and speakers.".into();
+        if paired == 0 {
+            r.header = "PAIRED DEVICES".into();
         }
         let r = rows.info("This box", adapter.name.as_str());
         r.header = "ABOUT".into();
@@ -418,7 +446,7 @@ impl Settings {
             }
             // btd applies it at its next poll (within a second).
             RowId::BtAutoConnect => {
-                let Some(address) = self.bt_page.clone() else { return };
+                let Some(address) = self.bt_page_device() else { return };
                 self.store.update(move |s| {
                     let off = &mut s.bt_auto_connect_off;
                     match off.iter().position(|a| *a == address) {
@@ -430,7 +458,7 @@ impl Settings {
                 })
             }
             RowId::BtProfile(p) => {
-                let Some(address) = self.bt_page.clone() else { return };
+                let Some(address) = self.bt_page_device() else { return };
                 self.store.update(move |s| {
                     let off = s.bt_profiles_off.entry(address.clone()).or_default();
                     match off.iter().position(|x| x == p.as_str()) {
@@ -445,17 +473,18 @@ impl Settings {
                 })
             }
             RowId::BtConnect => {
-                let Some(address) = self.bt_page.clone() else { return };
+                let Some(address) = self.bt_page_device() else { return };
                 self.bt_request(BtRequest::Connect { address });
                 Ok(())
             }
             RowId::BtDisconnect => {
-                let Some(address) = self.bt_page.clone() else { return };
+                let Some(address) = self.bt_page_device() else { return };
                 self.bt_request(BtRequest::Disconnect { address });
                 Ok(())
             }
             RowId::BtForget => {
-                let Some(address) = self.bt_page.take() else { return };
+                let Some(address) = self.bt_page_device() else { return };
+                self.bt_page = None;
                 let name = self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address.clone());
                 self.bt_request(BtRequest::Forget { address: address.clone() });
                 self.nav.settings_row = self.nav.settings_sub.take().unwrap_or(0);
@@ -477,7 +506,12 @@ impl Settings {
                 Ok(())
             }
             RowId::BtDevice(address) => {
-                self.bt_page = Some(address);
+                self.bt_page = Some(BtPage::Device(address));
+                self.nav.open_sub_page();
+                Ok(())
+            }
+            RowId::BtPairPage => {
+                self.bt_page = Some(BtPage::Pair);
                 self.nav.open_sub_page();
                 Ok(())
             }
@@ -754,9 +788,17 @@ impl Settings {
 
     // ----------------------------------------------------------- sound ----
 
-    /// The Bluetooth device whose page is open, while it is.
-    pub(super) fn bt_sub_page(&self) -> Option<String> {
+    /// The Bluetooth sub-page open, while it is.
+    pub(super) fn bt_sub_page(&self) -> Option<BtPage> {
         self.nav.settings_sub.and(self.bt_page.clone()).filter(|_| self.nav.settings_cat == CAT_DEVICES)
+    }
+
+    /// The paired device whose page is open, while it is.
+    pub(super) fn bt_page_device(&self) -> Option<String> {
+        match self.bt_sub_page() {
+            Some(BtPage::Device(address)) => Some(address),
+            _ => None,
+        }
     }
 
     /// The audio device whose page is open, while it is.
@@ -1198,7 +1240,8 @@ impl Settings {
     pub(super) fn build_rows(&self, cat: usize) -> (String, Vec<SettingRow>, Vec<RowId>) {
         let title = match (self.sub_page_device().filter(|_| cat == CAT_SOUND), self.bt_sub_page().filter(|_| cat == CAT_DEVICES)) {
             (Some(id), _) => self.store.get().audio_name(&id, ""),
-            (_, Some(address)) => self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address),
+            (_, Some(BtPage::Device(address))) => self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address),
+            (_, Some(BtPage::Pair)) => "Pair a new device".into(),
             _ => CATEGORIES[cat].0.to_string(),
         };
         let Some(ui) = self.ui.upgrade() else { return (title, vec![], vec![]) };
@@ -1210,7 +1253,8 @@ impl Settings {
                 None => self.sound_rows(&ui),
             },
             CAT_DEVICES => match self.bt_sub_page() {
-                Some(address) => self.bt_device_rows(&address),
+                Some(BtPage::Device(address)) => self.bt_device_rows(&address),
+                Some(BtPage::Pair) => self.bt_pair_rows(&ui),
                 None => self.devices_rows(&ui),
             },
             CAT_ACCESSIBILITY => {
