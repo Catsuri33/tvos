@@ -122,6 +122,45 @@ struct UserData {
     unplayed_item_count: Option<u32>,
 }
 
+/// What the player's About and Chapters show of an item, beyond what
+/// lists carry.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Details {
+    #[serde(deserialize_with = "or_default")]
+    pub genres: Vec<String>,
+    /// Out of 10.
+    pub community_rating: Option<f32>,
+    #[serde(deserialize_with = "or_default")]
+    pub people: Vec<Person>,
+    #[serde(deserialize_with = "or_default")]
+    pub chapters: Vec<ChapterInfo>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Person {
+    #[serde(deserialize_with = "or_default")]
+    pub name: String,
+    /// "Director", "Actor", "Writer"...
+    #[serde(rename = "Type", deserialize_with = "or_default")]
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct ChapterInfo {
+    #[serde(deserialize_with = "or_default")]
+    pub name: String,
+    pub start_position_ticks: u64,
+}
+
+impl ChapterInfo {
+    pub fn start_ms(&self) -> u64 {
+        self.start_position_ticks / TICKS_PER_MS
+    }
+}
+
 /// `null` reads as the default: Jellyfin sends both null and nothing.
 fn or_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
@@ -483,6 +522,11 @@ impl Api {
     pub fn item(&self, id: &str) -> Result<Item, Error> {
         let i: Item = self.get(&format!("/Items/{id}?userId={}", self.user_id()))?;
         if is_id(&i.id) { Ok(i) } else { Err(Error::Network("the server's answer makes no sense".into())) }
+    }
+
+    /// Genres, people and chapters of one item, for the player.
+    pub fn details(&self, id: &str) -> Result<Details, Error> {
+        self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters", self.user_id()))
     }
 
     /// The poster, about `width` pixels wide.

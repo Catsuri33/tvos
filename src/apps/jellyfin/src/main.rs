@@ -12,6 +12,7 @@ mod api;
 mod demo;
 mod nav;
 mod next_up;
+mod playing;
 mod session;
 
 slint::include_modules!();
@@ -236,6 +237,9 @@ struct Jellyfin {
     /// On screen: not under the player or the system keyboard.
     visible: bool,
     playing: Option<Playing>,
+    /// A title was chosen and its details are on their way: a second OK
+    /// doesn't start it twice.
+    starting: bool,
     tell: Option<(Sender<Told>, JoinHandle<()>)>,
     m_tiles: Rc<VecModel<PosterTile>>,
     m_rows: Rc<VecModel<SettingRow>>,
@@ -325,6 +329,7 @@ fn main() {
         typing: None,
         visible: true,
         playing: None,
+        starting: false,
         tell: None,
         m_tiles,
         m_rows,
@@ -551,6 +556,8 @@ impl Jellyfin {
     fn forget(&mut self) {
         self.epoch += 1;
         self.busy = false;
+        // A title's details asked for before are dropped with the rest.
+        self.starting = false;
         self.error = None;
         self.users.clear();
         self.users_failed = false;
@@ -652,6 +659,8 @@ impl Jellyfin {
     fn launched(&mut self) {
         self.epoch += 1;
         self.busy = false;
+        // A title's details asked for before are dropped with the rest.
+        self.starting = false;
         self.error = None;
         self.over.clear();
         self.attempt += 1;
@@ -1368,14 +1377,40 @@ impl Jellyfin {
 
     // -------------------------------------------------------- playback ----
 
+    /// Play `item` from `at_ms`: its details and poster first, for the
+    /// player's About and Chapters; without them it plays all the same.
     fn play(&mut self, item: Item, at_ms: u64) {
+        if self.api().is_none() || self.starting {
+            return;
+        }
+        if tvos_app::headless() {
+            return self.start_playing(item, at_ms, None);
+        }
+        self.starting = true;
+        let dir = playing::dir(self.app.data_dir());
+        let it = item.clone();
+        self.ask(
+            move |api| playing::fetch(&api, &it, &dir),
+            move |j, r| {
+                j.starting = false;
+                let r = r.map_err(|e| log::info!("jellyfin: playing without About and chapters: {e}")).ok();
+                j.start_playing(item, at_ms, r);
+            },
+        );
+    }
+
+    fn start_playing(&mut self, item: Item, at_ms: u64, details: Option<(api::Details, Option<PathBuf>)>) {
         let Some(api) = self.api() else { return };
         let title = if item.kind == Kind::Episode && !item.series_name.is_empty() { item.series_name.clone() } else { item.name.clone() };
         let server = self.session.server.as_ref().map(|s| s.name.clone()).unwrap_or_default();
         let subtitle = if item.kind == Kind::Episode { full_name(&item) } else { server };
         let url = api.stream_url(&item.id);
+        let (about, chapters) = match &details {
+            Some((d, poster)) => (Some(playing::about(&item, d, poster.as_deref())), playing::chapters(d)),
+            None => (None, vec![]),
+        };
         // The token goes in the headers: the URL is logged and shown.
-        self.app.play(PlayRequest { url: url.clone(), title, subtitle, start_ms: at_ms, headers: api.headers() });
+        self.app.play(PlayRequest { url: url.clone(), title, subtitle, start_ms: at_ms, headers: api.headers(), about, chapters });
         self.playing = Some(Playing {
             api,
             id: item.id,
