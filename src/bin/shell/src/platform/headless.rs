@@ -270,8 +270,24 @@ pub fn run(script: &str, connect: bool) {
         } else if step == "featured-next" {
             with_shell(|s| s.featured_next());
             advance(1000);
-        } else if step == "info-demo" {
-            demo_player_info();
+        } else if step == "player-demo" || step == "info-demo" {
+            // A title paused with its controls up; `info-demo` opens its
+            // Info panel too.
+            demo_player(true);
+            if step == "info-demo" {
+                with_shell(|s| s.action(tvos_ipc::Action::Info));
+            }
+            // The poster is decoded on a thread, on the real clock.
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            while !with_shell(|s| s.poster_ready()).unwrap_or(true) && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+                advance(16);
+            }
+            advance(400);
+        } else if step == "player-demo-bare" {
+            // The same title from an app that gave no About nor chapters.
+            demo_player(false);
+            advance(400);
         } else if step == "tracks" {
             // The remote's Subtitle key.
             with_shell(|s| s.action(tvos_ipc::Action::Tracks));
@@ -480,7 +496,7 @@ pub fn run(script: &str, connect: bool) {
 
 /// The player screen with its information panel, as for a 4K HDR10 film
 /// with DTS-HD on a receiver, decoded on the GPU.
-fn demo_player_info() {
+fn demo_player(app_details: bool) {
     use tvos_ipc::*;
     #[allow(clippy::too_many_arguments)]
     fn track(index: usize, codec: &str, lang: Option<&str>, ch: Option<u32>, title: &str, forced: bool, sdh: bool, file: bool) -> Track {
@@ -498,16 +514,16 @@ fn demo_player_info() {
         }
     }
     let info = MediaInfo {
-        uri: "file:///run/media/sda1/batman.mkv".into(),
-        title: "Batman".into(),
-        duration_ms: 10_560_000,
+        uri: "file:///run/media/sda1/the-odyssey.mkv".into(),
+        title: "The Odyssey".into(),
+        duration_ms: 10_320_000,
         width: 3840,
         height: 2160,
         frame_rate_num: 24000,
         frame_rate_den: 1001,
         dynamic_range: DynamicRange::Hdr10,
         mastering: None,
-        // Batman's: two DTS-HD tracks, French forced and full subtitles,
+        // Two DTS-HD tracks, French forced and full subtitles,
         // English SDH, and a subtitle file next to it.
         audio_tracks: vec![
             track(1, "dts", Some("fre"), Some(6), "DTS-HDMA / 2262 Kbps / 5.1 / Français", false, false, false),
@@ -517,7 +533,7 @@ fn demo_player_info() {
             track(3, "hdmv_pgs_subtitle", Some("fre"), None, "Sous-titres Français forcés PGS", true, false, false),
             track(4, "hdmv_pgs_subtitle", Some("fre"), None, "Sous-titres Français complets PGS", false, false, false),
             track(5, "hdmv_pgs_subtitle", Some("eng"), None, "English Subtitles SDH PGS", false, true, false),
-            track(10000, "subrip", Some("es"), None, "Batman.es.srt", false, false, true),
+            track(10000, "subrip", Some("es"), None, "The.Odyssey.es.srt", false, false, true),
         ],
         decoder: "hevc (GPU)".into(),
     };
@@ -570,8 +586,30 @@ fn demo_player_info() {
         clock: "sound".into(),
         position_ms: 754_000,
     };
+    // The demo poster, from the source tree (headless renders run there).
+    let poster = std::fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/demo/poster.jpg"))
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+    let about = app_details.then(|| tvos_ipc::app::PlayAbout {
+        year: Some(2026),
+        runtime_min: Some(172),
+        rating: Some("12".into()),
+        genres: vec!["Adventure".into(), "Action".into(), "Fantasy".into()],
+        overview: "After the Trojan War, Odysseus, king of Ithaca, begins the long voyage home. Crossing the Mediterranean \
+                   with his men, he faces the elements, deadly trials and mythical creatures."
+            .into(),
+        credits: vec![("Director".into(), "Christopher Nolan".into())],
+        poster,
+        ..Default::default()
+    });
+    let ch = |title: &str, min: u64| tvos_ipc::app::Chapter { title: title.into(), start_ms: min * 60_000 };
+    let chapters = if app_details {
+        vec![ch("Opening", 0), ch("Troy", 9), ch("The Cyclops", 48), ch("Circe", 101), ch("Ithaca", 148), ch("Credits", 164)]
+    } else {
+        vec![]
+    };
     with_shell(|s| {
-        s.show_player_panel("Batman", "MOVIES", info, stats, "Switched to 23.976 Hz");
+        s.show_player_demo("The Odyssey", "", about, chapters, info, stats, "Switched to 23.976 Hz");
         // English sound, French forced subtitles.
         s.update(services::Update::Player(Box::new(PlayerEvent::Tracks { audio: Some(2), subtitle: Some(3) })));
     });

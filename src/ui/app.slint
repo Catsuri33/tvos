@@ -2,7 +2,7 @@
 // this file only renders it.
 
 import { Theme, Icons } from "@tvos/theme.slint";
-import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, TrackRow, QuickTileData, DialogOption, ChoiceRow, KeyCap } from "types.slint";
+import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap } from "types.slint";
 import { Icon, Toast, DialogButton, VolumeBar } from "@tvos/components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
@@ -10,7 +10,7 @@ import { QuickSettingsPanel } from "quick.slint";
 import { PlayerScreen } from "player.slint";
 import { KeyboardScreen } from "keyboard.slint";
 
-export { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, TrackRow, QuickTileData, DialogOption, ChoiceRow, KeyCap, Icons }
+export { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
@@ -96,12 +96,23 @@ export component AppWindow inherits Window {
     in property <bool> player-playing;
     in property <bool> player-controls: true;
     in property <bool> player-video;
-    in property <bool> player-info-open;
-    in property <[InfoRow]> player-info-rows;
-    in property <int> player-info-scroll;
-    in property <bool> player-tracks-open;
-    in property <int> player-tracks-focus;
-    in property <[TrackRow]> player-track-rows;
+    in property <[string]> player-badges;
+    in property <string> player-ends-at;
+    in property <[BarSegment]> player-segments;
+    in property <[int]> player-buttons;
+    in property <int> player-button-focus: -1;
+    in property <bool> player-panel-open;
+    in property <[PanelRow]> player-list-rows;
+    in property <int> player-list-focus;
+    in property <[InfoRow]> player-info-left;
+    in property <[InfoRow]> player-info-right;
+    in property <string> player-about-title;
+    in property <string> player-about-details;
+    in property <string> player-about-overview;
+    in property <[InfoRow]> player-about-credits;
+    in property <image> player-about-poster;
+    in property <bool> player-about-has-poster;
+    in property <int> player-scroll;
 
     in property <string> kb-title;
     in property <string> kb-subtitle;
@@ -224,12 +235,23 @@ export component AppWindow inherits Window {
                 progress: root.player-progress;
                 playing: root.player-playing;
                 controls: root.player-controls;
-                info-open: root.player-info-open;
-                info-rows: root.player-info-rows;
-                info-scroll: root.player-info-scroll;
-                tracks-open: root.player-tracks-open;
-                tracks-focus: root.player-tracks-focus;
-                track-rows: root.player-track-rows;
+                badges: root.player-badges;
+                ends-at: root.player-ends-at;
+                segments: root.player-segments;
+                buttons: root.player-buttons;
+                button-focus: root.player-button-focus;
+                panel-open: root.player-panel-open;
+                list-rows: root.player-list-rows;
+                list-focus: root.player-list-focus;
+                info-left: root.player-info-left;
+                info-right: root.player-info-right;
+                about-title: root.player-about-title;
+                about-details: root.player-about-details;
+                about-overview: root.player-about-overview;
+                about-credits: root.player-about-credits;
+                about-poster: root.player-about-poster;
+                about-has-poster: root.player-about-has-poster;
+                scroll: root.player-scroll;
             }
         }
 

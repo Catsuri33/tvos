@@ -63,8 +63,9 @@ exactly the part we want to own.
   Nothing is composed when neither the frame nor the UI changed.
 - **Tracks**: every audio and subtitle track of the file, plus subtitle
   files next to it (`Movie.srt`, `Movie.fr.srt`, `.ass`, `.vtt`; the
-  language comes from the name). The player screen's Menu key (or a
-  remote's Subtitle / Audio key) opens "Audio & subtitles". A switch is a
+  language comes from the name). The player's Audio and Subtitles
+  buttons (decision 0026; a remote's Subtitle key opens Subtitles) list
+  them. A switch is a
   seek to the current position, so the new sound starts where the picture
   is. Audio starts on FFmpeg's choice (the file's default); subtitles start
   off, except a forced track (flagged so, or named so: discs often only say

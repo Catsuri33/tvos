@@ -92,6 +92,19 @@ fn holding_home_opens_quick_settings_and_tapping_it_goes_home() {
 }
 
 #[test]
+fn player_buttons_follow_what_the_app_gave() {
+    // About, Subtitles, Audio, Chapters, Info, right-aligned: Up focuses
+    // the first (About), OK opens its panel with the poster.
+    let p = render("player-about", "player-demo up ok wait:600");
+    assert_eq!(pixel(&p, 1300, 873), FOCUS, "About focused, the leftmost of five");
+    assert_ne!(pixel(&p, 230, 560), GROUND, "the poster in the About panel");
+    // No About nor chapters from the app: Subtitles, Audio, Info only.
+    let p = render("player-bare", "player-demo-bare up wait:300");
+    assert_eq!(pixel(&p, 1524, 873), FOCUS, "Subtitles focused, the leftmost of three");
+    assert_ne!(pixel(&p, 1300, 873), FOCUS, "no About button");
+}
+
+#[test]
 fn holding_ok_on_a_tile_takes_it_off_home() {
     // Hold OK on Files: its options; Remove from Home.
     let p = render("home-remove", "boot hold down ok");

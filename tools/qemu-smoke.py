@@ -175,8 +175,14 @@ def jellyfin(q, address, user, password, search=None):
     at = mark()
     q.key("ret")
     check(wait_for("jellyfin: told Started", 30, at), "Jellyfin: the film plays")
+    check(wait_for("player: the app gave an About", 5, at), "Jellyfin: the player got the film's About")
     time.sleep(25)
     q.shot("08i-jellyfin-playing")
+    q.key("up", "ret")             # the first button: About
+    time.sleep(1.5)
+    q.shot("08i2-jellyfin-about")
+    q.key("esc", "esc")            # the panel, the buttons
+    time.sleep(0.5)
     q.key("ret")                   # pause
     time.sleep(1)
     q.key("esc")                   # the controls are up: stops
@@ -634,24 +640,29 @@ try:
     check(re.search(r"player info: sound: bluealsa:DEV=\S+ 48000 Hz, 2 channels, S16,", serial_text()) is not None, "at the rate and sample size of its A2DP stream (48 kHz, 16 bits)")
     time.sleep(1.5)
     q.shot("17-files-video-playing")
-    # Audio and subtitles (Menu): English subtitles, drawn into the frames.
-    q.key("compose")
+    # Files gives no About nor chapters: the buttons are Subtitles, Audio,
+    # Info. Subtitles (Up, OK): English, drawn into the frames.
+    check(wait_for("player: the app gave no About, 0 chapters", 5, at), "Files gave no About nor chapters")
+    q.key("up", "ret")
     time.sleep(0.8)
-    q.shot("17d-player-tracks")
+    q.shot("17d-player-subtitles-panel")
     sub = mark()
-    q.key("down", "down", "down", "ret")  # English, French, Off, [English subtitles], French file
+    q.key("down", "ret")  # Off, [English], French file
     check(wait_for("tracks: Subtitle(Some(", 5, sub), "the subtitles were switched on")
-    q.key("esc")
+    q.key("esc", "esc")  # the panel, then the buttons
     time.sleep(1.0)
     q.shot("17e-player-subtitles")
-    # The information panel: what plays and how, from the player's reports.
-    q.key("down")
+    # Audio, then Info: what plays and how, from the player's reports.
+    q.key("up", "right", "ret")
+    time.sleep(0.8)
+    q.shot("17f-player-audio-panel")
+    q.key("right")  # the next button's panel
     time.sleep(1.2)
     q.shot("17b-player-info")
     q.key("down", "down")
     time.sleep(0.4)
     q.shot("17c-player-info-scrolled")
-    q.key("esc")  # closes the panel, playback goes on
+    q.key("esc", "esc")  # the panel, the buttons; playback goes on
     check(wait_for("decoded to the end", 15, at), "the file decoded to its end")
     time.sleep(2.0)
     q.shot("18-files-after-video")

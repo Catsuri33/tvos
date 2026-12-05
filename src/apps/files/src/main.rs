@@ -307,7 +307,7 @@ impl Files {
         let start_ms = self.progress.resume_at(&uri);
         self.playing =
             Some(progress::Entry { uri: uri.clone(), title: title.clone(), subtitle: subtitle.clone(), position_ms: start_ms, duration_ms: 0 });
-        self.app.play(PlayRequest { url: uri, title, subtitle, start_ms, headers: vec![] });
+        self.app.play(PlayRequest { url: uri, title, subtitle, start_ms, ..Default::default() });
     }
 
     /// Show and play the `file://` URI Home asked for, once the drives are

@@ -1,85 +1,116 @@
 import { Theme, Icons } from "@tvos/theme.slint";
-import { Icon, OptionRow } from "@tvos/components.slint";
-import { InfoRow, TrackRow } from "types.slint";
+import { Icon, IconButton } from "@tvos/components.slint";
+import { InfoRow, PanelRow, BarSegment } from "types.slint";
 
-// What plays and how: codecs, decoder, display, sound path. Slides in from
-// the right over the video; Up/Down scroll, Back closes.
-component InfoPanel {
+// The player's controls (decision 0026): what plays and its badges at the
+// bottom left, the buttons at the right, the progress bar in chapters under
+// them. A button's panel opens just above it, over the video.
+
+// Where things are on the 1920x1080 stage.
+global Layout {
+    out property <length> right: 1920px - Theme.margin-x;
+    out property <length> button: 80px;
+    out property <length> button-step: 112px;
+    out property <length> buttons-y: 833px;
+    out property <length> bar-y: 939px;
+    // Panels rest on this line, above the badges.
+    out property <length> panel-bottom: 756px;
+    out property <length> panel-top: 96px;
+    out property <length> panel-pad: 32px;
+    out property <length> panel-head: 76px;
+    out property <length> row: 72px;
+    out property <length> row-gap: 6px;
+}
+
+// Button kinds, as the shell sends them.
+global Buttons {
+    out property <[string]> icons: [Icons.info, Icons.subtitles, Icons.waveform, Icons.chapters, Icons.more];
+    out property <[string]> titles: ["ABOUT", "SUBTITLES", "AUDIO", "CHAPTERS", "INFO"];
+}
+
+// A panel's frame: dark glass with its title at the top.
+component Popover {
     in property <bool> open;
-    in property <[InfoRow]> rows;
-    in property <int> scroll;
-    width: 1920px;
-    height: 1080px;
-
-    panel := Rectangle {
-        x: root.open ? root.width - self.width : root.width + 40px;
-        animate x { duration: root.open ? Theme.panel-in : Theme.panel-out; easing: root.open ? Theme.ease : Theme.ease-exit; }
-        width: 820px;
-        background: Theme.surface-1;
-        border-top-left-radius: Theme.radius-panel;
-        border-bottom-left-radius: Theme.radius-panel;
-        drop-shadow-blur: 64px;
-        drop-shadow-color: #00000099;
-
+    in property <string> title;
+    opacity: root.open ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: root.open ? Theme.panel-in : Theme.panel-out; easing: Theme.ease; }
+    Rectangle {
+        y: root.open ? 0 : 16px;
+        animate y { duration: root.open ? Theme.panel-in : Theme.panel-out; easing: root.open ? Theme.ease : Theme.ease-exit; }
+        background: Theme.surface-1.with-alpha(0.94);
+        border-radius: Theme.radius-panel;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 48px;
+        drop-shadow-color: #00000080;
+        clip: true;
         Text {
-            x: 56px;
-            y: 52px;
-            text: "Playback information";
-            color: Theme.text;
-            font-family: Theme.display-font;
-            font-size: 36px;
-            font-weight: 600;
-        }
-        Text {
-            x: 56px;
-            y: 102px;
-            text: "▲ ▼  scroll   ·   Back  close";
+            x: Layout.panel-pad;
+            y: 30px;
+            text: root.title;
             color: Theme.text-3;
             font-family: Theme.ui-font;
             font-size: 20px;
+            font-weight: 600;
+            letter-spacing: 2px;
         }
-        viewport := Rectangle {
-            y: 150px;
-            height: parent.height - self.y - 32px;
-            clip: true;
-            property <length> max-scroll: max(0px, content.preferred-height - self.height);
-            content := VerticalLayout {
-                y: -min(root.scroll * 180px, viewport.max-scroll);
-                animate y { duration: Theme.row-scroll; easing: Theme.ease; }
-                height: self.preferred-height;
-                padding-left: 56px;
-                padding-right: 56px;
-                spacing: 10px;
-                for r in root.rows: VerticalLayout {
-                    spacing: 8px;
-                    if r.header != "": Text {
-                        height: 56px;
-                        vertical-alignment: bottom;
-                        text: r.header;
-                        color: Theme.text-3;
+        @children
+    }
+}
+
+// Audio, subtitles, chapters: one row per choice, the one in use checked.
+// Up/Down choose, OK picks.
+component ListPanel inherits Popover {
+    in property <[PanelRow]> rows;
+    in property <int> focus-row;
+    property <length> step: Layout.row + Layout.row-gap;
+    property <length> content: root.rows.length * self.step - Layout.row-gap;
+    width: 640px;
+    height: min(Layout.panel-bottom - Layout.panel-top, Layout.panel-head + self.content + 16px);
+
+    viewport := Rectangle {
+        x: 12px;
+        y: Layout.panel-head;
+        width: parent.width - 24px;
+        height: parent.height - self.y - 12px;
+        clip: true;
+        property <length> max-scroll: max(0px, root.content - self.height);
+        Rectangle {
+            y: -clamp(root.focus-row * root.step - viewport.height / 2 + Layout.row / 2, 0px, viewport.max-scroll);
+            animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+            for r[i] in root.rows: Rectangle {
+                property <bool> focused: root.open && root.focus-row == i;
+                y: i * root.step;
+                height: Layout.row;
+                border-radius: 18px;
+                background: self.focused ? Theme.focus : transparent;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 14px;
+                    Text {
+                        text: r.label;
+                        vertical-alignment: center;
+                        color: focused ? Theme.ground : Theme.text;
                         font-family: Theme.ui-font;
-                        font-size: 18px;
+                        font-size: 26px;
                         font-weight: 600;
-                        letter-spacing: 1px;
                     }
-                    HorizontalLayout {
-                        spacing: 24px;
-                        Text {
-                            width: 190px;
-                            text: r.label;
-                            color: Theme.text-2;
-                            font-family: Theme.ui-font;
-                            font-size: 21px;
-                        }
-                        Text {
-                            horizontal-stretch: 1;
-                            text: r.value;
-                            color: r.warn ? Theme.warning : Theme.text;
-                            font-family: Theme.ui-font;
-                            font-size: 21px;
-                            font-weight: 500;
-                            wrap: word-wrap;
-                        }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: r.detail;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        color: focused ? Theme.on-focus-2 : Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 24px;
+                    }
+                    if r.selected: Icon {
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.check;
+                        color: focused ? Theme.ground : Theme.text;
+                        size: 28px;
                     }
                 }
             }
@@ -87,104 +118,222 @@ component InfoPanel {
     }
 }
 
-// Audio and subtitles: radio lists of the file's tracks (and the subtitle
-// files next to it). Slides in from the right over the video; Up/Down
-// choose, OK switches (playback goes on), Back closes.
-component TracksPanel {
-    in property <bool> open;
-    in property <[TrackRow]> rows;
-    in property <int> focus-row;
-    width: 1920px;
-    height: 1080px;
-
-    panel := Rectangle {
-        x: root.open ? root.width - self.width : root.width + 40px;
-        animate x { duration: root.open ? Theme.panel-in : Theme.panel-out; easing: root.open ? Theme.ease : Theme.ease-exit; }
-        width: 820px;
-        background: Theme.surface-1;
-        border-top-left-radius: Theme.radius-panel;
-        border-bottom-left-radius: Theme.radius-panel;
-        drop-shadow-blur: 64px;
-        drop-shadow-color: #00000099;
-
-        Text {
-            x: 56px;
-            y: 52px;
-            text: "Audio & subtitles";
-            color: Theme.text;
-            font-family: Theme.display-font;
-            font-size: 36px;
-            font-weight: 600;
-        }
-        Text {
-            x: 56px;
-            y: 102px;
-            text: "▲ ▼  choose   ·   OK  switch   ·   Back  close";
+component InfoColumn inherits VerticalLayout {
+    in property <[InfoRow]> rows;
+    spacing: 8px;
+    for r in root.rows: VerticalLayout {
+        spacing: 8px;
+        if r.header != "": Text {
+            height: 44px;
+            vertical-alignment: bottom;
+            text: r.header;
             color: Theme.text-3;
             font-family: Theme.ui-font;
-            font-size: 20px;
+            font-size: 18px;
+            font-weight: 600;
+            letter-spacing: 1px;
         }
-        viewport := Rectangle {
-            y: 150px;
-            height: parent.height - self.y - 32px;
-            clip: true;
-            // Rows with a detail are 96px, the others 72px, 8px apart, and
-            // a section header adds 56px: keep the focused one in view with
-            // a step that fits both.
-            property <length> step: 104px;
-            property <length> max-scroll: max(0px, content.preferred-height - self.height);
-            content := VerticalLayout {
-                y: -min(max(0px, root.focus-row * viewport.step - viewport.height / 2), viewport.max-scroll);
-                animate y { duration: Theme.row-scroll; easing: Theme.ease; }
-                height: self.preferred-height;
-                padding-left: 48px;
-                padding-right: 48px;
-                padding-bottom: 32px;
-                spacing: 8px;
-                for r[i] in root.rows: VerticalLayout {
-                    spacing: 8px;
-                    if r.header != "": HorizontalLayout {
-                        padding-left: 8px;
-                        Text {
-                        height: 56px;
-                        vertical-alignment: bottom;
-                        text: r.header;
-                        color: Theme.text-3;
-                        font-family: Theme.ui-font;
-                        font-size: 18px;
-                        font-weight: 600;
-                        letter-spacing: 1px;
-                        }
-                    }
-                    OptionRow {
-                        radio: true;
-                        label: r.label;
-                        description: r.detail;
-                        selected: r.selected;
-                        focused: root.open && root.focus-row == i;
-                    }
+        HorizontalLayout {
+            spacing: 20px;
+            Text {
+                width: 150px;
+                text: r.label;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 21px;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: r.value;
+                color: r.warn ? Theme.warning : Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 21px;
+                font-weight: 500;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// What plays and how (the playback information): video and display on the
+// left, sound and the rest on the right. Up/Down scroll.
+component InfoPanel inherits Popover {
+    in property <[InfoRow]> left;
+    in property <[InfoRow]> right;
+    in property <int> scroll;
+    width: Layout.right - Theme.margin-x;
+    height: min(Layout.panel-bottom - Layout.panel-top, Layout.panel-head - 24px + columns.preferred-height + Layout.panel-pad);
+
+    viewport := Rectangle {
+        y: Layout.panel-head - 24px;
+        height: parent.height - self.y - Layout.panel-pad;
+        clip: true;
+        property <length> max-scroll: max(0px, columns.preferred-height - self.height);
+        columns := HorizontalLayout {
+            y: -min(root.scroll * 120px, viewport.max-scroll);
+            animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+            height: self.preferred-height;
+            padding-left: Layout.panel-pad;
+            padding-right: Layout.panel-pad;
+            spacing: 64px;
+            alignment: stretch;
+            InfoColumn {
+                horizontal-stretch: 1;
+                rows: root.left;
+            }
+            InfoColumn {
+                horizontal-stretch: 1;
+                rows: root.right;
+            }
+        }
+    }
+}
+
+// What the title is, as the app told: poster, name, year and genres, the
+// story, who made it. Up/Down scroll a long story.
+component AboutPanel inherits Popover {
+    in property <string> name;
+    in property <string> details;
+    in property <string> overview;
+    in property <[InfoRow]> credits;
+    in property <image> poster;
+    in property <bool> has-poster;
+    in property <int> scroll;
+    property <length> poster-w: 208px;
+    property <length> poster-h: 312px;
+    width: 1392px;
+    height: min(Layout.panel-bottom - Layout.panel-top, Layout.panel-head + max(root.has-poster ? root.poster-h : 0px, text.preferred-height) + Layout.panel-pad);
+
+    if root.has-poster: Rectangle {
+        x: Layout.panel-pad;
+        y: Layout.panel-head;
+        width: root.poster-w;
+        height: root.poster-h;
+        border-radius: 16px;
+        clip: true;
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.poster;
+            image-fit: cover;
+        }
+    }
+    viewport := Rectangle {
+        x: root.has-poster ? Layout.panel-pad + root.poster-w + 36px : Layout.panel-pad;
+        y: Layout.panel-head - 8px;
+        width: parent.width - self.x - Layout.panel-pad;
+        height: parent.height - self.y - Layout.panel-pad;
+        clip: true;
+        property <length> max-scroll: max(0px, text.preferred-height - self.height);
+        text := VerticalLayout {
+            y: -min(root.scroll * 120px, viewport.max-scroll);
+            animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+            height: self.preferred-height;
+            spacing: 10px;
+            Text {
+                text: root.name;
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-size: 38px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            if root.details != "": Text {
+                text: root.details;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+                wrap: word-wrap;
+            }
+            if root.overview != "": Text {
+                text: root.overview;
+                color: Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+                wrap: word-wrap;
+            }
+            for c in root.credits: HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                Text {
+                    text: c.label;
+                    color: Theme.text-3;
+                    font-family: Theme.ui-font;
+                    font-size: 24px;
+                }
+                Text {
+                    text: c.value;
+                    color: Theme.text;
+                    font-family: Theme.ui-font;
+                    font-size: 24px;
+                    wrap: word-wrap;
                 }
             }
         }
+    }
+}
+
+// "HD", "HDR10", "DOLBY ATMOS": outlined chips.
+component Badge inherits Rectangle {
+    in property <string> text;
+    height: 40px;
+    width: label.preferred-width + 28px;
+    border-radius: 10px;
+    border-width: 2px;
+    border-color: Theme.text.with-alpha(0.85);
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        font-family: Theme.ui-font;
+        font-size: 19px;
+        font-weight: 600;
+        letter-spacing: 1.5px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
     }
 }
 
 export component PlayerScreen {
     in property <string> title;
     in property <string> subtitle;
+    in property <[string]> badges;
     in property <string> elapsed;
     in property <string> remaining;
+    in property <string> ends-at;
     in property <float> progress;
+    // The bar's pieces: one per chapter, or one for the whole title.
+    in property <[BarSegment]> segments;
     in property <bool> playing;
     in property <bool> controls;
-    in property <bool> info-open;
-    in property <[InfoRow]> info-rows;
-    in property <int> info-scroll;
-    in property <bool> tracks-open;
-    in property <int> tracks-focus;
-    in property <[TrackRow]> track-rows;
+    // The buttons shown, left to right (0 About, 1 Subtitles, 2 Audio,
+    // 3 Chapters, 4 Info), the focused one (-1: the progress bar), and
+    // whether its panel is open.
+    in property <[int]> buttons;
+    in property <int> button-focus: -1;
+    in property <bool> panel-open;
+    // Audio, subtitles and chapters.
+    in property <[PanelRow]> list-rows;
+    in property <int> list-focus;
+    // Info.
+    in property <[InfoRow]> info-left;
+    in property <[InfoRow]> info-right;
+    // About.
+    in property <string> about-title;
+    in property <string> about-details;
+    in property <string> about-overview;
+    in property <[InfoRow]> about-credits;
+    in property <image> about-poster;
+    in property <bool> about-has-poster;
+    // Info and About: how far they're scrolled.
+    in property <int> scroll;
     width: 1920px;
     height: 1080px;
+
+    property <int> kind: root.button-focus >= 0 ? root.buttons[root.button-focus] : -1;
+    property <length> buttons-w: root.buttons.length * Layout.button-step - (Layout.button-step - Layout.button);
+    // The centre of the focused button, where its panel points to.
+    property <length> focus-x: Layout.right - root.buttons-w + root.button-focus * Layout.button-step + Layout.button / 2;
+    property <length> bar-w: Layout.right - Theme.margin-x;
 
     Rectangle {
         opacity: root.controls ? 1 : 0;
@@ -193,98 +342,163 @@ export component PlayerScreen {
         animate opacity { duration: root.controls ? Theme.panel-in : Theme.panel-out; easing: Theme.ease; }
         // Scrim behind the controls.
         Rectangle {
-            y: parent.height - 420px;
-            height: 420px;
-            background: @linear-gradient(180deg, #0B0D1000 0%, #0B0D10E6 70%);
+            y: parent.height - 520px;
+            height: 520px;
+            background: @linear-gradient(180deg, #0B0D1000 0%, #0B0D10B3 55%, #0B0D10E6 100%);
         }
-        VerticalLayout {
+
+        // Badges, then the title and what it is.
+        HorizontalLayout {
             x: Theme.margin-x;
-            y: parent.height - 260px;
-            width: parent.width - 2 * Theme.margin-x;
-            height: 206px;
-            spacing: 12px;
+            y: 780px;
+            height: 40px;
+            spacing: 14px;
+            alignment: start;
+            for b in root.badges: Badge { text: b; }
+        }
+        HorizontalLayout {
+            x: Theme.margin-x;
+            y: 833px;
+            width: Layout.right - root.buttons-w - 48px - Theme.margin-x;
+            height: Layout.button;
+            spacing: 24px;
+            alignment: start;
             Text {
                 text: root.title;
+                vertical-alignment: center;
+                overflow: elide;
                 color: Theme.text;
                 font-family: Theme.display-font;
                 font-size: 56px;
                 font-weight: 600;
             }
-            HorizontalLayout {
-                Text {
-                    horizontal-stretch: 1;
-                    text: root.subtitle;
-                    color: Theme.text-2;
-                    font-family: Theme.ui-font;
-                    font-size: 26px;
-                }
-                Text {
-                    text: "Menu  audio & subtitles   ·   ▼  info";
-                    vertical-alignment: center;
-                    color: Theme.text-3;
-                    font-family: Theme.ui-font;
-                    font-size: 20px;
-                }
+            if root.subtitle != "": Text {
+                horizontal-stretch: 1;
+                text: root.subtitle;
+                vertical-alignment: center;
+                overflow: elide;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 30px;
             }
-            Rectangle { height: 16px; }
-            HorizontalLayout {
-                spacing: 24px;
-                Icon {
-                    y: (parent.height - self.height) / 2;
-                    data: root.playing ? Icons.pause : Icons.play;
-                    filled: true;
-                    size: 36px;
-                }
-                Text {
-                    text: root.elapsed;
-                    vertical-alignment: center;
-                    color: Theme.text;
-                    font-family: Theme.ui-font;
-                    font-size: 24px;
-                    font-weight: 500;
-                }
+        }
+
+        // The buttons, right-aligned on the title's line.
+        for k[i] in root.buttons: IconButton {
+            x: Layout.right - root.buttons-w + i * Layout.button-step;
+            y: Layout.buttons-y;
+            size: Layout.button;
+            icon: Buttons.icons[k];
+            background: transparent;
+            focused: root.button-focus == i;
+        }
+
+        // The progress bar, in chapters.
+        bar := Rectangle {
+            x: Theme.margin-x;
+            y: Layout.bar-y;
+            width: root.bar-w;
+            height: 10px;
+            for s[i] in root.segments: Rectangle {
+                // 6px between chapters.
+                property <length> gap-l: i == 0 ? 0px : 3px;
+                property <length> gap-r: i == root.segments.length - 1 ? 0px : 3px;
+                x: s.start * bar.width + self.gap-l;
+                width: (s.end - s.start) * bar.width - self.gap-l - self.gap-r;
+                border-radius: 5px;
+                background: Theme.text.with-alpha(0.32);
                 Rectangle {
-                    horizontal-stretch: 1;
-                    Rectangle {
-                        height: 8px;
-                        border-radius: 4px;
-                        background: Theme.surface-3;
-                        Rectangle {
-                            x: 0;
-                            width: parent.width * root.progress;
-                            border-radius: 4px;
-                            background: Theme.text;
-                        }
-                    }
-                    Rectangle {
-                        x: parent.width * root.progress - 16px;
-                        width: 32px;
-                        height: 32px;
-                        border-radius: 16px;
-                        background: Theme.focus;
-                    }
-                }
-                Text {
-                    text: root.remaining;
-                    vertical-alignment: center;
-                    color: Theme.text-2;
-                    font-family: Theme.ui-font;
-                    font-size: 24px;
-                    font-weight: 500;
+                    x: 0;
+                    width: parent.width * clamp((root.progress - s.start) / max(0.0001, s.end - s.start), 0, 1);
+                    border-radius: 5px;
+                    background: root.button-focus < 0 ? Theme.focus : Theme.text.with-alpha(0.85);
                 }
             }
         }
-    }
+        // The playhead, and the time under it.
+        Rectangle {
+            x: Theme.margin-x + root.progress * root.bar-w - 2px;
+            y: Layout.bar-y - 15px;
+            width: 4px;
+            height: 40px;
+            border-radius: 2px;
+            background: Theme.focus;
+            visible: root.button-focus < 0;
+        }
+        elapsed := HorizontalLayout {
+            x: clamp(Theme.margin-x + root.progress * root.bar-w - self.width / 2, Theme.margin-x, Layout.right - self.width);
+            y: 972px;
+            width: self.preferred-width;
+            height: 36px;
+            spacing: 10px;
+            if !root.playing: Icon {
+                y: (parent.height - self.height) / 2;
+                data: Icons.pause;
+                filled: true;
+                size: 22px;
+            }
+            Text {
+                text: root.elapsed;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+                font-weight: 500;
+            }
+        }
+        HorizontalLayout {
+            x: Layout.right - self.width;
+            y: 972px;
+            width: self.preferred-width;
+            height: 36px;
+            spacing: 28px;
+            Text {
+                text: root.ends-at;
+                vertical-alignment: center;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+            }
+            Text {
+                text: root.remaining;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+                font-weight: 500;
+            }
+        }
 
-    InfoPanel {
-        open: root.info-open;
-        rows: root.info-rows;
-        scroll: root.info-scroll;
-    }
-
-    TracksPanel {
-        open: root.tracks-open;
-        rows: root.track-rows;
-        focus-row: root.tracks-focus;
+        // The focused button's panel, above it.
+        ListPanel {
+            open: root.panel-open && (root.kind == 1 || root.kind == 2 || root.kind == 3);
+            title: root.kind >= 0 ? Buttons.titles[root.kind] : "";
+            rows: root.list-rows;
+            focus-row: root.list-focus;
+            x: min(Layout.right, root.focus-x + 56px) - self.width;
+            y: Layout.panel-bottom - self.height;
+        }
+        InfoPanel {
+            open: root.panel-open && root.kind == 4;
+            title: "INFO";
+            left: root.info-left;
+            right: root.info-right;
+            scroll: root.scroll;
+            x: Theme.margin-x;
+            y: Layout.panel-bottom - self.height;
+        }
+        AboutPanel {
+            open: root.panel-open && root.kind == 0;
+            title: "ABOUT";
+            name: root.about-title;
+            details: root.about-details;
+            overview: root.about-overview;
+            credits: root.about-credits;
+            poster: root.about-poster;
+            has-poster: root.about-has-poster;
+            scroll: root.scroll;
+            x: Theme.margin-x;
+            y: Layout.panel-bottom - self.height;
+        }
     }
 }

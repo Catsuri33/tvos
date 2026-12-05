@@ -1,15 +1,25 @@
 use super::*;
 
 /// What the player screen says about what plays.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct NowPlaying {
     pub(super) title: String,
     pub(super) subtitle: String,
+    /// The app's About for it: the About button and panel.
+    pub(super) about: Option<tvos_ipc::app::PlayAbout>,
+    /// Its chapters: the Chapters button and panel, the progress bar in
+    /// pieces.
+    pub(super) chapters: Vec<tvos_ipc::app::Chapter>,
 }
+
+/// The About panel's poster: 2:3, at its size on the stage.
+const POSTER: (u32, u32) = (208, 312);
 
 #[derive(Debug, Default)]
 pub(super) struct PlayerView {
     pub(super) now: Option<NowPlaying>,
+    /// The About panel's poster, once decoded (None meanwhile, or without one).
+    pub(super) poster: Option<slint::Image>,
     /// Video frames are on screen (the player sent its frame ring).
     pub(super) video: bool,
     /// The player's latest report, for the information panel.
@@ -112,6 +122,7 @@ impl Shell {
             self.toast("The player service isn't running", 2);
             return false;
         }
+        self.load_poster(now.about.as_ref().and_then(|a| a.poster.clone()));
         self.player.now = Some(now);
         self.player.stats = None;
         self.player.display_note = String::new();
@@ -129,6 +140,42 @@ impl Shell {
         self.nav.open_player();
         self.show_controls();
         true
+    }
+
+    /// Decode the About panel's poster on a thread; it shows once ready.
+    fn load_poster(&mut self, path: Option<String>) {
+        self.player.poster = None;
+        let Some(path) = path else { return };
+        std::thread::Builder::new()
+            .name("poster".into())
+            .spawn(move || {
+                let Some(img) = fill_picture(&path, POSTER) else { return };
+                on_ui(move |s| {
+                    // Still the title it was for.
+                    if s.player.now.as_ref().and_then(|n| n.about.as_ref()).and_then(|a| a.poster.as_deref()) == Some(path.as_str()) {
+                        s.player.poster = Some(slint::Image::from_rgb8(img));
+                        s.sync();
+                    }
+                });
+            })
+            .ok();
+    }
+
+    /// The About panel's poster is in (headless renders wait for it).
+    pub fn poster_ready(&self) -> bool {
+        self.player.poster.is_some()
+    }
+
+    /// Go to `to_ms` in what plays (not past its end).
+    pub(super) fn seek_to(&mut self, to_ms: u64) {
+        // Nothing to seek in until the title has opened.
+        if let Some(info) = &self.player.info {
+            // A length of 0 is unknown (a stream): no end to stop at.
+            let to = if info.duration_ms > 0 { to_ms.min(info.duration_ms) } else { to_ms };
+            self.player.position_ms = to;
+            self.services.player(PlayerCommand::Seek { position_ms: to });
+        }
+        self.show_controls();
     }
 
     /// Tell the player the screen its frames are for: size, signal, and
@@ -385,17 +432,27 @@ impl Shell {
         None
     }
 
-    /// Show the player screen with its information panel for a title
-    /// that isn't playing (headless renders).
-    pub fn show_player_panel(&mut self, title: &str, subtitle: &str, info: MediaInfo, stats: PlaybackStats, display_note: &str) {
-        self.player.now = Some(NowPlaying { title: title.into(), subtitle: subtitle.into() });
-        self.player.state = Some(PlaybackState::Playing);
+    /// Show the player screen for a title that isn't playing (headless
+    /// renders): paused, its controls up.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_player_demo(
+        &mut self,
+        title: &str,
+        subtitle: &str,
+        about: Option<tvos_ipc::app::PlayAbout>,
+        chapters: Vec<tvos_ipc::app::Chapter>,
+        info: MediaInfo,
+        stats: PlaybackStats,
+        display_note: &str,
+    ) {
+        self.load_poster(about.as_ref().and_then(|a| a.poster.clone()));
+        self.player.now = Some(NowPlaying { title: title.into(), subtitle: subtitle.into(), about, chapters });
+        self.player.state = Some(PlaybackState::Paused);
         self.player.position_ms = stats.position_ms;
         self.player.info = Some(info);
         self.player.display_note = display_note.into();
         self.player.stats = Some(stats);
         self.nav.open_player();
-        self.nav.player_info = true;
         self.sync();
     }
 

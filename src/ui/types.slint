@@ -51,16 +51,23 @@ export struct NotificationRow {
     unread: bool,
 }
 
-// One line of the player's information panel. `header` starts a section.
-// One row of the player's audio and subtitle list. `header` starts a
-// section.
-export struct TrackRow {
-    header: string,
+// One row of a player list (audio, subtitles, chapters): "English" with
+// "DTS · 5.1" after it; `selected` is the one in use.
+export struct PanelRow {
     label: string,
     detail: string,
     selected: bool,
 }
 
+// A piece of the player's progress bar (a chapter), from `start` to `end`
+// (0 to 1 of the title).
+export struct BarSegment {
+    start: float,
+    end: float,
+}
+
+// One line of the player's Info panel, or a credit of its About panel.
+// `header` starts a section.
 export struct InfoRow {
     header: string,
     label: string,

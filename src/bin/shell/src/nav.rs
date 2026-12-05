@@ -65,9 +65,28 @@ pub const QS_SETTINGS: usize = 5;
 
 pub const ALL_APPS_COLUMNS: usize = 6;
 
-/// Scroll steps of the player's information panel (the panel clamps to
-/// its content).
+/// Scroll steps of the player's Info and About panels (the panels clamp
+/// to their content).
 pub const PLAYER_INFO_MAX_SCROLL: usize = 12;
+
+/// The player's buttons, left to right (decision 0026). About and
+/// Chapters are there only when the app that plays gave them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerButton {
+    About,
+    Subtitles,
+    Audio,
+    Chapters,
+    Info,
+}
+
+impl PlayerButton {
+    /// Its panel is a list to choose from (OK picks a row); the others
+    /// only scroll.
+    pub fn is_list(self) -> bool {
+        matches!(self, Self::Subtitles | Self::Audio | Self::Chapters)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogKind {
@@ -121,8 +140,10 @@ pub struct Counts {
     pub quick_audio: Vec<bool>,
     /// Notifications in the history.
     pub notifications: usize,
-    /// Rows of the player's audio and subtitle list.
-    pub player_tracks: usize,
+    /// The player's buttons on screen, left to right.
+    pub player_buttons: Vec<PlayerButton>,
+    /// Rows of the player's open list panel (audio, subtitles, chapters).
+    pub player_rows: usize,
     /// The on-screen keyboard's current rows (they change with the page).
     pub keyboard: Vec<Vec<keyboard::Cap>>,
 }
@@ -171,11 +192,11 @@ pub enum Effect {
     PowerButton,
     /// Show the player controls overlay.
     PlayerControls,
-    /// Open the player's audio and subtitle list (the app focuses the
-    /// track in use, `open_player_tracks`).
-    PlayerTracks,
-    /// OK on row `i` of that list.
-    PickTrack(usize),
+    /// Open this button's panel (the shell focuses the row in use,
+    /// `open_player_panel`).
+    PlayerPanel(PlayerButton),
+    /// OK on row `i` of this button's list.
+    PlayerPick(PlayerButton, usize),
     Volume(i32),
     Mute,
     /// Answer to "Keep this refresh rate?" (Back and timeouts mean no).
@@ -207,11 +228,13 @@ pub struct Nav {
     /// Focus is in the quick settings' notifications: 0 = "Clear all",
     /// i + 1 = notification i (newest first).
     pub quick_notif: Option<usize>,
-    /// The player's information panel is open, scrolled this many steps.
-    pub player_info: bool,
-    pub player_info_scroll: usize,
-    /// The player's audio and subtitle list is open, this row focused.
-    pub player_tracks: Option<usize>,
+    /// Focus is on this player button; None: on the progress bar (Left
+    /// and Right seek, OK plays or pauses).
+    pub player_button: Option<PlayerButton>,
+    /// The focused button's panel is open.
+    pub player_panel: bool,
+    /// In that panel: the focused row (lists) or the scroll step.
+    pub player_row: usize,
     /// Focused on-screen keyboard key (row, col).
     pub keyboard_focus: (usize, usize),
     /// Screens to return to: Back out of an app, the player or the
@@ -245,9 +268,9 @@ impl Nav {
             quick: QS_NETWORK,
             quick_audio: None,
             quick_notif: None,
-            player_info: false,
-            player_info_scroll: 0,
-            player_tracks: None,
+            player_button: None,
+            player_panel: false,
+            player_row: 0,
             keyboard_focus: (1, 0),
             back_stack: Vec::new(),
         }
@@ -338,16 +361,23 @@ impl Nav {
         }
     }
 
-    /// Open the player's audio and subtitle list, `focus` focused.
-    pub fn open_player_tracks(&mut self, focus: usize) {
-        self.player_info = false;
-        self.player_tracks = Some(focus);
+    /// Open a player button's panel, on `row`.
+    pub fn open_player_panel(&mut self, button: PlayerButton, row: usize) {
+        self.player_button = Some(button);
+        self.player_panel = true;
+        self.player_row = row;
+    }
+
+    /// Back to the button the panel belongs to.
+    pub fn close_player_panel(&mut self) {
+        self.player_panel = false;
+        self.player_row = 0;
     }
 
     pub fn open_player(&mut self) {
         self.quick_open = false;
-        self.player_info = false;
-        self.player_tracks = None;
+        self.player_button = None;
+        self.close_player_panel();
         self.go(Screen::Player);
     }
 
@@ -390,6 +420,14 @@ impl Nav {
     /// Keep focus valid after list sizes change (e.g. a network disappears).
     pub fn clamp(&mut self, c: &Counts) {
         let clamp = |i: &mut usize, len: usize| *i = (*i).min(len.saturating_sub(1));
+        // A button that went (the title changed): back to the progress bar.
+        if self.player_button.is_some_and(|b| !c.player_buttons.contains(&b)) {
+            self.player_button = None;
+            self.close_player_panel();
+        }
+        if self.player_panel && self.player_button.is_some_and(PlayerButton::is_list) {
+            clamp(&mut self.player_row, c.player_rows);
+        }
         clamp(&mut self.home_app, c.home_apps);
         clamp(&mut self.all_apps, c.all_apps);
         let rows = c.home_rows.len();
@@ -434,7 +472,7 @@ impl Nav {
             return self.handle_quick(action, c);
         }
         // Menu opens quick settings over any screen except the player,
-        // where it opens the audio and subtitle list instead.
+        // where it goes to the player's buttons instead.
         if action == Action::Menu && self.screen != Screen::Player {
             self.open_quick();
             return vec![Effect::Moved];
@@ -795,65 +833,92 @@ impl Nav {
         }
     }
 
+    /// The player (decision 0026). Three places: the progress bar (Left
+    /// and Right seek, OK plays or pauses), the buttons (Up from the bar;
+    /// Left and Right move, OK opens a panel), and a button's panel (Up and
+    /// Down choose or scroll, Left and Right go to the next button's panel,
+    /// Back closes it). Play and pause keys work everywhere.
     fn handle_player(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
-        if let Some(f) = self.player_tracks {
-            // The audio and subtitle list: Up/Down choose, OK picks (it
-            // stays open), Back closes; play/pause still works.
-            match action {
-                Action::Up | Action::Down => {
-                    let d = if action == Action::Up { -1 } else { 1 };
-                    return match step(f, c.player_tracks, d) {
-                        Some(i) => {
-                            self.player_tracks = Some(i);
-                            vec![Effect::Moved]
-                        }
-                        None => vec![],
-                    };
-                }
-                Action::Ok if f < c.player_tracks => return vec![Effect::PickTrack(f)],
-                Action::Back | Action::Menu | Action::Tracks | Action::Left => {
-                    self.player_tracks = None;
-                    return vec![Effect::Moved];
-                }
-                Action::PlayPause => return vec![Effect::PlayPause],
-                Action::Play => return vec![Effect::Play],
-                Action::Pause => return vec![Effect::Pause],
-                _ => return vec![],
-            }
-        }
-        if self.player_info {
-            // The information panel: Up/Down scroll it, Back closes it
-            // (playback goes on); the transport keys still work.
-            match action {
-                Action::Back | Action::Info => {
-                    self.player_info = false;
-                    return vec![Effect::Moved];
-                }
-                Action::Up => {
-                    self.player_info_scroll = self.player_info_scroll.saturating_sub(1);
-                    return vec![Effect::Moved];
-                }
-                Action::Down => {
-                    self.player_info_scroll = (self.player_info_scroll + 1).min(PLAYER_INFO_MAX_SCROLL);
-                    return vec![Effect::Moved];
-                }
-                _ => {}
-            }
-        }
         match action {
-            Action::Down | Action::Info => {
-                self.player_info = true;
-                self.player_info_scroll = 0;
+            Action::PlayPause => return vec![Effect::PlayPause],
+            Action::Play => return vec![Effect::Play],
+            Action::Pause => return vec![Effect::Pause],
+            _ => {}
+        }
+        let neighbour = |b: PlayerButton, d: i32| {
+            let i = c.player_buttons.iter().position(|x| *x == b)?;
+            step(i, c.player_buttons.len(), d).map(|n| c.player_buttons[n])
+        };
+        let Some(b) = self.player_button else {
+            return match action {
+                Action::Up | Action::Menu => {
+                    self.player_button = c.player_buttons.first().copied();
+                    vec![Effect::PlayerControls]
+                }
+                Action::Down => vec![Effect::PlayerControls],
+                Action::Info if c.player_buttons.contains(&PlayerButton::Info) => vec![Effect::PlayerPanel(PlayerButton::Info)],
+                Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => {
+                    vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
+                }
+                Action::Back | Action::Stop => vec![Effect::StopPlayback],
+                Action::Ok => vec![Effect::PlayPause],
+                Action::Left | Action::Rewind => vec![Effect::Seek(-10_000)],
+                Action::Right | Action::FastForward => vec![Effect::Seek(30_000)],
+                _ => vec![],
+            };
+        };
+        if !self.player_panel {
+            return match action {
+                Action::Left | Action::Right => match neighbour(b, if action == Action::Left { -1 } else { 1 }) {
+                    Some(n) => {
+                        self.player_button = Some(n);
+                        vec![Effect::Moved]
+                    }
+                    None => vec![],
+                },
+                Action::Ok => vec![Effect::PlayerPanel(b)],
+                Action::Info if c.player_buttons.contains(&PlayerButton::Info) => vec![Effect::PlayerPanel(PlayerButton::Info)],
+                Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => {
+                    vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
+                }
+                Action::Down | Action::Back | Action::Menu => {
+                    self.player_button = None;
+                    vec![Effect::Moved]
+                }
+                Action::Stop => vec![Effect::StopPlayback],
+                _ => vec![],
+            };
+        }
+        let rows = if b.is_list() { c.player_rows } else { PLAYER_INFO_MAX_SCROLL + 1 };
+        match action {
+            Action::Up | Action::Down => match step(self.player_row, rows, if action == Action::Up { -1 } else { 1 }) {
+                Some(i) => {
+                    self.player_row = i;
+                    vec![Effect::Moved]
+                }
+                None => vec![],
+            },
+            Action::Ok if b.is_list() && self.player_row < c.player_rows => vec![Effect::PlayerPick(b, self.player_row)],
+            Action::Left | Action::Right => match neighbour(b, if action == Action::Left { -1 } else { 1 }) {
+                Some(n) => vec![Effect::PlayerPanel(n)],
+                None => vec![],
+            },
+            // The key that opened it closes it too.
+            Action::Back | Action::Menu => {
+                self.close_player_panel();
                 vec![Effect::Moved]
             }
-            Action::Back | Action::Stop => vec![Effect::StopPlayback],
-            Action::Ok | Action::PlayPause => vec![Effect::PlayPause],
-            Action::Play => vec![Effect::Play],
-            Action::Pause => vec![Effect::Pause],
-            Action::Left | Action::Rewind => vec![Effect::Seek(-10_000)],
-            Action::Right | Action::FastForward => vec![Effect::Seek(30_000)],
-            Action::Menu | Action::Tracks => vec![Effect::PlayerTracks],
-            Action::Up => vec![Effect::PlayerControls],
+            Action::Info if b == PlayerButton::Info => {
+                self.close_player_panel();
+                vec![Effect::Moved]
+            }
+            Action::Tracks if b == PlayerButton::Subtitles => {
+                self.close_player_panel();
+                vec![Effect::Moved]
+            }
+            Action::Info if c.player_buttons.contains(&PlayerButton::Info) => vec![Effect::PlayerPanel(PlayerButton::Info)],
+            Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => vec![Effect::PlayerPanel(PlayerButton::Subtitles)],
+            Action::Stop => vec![Effect::StopPlayback],
             _ => vec![],
         }
     }
@@ -870,7 +935,8 @@ mod tests {
             home_rows: vec![3, 1],
             quick_audio: vec![true, true, false, true],
             notifications: 3,
-            player_tracks: 4,
+            player_buttons: vec![PlayerButton::About, PlayerButton::Subtitles, PlayerButton::Audio, PlayerButton::Chapters, PlayerButton::Info],
+            player_rows: 4,
             keyboard: keyboard::rows(keyboard::Page::Letters, false),
         }
     }
@@ -1011,28 +1077,6 @@ mod tests {
     }
 
     #[test]
-    fn player_info_panel_opens_scrolls_and_closes_without_stopping() {
-        let c = counts();
-        let mut n = booted();
-        n.open_player();
-        assert_eq!(n.handle(Action::Down, &c), vec![Effect::Moved]);
-        assert!(n.player_info);
-        n.handle(Action::Down, &c);
-        n.handle(Action::Down, &c);
-        n.handle(Action::Up, &c);
-        assert_eq!(n.player_info_scroll, 1);
-        // Transport keys still work with the panel open.
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::PlayPause]);
-        // Back closes the panel; a second Back stops playback.
-        assert_eq!(n.handle(Action::Back, &c), vec![Effect::Moved]);
-        assert!(!n.player_info);
-        assert_eq!(n.handle(Action::Back, &c), vec![Effect::StopPlayback]);
-        // The remote's Info key opens it too.
-        n.handle(Action::Info, &c);
-        assert!(n.player_info);
-    }
-
-    #[test]
     fn player_keys() {
         let c = counts();
         let mut n = booted();
@@ -1047,9 +1091,73 @@ mod tests {
         assert_eq!(n.handle(Action::Play, &c), vec![Effect::Play]);
         assert_eq!(n.handle(Action::Pause, &c), vec![Effect::Pause]);
         assert_eq!(n.handle(Action::PlayPause, &c), vec![Effect::PlayPause]);
-        n.open_player_tracks(0);
+        n.open_player_panel(PlayerButton::Audio, 0);
         assert_eq!(n.handle(Action::Pause, &c), vec![Effect::Pause]);
         assert_eq!(n.handle(Action::Play, &c), vec![Effect::Play]);
+    }
+
+    #[test]
+    fn player_buttons_and_panels() {
+        let c = counts();
+        let mut n = booted();
+        n.open_player();
+        // Up from the progress bar: the first button.
+        assert_eq!(n.handle(Action::Up, &c), vec![Effect::PlayerControls]);
+        assert_eq!(n.player_button, Some(PlayerButton::About));
+        assert!(n.handle(Action::Left, &c).is_empty(), "first button");
+        n.handle(Action::Right, &c);
+        n.handle(Action::Right, &c);
+        assert_eq!(n.player_button, Some(PlayerButton::Audio));
+        // OK opens its panel (the shell focuses the track in use).
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::PlayerPanel(PlayerButton::Audio)]);
+        n.open_player_panel(PlayerButton::Audio, 1);
+        n.handle(Action::Down, &c);
+        n.handle(Action::Down, &c);
+        assert!(n.handle(Action::Down, &c).is_empty(), "last row");
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::PlayerPick(PlayerButton::Audio, 3)]);
+        assert!(n.player_panel, "stays open on a pick");
+        // Left and Right: the next button's panel.
+        assert_eq!(n.handle(Action::Right, &c), vec![Effect::PlayerPanel(PlayerButton::Chapters)]);
+        // Back closes the panel, then leaves the buttons; then stops.
+        n.handle(Action::Back, &c);
+        assert!(!n.player_panel);
+        assert_eq!(n.player_button, Some(PlayerButton::Audio));
+        n.handle(Action::Back, &c);
+        assert_eq!(n.player_button, None);
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::StopPlayback]);
+    }
+
+    #[test]
+    fn player_remote_keys_open_their_panels() {
+        let c = counts();
+        let mut n = booted();
+        n.open_player();
+        assert_eq!(n.handle(Action::Info, &c), vec![Effect::PlayerPanel(PlayerButton::Info)]);
+        n.open_player_panel(PlayerButton::Info, 0);
+        // Info scrolls, never picks; the Info key closes it.
+        n.handle(Action::Down, &c);
+        assert_eq!(n.player_row, 1);
+        assert!(n.handle(Action::Ok, &c).is_empty());
+        n.handle(Action::Info, &c);
+        assert!(!n.player_panel);
+        assert_eq!(n.handle(Action::Tracks, &c), vec![Effect::PlayerPanel(PlayerButton::Subtitles)]);
+    }
+
+    #[test]
+    fn player_buttons_the_title_lacks_are_skipped_and_dropped() {
+        let mut c = counts();
+        c.player_buttons = vec![PlayerButton::Subtitles, PlayerButton::Audio, PlayerButton::Info];
+        let mut n = booted();
+        n.open_player();
+        n.handle(Action::Up, &c);
+        assert_eq!(n.player_button, Some(PlayerButton::Subtitles), "no About");
+        n.handle(Action::Right, &c);
+        n.handle(Action::Right, &c);
+        assert_eq!(n.player_button, Some(PlayerButton::Info), "no Chapters between");
+        // Focus on a button that goes: back to the progress bar.
+        n.open_player_panel(PlayerButton::Chapters, 2);
+        n.clamp(&c);
+        assert_eq!((n.player_button, n.player_panel), (None, false));
     }
 
     #[test]
@@ -1115,30 +1223,10 @@ mod tests {
         assert!(n.quick_open, "the app never gets Menu");
         n.handle(Action::Back, &c);
         n.open_player();
-        assert_eq!(n.handle(Action::Menu, &c), vec![Effect::PlayerTracks]);
+        // In the player, Menu goes to its buttons.
+        assert_eq!(n.handle(Action::Menu, &c), vec![Effect::PlayerControls]);
         assert!(!n.quick_open);
-    }
-
-    #[test]
-    fn player_track_list() {
-        let c = counts(); // 4 rows
-        let mut n = booted();
-        n.open_player();
-        assert_eq!(n.handle(Action::Tracks, &c), vec![Effect::PlayerTracks]);
-        n.open_player_tracks(1);
-        n.handle(Action::Down, &c);
-        n.handle(Action::Down, &c);
-        assert!(n.handle(Action::Down, &c).is_empty(), "last row");
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::PickTrack(3)]);
-        assert_eq!(n.player_tracks, Some(3), "stays open on a pick");
-        assert_eq!(n.handle(Action::PlayPause, &c), vec![Effect::PlayPause]);
-        n.handle(Action::Back, &c);
-        assert_eq!(n.player_tracks, None);
-        // The list and the information panel replace each other.
-        n.handle(Action::Info, &c);
-        assert!(n.player_info);
-        n.open_player_tracks(0);
-        assert!(!n.player_info);
+        assert_eq!(n.player_button, Some(PlayerButton::About));
     }
 
     #[test]

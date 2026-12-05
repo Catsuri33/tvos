@@ -1,9 +1,10 @@
 # Video player
 
 Apps play with the system's player: the same screen, controls, audio and
-subtitle tracks, information panel, refresh rate and HDR switching as
-everywhere on TV OS ([decisions 0003, 0004, 0013](../decisions/)). The app
-says what to play; the player takes the screen until the viewer stops.
+subtitle tracks, Info panel, refresh rate and HDR switching as everywhere
+on TV OS ([decisions 0003, 0004, 0013, 0026](../decisions/)). The app says
+what to play, and optionally what it is (About) and its chapters; the
+player takes the screen until the viewer stops.
 
 ```rust
 app.play(PlayRequest {
@@ -12,8 +13,42 @@ app.play(PlayRequest {
     subtitle: "MOVIES · 2024".into(),
     start_ms: 0,        // where the viewer stopped last time
     headers: vec![],    // sent to a server with every request (below)
+    ..Default::default()  // no About, no chapters
 });
 ```
+
+## About and chapters
+
+The player's buttons are About, Subtitles, Audio, Chapters and Info.
+Subtitles, Audio and Info come from the file itself. About and Chapters
+come from the app: leave them out and their buttons aren't there (and the
+progress bar is one piece).
+
+```rust
+app.play(PlayRequest {
+    url, title: "Big Buck Bunny".into(),
+    about: Some(PlayAbout {
+        year: Some(2008),
+        runtime_min: Some(10),
+        score: Some(6.8),                       // out of 10: "★ 6.8"
+        rating: None,                           // age rating: "12", "PG-13"
+        genres: vec!["Animation".into(), "Short".into()],
+        overview: "A giant rabbit…".into(),
+        credits: vec![("Director".into(), "Sacha Goedegebure".into())],
+        poster: Some(path),                     // 2:3, a file in the app's data folder
+        title: String::new(),                   // an episode's own name, under its show's
+    }),
+    chapters: vec![
+        Chapter { title: "Intro".into(), start_ms: 0 },
+        Chapter { title: String::new(), start_ms: 15_000 },  // shown "Chapter 2"
+    ],
+    ..Default::default()
+});
+```
+
+Every About field is optional: what's missing isn't shown. The poster is
+read by the shell like Home's pictures (PNG, JPEG or WebP, an absolute
+path). Picking a chapter seeks there; the one playing is checked.
 
 Only the app on screen can play. While the player is up the app gets
 `Visible(false)`; Back (or Stop) ends playback and the app is on screen
@@ -61,7 +96,9 @@ headers: vec![("Authorization".into(), format!("MediaBrowser Token=\"{token}\"")
 ```
 
 Jellyfin (`src/apps/jellyfin`) plays this way, and tells its server where
-the viewer is from `PlaybackProgress` and `PlaybackEnded`.
+the viewer is from `PlaybackProgress` and `PlaybackEnded`. It fetches the
+title's genres, people, chapters and poster first, for About and Chapters
+(`src/apps/jellyfin/src/playing.rs`).
 
 ## Resuming
 

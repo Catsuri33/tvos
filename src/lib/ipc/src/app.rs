@@ -77,7 +77,7 @@ pub enum Tone {
 }
 
 /// What to play, for the system player.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PlayRequest {
     /// What the player opens: `file:///…`, `http(s)://…`, anything FFmpeg
     /// reads.
@@ -95,6 +95,55 @@ pub struct PlayRequest {
     /// them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<(String, String)>,
+    /// What the title is, for the player's About panel. None: the player
+    /// has no About button.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<PlayAbout>,
+    /// The title's chapters, in order. None: the player has no Chapters
+    /// button and its progress bar is one piece.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chapters: Vec<Chapter>,
+}
+
+/// What a title is, as the player's About panel shows it (decision 0026).
+/// Every field is optional: what is missing isn't shown.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct PlayAbout {
+    /// The title's own name when it isn't `PlayRequest::title` (an
+    /// episode's, under its show's).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_min: Option<u32>,
+    /// What viewers think of it, out of 10 (shown "★ 6.8").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score: Option<f32>,
+    /// Age rating ("12", "PG-13").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub genres: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub overview: String,
+    /// Who made it: ("Director", "Sacha Goedegebure"), in this order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub credits: Vec<(String, String)>,
+    /// Poster, 2:3: an absolute path the shell can read (PNG, JPEG or
+    /// WebP), in the app's data folder or its own files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poster: Option<String>,
+}
+
+/// One chapter of a title.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Chapter {
+    /// Its name; empty: "Chapter 3".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Where it starts, in ms from the beginning.
+    pub start_ms: u64,
 }
 
 /// Where playback the app started is, while it plays: sent when the title
@@ -439,9 +488,9 @@ mod tests {
         assert_eq!(serde_json::from_str::<AppRequest>(&line).unwrap(), r);
         let e = AppEvent::Action { action: Action::Ok, repeat: false };
         assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"type":"action","action":"ok","repeat":false}"#);
-        let p = AppRequest::Play(PlayRequest { url: "file:///a.mkv".into(), title: "A".into(), subtitle: String::new(), start_ms: 5, headers: vec![] });
+        let p = AppRequest::Play(PlayRequest { url: "file:///a.mkv".into(), title: "A".into(), start_ms: 5, ..Default::default() });
         let line = serde_json::to_string(&p).unwrap();
-        assert!(!line.contains("headers"), "{line}");
+        assert!(!line.contains("headers") && !line.contains("about") && !line.contains("chapters"), "{line}");
         assert_eq!(serde_json::from_str::<AppRequest>(&line).unwrap(), p);
     }
 
@@ -459,9 +508,17 @@ mod tests {
             AppRequest::Play(PlayRequest {
                 url: "https://nas/Videos/1/stream".into(),
                 title: "A".into(),
-                subtitle: String::new(),
-                start_ms: 0,
                 headers: vec![("Authorization".into(), "MediaBrowser Token=\"t\"".into())],
+                about: Some(PlayAbout {
+                    year: Some(2008),
+                    score: Some(6.8),
+                    genres: vec!["Animation".into()],
+                    credits: vec![("Director".into(), "Sacha Goedegebure".into())],
+                    poster: Some("/data/app-data/x/poster.jpg".into()),
+                    ..Default::default()
+                }),
+                chapters: vec![Chapter { title: "Intro".into(), start_ms: 0 }, Chapter { title: String::new(), start_ms: 15_000 }],
+                ..Default::default()
             }),
             AppRequest::TextInput(TextRequest { id: 4, title: "Server address".into(), layout: TextLayout::Address, ..Default::default() }),
         ];
@@ -489,7 +546,7 @@ mod tests {
     fn requests_of_older_apps_still_read() {
         // Written before `headers` and `layout` existed.
         let p: PlayRequest = serde_json::from_str(r#"{"url":"file:///a","title":"A"}"#).unwrap();
-        assert!(p.headers.is_empty());
+        assert!(p.headers.is_empty() && p.about.is_none() && p.chapters.is_empty());
         let t: TextRequest = serde_json::from_str(r#"{"id":1,"title":"Name"}"#).unwrap();
         assert_eq!(t.layout, TextLayout::Text);
         assert!(!serde_json::to_string(&t).unwrap().contains("layout"));

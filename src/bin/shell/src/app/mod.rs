@@ -12,7 +12,7 @@ use crate::data;
 use crate::keyboard::{self, Key, Page};
 use crate::nav::*;
 use crate::services::{Services, Update};
-use crate::{AppEntry, AppWindow, ChoiceRow, DialogOption, HomeRow, InfoRow, KeyCap, NotificationRow, QuickTileData, TrackRow};
+use crate::{AppEntry, AppWindow, BarSegment, ChoiceRow, DialogOption, HomeRow, InfoRow, KeyCap, NotificationRow, PanelRow, QuickTileData};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -261,8 +261,19 @@ pub struct Shell {
     m_home_rows: Rc<VecModel<HomeRow>>,
     m_dialog: Rc<VecModel<DialogOption>>,
     m_keys: Rc<VecModel<KeyCap>>,
-    m_player_info: Rc<VecModel<InfoRow>>,
-    m_player_tracks: Rc<VecModel<TrackRow>>,
+    m_player: PlayerModels,
+}
+
+/// The player screen's lists, kept (changed row by row) between syncs.
+#[derive(Default)]
+struct PlayerModels {
+    badges: Rc<VecModel<SharedString>>,
+    segments: Rc<VecModel<BarSegment>>,
+    buttons: Rc<VecModel<i32>>,
+    list: Rc<VecModel<PanelRow>>,
+    info_left: Rc<VecModel<InfoRow>>,
+    info_right: Rc<VecModel<InfoRow>>,
+    credits: Rc<VecModel<InfoRow>>,
 }
 
 /// What `counts` and `sync` both need and is slow to build (the audio
@@ -397,14 +408,19 @@ impl Shell {
             m_home_rows: Rc::new(VecModel::default()),
             m_dialog: Rc::new(VecModel::default()),
             m_keys: Rc::new(VecModel::default()),
-            m_player_info: Rc::new(VecModel::default()),
-            m_player_tracks: Rc::new(VecModel::default()),
+            m_player: PlayerModels::default(),
         };
         ui.set_kb_keys(ModelRc::from(s.m_keys.clone()));
         ui.set_dialog_options(ModelRc::from(s.m_dialog.clone()));
         ui.set_home_rows(ModelRc::from(s.m_home_rows.clone()));
-        ui.set_player_info_rows(ModelRc::from(s.m_player_info.clone()));
-        ui.set_player_track_rows(ModelRc::from(s.m_player_tracks.clone()));
+        let m = &s.m_player;
+        ui.set_player_badges(ModelRc::from(m.badges.clone()));
+        ui.set_player_segments(ModelRc::from(m.segments.clone()));
+        ui.set_player_buttons(ModelRc::from(m.buttons.clone()));
+        ui.set_player_list_rows(ModelRc::from(m.list.clone()));
+        ui.set_player_info_left(ModelRc::from(m.info_left.clone()));
+        ui.set_player_info_right(ModelRc::from(m.info_right.clone()));
+        ui.set_player_about_credits(ModelRc::from(m.credits.clone()));
         ui.set_quick_tiles(ModelRc::from(s.m_quick.clone()));
         ui.set_quick_audio_options(ModelRc::from(s.m_quick_audio.clone()));
         ui.set_notifications(ModelRc::from(s.m_notifications.clone()));
@@ -443,7 +459,11 @@ impl Shell {
                 None => vec![],
             },
             notifications: self.notifications.len(),
-            player_tracks: if self.nav.player_tracks.is_some() { self.track_lines().len() } else { 0 },
+            player_buttons: self.player_buttons(),
+            player_rows: match self.nav.player_button {
+                Some(b) if self.nav.player_panel => self.panel_lines(b).len(),
+                _ => 0,
+            },
             keyboard: self.keyboard.rows(),
         }
     }
@@ -640,19 +660,14 @@ impl Shell {
                 self.show_controls();
             }
             Effect::Seek(delta) => {
-                // Nothing to seek in until the title has opened.
-                if let Some(info) = &self.player.info {
-                    let to = (self.player.position_ms as i64).saturating_add(delta).max(0) as u64;
-                    // A length of 0 is unknown (a stream): no end to stop at.
-                    let to = if info.duration_ms > 0 { to.min(info.duration_ms) } else { to };
-                    self.player.position_ms = to;
-                    self.services.player(PlayerCommand::Seek { position_ms: to });
+                if self.player.info.is_some() {
+                    self.seek_to((self.player.position_ms as i64).saturating_add(delta).max(0) as u64);
                 }
                 self.show_controls();
             }
             Effect::PlayerControls => self.show_controls(),
-            Effect::PlayerTracks => self.open_tracks(),
-            Effect::PickTrack(i) => self.pick_track(i),
+            Effect::PlayerPanel(b) => self.open_panel(b),
+            Effect::PlayerPick(b, row) => self.pick(b, row),
             Effect::StopPlayback => self.stop_playback(),
             Effect::Sleep => self.sleep(true),
             Effect::PowerButton => match self.store.get().power_button {
@@ -1081,11 +1096,13 @@ impl Shell {
         }
     }
 
-    /// The player controls are up.
+    /// The player controls are up: paused, just touched, or focus on its
+    /// buttons (and their panels).
     fn player_controls_shown(&self) -> bool {
         let p = &self.player;
-        let info_open = self.nav.player_info && self.nav.screen == Screen::Player;
-        !info_open && (p.state != Some(PlaybackState::Playing) || p.controls_until.is_some_and(|t| Instant::now() < t))
+        self.nav.player_button.is_some()
+            || p.state != Some(PlaybackState::Playing)
+            || p.controls_until.is_some_and(|t| Instant::now() < t)
     }
 
     fn sync_player_controls(&self, ui: &AppWindow) {
@@ -1103,38 +1120,124 @@ impl Shell {
         if !shown || self.nav.screen != Screen::Player {
             return;
         }
-        let dur = p.info.as_ref().map(|i| i.duration_ms).unwrap_or(0).max(1);
+        let known = p.info.as_ref().map(|i| i.duration_ms).unwrap_or(0);
+        let dur = known.max(1);
+        let left = dur.saturating_sub(p.position_ms);
         ui.set_player_elapsed(data::fmt_duration(p.position_ms).into());
-        ui.set_player_remaining(format!("-{}", data::fmt_duration(dur.saturating_sub(p.position_ms))).into());
+        ui.set_player_remaining(if known > 0 { format!("-{}", data::fmt_duration(left)).into() } else { "".into() });
         ui.set_player_progress((p.position_ms as f32 / dur as f32).clamp(0.0, 1.0));
+        // When it ends, played from here at its pace (a stream never ends).
+        let ends = if known > 0 {
+            let tm = local_time(unix_now() + (left / 1000) as i64);
+            format!("Ends at {:02}:{:02}", tm.tm_hour, tm.tm_min)
+        } else {
+            String::new()
+        };
+        ui.set_player_ends_at(ends.into());
+        // The chapter in use moves with playback.
+        if self.nav.player_panel && self.nav.player_button == Some(PlayerButton::Chapters) {
+            self.sync_player_list(PlayerButton::Chapters);
+        }
     }
 
-    /// After the player's position or figures: its controls and its
-    /// information panel, nothing else.
+    /// After the player's position or figures: its controls and its Info
+    /// panel, nothing else.
     fn sync_player_light(&mut self) {
         if self.asleep {
             return;
         }
         let Some(ui) = self.ui.upgrade() else { return };
         self.sync_player_controls(&ui);
-        if self.nav.player_info && self.nav.screen == Screen::Player {
+        if self.info_panel_open() {
             self.sync_player_info();
         }
     }
 
-    /// The information panel's rows (the model the window already has).
+    fn info_panel_open(&self) -> bool {
+        self.nav.screen == Screen::Player && self.nav.player_panel && self.nav.player_button == Some(PlayerButton::Info)
+    }
+
+    /// The Info panel's rows: video and display on the left, sound and the
+    /// rest on the right.
     fn sync_player_info(&self) {
+        let (mut left, mut right) = (Vec::new(), Vec::new());
         let mut last = "";
-        let rows: Vec<InfoRow> = self
-            .player_info_lines()
+        for l in self.player_info_lines() {
+            let header = if l.header != last { l.header } else { "" };
+            last = l.header;
+            let row = InfoRow { header: header.into(), label: l.label.into(), value: l.value.into(), warn: l.warn };
+            if matches!(l.header, "VIDEO" | "DISPLAY") { left.push(row) } else { right.push(row) }
+        }
+        update_model(&self.m_player.info_left, left);
+        update_model(&self.m_player.info_right, right);
+    }
+
+    /// A list panel's rows.
+    fn sync_player_list(&self, b: PlayerButton) {
+        let rows = self
+            .panel_lines(b)
             .into_iter()
-            .map(|l| {
-                let header = if l.header != last { l.header } else { "" };
-                last = l.header;
-                InfoRow { header: header.into(), label: l.label.into(), value: l.value.into(), warn: l.warn }
-            })
+            .map(|l| PanelRow { label: l.label.into(), detail: l.detail.into(), selected: l.selected })
             .collect();
-        update_model(&self.m_player_info, rows);
+        update_model(&self.m_player.list, rows);
+    }
+
+    /// The player screen: what plays, its buttons, the open panel.
+    fn sync_player(&self, ui: &AppWindow) {
+        let p = &self.player;
+        let screen = self.nav.screen;
+        let m = &self.m_player;
+        if let Some(now) = &p.now {
+            ui.set_player_title(now.title.as_str().into());
+            ui.set_player_subtitle(now.subtitle.as_str().into());
+            update_model(&m.badges, self.player_badges().into_iter().map(SharedString::from).collect());
+            let dur = p.info.as_ref().map_or(0, |i| i.duration_ms);
+            update_model(
+                &m.segments,
+                tracks::bar_segments(&now.chapters, dur).into_iter().map(|(start, end)| BarSegment { start, end }).collect(),
+            );
+            match &now.about {
+                Some(a) => {
+                    ui.set_player_about_title(if a.title.is_empty() { now.title.as_str() } else { a.title.as_str() }.into());
+                    ui.set_player_about_details(tracks::about_details(a).into());
+                    ui.set_player_about_overview(a.overview.as_str().into());
+                    update_model(
+                        &m.credits,
+                        a.credits
+                            .iter()
+                            .map(|(role, name)| InfoRow { header: "".into(), label: role.into(), value: name.into(), warn: false })
+                            .collect(),
+                    );
+                }
+                None => update_model(&m.credits, vec![]),
+            }
+            ui.set_player_about_has_poster(p.poster.is_some());
+            ui.set_player_about_poster(p.poster.clone().unwrap_or_default());
+        }
+        ui.set_player_video(p.video && screen == Screen::Player);
+        ui.set_player_playing(p.state == Some(PlaybackState::Playing));
+        self.sync_player_controls(ui);
+
+        let buttons = self.player_buttons();
+        let kind = |b: PlayerButton| match b {
+            PlayerButton::About => 0,
+            PlayerButton::Subtitles => 1,
+            PlayerButton::Audio => 2,
+            PlayerButton::Chapters => 3,
+            PlayerButton::Info => 4,
+        };
+        update_model(&m.buttons, buttons.iter().map(|b| kind(*b)).collect());
+        let focus = self.nav.player_button.and_then(|b| buttons.iter().position(|x| *x == b));
+        ui.set_player_button_focus(focus.map_or(-1, |i| i as i32));
+        let open = self.nav.player_panel && screen == Screen::Player;
+        ui.set_player_panel_open(open);
+        ui.set_player_list_focus(self.nav.player_row as i32);
+        ui.set_player_scroll(self.nav.player_row as i32);
+        match self.nav.player_button {
+            Some(PlayerButton::Info) if open => self.sync_player_info(),
+            Some(b) if open && b.is_list() => self.sync_player_list(b),
+            _ => {}
+        }
     }
 
     /// Push the state into the window: everything that can be on screen
@@ -1200,38 +1303,7 @@ impl Shell {
             self.sync_keyboard(&ui);
         }
 
-        // Player
-        let p = &self.player;
-        if let Some(now) = &p.now {
-            ui.set_player_title(now.title.as_str().into());
-            let fps = p
-                .info
-                .as_ref()
-                .filter(|i| i.width > 0)
-                .map(|i| format!(" · {:.3} fps", i.frame_rate()).replace(".000", ""))
-                .unwrap_or_default();
-            ui.set_player_subtitle(format!("{}{fps}", now.subtitle).into());
-        }
-        ui.set_player_video(p.video && screen == Screen::Player);
-        ui.set_player_playing(p.state == Some(PlaybackState::Playing));
-        self.sync_player_controls(&ui);
-        let info_open = self.nav.player_info && screen == Screen::Player;
-        ui.set_player_info_open(info_open);
-        ui.set_player_info_scroll(self.nav.player_info_scroll as i32);
-        if info_open {
-            self.sync_player_info();
-        }
-        let tracks_open = self.nav.player_tracks.is_some() && screen == Screen::Player;
-        ui.set_player_tracks_open(tracks_open);
-        ui.set_player_tracks_focus(self.nav.player_tracks.map(|i| i as i32).unwrap_or(-1));
-        if tracks_open {
-            let rows: Vec<TrackRow> = self
-                .track_lines()
-                .into_iter()
-                .map(|l| TrackRow { header: l.header.into(), label: l.label.into(), detail: l.detail.into(), selected: l.selected })
-                .collect();
-            update_model(&self.m_player_tracks, rows);
-        }
+        self.sync_player(&ui);
 
         self.sync_clock(&ui);
 

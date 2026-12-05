@@ -392,12 +392,17 @@ impl Shell {
         }
         self.player.owner = Some((generation, p.url.clone()));
         self.player.start_ms = p.start_ms;
+        log::info!(
+            "player: the app gave {}, {} chapters",
+            if p.about.is_some() { "an About" } else { "no About" },
+            p.chapters.len()
+        );
         // A file URI is escaped (`%20`); the player opens the path as it is.
         let url = match tvos_app::uri::file_path(&p.url) {
             Some(path) => format!("file://{}", path.display()),
             None => p.url,
         };
-        if !self.start_playback(url, p.headers, NowPlaying { title: p.title, subtitle: p.subtitle }) {
+        if !self.start_playback(url, p.headers, NowPlaying { title: p.title, subtitle: p.subtitle, about: p.about, chapters: p.chapters }) {
             self.playback_ended(false, Some("The player service isn't running".into()));
         }
     }
@@ -563,6 +568,11 @@ impl Shell {
 
 /// A card picture: scaled to fill 16:9 and cropped in the middle.
 fn card_picture(path: &str) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>> {
+    fill_picture(path, CARD)
+}
+
+/// The picture at `path` filling `(cw, ch)`, cropped in the middle.
+pub(super) fn fill_picture(path: &str, (cw, ch): (u32, u32)) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>> {
     let img = match image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) {
         Ok(r) => match r.decode() {
             Ok(i) => i.into_rgb8(),
@@ -577,7 +587,6 @@ fn card_picture(path: &str) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>
         }
     };
     let (w, h) = img.dimensions();
-    let (cw, ch) = CARD;
     let scale = (cw as f64 / w as f64).max(ch as f64 / h as f64);
     let (tw, th) = (((w as f64 * scale).round() as u32).max(cw), ((h as f64 * scale).round() as u32).max(ch));
     let scaled = image::imageops::thumbnail(&img, tw, th);

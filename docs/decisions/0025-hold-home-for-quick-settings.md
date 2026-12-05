@@ -7,7 +7,7 @@ closes; a tile being moved along Home's row goes back to its place.
 
 **Why.** It is what TV remotes already do (Google TV), and some remotes
 have Home but no Menu key. Menu keeps meaning Quick settings everywhere
-but the player (where it opens the audio and subtitle list); a held Home
+but the player (where it goes to the player's buttons, decision 0026); a held Home
 reaches Quick settings from the player too.
 
 **How a hold is told from a press.** As for OK on an app tile (decision
