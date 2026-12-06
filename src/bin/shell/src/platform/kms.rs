@@ -27,6 +27,49 @@ enum Event {
     Quit,
 }
 
+const FPS_SAMPLE: Duration = Duration::from_secs(1);
+
+struct UiFps {
+    since: Instant,
+    frames: u32,
+    displayed: i32,
+    label_redraw: bool,
+}
+
+impl UiFps {
+    fn new(now: Instant) -> Self {
+        Self {
+            since: now,
+            frames: 0,
+            displayed: -1,
+            label_redraw: false,
+        }
+    }
+
+    fn update(&mut self, now: Instant, drew_ui: bool) -> Option<i32> {
+        if drew_ui && !std::mem::take(&mut self.label_redraw) {
+            self.frames += 1;
+        }
+        let elapsed = now.duration_since(self.since);
+        let fps = if elapsed >= FPS_SAMPLE {
+            self.since = now;
+            (f64::from(std::mem::take(&mut self.frames)) / elapsed.as_secs_f64()).round() as i32
+        } else if self.displayed < 0 {
+            0
+        } else {
+            return None;
+        };
+        if self.displayed == fps {
+            return None;
+        }
+        self.displayed = fps;
+        // Updating the label requests a redraw of its own. Discount one draw
+        // so the counter can settle at zero when nothing else is changing.
+        self.label_redraw = true;
+        Some(fps)
+    }
+}
+
 struct Proxy(Sender<Event>);
 
 impl EventLoopProxy for Proxy {
@@ -90,8 +133,14 @@ impl Platform for Kms {
         let mut first_frame = true;
         let (mut frames, mut render_total, mut present_total, mut worst) =
             (0u32, Duration::ZERO, Duration::ZERO, Duration::ZERO);
+        let mut ui_fps = None;
         loop {
             slint::platform::update_timers_and_animations();
+            let show_ui_fps =
+                !self.blanked.get() && with_shell(|s| s.show_ui_fps()).unwrap_or(false);
+            if show_ui_fps {
+                ui_fps.get_or_insert_with(|| UiFps::new(Instant::now()));
+            }
 
             // A new resolution (Settings > Resolution): new frame size and scale.
             let size = self.display.borrow().size();
@@ -103,7 +152,7 @@ impl Platform for Kms {
             }
 
             let playing_video = self.video.borrow().is_some();
-            if playing_video && !self.blanked.get() {
+            let drew_ui = if playing_video && !self.blanked.get() {
                 let width = self.size.get().0 as usize;
                 let mut v = self.video.borrow_mut();
                 let v = v.as_mut().unwrap();
@@ -155,6 +204,7 @@ impl Platform for Kms {
                         log::error!("present failed: {e}");
                     }
                 }
+                ui
             } else if !self.blanked.get() {
                 let width = self.size.get().0 as usize;
                 let mut disp = self.display.borrow_mut();
@@ -211,7 +261,20 @@ impl Platform for Kms {
                         );
                         first_frame = false;
                     }
-                });
+                })
+            } else {
+                false
+            };
+
+            let fps_update = if show_ui_fps {
+                ui_fps
+                    .as_mut()
+                    .and_then(|fps| fps.update(Instant::now(), drew_ui))
+            } else {
+                ui_fps.take().map(|_| -1)
+            };
+            if let Some(fps) = fps_update {
+                with_shell(|s| s.set_ui_fps(fps));
             }
 
             let timeout = if self.window.has_active_animations() && !self.blanked.get() {
@@ -228,6 +291,14 @@ impl Platform for Kms {
                 slint::platform::duration_until_next_timer_update()
                     .unwrap_or(Duration::from_secs(1))
                     .min(Duration::from_secs(1))
+            };
+            let timeout = if fps_update.is_some() {
+                // The new label needs a redraw even when the UI is idle.
+                Duration::ZERO
+            } else if let Some(fps) = &ui_fps {
+                timeout.min(FPS_SAMPLE.saturating_sub(fps.since.elapsed()))
+            } else {
+                timeout
             };
             let first = match rx.recv_timeout(timeout) {
                 Ok(ev) => Some(ev),
@@ -534,4 +605,29 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     crate::with_shell(|s| s.flush_settings());
     r?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fps_counter_settles_at_zero_when_only_its_label_redraws() {
+        let start = Instant::now();
+        let mut fps = UiFps::new(start);
+        assert_eq!(fps.update(start, false), Some(0));
+        assert_eq!(fps.update(start + Duration::from_millis(10), true), None);
+        for n in 1..=25 {
+            assert_eq!(
+                fps.update(start + Duration::from_millis(n * 30), true),
+                None
+            );
+        }
+        let report = start + Duration::from_millis(1250);
+        assert_eq!(fps.update(report, false), Some(20));
+        assert_eq!(fps.update(report, true), None);
+        assert_eq!(fps.update(report + FPS_SAMPLE, false), Some(0));
+        assert_eq!(fps.update(report + FPS_SAMPLE, true), None);
+        assert_eq!(fps.update(report + 2 * FPS_SAMPLE, false), None);
+    }
 }

@@ -1429,6 +1429,16 @@ impl Shell {
         self.sync_window();
     }
 
+    pub fn show_ui_fps(&self) -> bool {
+        self.store.get().show_ui_fps
+    }
+
+    pub fn set_ui_fps(&self, fps: i32) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_ui_fps(fps);
+        }
+    }
+
     fn sync_window(&mut self) {
         // Built for this sync by `fill_cache`, or nothing: never kept past it.
         let cache = self.cache.take();

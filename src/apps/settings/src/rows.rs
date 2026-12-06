@@ -18,6 +18,7 @@ pub(super) enum RowId {
     /// Opens the Choice screen for this setting.
     Choice(ChoiceKind),
     ReduceMotion,
+    ShowUiFps,
     /// The Wi-Fi switch.
     WifiEnabled,
     /// The Bluetooth switch.
@@ -645,6 +646,7 @@ impl Settings {
             RowId::ReduceMotion => self
                 .store
                 .update(move |s| s.reduce_motion = !s.reduce_motion),
+            RowId::ShowUiFps => self.store.update(|s| s.show_ui_fps = !s.show_ui_fps),
             // netd applies it at its next poll (within a second).
             RowId::WifiEnabled => self.store.update(move |s| s.wifi_enabled = !s.wifi_enabled),
             // btd applies it at its next poll (within a second).
@@ -1730,6 +1732,10 @@ impl Settings {
             CAT_DIAGNOSTICS => {
                 let display = self.display();
                 let mut rows = Rows::default();
+                let r = rows.push(RowId::ShowUiFps, "Show UI frame rate", "");
+                r.kind = kind::SWITCH;
+                r.on = self.store.get().show_ui_fps;
+                r.description = "Show how many frames per second the interface draws, including during playback.".into();
                 let lines = crate::diagnostics::display_lines(display.as_deref())
                     .into_iter()
                     .chain(crate::diagnostics::audio_lines(self.audio.as_ref()))
