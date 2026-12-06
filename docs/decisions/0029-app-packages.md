@@ -55,8 +55,10 @@ release is newer than what is installed (by its numbers: `0.10` after
 `0.9`), its card says *Update available* and its page offers *Update*.
 
 **Removing** an app takes its folder, its data folder
-(`/data/app-data/<id>`: sign-ins, tokens) and its channels on Home, after
-OK is pressed twice. The App Store only ever touches folders right inside
+(`/data/app-data/<id>`: sign-ins, tokens) and its channels on Home. It is
+in the page's ⋯ button, behind a "Remove <app>?" dialog where Cancel has
+the focus: the first button of an installed app's page is *Open*
+(`SystemRequest::OpenApp`), so OK never removes anything by accident. The App Store only ever touches folders right inside
 the installed apps' folder, never a system app, and leaves an app that is
 running alone ("Close it first"). An app whose repository stops listing it
 stays, with *Remove* only.
@@ -66,7 +68,8 @@ tile (the repository's picture), name, summary and a word on where it
 stands (*Get*, *Installed*, *Update available*, the progress while it
 downloads); the last card opens *Repositories*. An app's page has its tile
 large, its version, size, categories and repository, its buttons in a row,
-its description and two screenshots. *Repositories* lists each with what
+its description and two screenshots. An installed app's buttons are
+*Open*, *Update* when there is one, and ⋯ (*Remove*). *Repositories* lists each with what
 it holds or why it fails, adds one with the system keyboard, and removes
 the ones the viewer added (OK twice).
 

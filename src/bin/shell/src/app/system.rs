@@ -652,6 +652,7 @@ impl Shell {
                 });
             }
             SystemRequest::ReloadApps => self.apps_reload(),
+            SystemRequest::OpenApp { id } => self.launch(&id, None),
         }
     }
 }

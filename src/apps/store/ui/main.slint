@@ -31,6 +31,9 @@ export component StoreWindow inherits Window {
     in property <[ButtonData]> buttons;
     in property <int> button;
     in property <[image]> shots;
+    in property <bool> dialog;
+    in property <int> dialog-focus;
+    in property <string> dialog-title;
     in property <[RepoRow]> repos;
     in property <int> repo-row;
 
@@ -61,6 +64,9 @@ export component StoreWindow inherits Window {
         buttons: root.buttons;
         button: root.button;
         shots: root.shots;
+        dialog: root.dialog;
+        dialog-focus: root.dialog-focus;
+        dialog-title: root.dialog-title;
         repos: root.repos;
         repo-row: root.repo-row;
     }

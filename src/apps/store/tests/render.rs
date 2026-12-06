@@ -83,18 +83,31 @@ fn installs_the_latest_release() {
 }
 
 #[test]
-fn updates_or_removes_an_installed_app() {
+fn opens_updates_or_removes_an_installed_app() {
+    // Installed: Open first, focused, so OK opens it.
+    let current = "installed:tvos.jellyfin@0.1.0 release:tvos.jellyfin@0.1.0 ok";
+    let (p, log) = render("open", &format!("{current} ok"));
+    assert!(log.contains("store: Open tvos.jellyfin"), "{log}");
+    assert_eq!(pixel(&p, BUTTON_1.0, BUTTON_1.1), WHITE, "Open focused");
+
+    // A newer release: Open, Update, then the ⋯.
     let (_, log) = render(
         "update",
-        "installed:tvos.jellyfin@0.0.1 release:tvos.jellyfin@0.1.0 ok ok",
+        "installed:tvos.jellyfin@0.0.1 release:tvos.jellyfin@0.1.0 ok right ok",
     );
     assert!(log.contains("store: Update tvos.jellyfin"), "{log}");
 
-    // Up to date: Remove only, and it asks for OK twice.
-    let current = "installed:tvos.jellyfin@0.1.0 release:tvos.jellyfin@0.1.0 ok";
-    let (_, log) = render("remove-asked", &format!("{current} ok"));
+    // Removing is in the ⋯: a dialog with Cancel focused first.
+    let (p, log) = render("remove-asked", &format!("{current} right ok"));
     assert!(!log.contains("store: Remove"), "{log}");
-    let (_, log) = render("remove", &format!("{current} ok ok"));
+    assert_eq!(
+        pixel(&p, 960 - 380 + 56 + 12, 540 + 170 - 56 - 36),
+        WHITE,
+        "Cancel focused"
+    );
+    let (_, log) = render("remove-cancelled", &format!("{current} right ok ok"));
+    assert!(!log.contains("store: Remove"), "{log}");
+    let (_, log) = render("remove", &format!("{current} right ok right ok"));
     assert!(log.contains("store: Remove tvos.jellyfin"), "{log}");
 }
 

@@ -94,7 +94,7 @@ component Button {
     property <float> s: root.focused ? 1.04 : 1.0;
     animate s { duration: Theme.focus-move; easing: Theme.ease; }
     height: 72px;
-    min-width: 200px;
+    min-width: root.data.label == "" ? 72px : 200px;
     Rectangle {
         width: root.width * root.s;
         height: root.height * root.s;
@@ -108,8 +108,8 @@ component Button {
     }
     property <color> fg: root.focused ? (root.data.danger ? #B42318 : Theme.ground) : (root.data.danger ? Theme.danger : Theme.text);
     HorizontalLayout {
-        padding-left: 32px;
-        padding-right: 36px;
+        padding-left: root.data.label == "" ? 0px : 32px;
+        padding-right: root.data.label == "" ? 0px : 36px;
         spacing: 14px;
         alignment: center;
         if root.data.icon != "": Icon {
@@ -118,7 +118,7 @@ component Button {
             size: 26px;
             color: root.fg;
         }
-        Text {
+        if root.data.label != "": Text {
             text: root.data.label;
             color: root.fg;
             font-family: Theme.ui-font;
@@ -191,6 +191,10 @@ export component StoreScreen {
     in property <[ButtonData]> buttons;
     in property <int> button;
     in property <[image]> shots;
+    // "Remove <app>?": open, which button is focused (0 Cancel, 1 Remove).
+    in property <bool> dialog;
+    in property <int> dialog-focus;
+    in property <string> dialog-title;
 
     // The repositories
     in property <[RepoRow]> repos;
@@ -507,6 +511,55 @@ export component StoreScreen {
             alignment: start;
             Hint { key: "OK"; label: "Choose"; }
             Hint { icon: Icons.chevron-left; label: "App Store"; }
+        }
+
+        // "Remove <app>?", over the page; Cancel is focused first.
+        if root.dialog: Rectangle {
+            background: #000000B3;
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: 760px;
+                height: 340px;
+                border-radius: Theme.radius-panel;
+                background: Theme.surface-2;
+                Text {
+                    x: 56px;
+                    y: 52px;
+                    width: parent.width - 112px;
+                    text: root.dialog-title;
+                    overflow: elide;
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-size: 40px;
+                    font-weight: 600;
+                }
+                Text {
+                    x: 56px;
+                    y: 116px;
+                    width: parent.width - 112px;
+                    text: "What it keeps on this box goes with it: sign-ins, settings, its rows on Home. You can install it again from here.";
+                    color: Theme.text-2;
+                    font-family: Theme.ui-font;
+                    font-size: 22px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    x: 56px;
+                    y: parent.height - 56px - 72px;
+                    height: 72px;
+                    spacing: 24px;
+                    alignment: start;
+                    Button {
+                        data: { label: "Cancel" };
+                        focused: root.active && root.dialog-focus == 0;
+                    }
+                    Button {
+                        data: { label: "Remove", danger: true };
+                        focused: root.active && root.dialog-focus == 1;
+                    }
+                }
+            }
         }
     }
 

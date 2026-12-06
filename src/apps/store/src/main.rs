@@ -112,6 +112,10 @@ enum Lookup {
 enum Do {
     Install,
     Update,
+    /// Open the installed app (the shell starts it over the App Store).
+    Open,
+    /// The ⋯ button: a dialog that asks before removing.
+    More,
     Remove,
 }
 
@@ -151,6 +155,8 @@ struct Store {
     confirm: bool,
     /// The system keyboard's request, while it is open.
     asking: Option<u32>,
+    /// "Remove <app>?" is open, with Cancel (0) or Remove (1) focused.
+    dialog: Option<usize>,
     job: Option<Job>,
     m_cards: Rc<VecModel<CardData>>,
     m_facts: Rc<VecModel<SharedString>>,
@@ -287,6 +293,7 @@ fn main() {
         row: 0,
         confirm: false,
         asking: None,
+        dialog: None,
         job: None,
         m_cards,
         m_facts,
@@ -582,12 +589,12 @@ impl Store {
                 };
                 let release = self.found(loc, id);
                 match self.installed(id) {
-                    Some(i) if i.source == AppSource::System => vec![],
-                    Some(_) if !self.from(id, loc) => vec![],
+                    Some(i) if i.source == AppSource::System => vec![Do::Open],
+                    Some(_) if !self.from(id, loc) => vec![Do::Open],
                     Some(i) if release.is_some_and(|r| repo::older(&i.version, &r.version)) => {
-                        vec![Do::Update, Do::Remove]
+                        vec![Do::Open, Do::Update, Do::More]
                     }
-                    Some(_) => vec![Do::Remove],
+                    Some(_) => vec![Do::Open, Do::More],
                     None if a
                         .min_os
                         .as_deref()
@@ -599,7 +606,7 @@ impl Store {
                     None => vec![],
                 }
             }
-            Screen::Unlisted(id) if self.installed(id).is_some() => vec![Do::Remove],
+            Screen::Unlisted(id) if self.installed(id).is_some() => vec![Do::Open, Do::More],
             _ => vec![],
         }
     }
@@ -732,6 +739,21 @@ impl Store {
             }
             Screen::App(..) | Screen::Unlisted(_) => {
                 let n = self.actions().len();
+                if let Some(f) = self.dialog {
+                    // "Remove <app>?": Cancel or Remove; Back is Cancel.
+                    match action {
+                        Action::Left | Action::Right => self.dialog = Some(1 - f),
+                        Action::Ok => {
+                            self.dialog = None;
+                            if f == 1 {
+                                self.press(Do::Remove);
+                            }
+                        }
+                        Action::Back => self.dialog = None,
+                        _ => {}
+                    }
+                    return;
+                }
                 match action {
                     Action::Left if self.button > 0 => self.button -= 1,
                     Action::Right if self.button + 1 < n => self.button += 1,
@@ -860,16 +882,23 @@ impl Store {
             return;
         };
         let name = installed_or_name;
+        match what {
+            Do::Open => {
+                log::info!("store: Open {id}");
+                self.app.system(SystemRequest::OpenApp { id });
+                return;
+            }
+            Do::More => {
+                self.dialog = Some(0);
+                return;
+            }
+            _ => {}
+        }
         let installed = self.installed(&id).cloned();
         if installed.as_ref().is_some_and(|i| i.running) {
             self.app.flash(format!("Close {name} first"), Tone::Info);
             return;
         }
-        if what == Do::Remove && !self.confirm {
-            self.confirm = true;
-            return;
-        }
-        self.confirm = false;
         let package = match (what, package) {
             (Do::Remove, _) => None,
             (_, Some(p)) => Some(p),
@@ -931,9 +960,9 @@ impl Store {
             Err(e) => {
                 log::warn!("store: {what:?} {id}: {e}");
                 let verb = match what {
-                    Do::Install => "install",
                     Do::Update => "update",
                     Do::Remove => "remove",
+                    _ => "install",
                 };
                 self.app
                     .notify(format!("Couldn't {verb} {name}: {e}"), Tone::Warning);
@@ -957,9 +986,9 @@ impl Store {
         let name = installed.map(|i| i.name).unwrap_or(name);
         self.app.flash(
             match what {
-                Do::Install => format!("{name} is installed: it's on Home"),
                 Do::Update => format!("{name} is up to date"),
                 Do::Remove => format!("{name} was removed"),
+                _ => format!("{name} is installed: it's on Home"),
             },
             Tone::Success,
         );
@@ -1025,7 +1054,7 @@ impl Store {
             return match j.what {
                 Do::Remove => ("Removing…".into(), 3),
                 Do::Update => (format!("Updating · {pct}%"), 3),
-                Do::Install => (format!("Installing · {pct}%"), 3),
+                _ => (format!("Installing · {pct}%"), 3),
             };
         }
         if self.installed.is_none() {
@@ -1403,19 +1432,22 @@ impl Store {
                     icon: icons.get_restart(),
                     danger: false,
                 },
-                Do::Remove if self.confirm => ButtonData {
-                    label: "Remove it and its data?".into(),
-                    value: "OK".into(),
-                    icon: icons.get_alert(),
-                    danger: true,
-                },
-                Do::Remove => ButtonData {
-                    label: "Remove".into(),
-                    danger: true,
+                Do::Open => ButtonData {
+                    label: "Open".into(),
+                    icon: icons.get_play(),
                     ..Default::default()
                 },
+                // An icon alone: what is in it is less used.
+                Do::More => ButtonData {
+                    icon: icons.get_more(),
+                    ..Default::default()
+                },
+                Do::Remove => ButtonData::default(),
             })
             .collect();
         update_model(&self.m_buttons, buttons);
+        ui.set_dialog(self.dialog.is_some());
+        ui.set_dialog_focus(self.dialog.unwrap_or(0) as i32);
+        ui.set_dialog_title(format!("Remove {}?", ui.get_name()).into());
     }
 }

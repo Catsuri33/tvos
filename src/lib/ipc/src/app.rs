@@ -396,6 +396,9 @@ pub enum SystemRequest {
     /// alone): read the folders again. Home, All apps and the `Apps` news
     /// follow.
     ReloadApps,
+    /// Open app `id` at its start screen, over this one (Back comes back
+    /// here), as Home would: the App Store's Open.
+    OpenApp { id: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
