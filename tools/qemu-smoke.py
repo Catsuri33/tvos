@@ -34,8 +34,10 @@ Checks, in order:
      50 Hz and rejoins the network by itself.
 With JELLYFIN="address user password [search]" in the environment (a server whose
 first film lasts 6 to 8 minutes, so that Jellyfin keeps a position 25 s in
-and hasn't marked it watched; 10.0.2.2 is the host), the Jellyfin app is
-also set up through the UI, its first film played, stopped and resumed.
+and hasn't marked it watched; 10.0.2.2 is the host), Jellyfin is first
+installed from the Catalogue (downloaded from its release, so the VM needs
+the internet), then set up through the UI, its first film played, stopped
+and resumed.
 `search` (a word in lower case) must find exactly one title, a film other
 than the first: it is searched for and played from the results.
 The box boots on a fresh data disk in the output directory (the image's
@@ -137,6 +139,22 @@ def wait_re(pattern, timeout, since=0):
     return False
 
 
+def install_jellyfin(q):
+    """Install Jellyfin from the Catalogue: downloaded, checked, unpacked, on Home."""
+    at = mark()
+    q.key("home", *["left"] * 4, "right", "right", "ret")  # Files, Settings, [Catalogue]
+    check(wait_for("apps: tvos.catalog drew its first frame", 15, at), "Catalogue started as its own process and drew")
+    time.sleep(0.5)
+    q.shot("08d-catalog")
+    q.key("right", "ret")  # Jellyfin's page, Install
+    check(wait_for("catalog: Install tvos.jellyfin", 5, at), "Catalogue: installing Jellyfin")
+    check(wait_re(r"catalog: Install tvos\.jellyfin \S+: done", 180, at), "Catalogue: Jellyfin downloaded, checked and unpacked")
+    check(wait_re(r"apps: \d+ \(.*tvos\.jellyfin", 10, at), "the shell read the apps again: Jellyfin is one")
+    time.sleep(1)
+    q.shot("08e-catalog-installed")
+    q.key("esc")
+
+
 def jellyfin(q, address, user, password, search=None):
     """Set Jellyfin up, play the first film, stop it, resume it; search."""
     def typed(text):
@@ -150,7 +168,7 @@ def jellyfin(q, address, user, password, search=None):
 
     at = mark()
     # Home's focus is where it was left: to the apps row's start first.
-    q.key("home", *["left"] * 4, "right", "right", "ret")  # Files, Settings, [Jellyfin]
+    q.key("home", *["left"] * 4, "right", "right", "right", "ret")  # Files, Settings, Catalogue, [Jellyfin]
     check(wait_for("apps: tvos.jellyfin drew its first frame", 15, at), "Jellyfin started as its own process and drew")
     time.sleep(0.5)
     q.key("ret")
@@ -383,6 +401,7 @@ try:
     q.key("esc", "esc")
 
     if os.environ.get("JELLYFIN"):
+        install_jellyfin(q)
         jellyfin(q, *os.environ["JELLYFIN"].split())
     else:
         print("SKIP Jellyfin: set JELLYFIN=\"address user password [search]\"", flush=True)

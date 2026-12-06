@@ -11,7 +11,7 @@ dirs = ["/usr/share/tvos/apps", "/data/apps"]
 
 # Home and All apps show these first, in this order; any other app after
 # them, by name.
-order = ["tvos.files", "tvos.settings", "tvos.jellyfin", "tvos.catalog"]
+order = ["tvos.files", "tvos.settings", "tvos.catalog"]
 
 # A stopped app (the viewer left it) has this long to save and exit before
 # it is killed, in ms.

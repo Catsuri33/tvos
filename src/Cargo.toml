@@ -17,7 +17,6 @@ members = [
     "lib/app-build",
     "apps/files",
     "apps/settings",
-    "apps/jellyfin",
     "apps/catalog",
     "bin/init",
     "bin/shell",

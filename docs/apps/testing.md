@@ -25,8 +25,10 @@ what would otherwise go to a thread, so pictures don't depend on timing.
 An app can add steps of its own for made-up data with
 `app.on_script_step(|step| ...)`: Settings has `tv`, `net-demo`,
 `audio-demo`, `bt-demo`, `input-demo`, `wifi-demo`, `apps-demo`; Files has
-`volume:LABEL=/dir`; Jellyfin has `server-demo`, `code-demo`, `library-demo`, `search-demo` and
-`page-demo`, a made-up server (run headless, it never makes a request).
+`volume:LABEL=/dir`; the Catalogue has `installed:<id>@<version>` and
+`busy:<id>` (run headless, it never downloads); Jellyfin, in its own
+repository, has `server-demo`, `code-demo`, `library-demo`, `search-demo`
+and `page-demo`, a made-up server (run headless, it never makes a request).
 
 `src/apps/*/tests/render.rs` run the system's apps this way and check
 pixels the design system pins down.

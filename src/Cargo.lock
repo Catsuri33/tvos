@@ -4536,21 +4536,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tvos-jellyfin"
-version = "0.1.0"
-dependencies = [
- "image",
- "log",
- "png 0.17.16",
- "serde",
- "serde_json",
- "slint",
- "tvos-app",
- "tvos-app-build",
- "tvos-http",
-]
-
-[[package]]
 name = "tvos-media"
 version = "0.1.0"
 dependencies = [

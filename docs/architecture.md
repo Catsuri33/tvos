@@ -41,8 +41,10 @@ settings we control; own the code wherever policy lives.
 * Apps (decision 0022) are started by the shell, not init, while they are
   on screen: each gets a socket pair (fd 3) and shared memory to draw in
   (fd 4). They draw their own UI with Slint; the shell shows it under its
-  overlays and gives them the remote's actions. Files, Settings and Jellyfin are
-  apps; their API, `tvos-app`, is documented in [docs/apps](apps/).
+  overlays and gives them the remote's actions. Files, Settings and the
+  Catalogue are the system's apps; the Catalogue installs the others
+  (Jellyfin) into `/data/apps` (decision 0028). Their API, `tvos-app`, is
+  documented in [docs/apps](apps/).
 * The shell owns the display (decision 0002). The player decodes into a
   shared frame ring and sends position and stream info; the shell shows
   each frame when it is due and decides display mode changes (decisions
@@ -124,9 +126,10 @@ Stated plainly so nothing pretends otherwise:
 * **Tone mapping on the GPU** beyond HDR10 with the Natural curve: other
   curves, HLG, drivers without the VA-API filter (AMD) and frames that
   can't go on a display plane use the CPU (decisions 0012, 0017).
-* **A media library, search, profiles, a photo viewer.** The only apps
-  are Files, Settings and Jellyfin; installed apps are copied by hand into
-  `/data/apps` (no store, no sandbox yet: decision 0022).
+* **A media library, search, profiles, a photo viewer.** The system's
+  apps are Files, Settings and the Catalogue, which installs the apps of
+  `policy/catalog.toml` (Jellyfin so far) into `/data/apps`. Installed
+  apps aren't sandboxed yet (decisions 0022, 0028).
 * **UI sounds.**
 * **Updates** (A/B with RAUC or SWUpdate).
 * **Raspberry Pi 5 target.** Only the board notes exist.

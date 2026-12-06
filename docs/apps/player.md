@@ -99,10 +99,11 @@ never are.
 headers: vec![("Authorization".into(), format!("MediaBrowser Token=\"{token}\""))],
 ```
 
-Jellyfin (`src/apps/jellyfin`) plays this way, and tells its server where
+Jellyfin ([DimMarr/tvos-jellyfin](https://github.com/DimMarr/tvos-jellyfin),
+installed from the Catalogue) plays this way, and tells its server where
 the viewer is from `PlaybackProgress` and `PlaybackEnded`. It fetches the
 title's genres, people, chapters and poster first, for About and Chapters
-(`src/apps/jellyfin/src/playing.rs`).
+(its `src/playing.rs`).
 
 ## Resuming
 

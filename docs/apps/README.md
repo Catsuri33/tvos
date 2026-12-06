@@ -4,8 +4,10 @@ An app is a program of its own, with a manifest, that the shell starts
 when the viewer opens it. It draws its own UI with [Slint](https://slint.dev)
 and the system's design system; the shell shows it full screen, gives it
 the remote's actions and keeps the volume, Quick settings and the toasts
-over it. Files and Settings are apps like any other, in `src/apps/`
-([decision 0022](../decisions/0022-apps.md)).
+over it. Files, Settings and the Catalogue are apps like any other, in
+`src/apps/` ([decision 0022](../decisions/0022-apps.md)); the Catalogue
+installs the others ([decision 0028](../decisions/0028-app-catalogue.md)),
+such as [Jellyfin](https://github.com/DimMarr/tvos-jellyfin).
 
 The API is the `tvos-app` crate (`src/lib/app`) and the build helper
 `tvos-app-build` (`src/lib/app-build`). An app can live in its own
@@ -15,6 +17,7 @@ this workspace.
 | Page | What it covers |
 |---|---|
 | [Building an app](building.md) | The crate, `build.rs`, installing it, a first app |
+| [The Catalogue](catalog.md) | Packaging and releasing an app, getting it into `catalog.toml` |
 | [The manifest](manifest.md) | `app.toml`: id, name, program, tile, URIs |
 | [The repository](repository.md) | `tvos-repo.toml`: the catalog the App Store installs from |
 | [UI and input](ui-and-input.md) | `start`, `run`, events, actions, focus, the design system, text entry |

@@ -76,13 +76,19 @@ with its [manifest](manifest.md) and its files:
     bin/hello         built for the box (the board's Rust target)
 ```
 
-The shell reads the folders when it starts: Home shows the app from then
-on. There is no store yet; copy the folder onto the data partition.
+The Catalogue installs it there, from a release of yours, once it is in
+`policy/catalog.toml` ([The Catalogue](catalog.md)). By hand, copy the
+folder onto the data partition: the shell reads the folders when it
+starts, and Home shows the app from then on.
 
-On a PC, run the system with `just run-desktop`, after adding the folder
-that holds yours to `TVOS_APPS_DIRS` (colon separated; the first folder is
-the system's, the others installed apps), e.g.
-`TVOS_APPS_DIRS=$PWD/src/apps:$HOME/my-apps`.
+On a PC, `just run-desktop` installs apps into `target-data/apps`: copy
+yours there, or run with your own folder in `TVOS_APPS_DIRS` (colon
+separated; the first folder is the system's, the second where the
+Catalogue installs), e.g. `TVOS_APPS_DIRS=$PWD/src/apps:$HOME/my-apps`.
+
+`tvos-app` loads fontconfig at run time: the box has none, and the
+program must need no shared library but glibc's and `libgcc_s`
+(`objdump -p` lists them under `NEEDED`).
 
 ## Building it for the box
 
