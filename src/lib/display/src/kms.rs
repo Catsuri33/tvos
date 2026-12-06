@@ -1047,14 +1047,37 @@ impl KmsDisplay {
     /// it is on screen. Video framebuffers let go of are destroyed then.
     pub fn present_planes(&mut self, video: &Placement, ui: UiPlane) -> io::Result<()> {
         use drm::control::AtomicCommitFlags;
-        let req = self
-            .plane_request(video, ui)
-            .ok_or_else(|| io::Error::other("no video planes"))?;
-        self.settle_flip();
-        self.card.atomic_commit(
-            AtomicCommitFlags::PAGE_FLIP_EVENT | AtomicCommitFlags::NONBLOCK,
-            req,
-        )?;
+        let period = Duration::from_secs_f64(1.0 / self.info.mode.refresh.max(1.0));
+        let deadline = Instant::now() + period.min(FLIP_WAIT);
+        loop {
+            // A late event still belongs to the previous flip. Drain it before
+            // submitting another one so wait_flip can't mistake it for ours.
+            let result = if self.flip_pending && !self.read_flip(Duration::ZERO)? {
+                Err(io::Error::from_raw_os_error(libc::EBUSY))
+            } else {
+                let req = self
+                    .plane_request(video, ui)
+                    .ok_or_else(|| io::Error::other("no video planes"))?;
+                self.card.atomic_commit(
+                    AtomicCommitFlags::PAGE_FLIP_EVENT | AtomicCommitFlags::NONBLOCK,
+                    req,
+                )
+            };
+            match result {
+                Ok(()) => break,
+                Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
+                    // The driver may still be finishing the previous commit,
+                    // even after its flip event. Give it one refresh to finish
+                    // before the shell falls back to CPU conversion.
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(e);
+                    }
+                    std::thread::sleep(left.min(Duration::from_millis(1)));
+                }
+                Err(e) => return Err(e),
+            }
+        }
         self.wait_flip()?;
         self.in_planes = true;
         match ui {
