@@ -16,6 +16,7 @@ this workspace.
 |---|---|
 | [Building an app](building.md) | The crate, `build.rs`, installing it, a first app |
 | [The manifest](manifest.md) | `app.toml`: id, name, program, tile, URIs |
+| [The repository](repository.md) | `tvos-repo.toml`: the catalog the App Store installs from |
 | [UI and input](ui-and-input.md) | `start`, `run`, events, actions, focus, the design system, text entry |
 | [Video player](player.md) | `play`, `PlaybackProgress`, `PlaybackEnded`, resuming, servers |
 | [Content for Home](content.md) | `publish`: featured titles, Continue watching, rows |

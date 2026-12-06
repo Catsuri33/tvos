@@ -1,0 +1,12 @@
+# The official TV OS app repository (decision 0028, docs/apps/repository.md).
+#
+# The App Store reads this file from the default branch of
+# github.com/RichardDorian/tvos. Each app is an [[apps]] entry that points to
+# its own GitHub repository; its releases give the version and the package.
+
+format = 1
+name = "TV OS"
+description = "The official TV OS apps."
+homepage = "https://github.com/RichardDorian/tvos"
+
+# No apps yet.

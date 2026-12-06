@@ -1,0 +1,89 @@
+# The repository: tvos-repo.toml
+
+An app repository is one TOML file that lists apps for the
+[App Store](../decisions/0028-app-store-repositories.md). It describes a
+catalog; versions and downloads come from each app's latest GitHub release.
+
+```toml
+format = 1
+name = "TV OS Community"
+description = "Apps from the community."
+homepage = "https://github.com/example/tvos-apps"
+
+[[apps]]
+id = "org.example.hello"
+source = "github:example/hello"
+name = "Hello"
+summary = "Says hello."
+description = "Longer text for the detail screen."
+color = "#6A4BC4"
+mono = "He"
+icon = "icons/hello.png"
+screenshots = ["shots/hello-1.png"]
+categories = ["tools"]
+channel = "stable"
+min_os = "0.4"
+```
+
+Unknown keys are refused. `[[apps]]` can be left out: the repository is
+then empty.
+
+## The header
+
+| Key | | |
+|---|---|---|
+| `format` | required | `1`. A higher number is refused with why. |
+| `name` | required | Shown in the store and in its settings. |
+| `description` | | One or two sentences. |
+| `homepage` | | `https` URL. |
+
+## An app
+
+| Key | | |
+|---|---|---|
+| `id` | required | Unique in this repository; lowercase letters, digits, dots and dashes, reverse domain style (as in [`app.toml`](manifest.md)). The package's `app.toml` must have the same. |
+| `source` | required | `github:owner/repo`: where its releases are. |
+| `name` | required | On the tile and in the store. |
+| `summary` | required | One line, on the tile. |
+| `color` | required | The tile's colour, `#RRGGBB`; the same as `app.toml`'s so the store's tile matches Home's. |
+| `description` | | The detail screen's text. |
+| `mono` | | Two letters on the tile when there's no icon; the name's first two by default. |
+| `icon` | | A picture (PNG, JPEG, WebP) filling the tile, 16:9. |
+| `screenshots` | | Pictures for the detail screen. |
+| `categories` | | From the fixed list: `video`, `music`, `games`, `tools`, `other`. |
+| `channel` | | `stable` (default): the latest release. `prerelease`: the latest, prereleases included. |
+| `min_os` | | The oldest TV OS it works on; older systems show it greyed out. |
+
+`icon` and `screenshots` are a path or an `https` URL. A path is relative
+to the repository file's URL, so a repository keeps its pictures next to
+its index.
+
+## Adding a repository
+
+| Typed | Means |
+|---|---|
+| `owner/repo` | `tvos-repo.toml` at the root of that repository's default branch |
+| `owner/repo@ref` | the same, at a branch or tag |
+| `https://…` | that file, on any host |
+
+The system's own list is [`policy/store.toml`](../../policy/store.toml); the
+viewer's additions are kept in the store's data folder. The official
+repository is [`tvos-repo.toml`](../../tvos-repo.toml) in this repository.
+
+## What is checked
+
+- The header is wrong or the file can't be read: the whole repository
+  fails, listed in the store's settings with why.
+- An `[[apps]]` entry is wrong (bad id, missing key, unknown category, an
+  `id` a system app has): that entry is skipped, with why; the rest loads.
+- The same `id` twice in one file: the second is skipped.
+- The same `id` in two repositories: both are listed, with their
+  repository; an installed app keeps the repository it came from.
+
+## Fetching
+
+Browsing makes no GitHub API call: the file and its pictures are plain
+fetches, kept with their `ETag`. The release is found through
+`https://github.com/<owner>/<repo>/releases/latest/download/tvos-package.toml`;
+only `channel = "prerelease"` uses the API (60 requests an hour without a
+token). The package itself is described in a later page.
