@@ -30,7 +30,9 @@ old folder until the new one is there). Anything that fails leaves
 **Then the shell reads the apps' folders again** (`SystemRequest::ReloadApps`):
 Home shows the new app at once, and the `Apps` news tells Settings. An
 installed app is like one copied by hand (decision 0022): no system API,
-can't take a system app's id.
+can't take a system app's id. `/data` is mounted `noexec`; `/data/apps`
+alone is mounted again on itself without it (still `nosuid,nodev`), so
+installed programs can run and nothing else on the data partition can.
 
 **Removing** an app takes its folder, its data folder
 (`/data/app-data/<id>`: sign-ins, tokens) and its channels on Home, after

@@ -283,12 +283,36 @@ fn early_mounts(cfg: &Config) {
     for m in &cfg.mount {
         let mut flags = libc::MS_NOATIME | libc::MS_NOSUID | libc::MS_NODEV;
         let mut data = Vec::new();
+        let mut bind = false;
         for o in m.options.split(',').filter(|o| !o.is_empty()) {
             match o {
                 "ro" => flags |= libc::MS_RDONLY,
                 "noexec" => flags |= libc::MS_NOEXEC,
+                "bind" => bind = true,
                 other => data.push(other),
             }
+        }
+        if bind {
+            // A folder of a mount made above, mounted again with flags of
+            // its own (a bind mount takes the source's, then is remounted
+            // with these): /data/apps runs the installed apps' programs,
+            // the rest of /data stays noexec.
+            let r = std::fs::create_dir_all(&m.source)
+                .and_then(|()| mount(&m.source, &m.target, "", libc::MS_BIND, ""))
+                .and_then(|()| {
+                    mount(
+                        "",
+                        &m.target,
+                        "",
+                        libc::MS_REMOUNT | libc::MS_BIND | flags,
+                        "",
+                    )
+                });
+            match r {
+                Ok(()) => log::info!("bound {} on {}", m.source, m.target),
+                Err(e) => log::error!("bind {} on {}: {e}", m.source, m.target),
+            }
+            continue;
         }
         let source = match m.source.strip_prefix("LABEL=") {
             Some(label) => find_by_label(label).unwrap_or_else(|| {

@@ -13,14 +13,23 @@ hostname = "tvos"
 
 # The data partition holds settings. If it can't be mounted the box still
 # boots, on a tmpfs, and settings are not kept. init mounts every [[mount]]
-# nosuid,nodev,noatime; `options` adds ro/noexec (anything else goes to the
-# filesystem as mount data).
+# nosuid,nodev,noatime; `options` adds ro/noexec, or bind (a folder mounted
+# again on itself, with flags of its own); anything else goes to the
+# filesystem as mount data.
 [[mount]]
 source = "LABEL=data"
 target = "/data"
 fstype = "ext4"
 options = "noexec"
 fallback_tmpfs = true
+
+# Installed apps (decisions 0022, 0028): their programs run from here, so
+# this folder alone is mounted again without noexec (still nosuid,nodev).
+[[mount]]
+source = "/data/apps"
+target = "/data/apps"
+fstype = "none"
+options = "bind"
 
 # Runtime directory for the D-Bus system bus (iwd's and BlueZ's only
 # interface), iwd's saved networks and Bluetooth pairings on the data
