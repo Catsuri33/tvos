@@ -34,6 +34,14 @@ daemons, panics); a development build (`tvos.dev`) or `tvos.console=all`
 on the kernel command line echoes everything. The log files always get
 every line.
 
+**DRM debug in development builds.** init sets `drm.debug=0x10` (atomic
+commits; `tvos.drmdebug=<mask>` changes it, 0 turns it off) so that a commit
+the kernel finds busy says which object it was busy with. That output is
+dozens of lines per commit, so it stays out of `kernel.log`: the last 1500
+lines are held in memory, and when the driver says something is busy, timed
+out, underran or failed, they are saved with the next 500 in
+`drm-trace-<n>.log` (at most 30 a boot), with a pointer line in `kernel.log`.
+
 **Never abort.** Release builds abort on a panic, and PID 1 aborting is a
 kernel panic. init and the code it uses never `eprintln!` (it panics when
 stderr can't be written) and make threads with `thread::Builder`, handling
