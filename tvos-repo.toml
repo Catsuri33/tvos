@@ -10,7 +10,7 @@ description = "The official TV OS apps."
 homepage = "https://github.com/RichardDorian/tvos"
 
 [[apps]]
-id = "tvos.jellyfin"
+id = "dev.dimmarr.jellyfin"
 source = "github:DimMarr/tvos-jellyfin"
 name = "Jellyfin"
 summary = "Your own Jellyfin server's films and shows"
