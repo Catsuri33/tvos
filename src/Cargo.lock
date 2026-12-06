@@ -4420,6 +4420,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-catalog"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "log",
+ "png 0.17.16",
+ "ring",
+ "slint",
+ "tar",
+ "tvos-app",
+ "tvos-app-build",
+ "tvos-http",
+ "tvos-policy",
+ "tvos-settings",
+]
+
+[[package]]
 name = "tvos-cecd"
 version = "0.1.0"
 dependencies = [

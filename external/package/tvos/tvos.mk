@@ -27,11 +27,11 @@ TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude dl --exclude shots --exclude target-data --exclude tools \
 	--exclude examples
 
-TVOS_BINS = init shell player netd btd devd audiod cecd files settings jellyfin
+TVOS_BINS = init shell player netd btd devd audiod cecd files settings jellyfin catalog
 
 # The system's apps (decision 0022): each app's manifest, in its own
 # folder under /usr/share/tvos/apps; their programs are in /usr/bin.
-TVOS_APPS = files settings jellyfin
+TVOS_APPS = files settings jellyfin catalog
 # Files of theirs next to the manifest (a tile's picture), from src/apps.
 TVOS_APP_FILES = jellyfin/jellyfin-tile.png
 

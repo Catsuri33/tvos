@@ -351,6 +351,7 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "folder" => i.get_folder(),
         "search" => i.get_search(),
         "film" => i.get_film(),
+        "grid" => i.get_grid(),
         _ => SharedString::new(),
     }
 }

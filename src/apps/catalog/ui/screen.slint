@@ -1,0 +1,182 @@
+// Catalogue: the apps to install on the left, the focused one's page on
+// the right (its tile, what it is, whether it is installed, and what can
+// be done). Same two-pane layout and components as Files and Settings.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { NavEntry, SettingRow } from "@tvos/types.slint";
+import { AppTile, Icon, NavItem, ListRow } from "@tvos/components.slint";
+
+export component CatalogScreen {
+    in property <bool> active;
+    in property <[NavEntry]> apps;
+    in property <int> selected;
+    in property <bool> on-page;
+    in property <int> action;
+    in property <[SettingRow]> actions;
+    in property <bool> has-app;
+    in property <string> name;
+    in property <string> summary;
+    in property <string> details;
+    in property <string> description;
+    in property <string> homepage;
+    in property <string> status;
+    in property <int> status-tone;
+    in property <color> tile-color;
+    in property <string> tile-mono;
+    in property <string> tile-icon;
+    in property <string> empty-text;
+    width: 1920px;
+    height: 1080px;
+
+    // The apps
+    VerticalLayout {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        width: 520px;
+        height: root.height - Theme.margin-y;
+        padding-bottom: Theme.margin-y;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            padding-bottom: 4px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                data: Icons.chevron-left;
+                size: 22px;
+                color: Theme.text-2;
+            }
+            Text {
+                text: "Home";
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 22px;
+                font-weight: 500;
+            }
+        }
+        Text {
+            text: "Catalogue";
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 56px;
+            font-weight: 600;
+            letter-spacing: -0.5px;
+        }
+        Rectangle { height: 16px; }
+        for a[i] in root.apps: NavItem {
+            label: a.label;
+            icon: a.icon;
+            current: root.selected == i;
+            focused: root.active && !root.on-page && root.selected == i;
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+
+    // The focused app's page
+    Rectangle {
+        x: Theme.margin-x + 520px + 80px;
+        y: Theme.margin-y + 34px;
+        width: root.width - self.x - Theme.margin-x;
+        height: root.height - self.y;
+
+        if !root.has-app: Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            text: root.empty-text;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 26px;
+            wrap: word-wrap;
+        }
+
+        if root.has-app: Rectangle {
+            AppTile {
+                x: 0;
+                y: 0;
+                width: 288px;
+                height: 162px;
+                label: "";
+                color: root.tile-color;
+                icon: root.tile-icon;
+                mono: root.tile-mono;
+                focused: false;
+            }
+            Text {
+                x: 288px + 40px;
+                y: 12px;
+                width: parent.width - self.x;
+                text: root.name;
+                overflow: elide;
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-size: 48px;
+                font-weight: 600;
+            }
+            Text {
+                x: 288px + 40px;
+                y: 82px;
+                width: parent.width - self.x;
+                text: root.summary;
+                overflow: elide;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+                font-weight: 500;
+            }
+            Text {
+                x: 288px + 40px;
+                y: 122px;
+                width: parent.width - self.x;
+                text: root.details;
+                overflow: elide;
+                color: Theme.text-3;
+                font-family: Theme.ui-font;
+                font-size: 20px;
+                font-weight: 500;
+            }
+            Text {
+                x: 0;
+                y: 210px;
+                width: min(parent.width, 1000px);
+                text: root.description;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+                wrap: word-wrap;
+            }
+            Text {
+                x: 0;
+                y: 380px;
+                width: parent.width;
+                text: root.homepage;
+                overflow: elide;
+                color: Theme.text-3;
+                font-family: Theme.ui-font;
+                font-size: 20px;
+            }
+            Text {
+                x: 0;
+                y: 440px;
+                text: root.status;
+                color: root.status-tone == 1 ? Theme.success : root.status-tone == 2 ? Theme.warning : Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+                font-weight: 600;
+            }
+            for r[i] in root.actions: ListRow {
+                x: 16px;
+                y: 500px + i * 96px;
+                width: min(parent.width - 32px, 1000px);
+                height: 88px;
+                label: r.label;
+                value: r.value;
+                description: r.description;
+                icon: r.icon;
+                kind: r.kind;
+                tone: r.tone;
+                focused: root.active && root.on-page && root.action == i;
+            }
+        }
+    }
+}

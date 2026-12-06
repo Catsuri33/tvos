@@ -1,0 +1,62 @@
+// The Catalogue app's window: its one screen on the design system's ground.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { NavEntry, SettingRow } from "@tvos/types.slint";
+import { CatalogScreen } from "screen.slint";
+
+export { Icons }
+
+export component CatalogWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: Theme.ground;
+    default-font-family: Theme.ui-font;
+
+    in property <bool> reduce-motion;
+    in property <bool> active: true;
+    in property <[NavEntry]> apps;
+    in property <int> selected;
+    in property <bool> on-page;
+    in property <int> action;
+    in property <[SettingRow]> actions;
+    in property <bool> has-app;
+    in property <string> name;
+    in property <string> summary;
+    in property <string> details;
+    in property <string> description;
+    in property <string> homepage;
+    in property <string> status;
+    in property <int> status-tone;
+    in property <color> tile-color;
+    in property <string> tile-mono;
+    in property <string> tile-icon;
+    in property <string> empty-text;
+
+    init => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+    changed reduce-motion => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+
+    CatalogScreen {
+        active: root.active;
+        apps: root.apps;
+        selected: root.selected;
+        on-page: root.on-page;
+        action: root.action;
+        actions: root.actions;
+        has-app: root.has-app;
+        name: root.name;
+        summary: root.summary;
+        details: root.details;
+        description: root.description;
+        homepage: root.homepage;
+        status: root.status;
+        status-tone: root.status-tone;
+        tile-color: root.tile-color;
+        tile-mono: root.tile-mono;
+        tile-icon: root.tile-icon;
+        empty-text: root.empty-text;
+    }
+}

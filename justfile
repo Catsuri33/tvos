@@ -19,12 +19,13 @@ build:
     cd src && cargo build --workspace
 
 # Run every service on this PC: shell in a window, daemons observe-only.
+# Apps installed from the Catalogue go to target-data/apps.
 run-desktop: build
     mkdir -p {{run_dir}} target-data
     TVOS_RUN_DIR={{run_dir}} TVOS_DATA_DIR={{justfile_directory()}}/target-data \
     TVOS_POLICY_DIR={{justfile_directory()}}/policy \
     TVOS_FEATURED_DIR={{justfile_directory()}}/assets/featured \
-    TVOS_APPS_DIRS={{justfile_directory()}}/src/apps \
+    TVOS_APPS_DIRS={{justfile_directory()}}/src/apps:{{justfile_directory()}}/target-data/apps \
         src/target/debug/tvos-init --config tools/dev-services.toml
 
 # Render UI screenshots headlessly (no services) into shots/: the shell's
