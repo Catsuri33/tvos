@@ -7,6 +7,11 @@ license.workspace = true
 
 [dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-path"] }
+# Not used directly: loads fontconfig at run time in Slint's font stack
+# instead of linking it. The box ships no fontconfig, so an app linked to
+# it wouldn't start; within this workspace the shell turned it on for
+# everyone, but an app built in its own repository only gets it from here.
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
 png = "0.17"
 serde.workspace = true
 serde_json.workspace = true

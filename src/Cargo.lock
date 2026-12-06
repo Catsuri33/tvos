@@ -4365,6 +4365,7 @@ dependencies = [
 name = "tvos-app"
 version = "0.1.0"
 dependencies = [
+ "fontique",
  "libc",
  "log",
  "png 0.17.16",
