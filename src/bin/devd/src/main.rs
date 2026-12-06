@@ -75,7 +75,9 @@ fn ids_from_product(p: &str) -> Option<(String, String)> {
 }
 
 fn read(path: &Path, file: &str) -> Option<String> {
-    std::fs::read_to_string(path.join(file)).ok().map(|s| s.trim().to_string())
+    std::fs::read_to_string(path.join(file))
+        .ok()
+        .map(|s| s.trim().to_string())
 }
 
 /// A USB device was plugged in (or was there at boot): log what it is and
@@ -83,7 +85,9 @@ fn read(path: &Path, file: &str) -> Option<String> {
 fn connected(sys: &Path, vendor: &str, product: &str, class: &str, subs: Option<&Publisher>) {
     let id = format!("{vendor}:{product}");
     let name = read(sys, "product").unwrap_or_else(|| format!("USB device {id}"));
-    let interfaces = std::fs::read(sys.join("descriptors")).map(|d| interface_classes(&d)).unwrap_or_default();
+    let interfaces = std::fs::read(sys.join("descriptors"))
+        .map(|d| interface_classes(&d))
+        .unwrap_or_default();
     log::info!("connected {id} ({name}, class {class}, interfaces {interfaces:?})");
     // Hubs say nothing; drives are announced as volumes once mounted.
     let drive = !interfaces.is_empty() && interfaces.iter().all(|i| i == "08");
@@ -96,7 +100,9 @@ fn connected(sys: &Path, vendor: &str, product: &str, class: &str, subs: Option<
 
 /// Devices present at boot: logged, not announced.
 fn coldplug() {
-    let Ok(entries) = std::fs::read_dir("/sys/bus/usb/devices") else { return };
+    let Ok(entries) = std::fs::read_dir("/sys/bus/usb/devices") else {
+        return;
+    };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let sys = e.path();
@@ -104,21 +110,35 @@ fn coldplug() {
         if name.starts_with("usb") || name.contains(':') {
             continue;
         }
-        let (Some(v), Some(p)) = (read(&sys, "idVendor"), read(&sys, "idProduct")) else { continue };
+        let (Some(v), Some(p)) = (read(&sys, "idVendor"), read(&sys, "idProduct")) else {
+            continue;
+        };
         let class = read(&sys, "bDeviceClass").unwrap_or_default();
         connected(&sys, &v, &p, &class, None);
     }
 }
 
 fn netlink_socket() -> std::io::Result<i32> {
-    let fd = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, libc::NETLINK_KOBJECT_UEVENT) };
+    let fd = unsafe {
+        libc::socket(
+            libc::AF_NETLINK,
+            libc::SOCK_DGRAM | libc::SOCK_CLOEXEC,
+            libc::NETLINK_KOBJECT_UEVENT,
+        )
+    };
     if fd < 0 {
         return Err(std::io::Error::last_os_error());
     }
     let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
     addr.nl_family = libc::AF_NETLINK as u16;
     addr.nl_groups = 1; // kernel uevents
-    let r = unsafe { libc::bind(fd, &addr as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_nl>() as u32) };
+    let r = unsafe {
+        libc::bind(
+            fd,
+            &addr as *const _ as *const libc::sockaddr,
+            std::mem::size_of::<libc::sockaddr_nl>() as u32,
+        )
+    };
     if r < 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -126,7 +146,13 @@ fn netlink_socket() -> std::io::Result<i32> {
     // burst of uevents: room for it (FORCE, as root, past rmem_max).
     let size: libc::c_int = 4 << 20;
     unsafe {
-        libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVBUFFORCE, &size as *const _ as *const libc::c_void, std::mem::size_of::<libc::c_int>() as u32)
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_RCVBUFFORCE,
+            &size as *const _ as *const libc::c_void,
+            std::mem::size_of::<libc::c_int>() as u32,
+        )
     };
     Ok(fd)
 }
@@ -185,7 +211,11 @@ fn main() {
     let mut dirty = false;
     loop {
         if dirty {
-            let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            let mut pfd = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
             if unsafe { libc::poll(&mut pfd, 1, 300) } == 0 {
                 publish(&volumes, &subs, storage.volumes());
                 dirty = false;
@@ -201,7 +231,9 @@ fn main() {
             }
             continue;
         }
-        let Some(ev) = parse_uevent(&buf[..n as usize]) else { continue };
+        let Some(ev) = parse_uevent(&buf[..n as usize]) else {
+            continue;
+        };
         let get = |k: &str| ev.get(k).map(String::as_str).unwrap_or("");
         if get("SUBSYSTEM") == "block" {
             let name = get("DEVNAME").trim_start_matches("/dev/");
@@ -220,13 +252,21 @@ fn main() {
         let sys = Path::new("/sys").join(get("DEVPATH").trim_start_matches('/'));
         match get("ACTION") {
             "add" => {
-                let Some((v, p)) = ids_from_product(get("PRODUCT")) else { continue };
-                let class = get("TYPE").split('/').next().map(|c| format!("{:02x}", c.parse::<u8>().unwrap_or(0))).unwrap_or_default();
+                let Some((v, p)) = ids_from_product(get("PRODUCT")) else {
+                    continue;
+                };
+                let class = get("TYPE")
+                    .split('/')
+                    .next()
+                    .map(|c| format!("{:02x}", c.parse::<u8>().unwrap_or(0)))
+                    .unwrap_or_default();
                 connected(&sys, &v, &p, &class, Some(&subs));
             }
             "remove" => {
                 if let Some((v, p)) = ids_from_product(get("PRODUCT")) {
-                    subs.publish(&DevEvent::Removed { id: format!("{v}:{p}") });
+                    subs.publish(&DevEvent::Removed {
+                        id: format!("{v}:{p}"),
+                    });
                 }
             }
             _ => {}
@@ -243,14 +283,19 @@ mod tests {
         let raw = b"add@/devices/pci0000:00/usb1/1-1\0ACTION=add\0DEVPATH=/devices/pci0000:00/usb1/1-1\0SUBSYSTEM=usb\0DEVTYPE=usb_device\0PRODUCT=46d/c52b/1201\0TYPE=0/0/0\0";
         let m = parse_uevent(raw).unwrap();
         assert_eq!(m["SUBSYSTEM"], "usb");
-        assert_eq!(ids_from_product(&m["PRODUCT"]), Some(("046d".into(), "c52b".into())));
+        assert_eq!(
+            ids_from_product(&m["PRODUCT"]),
+            Some(("046d".into(), "c52b".into()))
+        );
     }
 
     #[test]
     fn reads_interface_classes_from_descriptors() {
         // Device descriptor (18 bytes, class 00), config (9), mass-storage
         // interface (9), two endpoints (7 each).
-        let mut d = vec![18, 1, 0, 2, 0, 0, 0, 64, 0x81, 0x07, 0x81, 0x55, 0, 1, 1, 2, 3, 1];
+        let mut d = vec![
+            18, 1, 0, 2, 0, 0, 0, 64, 0x81, 0x07, 0x81, 0x55, 0, 1, 1, 2, 3, 1,
+        ];
         d.extend([9, 2, 32, 0, 1, 1, 0, 0x80, 50]);
         d.extend([9, 4, 0, 0, 2, 0x08, 0x06, 0x50, 0]);
         d.extend([7, 5, 0x81, 2, 0, 2, 0]);
@@ -258,7 +303,10 @@ mod tests {
         assert_eq!(interface_classes(&d), vec!["08".to_string()]);
         // Add a HID interface: both classes are reported.
         d.extend([9, 4, 1, 0, 1, 0x03, 0x01, 0x01, 0]);
-        assert_eq!(interface_classes(&d), vec!["08".to_string(), "03".to_string()]);
+        assert_eq!(
+            interface_classes(&d),
+            vec!["08".to_string(), "03".to_string()]
+        );
     }
 
     #[test]

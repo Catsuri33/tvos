@@ -39,7 +39,9 @@ fn find(code: &str) -> Option<&'static (&'static str, &'static [&'static str], &
     let c = code.trim().to_ascii_lowercase();
     // "en-US", "pt-BR": the language part.
     let c = c.split(['-', '_']).next().unwrap_or("");
-    LANGUAGES.iter().find(|(two, three, _)| *two == c || three.contains(&c))
+    LANGUAGES
+        .iter()
+        .find(|(two, three, _)| *two == c || three.contains(&c))
 }
 
 /// One key per language, whatever code the file used: "fre", "fra" and
@@ -64,7 +66,11 @@ pub fn name(code: &str) -> Option<String> {
     if c.is_empty() || c.eq_ignore_ascii_case("und") {
         return None;
     }
-    Some(find(c).map(|l| l.2.to_string()).unwrap_or_else(|| c.to_ascii_uppercase()))
+    Some(
+        find(c)
+            .map(|l| l.2.to_string())
+            .unwrap_or_else(|| c.to_ascii_uppercase()),
+    )
 }
 
 #[cfg(test)]

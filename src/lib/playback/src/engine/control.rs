@@ -33,8 +33,13 @@ impl Inner {
     /// Tell where the title is (`paused`: it isn't playing), and again in
     /// `PROGRESS_EVERY` if it is.
     fn progress(&self, s: &Session, paused: bool) {
-        *self.progress_at.lock().unwrap() = (!paused).then(|| std::time::Instant::now() + PROGRESS_EVERY);
-        self.send(PlayerEvent::Progress { position_ms: s.position_ms(), duration_ms: s.info.duration_ms, paused });
+        *self.progress_at.lock().unwrap() =
+            (!paused).then(|| std::time::Instant::now() + PROGRESS_EVERY);
+        self.send(PlayerEvent::Progress {
+            position_ms: s.position_ms(),
+            duration_ms: s.info.duration_ms,
+            paused,
+        });
     }
 }
 
@@ -67,13 +72,25 @@ impl Playback {
         let (tx, rx) = std::sync::mpsc::channel();
         let ticker = {
             let inner = inner.clone();
-            std::thread::Builder::new().name("tick".into()).spawn(move || tick_loop(inner)).ok()
+            std::thread::Builder::new()
+                .name("tick".into())
+                .spawn(move || tick_loop(inner))
+                .ok()
         };
         let worker = {
             let (inner, titles) = (inner.clone(), titles.clone());
-            std::thread::Builder::new().name("commands".into()).spawn(move || command_loop(inner, titles, rx)).ok()
+            std::thread::Builder::new()
+                .name("commands".into())
+                .spawn(move || command_loop(inner, titles, rx))
+                .ok()
         };
-        Self { inner, titles, tx: Some(tx), worker, ticker }
+        Self {
+            inner,
+            titles,
+            tx: Some(tx),
+            worker,
+            ticker,
+        }
     }
 
     /// Hand a command over. `Open` and `Stop` close the title being opened
@@ -94,7 +111,10 @@ impl Drop for Playback {
         self.titles.fetch_add(1, Ordering::SeqCst);
         self.inner.alive.store(false, Ordering::Relaxed);
         self.tx = None;
-        for t in [self.worker.take(), self.ticker.take()].into_iter().flatten() {
+        for t in [self.worker.take(), self.ticker.take()]
+            .into_iter()
+            .flatten()
+        {
             let _ = t.join();
         }
         *self.inner.session.lock().unwrap() = None;
@@ -112,7 +132,9 @@ fn tick_loop(inner: Arc<Inner>) {
     while inner.alive.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(250));
         tick += 1;
-        let out = AUDIOD_NEW.swap(false, Ordering::AcqRel).then(|| AUDIOD.lock().unwrap().clone().flatten());
+        let out = AUDIOD_NEW
+            .swap(false, Ordering::AcqRel)
+            .then(|| AUDIOD.lock().unwrap().clone().flatten());
         let mut g = inner.session.lock().unwrap();
         let Some(s) = g.as_mut() else { continue };
         if let Some(out) = out {
@@ -141,10 +163,18 @@ fn tick_loop(inner: Arc<Inner>) {
         // The volume, as the shell saved it; one it sent
         // (`PlayerCommand::Volume`) and hasn't saved yet wins.
         let (saved, id) = match s.sh.output.lock().unwrap().as_ref() {
-            Some(o) => (o.volume(settings.get(), s.sh.volume_policy.as_ref()), Some(o.id.clone())),
+            Some(o) => (
+                o.volume(settings.get(), s.sh.volume_policy.as_ref()),
+                Some(o.id.clone()),
+            ),
             None => (None, None),
         };
-        let volume = volume_now(saved, id.as_deref(), &mut s.sh.sent_volume.lock().unwrap(), std::time::Instant::now());
+        let volume = volume_now(
+            saved,
+            id.as_deref(),
+            &mut s.sh.sent_volume.lock().unwrap(),
+            std::time::Instant::now(),
+        );
         s.sh.set_volume(volume);
         if tick.is_multiple_of(4) {
             let t = tone_mapping(settings.get().tone_mapping) as u8;
@@ -154,7 +184,10 @@ fn tick_loop(inner: Arc<Inner>) {
             let stats = s.stats();
             // Development builds: what the information panel shows, every
             // 10 s of playback, for reading back afterwards.
-            if tvos_ipc::logger::development() && tick.is_multiple_of(40) && s.sh.playing.load(Ordering::Relaxed) {
+            if tvos_ipc::logger::development()
+                && tick.is_multiple_of(40)
+                && s.sh.playing.load(Ordering::Relaxed)
+            {
                 log::info!("playback: {}", summary(&stats));
             }
             inner.send(PlayerEvent::Stats { stats });
@@ -164,10 +197,16 @@ fn tick_loop(inner: Arc<Inner>) {
             *inner.progress_at.lock().unwrap() = None;
             drop(g);
             inner.send(PlayerEvent::Position { position_ms: p });
-            inner.send(PlayerEvent::State { state: PlaybackState::Ended });
+            inner.send(PlayerEvent::State {
+                state: PlaybackState::Ended,
+            });
         } else if s.sh.playing.load(Ordering::Relaxed) {
             let p = s.position_ms();
-            let due = inner.progress_at.lock().unwrap().is_some_and(|t| std::time::Instant::now() >= t);
+            let due = inner
+                .progress_at
+                .lock()
+                .unwrap()
+                .is_some_and(|t| std::time::Instant::now() >= t);
             if due {
                 inner.progress(s, false);
             }
@@ -179,11 +218,22 @@ fn tick_loop(inner: Arc<Inner>) {
 
 /// Commands are run in the order they came; closing a title is known at
 /// once (see `Playback::submit`).
-fn command_loop(inner: Arc<Inner>, titles: Arc<AtomicU64>, rx: std::sync::mpsc::Receiver<(u64, PlayerCommand)>) {
+fn command_loop(
+    inner: Arc<Inner>,
+    titles: Arc<AtomicU64>,
+    rx: std::sync::mpsc::Receiver<(u64, PlayerCommand)>,
+) {
     for (title, cmd) in rx {
         match cmd {
-            PlayerCommand::Open { input, start_ms } => open(&inner, &titles, title, input, start_ms),
-            PlayerCommand::Output { width, height, signal, planes } => {
+            PlayerCommand::Open { input, start_ms } => {
+                open(&inner, &titles, title, input, start_ms)
+            }
+            PlayerCommand::Output {
+                width,
+                height,
+                signal,
+                planes,
+            } => {
                 *inner.out_size.lock().unwrap() = Some((width, height, signal, planes));
                 if let Some(s) = inner.session.lock().unwrap().as_ref() {
                     *s.sh.out_size.lock().unwrap() = Some((width, height, signal, planes));
@@ -199,7 +249,9 @@ fn command_loop(inner: Arc<Inner>, titles: Arc<AtomicU64>, rx: std::sync::mpsc::
                         inner.progress(s, false);
                     }
                     drop(g);
-                    inner.send(PlayerEvent::State { state: PlaybackState::Playing });
+                    inner.send(PlayerEvent::State {
+                        state: PlaybackState::Playing,
+                    });
                 }
             }
             PlayerCommand::Pause => {
@@ -212,7 +264,9 @@ fn command_loop(inner: Arc<Inner>, titles: Arc<AtomicU64>, rx: std::sync::mpsc::
                         inner.progress(s, true);
                     }
                     drop(g);
-                    inner.send(PlayerEvent::State { state: PlaybackState::Paused });
+                    inner.send(PlayerEvent::State {
+                        state: PlaybackState::Paused,
+                    });
                     inner.send(PlayerEvent::Position { position_ms: p });
                 }
             }
@@ -228,7 +282,9 @@ fn command_loop(inner: Arc<Inner>, titles: Arc<AtomicU64>, rx: std::sync::mpsc::
             PlayerCommand::Stop => {
                 *inner.session.lock().unwrap() = None;
                 *inner.progress_at.lock().unwrap() = None;
-                inner.send(PlayerEvent::State { state: PlaybackState::Idle });
+                inner.send(PlayerEvent::State {
+                    state: PlaybackState::Idle,
+                });
             }
             PlayerCommand::SelectAudio { index } => {
                 if let Some(s) = inner.session.lock().unwrap().as_mut() {
@@ -243,14 +299,26 @@ fn command_loop(inner: Arc<Inner>, titles: Arc<AtomicU64>, rx: std::sync::mpsc::
             PlayerCommand::SetSubtitles { subtitles } => {
                 // No seek: the list changes under the picture.
                 if let Some(s) = inner.session.lock().unwrap().as_ref() {
-                    s.sh.track_req.lock().unwrap().push(TrackReq::Subtitles(subtitles));
+                    s.sh.track_req
+                        .lock()
+                        .unwrap()
+                        .push(TrackReq::Subtitles(subtitles));
                 }
             }
             PlayerCommand::Volume { output, percent } => {
                 if let Some(s) = inner.session.lock().unwrap().as_ref() {
-                    let ours = s.sh.output.lock().unwrap().as_ref().is_some_and(|o| o.id == output && o.software_volume);
+                    let ours =
+                        s.sh.output
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .is_some_and(|o| o.id == output && o.software_volume);
                     if ours {
-                        *s.sh.sent_volume.lock().unwrap() = Some(SentVolume { output, percent, at: std::time::Instant::now() });
+                        *s.sh.sent_volume.lock().unwrap() = Some(SentVolume {
+                            output,
+                            percent,
+                            at: std::time::Instant::now(),
+                        });
                         s.sh.set_volume(Some(percent));
                     }
                 }
@@ -261,7 +329,13 @@ fn command_loop(inner: Arc<Inner>, titles: Arc<AtomicU64>, rx: std::sync::mpsc::
     log::info!("playback closed");
 }
 
-fn open(inner: &Arc<Inner>, titles: &Arc<AtomicU64>, title: u64, input: PlayerInput, start_ms: u64) {
+fn open(
+    inner: &Arc<Inner>,
+    titles: &Arc<AtomicU64>,
+    title: u64,
+    input: PlayerInput,
+    start_ms: u64,
+) {
     let uri = input.uri();
     let closed: Cancel = {
         let titles = titles.clone();
@@ -269,7 +343,9 @@ fn open(inner: &Arc<Inner>, titles: &Arc<AtomicU64>, title: u64, input: PlayerIn
     };
     *inner.session.lock().unwrap() = None; // stops the previous title
     *inner.progress_at.lock().unwrap() = None;
-    inner.send(PlayerEvent::State { state: PlaybackState::Opening });
+    inner.send(PlayerEvent::State {
+        state: PlaybackState::Opening,
+    });
     let emit = inner.emit.clone();
     match Session::open(&input, closed.clone(), emit) {
         Ok(s) => {
@@ -282,7 +358,11 @@ fn open(inner: &Arc<Inner>, titles: &Arc<AtomicU64>, title: u64, input: PlayerIn
                 i.frame_rate(),
                 i.duration_ms,
                 i.dynamic_range,
-                if i.decoder.is_empty() { "none" } else { &i.decoder },
+                if i.decoder.is_empty() {
+                    "none"
+                } else {
+                    &i.decoder
+                },
                 i.audio_tracks.first().map(|t| (&t.codec, t.channels))
             );
             *s.sh.out_size.lock().unwrap() = *inner.out_size.lock().unwrap();
@@ -291,18 +371,27 @@ fn open(inner: &Arc<Inner>, titles: &Arc<AtomicU64>, title: u64, input: PlayerIn
             *inner.session.lock().unwrap() = Some(s);
             inner.send(PlayerEvent::Opened { info: info.clone() });
             inner.send(PlayerEvent::Tracks { audio, subtitle });
-            inner.send(PlayerEvent::State { state: PlaybackState::Paused });
+            inner.send(PlayerEvent::State {
+                state: PlaybackState::Paused,
+            });
             // From where the viewer stopped last time, before anything is
             // said about where it is or what the display does.
             let mut g = inner.session.lock().unwrap();
             let Some(s) = g.as_mut() else { return };
             if start_ms > 0 {
                 s.seek(start_ms);
-                inner.send(PlayerEvent::Position { position_ms: s.position_ms() });
+                inner.send(PlayerEvent::Position {
+                    position_ms: s.position_ms(),
+                });
             }
             let policy = tvos_policy::DisplayPolicy::load().ok();
             let settings = crate::display::Settings::from(tvos_settings::Reader::new().get());
-            let plan = crate::display::plan(&info, inner.caps.lock().unwrap().as_ref(), policy.as_ref(), settings);
+            let plan = crate::display::plan(
+                &info,
+                inner.caps.lock().unwrap().as_ref(),
+                policy.as_ref(),
+                settings,
+            );
             inner.progress(s, true);
             drop(g);
             // The display is switched before it plays: TVs blank while they
@@ -312,8 +401,12 @@ fn open(inner: &Arc<Inner>, titles: &Arc<AtomicU64>, title: u64, input: PlayerIn
         Err(_) if closed() => log::info!("closed while opening {uri}"),
         Err(message) => {
             log::warn!("cannot open {uri}: {message}");
-            inner.send(PlayerEvent::State { state: PlaybackState::Idle });
-            inner.send(PlayerEvent::Error { message: format!("Can't play this: {message}") });
+            inner.send(PlayerEvent::State {
+                state: PlaybackState::Idle,
+            });
+            inner.send(PlayerEvent::Error {
+                message: format!("Can't play this: {message}"),
+            });
         }
     }
 }

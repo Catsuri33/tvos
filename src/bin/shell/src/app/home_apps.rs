@@ -24,7 +24,13 @@ impl Shell {
         if self.home_move.is_some() {
             return; // being arranged: the row is the viewer's until OK or Back
         }
-        let all: Vec<&str> = self.apps.registry.apps.iter().map(|a| a.manifest.id.as_str()).collect();
+        let all: Vec<&str> = self
+            .apps
+            .registry
+            .apps
+            .iter()
+            .map(|a| a.manifest.id.as_str())
+            .collect();
         let s = self.store.get();
         let ids = crate::apps::home_list(&all, &s.home_order, &s.home_hidden);
         if ids != self.home_ids {
@@ -36,8 +42,17 @@ impl Shell {
 
     /// Put Home's tiles in the window.
     pub(super) fn home_tiles(&self) {
-        let tiles: Vec<AppEntry> =
-            self.home_ids.iter().filter_map(|id| self.apps.tiles.iter().find(|(t, _)| t == id).map(|(_, e)| e.clone())).collect();
+        let tiles: Vec<AppEntry> = self
+            .home_ids
+            .iter()
+            .filter_map(|id| {
+                self.apps
+                    .tiles
+                    .iter()
+                    .find(|(t, _)| t == id)
+                    .map(|(_, e)| e.clone())
+            })
+            .collect();
         self.m_home_apps.set_vec(tiles);
     }
 
@@ -49,8 +64,15 @@ impl Shell {
             return None;
         }
         match n.screen {
-            Screen::Home if n.home_zone == HomeZone::Apps => self.home_ids.get(n.home_app).map(|id| (id.clone(), true)),
-            Screen::AllApps => self.apps.registry.apps.get(n.all_apps).map(|a| (a.manifest.id.clone(), false)),
+            Screen::Home if n.home_zone == HomeZone::Apps => {
+                self.home_ids.get(n.home_app).map(|id| (id.clone(), true))
+            }
+            Screen::AllApps => self
+                .apps
+                .registry
+                .apps
+                .get(n.all_apps)
+                .map(|a| (a.manifest.id.clone(), false)),
             _ => None,
         }
     }
@@ -126,22 +148,34 @@ impl Shell {
 
     /// The focused app tile's options.
     fn open_app_options(&mut self) {
-        let Some((id, from_home)) = self.hold_target() else { return };
+        let Some((id, from_home)) = self.hold_target() else {
+            return;
+        };
         let on_home = self.home_ids.contains(&id);
         self.app_menu = Some(id);
-        self.nav.dialog = Some(Dialog { kind: DialogKind::AppOptions { from_home, on_home }, focus: 0 });
+        self.nav.dialog = Some(Dialog {
+            kind: DialogKind::AppOptions { from_home, on_home },
+            focus: 0,
+        });
         self.last_input = Instant::now();
         self.sync();
     }
 
-    pub(super) fn app_options_content(&self, from_home: bool, on_home: bool) -> (String, String, Vec<DialogOption>) {
+    pub(super) fn app_options_content(
+        &self,
+        from_home: bool,
+        on_home: bool,
+    ) -> (String, String, Vec<DialogOption>) {
         let name = self
             .app_menu
             .as_ref()
             .and_then(|id| self.apps.registry.get(id))
             .map(|a| a.manifest.name.clone())
             .unwrap_or_default();
-        let opt = |label: &str| DialogOption { label: label.into(), danger: false };
+        let opt = |label: &str| DialogOption {
+            label: label.into(),
+            danger: false,
+        };
         if from_home {
             (
                 name,
@@ -149,19 +183,38 @@ impl Shell {
                 vec![opt("Move"), opt("Remove from Home"), opt("Cancel")],
             )
         } else if on_home {
-            (name, "It stays here, in All apps.".into(), vec![opt("Remove from Home"), opt("Cancel")])
+            (
+                name,
+                "It stays here, in All apps.".into(),
+                vec![opt("Remove from Home"), opt("Cancel")],
+            )
         } else {
-            (name, "Back on Home, at the end of the row.".into(), vec![opt("Add to Home"), opt("Cancel")])
+            (
+                name,
+                "Back on Home, at the end of the row.".into(),
+                vec![opt("Add to Home"), opt("Cancel")],
+            )
         }
     }
 
     /// An option picked in a tile's options.
     pub(super) fn app_option(&mut self, choice: AppChoice) {
-        let Some(id) = self.app_menu.take() else { return };
+        let Some(id) = self.app_menu.take() else {
+            return;
+        };
         match choice {
-            AppChoice::Move => self.home_move = Some(Moving { before: self.home_ids.clone() }),
+            AppChoice::Move => {
+                self.home_move = Some(Moving {
+                    before: self.home_ids.clone(),
+                })
+            }
             AppChoice::ToggleHome => {
-                let name = self.apps.registry.get(&id).map(|a| a.manifest.name.clone()).unwrap_or_default();
+                let name = self
+                    .apps
+                    .registry
+                    .get(&id)
+                    .map(|a| a.manifest.name.clone())
+                    .unwrap_or_default();
                 let removing = self.home_ids.contains(&id);
                 let row = self.home_ids.clone();
                 let saved = self.store.update(move |s| {
@@ -173,11 +226,19 @@ impl Shell {
                     } else {
                         // At the end of the row as it is now.
                         s.home_hidden.retain(|x| *x != id);
-                        s.home_order = row.iter().filter(|x| **x != id).cloned().chain(std::iter::once(id.clone())).collect();
+                        s.home_order = row
+                            .iter()
+                            .filter(|x| **x != id)
+                            .cloned()
+                            .chain(std::iter::once(id.clone()))
+                            .collect();
                     }
                 });
                 match saved {
-                    Ok(()) if removing => self.flash(format!("{name} removed from Home. It's still in All apps."), 0),
+                    Ok(()) if removing => self.flash(
+                        format!("{name} removed from Home. It's still in All apps."),
+                        0,
+                    ),
                     Ok(()) => self.flash(format!("{name} added to Home"), 0),
                     Err(e) => self.save_failed(e),
                 }
@@ -198,7 +259,9 @@ impl Shell {
 
     /// Moving ends: keep the row (and save it), or put it back.
     pub(super) fn move_done(&mut self, keep: bool) {
-        let Some(m) = self.home_move.take() else { return };
+        let Some(m) = self.home_move.take() else {
+            return;
+        };
         if keep {
             if self.home_ids != m.before {
                 let row = self.home_ids.clone();
@@ -210,7 +273,9 @@ impl Shell {
         } else {
             let moved = self.home_ids.get(self.nav.home_app).cloned();
             self.home_ids = m.before;
-            self.nav.home_app = moved.and_then(|id| self.home_ids.iter().position(|x| *x == id)).unwrap_or(0);
+            self.nav.home_app = moved
+                .and_then(|id| self.home_ids.iter().position(|x| *x == id))
+                .unwrap_or(0);
             self.home_tiles();
         }
     }

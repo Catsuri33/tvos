@@ -29,7 +29,10 @@ pub fn hdr_unavailable(d: &Caps) -> Option<String> {
         return Some("Your TV doesn't accept HDR: it reports neither HDR10 nor HLG.".into());
     }
     if !d.hdr_metadata {
-        return Some(format!("Your TV accepts HDR, but the GPU driver ({}) can't send HDR on this output.", d.driver));
+        return Some(format!(
+            "Your TV accepts HDR, but the GPU driver ({}) can't send HDR on this output.",
+            d.driver
+        ));
     }
     if d.max_bpc.is_none_or(|(_, max)| max < 10) {
         return Some("Your TV accepts HDR, but this output can't send 10 bits per colour.".into());
@@ -39,7 +42,11 @@ pub fn hdr_unavailable(d: &Caps) -> Option<String> {
 
 /// Why a frame-rate matching option can't work with this TV and GPU
 /// (`None` for the output: no display owned).
-pub fn frame_rate_unavailable(d: Option<&Caps>, policy: Option<&DisplayPolicy>, m: FrameRateMatching) -> Option<String> {
+pub fn frame_rate_unavailable(
+    d: Option<&Caps>,
+    policy: Option<&DisplayPolicy>,
+    m: FrameRateMatching,
+) -> Option<String> {
     match m {
         FrameRateMatching::Always => {
             let d = d?;
@@ -56,7 +63,9 @@ pub fn frame_rate_unavailable(d: Option<&Caps>, policy: Option<&DisplayPolicy>, 
             if !policy.is_some_and(|p| p.refresh_matching.vrr) {
                 return Some("Turned off for this box in display-modes.toml.".into());
             }
-            let Some(d) = d else { return Some("No display is owned in this mode.".into()) };
+            let Some(d) = d else {
+                return Some("No display is owned in this mode.".into());
+            };
             match (d.tv_vrr, d.vrr_capable) {
                 (Some(_), true) => None,
                 (None, _) => Some("Your TV doesn't report variable refresh rate (VRR).".into()),
@@ -72,8 +81,16 @@ pub fn frame_rate_unavailable(d: Option<&Caps>, policy: Option<&DisplayPolicy>, 
 /// The matching setting as it applies here: a saved option that can't
 /// work with this TV and GPU behaves, and shows, as Off. It stays saved
 /// for when the box is back on a TV and GPU where it works.
-pub fn effective_frame_rate_matching(d: Option<&Caps>, policy: Option<&DisplayPolicy>, m: FrameRateMatching) -> FrameRateMatching {
-    if frame_rate_unavailable(d, policy, m).is_some() { FrameRateMatching::Off } else { m }
+pub fn effective_frame_rate_matching(
+    d: Option<&Caps>,
+    policy: Option<&DisplayPolicy>,
+    m: FrameRateMatching,
+) -> FrameRateMatching {
+    if frame_rate_unavailable(d, policy, m).is_some() {
+        FrameRateMatching::Off
+    } else {
+        m
+    }
 }
 
 /// HDR as it applies here: Auto on a TV without HDR is Off.

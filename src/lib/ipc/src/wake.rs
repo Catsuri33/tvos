@@ -57,7 +57,10 @@ mod tests {
         w.wake();
         assert!(w.wait(None), "a wake before the wait isn't lost");
         let t = Instant::now();
-        assert!(!w.wait(Some(Instant::now() + Duration::from_millis(30))), "two wakes, one wait");
+        assert!(
+            !w.wait(Some(Instant::now() + Duration::from_millis(30))),
+            "two wakes, one wait"
+        );
         assert!(t.elapsed() >= Duration::from_millis(30));
         let w2 = w.clone();
         let h = std::thread::spawn(move || {

@@ -9,7 +9,9 @@
 
 use super::{enum_value, find_prop, prop_value, Card};
 use drm::buffer::{DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
-use drm::control::{atomic::AtomicModeReq, crtc, framebuffer, plane, property, Device as ControlDevice, FbCmd2Flags};
+use drm::control::{
+    atomic::AtomicModeReq, crtc, framebuffer, plane, property, Device as ControlDevice, FbCmd2Flags,
+};
 use std::io;
 use std::os::fd::BorrowedFd;
 
@@ -36,16 +38,31 @@ impl PlaneProps {
         let encoding = get("COLOR_ENCODING").map(|h| {
             (
                 h,
-                ["ITU-R BT.601 YCbCr", "ITU-R BT.709 YCbCr", "ITU-R BT.2020 YCbCr"].map(|v| enum_value(card, p, "COLOR_ENCODING", v)),
+                [
+                    "ITU-R BT.601 YCbCr",
+                    "ITU-R BT.709 YCbCr",
+                    "ITU-R BT.2020 YCbCr",
+                ]
+                .map(|v| enum_value(card, p, "COLOR_ENCODING", v)),
             )
         });
-        let range =
-            get("COLOR_RANGE").map(|h| (h, ["YCbCr limited range", "YCbCr full range"].map(|v| enum_value(card, p, "COLOR_RANGE", v))));
+        let range = get("COLOR_RANGE").map(|h| {
+            (
+                h,
+                ["YCbCr limited range", "YCbCr full range"]
+                    .map(|v| enum_value(card, p, "COLOR_RANGE", v)),
+            )
+        });
         Some(Self {
             fb_id: get("FB_ID")?,
             crtc_id: get("CRTC_ID")?,
             src: [get("SRC_X")?, get("SRC_Y")?, get("SRC_W")?, get("SRC_H")?],
-            crtc_rect: [get("CRTC_X")?, get("CRTC_Y")?, get("CRTC_W")?, get("CRTC_H")?],
+            crtc_rect: [
+                get("CRTC_X")?,
+                get("CRTC_Y")?,
+                get("CRTC_W")?,
+                get("CRTC_H")?,
+            ],
             encoding,
             range,
         })
@@ -85,7 +102,9 @@ pub(super) fn find(card: &Card, crtc: crtc::Handle) -> Option<Planes> {
         v.is_some() && v == enum_value(card, h, "type", name)
     };
     let zpos = |h: plane::Handle| prop_value(card, h, "zpos");
-    let (video, vinfo) = ours.iter().find(|(h, i)| kind(*h, "Primary") && i.formats().contains(&NV12))?;
+    let (video, vinfo) = ours
+        .iter()
+        .find(|(h, i)| kind(*h, "Primary") && i.formats().contains(&NV12))?;
     let vz = zpos(*video);
     let (ui, _) = ours
         .iter()
@@ -164,13 +183,18 @@ impl PlanarBuffer for Planar<'_> {
 }
 
 pub(super) fn import(card: &Card, fd: BorrowedFd<'_>, d: &Dmabuf) -> io::Result<VideoFb> {
-    let format = DrmFourcc::try_from(d.fourcc).map_err(|_| io::Error::other(format!("unknown DRM format {:#x}", d.fourcc)))?;
+    let format = DrmFourcc::try_from(d.fourcc)
+        .map_err(|_| io::Error::other(format!("unknown DRM format {:#x}", d.fourcc)))?;
     if d.planes == 0 || d.planes > 4 {
         return Err(io::Error::other("bad plane count"));
     }
     let gem = card.prime_fd_to_buffer(fd)?;
     let p = Planar { d, gem, format };
-    let flags = if d.modifier != MOD_INVALID { FbCmd2Flags::MODIFIERS } else { FbCmd2Flags::empty() };
+    let flags = if d.modifier != MOD_INVALID {
+        FbCmd2Flags::MODIFIERS
+    } else {
+        FbCmd2Flags::empty()
+    };
     let fb = card.add_planar_framebuffer(&p, flags);
     // The framebuffer holds the memory now. The handle goes at once: a
     // buffer imported twice gets the same handle, which closing later for
@@ -195,7 +219,12 @@ pub struct Placement {
 }
 
 /// A plane's content: framebuffer, CRTC, source and screen rectangles.
-type PlaneSetup = (framebuffer::Handle, crtc::Handle, [u32; 4], (i32, i32, u32, u32));
+type PlaneSetup = (
+    framebuffer::Handle,
+    crtc::Handle,
+    [u32; 4],
+    (i32, i32, u32, u32),
+);
 
 fn set_plane(req: &mut AtomicModeReq, p: plane::Handle, pp: &PlaneProps, on: Option<PlaneSetup>) {
     use property::Value;
@@ -209,7 +238,15 @@ fn set_plane(req: &mut AtomicModeReq, p: plane::Handle, pp: &PlaneProps, on: Opt
             }
             let rect = [dst.0 as i64, dst.1 as i64, dst.2 as i64, dst.3 as i64];
             for (i, (h, v)) in pp.crtc_rect.iter().zip(rect).enumerate() {
-                req.add_property(p, *h, if i < 2 { Value::SignedRange(v) } else { Value::UnsignedRange(v as u64) });
+                req.add_property(
+                    p,
+                    *h,
+                    if i < 2 {
+                        Value::SignedRange(v)
+                    } else {
+                        Value::UnsignedRange(v as u64)
+                    },
+                );
             }
         }
         None => {
@@ -222,9 +259,20 @@ fn set_plane(req: &mut AtomicModeReq, p: plane::Handle, pp: &PlaneProps, on: Opt
 impl Planes {
     /// A commit showing `video` with the UI framebuffer `ui` (full screen,
     /// `size`) over it, or no UI.
-    pub(super) fn request(&self, crtc: crtc::Handle, size: (u32, u32), video: &Placement, ui: Option<framebuffer::Handle>) -> AtomicModeReq {
+    pub(super) fn request(
+        &self,
+        crtc: crtc::Handle,
+        size: (u32, u32),
+        video: &Placement,
+        ui: Option<framebuffer::Handle>,
+    ) -> AtomicModeReq {
         let mut req = AtomicModeReq::new();
-        set_plane(&mut req, self.video, &self.vp, Some((video.fb, crtc, video.src, video.dst)));
+        set_plane(
+            &mut req,
+            self.video,
+            &self.vp,
+            Some((video.fb, crtc, video.src, video.dst)),
+        );
         if let Some((h, values)) = &self.vp.encoding {
             if let Some(v) = values[video.encoding.min(2) as usize] {
                 req.add_raw_property(self.video.into(), *h, v);
@@ -236,16 +284,31 @@ impl Planes {
             }
         }
         let full = [0, 0, size.0, size.1];
-        set_plane(&mut req, self.ui, &self.up, ui.map(|fb| (fb, crtc, full, (0, 0, size.0, size.1))));
+        set_plane(
+            &mut req,
+            self.ui,
+            &self.up,
+            ui.map(|fb| (fb, crtc, full, (0, 0, size.0, size.1))),
+        );
         req
     }
 
     /// A commit putting the UI back on the video plane alone (`fb`, full
     /// screen), the UI plane off: how the screen is outside playback.
-    pub(super) fn request_ui_only(&self, crtc: crtc::Handle, size: (u32, u32), fb: framebuffer::Handle) -> AtomicModeReq {
+    pub(super) fn request_ui_only(
+        &self,
+        crtc: crtc::Handle,
+        size: (u32, u32),
+        fb: framebuffer::Handle,
+    ) -> AtomicModeReq {
         let mut req = AtomicModeReq::new();
         let full = [0, 0, size.0, size.1];
-        set_plane(&mut req, self.video, &self.vp, Some((fb, crtc, full, (0, 0, size.0, size.1))));
+        set_plane(
+            &mut req,
+            self.video,
+            &self.vp,
+            Some((fb, crtc, full, (0, 0, size.0, size.1))),
+        );
         set_plane(&mut req, self.ui, &self.up, None);
         req
     }

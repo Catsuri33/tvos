@@ -52,15 +52,19 @@ impl DirWatch {
         // Room for many events; aligned for inotify_event.
         let mut buf = vec![0u64; 512];
         loop {
-            let n = unsafe { libc::read(self.0.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len() * 8) };
+            let n =
+                unsafe { libc::read(self.0.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len() * 8) };
             if n <= 0 {
                 return names;
             }
-            let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n as usize) };
+            let bytes =
+                unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n as usize) };
             let head = std::mem::size_of::<libc::inotify_event>();
             let mut at = 0;
             while at + head <= bytes.len() {
-                let ev = unsafe { std::ptr::read_unaligned(bytes[at..].as_ptr().cast::<libc::inotify_event>()) };
+                let ev = unsafe {
+                    std::ptr::read_unaligned(bytes[at..].as_ptr().cast::<libc::inotify_event>())
+                };
                 let name = &bytes[at + head..(at + head + ev.len as usize).min(bytes.len())];
                 let name = &name[..name.iter().position(|b| *b == 0).unwrap_or(name.len())];
                 names.push(OsString::from_vec(name.to_vec()));
@@ -73,7 +77,11 @@ impl DirWatch {
     /// return their names (empty after a timeout).
     pub fn wait(&self, timeout: Option<Duration>) -> Vec<OsString> {
         let ms = timeout.map_or(-1, |t| t.as_millis().min(i32::MAX as u128) as i32);
-        let mut pfd = libc::pollfd { fd: self.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let mut pfd = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
         if unsafe { libc::poll(&mut pfd, 1, ms) } > 0 {
             self.drain()
         } else {
@@ -102,7 +110,9 @@ fn split(path: &Path) -> Option<(PathBuf, OsString)> {
 pub fn wait_for(path: &Path, timeout: Option<Duration>) -> bool {
     let deadline = timeout.map(|t| Instant::now() + t);
     let left = || deadline.map(|d| d.saturating_duration_since(Instant::now()));
-    let Some((dir, name)) = split(path) else { return path.exists() };
+    let Some((dir, name)) = split(path) else {
+        return path.exists();
+    };
     let watch = match DirWatch::new(&dir, IN_CREATE | IN_MOVED_TO) {
         Ok(w) => Some(w),
         Err(e) => {
@@ -137,27 +147,33 @@ pub fn on_change(path: &Path, f: impl Fn() + Send + 'static) -> io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let watch = DirWatch::new(&dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
     let path = path.to_path_buf();
-    std::thread::Builder::new().name("watch".into()).spawn(move || match watch {
-        Ok(w) => loop {
-            let names = w.wait(None);
-            if names.iter().any(|n| *n == name || n.is_empty()) {
-                f();
-            }
-        },
-        Err(e) => {
-            log::warn!("{}: no inotify ({e}); looking every second", dir.display());
-            let stamp = |p: &Path| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
-            let mut last = stamp(&path);
-            loop {
-                std::thread::sleep(FALLBACK);
-                let now = stamp(&path);
-                if now != last {
-                    last = now;
+    std::thread::Builder::new()
+        .name("watch".into())
+        .spawn(move || match watch {
+            Ok(w) => loop {
+                let names = w.wait(None);
+                if names.iter().any(|n| *n == name || n.is_empty()) {
                     f();
                 }
+            },
+            Err(e) => {
+                log::warn!("{}: no inotify ({e}); looking every second", dir.display());
+                let stamp = |p: &Path| {
+                    std::fs::metadata(p)
+                        .ok()
+                        .and_then(|m| Some((m.modified().ok()?, m.len())))
+                };
+                let mut last = stamp(&path);
+                loop {
+                    std::thread::sleep(FALLBACK);
+                    let now = stamp(&path);
+                    if now != last {
+                        last = now;
+                        f();
+                    }
+                }
             }
-        }
-    })?;
+        })?;
     Ok(())
 }
 
@@ -169,7 +185,11 @@ pub struct Uevents(OwnedFd);
 impl Uevents {
     pub fn open() -> io::Result<Self> {
         let fd = unsafe {
-            libc::socket(libc::AF_NETLINK, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, libc::NETLINK_KOBJECT_UEVENT)
+            libc::socket(
+                libc::AF_NETLINK,
+                libc::SOCK_DGRAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
+                libc::NETLINK_KOBJECT_UEVENT,
+            )
         };
         if fd < 0 {
             return Err(io::Error::last_os_error());
@@ -179,7 +199,11 @@ impl Uevents {
         addr.nl_family = libc::AF_NETLINK as u16;
         addr.nl_groups = 1; // kernel uevents
         let r = unsafe {
-            libc::bind(fd.as_raw_fd(), &addr as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_nl>() as u32)
+            libc::bind(
+                fd.as_raw_fd(),
+                &addr as *const _ as *const libc::sockaddr,
+                std::mem::size_of::<libc::sockaddr_nl>() as u32,
+            )
         };
         if r < 0 {
             return Err(io::Error::last_os_error());
@@ -194,7 +218,8 @@ impl Uevents {
         let mut buf = vec![0u8; 8192];
         let mut any = false;
         loop {
-            let n = unsafe { libc::recv(self.0.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+            let n =
+                unsafe { libc::recv(self.0.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
             if n < 0 {
                 if io::Error::last_os_error().raw_os_error() == Some(libc::ENOBUFS) {
                     any = true;
@@ -236,7 +261,10 @@ mod tests {
     fn wait_for_sees_a_file_made_later() {
         let d = tmp("wait");
         let f = d.join("svc.sock");
-        assert!(!wait_for(&f, Some(Duration::from_millis(50))), "times out while absent");
+        assert!(
+            !wait_for(&f, Some(Duration::from_millis(50))),
+            "times out while absent"
+        );
         let g = f.clone();
         let t = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));
@@ -244,7 +272,10 @@ mod tests {
         });
         let start = Instant::now();
         assert!(wait_for(&f, Some(Duration::from_secs(5))));
-        assert!(start.elapsed() < Duration::from_secs(1), "woken by the event, not a timer");
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "woken by the event, not a timer"
+        );
         t.join().unwrap();
         assert!(wait_for(&f, Some(Duration::ZERO)), "already there");
         let _ = std::fs::remove_dir_all(d);

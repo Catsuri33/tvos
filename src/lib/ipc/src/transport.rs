@@ -26,13 +26,21 @@ pub struct Connection {
 impl Connection {
     pub fn new(stream: UnixStream) -> io::Result<Self> {
         let writer = stream.try_clone()?;
-        Ok(Self { reader: BufReader::new(stream), writer, line: String::new() })
+        Ok(Self {
+            reader: BufReader::new(stream),
+            writer,
+            line: String::new(),
+        })
     }
 
     /// The process at the other end (SO_PEERCRED).
     pub fn peer_pid(&self) -> Option<i32> {
         use std::os::fd::AsRawFd;
-        let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+        let mut cred = libc::ucred {
+            pid: 0,
+            uid: 0,
+            gid: 0,
+        };
         let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
         let r = unsafe {
             libc::getsockopt(
@@ -67,8 +75,12 @@ impl Connection {
         let path = socket_path(service);
         let dir = run_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let watch = tvos_watch::DirWatch::new(&dir, tvos_watch::IN_CREATE | tvos_watch::IN_MOVED_TO);
-        let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        let watch =
+            tvos_watch::DirWatch::new(&dir, tvos_watch::IN_CREATE | tvos_watch::IN_MOVED_TO);
+        let name = path
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
         loop {
             // Right after a new socket appeared, try a few times.
             let mut last = None;
@@ -93,7 +105,9 @@ impl Connection {
                         }
                     }
                 }
-                Err(_) => std::thread::sleep(left().map_or(Duration::from_secs(1), |l| l.min(Duration::from_secs(1)))),
+                Err(_) => std::thread::sleep(
+                    left().map_or(Duration::from_secs(1), |l| l.min(Duration::from_secs(1))),
+                ),
             }
         }
     }
@@ -123,7 +137,8 @@ impl Connection {
     /// Send a request and wait for exactly one reply.
     pub fn call<Req: Serialize, Resp: DeserializeOwned>(&mut self, req: &Req) -> io::Result<Resp> {
         self.send(req)?;
-        self.recv()?.ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "peer closed"))
+        self.recv()?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "peer closed"))
     }
 
     pub fn set_read_timeout(&self, t: Option<Duration>) -> io::Result<()> {
@@ -177,10 +192,11 @@ impl Server {
                     // `thread::spawn` panics when no thread can be made (and
                     // panics abort in release builds, PID 1 included): the
                     // connection is closed instead and the peer can retry.
-                    let spawned = std::thread::Builder::new().spawn(move || match Connection::new(stream) {
-                        Ok(conn) => handler(conn),
-                        Err(e) => log::warn!("connection setup failed: {e}"),
-                    });
+                    let spawned =
+                        std::thread::Builder::new().spawn(move || match Connection::new(stream) {
+                            Ok(conn) => handler(conn),
+                            Err(e) => log::warn!("connection setup failed: {e}"),
+                        });
                     if let Err(e) = spawned {
                         log::warn!("no thread for a new connection: {e}");
                         std::thread::sleep(Duration::from_millis(100));

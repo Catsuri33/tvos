@@ -15,7 +15,11 @@ pub struct Mode {
 
 impl Mode {
     pub fn new(width: u32, height: u32, refresh: f64) -> Self {
-        Self { width, height, refresh }
+        Self {
+            width,
+            height,
+            refresh,
+        }
     }
 
     /// Human label, e.g. "2160p 59.94 Hz".
@@ -28,7 +32,9 @@ impl Mode {
         let r = if (self.refresh - self.refresh.round()).abs() < 0.005 {
             format!("{}", self.refresh.round() as u32)
         } else {
-            format!("{:.3}", self.refresh).trim_end_matches('0').to_string()
+            format!("{:.3}", self.refresh)
+                .trim_end_matches('0')
+                .to_string()
         };
         format!("{r} Hz")
     }
@@ -56,7 +62,11 @@ impl Mode {
 /// With `keep_firmware_mode`, the mode already on screen wins if the policy
 /// accepts it: changing modes blanks the TV for seconds. Otherwise the first
 /// policy `ui` entry that the TV offers.
-pub fn choose_auto_ui_mode(policy: &DisplayPolicy, offered: &[Mode], current: Option<Mode>) -> Option<Mode> {
+pub fn choose_auto_ui_mode(
+    policy: &DisplayPolicy,
+    offered: &[Mode],
+    current: Option<Mode>,
+) -> Option<Mode> {
     if policy.keep_firmware_mode {
         if let Some(cur) = current {
             if policy.accepts_ui(cur.width, cur.height, cur.refresh) {
@@ -66,11 +76,17 @@ pub fn choose_auto_ui_mode(policy: &DisplayPolicy, offered: &[Mode], current: Op
     }
     let tol = tvos_policy::UI_REFRESH_TOLERANCE_HZ;
     policy.ui.iter().find_map(|want| {
-        let candidates = offered.iter().filter(|m| m.width == want.width && m.height == want.height);
+        let candidates = offered
+            .iter()
+            .filter(|m| m.width == want.width && m.height == want.height);
         // Closest refresh within tolerance.
         candidates
             .filter(|m| (m.refresh - want.refresh).abs() < tol)
-            .min_by(|a, b| (a.refresh - want.refresh).abs().total_cmp(&(b.refresh - want.refresh).abs()))
+            .min_by(|a, b| {
+                (a.refresh - want.refresh)
+                    .abs()
+                    .total_cmp(&(b.refresh - want.refresh).abs())
+            })
             .copied()
     })
 }
@@ -89,9 +105,19 @@ pub fn choose_ui_mode(
     preferred_hz: Option<f64>,
 ) -> Option<Mode> {
     let auto = choose_auto_ui_mode(policy, offered, current)?;
-    let size = preferred_size.filter(|&s| offered.iter().any(|m| m.size() == s)).unwrap_or(auto.size());
-    let base = if size == auto.size() { auto } else { closest_rate(offered, size, auto.refresh)? };
-    Some(preferred_hz.and_then(|hz| find_refresh(&rates_at(offered, size), hz)).unwrap_or(base))
+    let size = preferred_size
+        .filter(|&s| offered.iter().any(|m| m.size() == s))
+        .unwrap_or(auto.size());
+    let base = if size == auto.size() {
+        auto
+    } else {
+        closest_rate(offered, size, auto.refresh)?
+    };
+    Some(
+        preferred_hz
+            .and_then(|hz| find_refresh(&rates_at(offered, size), hz))
+            .unwrap_or(base),
+    )
 }
 
 /// Resolutions the TV offers, largest first.
@@ -168,7 +194,9 @@ pub fn choose_playback_output(
         return choose_playback_mode(policy, setting, offered, current, content_rate)
             .map_or(PlaybackOutput::Stay, PlaybackOutput::Mode);
     }
-    let Some((min, max)) = vrr.filter(|_| policy.refresh_matching.vrr) else { return PlaybackOutput::Stay };
+    let Some((min, max)) = vrr.filter(|_| policy.refresh_matching.vrr) else {
+        return PlaybackOutput::Stay;
+    };
     if content_rate <= 0.0 {
         return PlaybackOutput::Stay;
     }
@@ -183,7 +211,10 @@ pub fn choose_playback_output(
     (1..=6)
         .map(|k| (k, content_rate * k as f64))
         .find(|&(_, hz)| hz >= min - tol && hz <= max + tol)
-        .map_or(PlaybackOutput::Stay, |(k, hz)| PlaybackOutput::Vrr { refresh: hz, repeat: k })
+        .map_or(PlaybackOutput::Stay, |(k, hz)| PlaybackOutput::Vrr {
+            refresh: hz,
+            repeat: k,
+        })
 }
 
 /// Mode to play content at, or `None` to stay in the current mode.
@@ -213,7 +244,9 @@ pub fn choose_playback_mode(
         .filter(|m| m.width == current.width && m.height == current.height && allowed(m))
         .collect();
 
-    let exact = candidates.iter().find(|m| (m.refresh - content_rate).abs() <= tol);
+    let exact = candidates
+        .iter()
+        .find(|m| (m.refresh - content_rate).abs() <= tol);
     let best = exact.or_else(|| {
         if !policy.refresh_matching.allow_multiples {
             return None;
@@ -221,7 +254,9 @@ pub fn choose_playback_mode(
         // Lowest multiple first: 50 Hz for 25 fps beats 100 Hz.
         (2..=4).find_map(|k| {
             let target = content_rate * k as f64;
-            candidates.iter().find(|m| (m.refresh - target).abs() <= tol * k as f64)
+            candidates
+                .iter()
+                .find(|m| (m.refresh - target).abs() <= tol * k as f64)
         })
     })?;
     let best = **best;
@@ -238,8 +273,10 @@ mod tests {
     use std::path::Path;
 
     fn policy() -> DisplayPolicy {
-        DisplayPolicy::load_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/display-modes.toml"))
-            .unwrap()
+        DisplayPolicy::load_from(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/display-modes.toml"),
+        )
+        .unwrap()
     }
 
     fn tv() -> Vec<Mode> {
@@ -256,13 +293,19 @@ mod tests {
     #[test]
     fn keeps_acceptable_firmware_mode() {
         let cur = Mode::new(1920, 1080, 60.0);
-        assert_eq!(choose_ui_mode(&policy(), &tv(), Some(cur), None, None), Some(cur));
+        assert_eq!(
+            choose_ui_mode(&policy(), &tv(), Some(cur), None, None),
+            Some(cur)
+        );
     }
 
     #[test]
     fn replaces_unacceptable_firmware_mode() {
         let cur = Mode::new(1024, 768, 60.0);
-        assert_eq!(choose_ui_mode(&policy(), &tv(), Some(cur), None, None), Some(Mode::new(3840, 2160, 60.0)));
+        assert_eq!(
+            choose_ui_mode(&policy(), &tv(), Some(cur), None, None),
+            Some(Mode::new(3840, 2160, 60.0))
+        );
     }
 
     #[test]
@@ -277,7 +320,10 @@ mod tests {
             Mode::new(1920, 1080, 60.0),
             Mode::new(3840, 2160, 30.0),
         ];
-        let rates: Vec<f64> = rates_at(&offered, (1920, 1080)).iter().map(|m| m.refresh).collect();
+        let rates: Vec<f64> = rates_at(&offered, (1920, 1080))
+            .iter()
+            .map(|m| m.refresh)
+            .collect();
         assert_eq!(rates, vec![24.0, 50.0, 60.0, 75.0, 120.0]);
         assert_eq!(resolutions(&offered), vec![(3840, 2160), (1920, 1080)]);
     }
@@ -305,34 +351,57 @@ mod tests {
     #[test]
     fn preferred_refresh_wins_over_auto_and_firmware() {
         let cur = Mode::new(1920, 1080, 60.0);
-        assert_eq!(choose_ui_mode(&policy(), &tv(), Some(cur), None, Some(50.0)), Some(Mode::new(1920, 1080, 50.0)));
+        assert_eq!(
+            choose_ui_mode(&policy(), &tv(), Some(cur), None, Some(50.0)),
+            Some(Mode::new(1920, 1080, 50.0))
+        );
         // 59.94 is not 60.
-        assert_eq!(choose_ui_mode(&policy(), &tv(), Some(cur), None, Some(59.94)), Some(Mode::new(1920, 1080, 59.94)));
+        assert_eq!(
+            choose_ui_mode(&policy(), &tv(), Some(cur), None, Some(59.94)),
+            Some(Mode::new(1920, 1080, 59.94))
+        );
     }
 
     #[test]
     fn preferred_refresh_the_tv_lacks_falls_back_to_auto() {
         let offered = vec![Mode::new(1920, 1080, 60.0)];
-        assert_eq!(choose_ui_mode(&policy(), &offered, None, None, Some(50.0)), Some(Mode::new(1920, 1080, 60.0)));
+        assert_eq!(
+            choose_ui_mode(&policy(), &offered, None, None, Some(50.0)),
+            Some(Mode::new(1920, 1080, 60.0))
+        );
     }
 
     #[test]
     fn generated_timings_match_stored_rate() {
         let offered = vec![Mode::new(1920, 1080, 59.963), Mode::new(1920, 1080, 50.0)];
-        assert_eq!(choose_ui_mode(&policy(), &offered, None, None, Some(60.0)), Some(Mode::new(1920, 1080, 59.963)));
+        assert_eq!(
+            choose_ui_mode(&policy(), &offered, None, None, Some(60.0)),
+            Some(Mode::new(1920, 1080, 59.963))
+        );
     }
 
     #[test]
     fn film_matches_exactly_not_24() {
         let cur = Mode::new(3840, 2160, 60.0);
-        let m = choose_playback_mode(&policy(), FrameRateMatching::Always, &tv(), cur, 24000.0 / 1001.0);
+        let m = choose_playback_mode(
+            &policy(),
+            FrameRateMatching::Always,
+            &tv(),
+            cur,
+            24000.0 / 1001.0,
+        );
         assert_eq!(m, Some(Mode::new(3840, 2160, 23.976)));
     }
 
     #[test]
     fn every_content_rate_is_matched() {
         let cur = Mode::new(1920, 1080, 60.0);
-        for (fps, hz) in [(25.0, 25.0), (30000.0 / 1001.0, 29.97), (50.0, 50.0), (24.0, 24.0)] {
+        for (fps, hz) in [
+            (25.0, 25.0),
+            (30000.0 / 1001.0, 29.97),
+            (50.0, 50.0),
+            (24.0, 24.0),
+        ] {
             assert_eq!(
                 choose_playback_mode(&policy(), FrameRateMatching::Always, &tv(), cur, fps),
                 Some(Mode::new(1920, 1080, hz)),
@@ -354,14 +423,29 @@ mod tests {
     #[test]
     fn no_switch_when_already_matching_or_off() {
         let cur = Mode::new(1920, 1080, 59.94);
-        assert_eq!(choose_playback_mode(&policy(), FrameRateMatching::Always, &tv(), cur, 60000.0 / 1001.0), None);
-        assert_eq!(choose_playback_mode(&policy(), FrameRateMatching::Off, &tv(), cur, 24.0), None);
+        assert_eq!(
+            choose_playback_mode(
+                &policy(),
+                FrameRateMatching::Always,
+                &tv(),
+                cur,
+                60000.0 / 1001.0
+            ),
+            None
+        );
+        assert_eq!(
+            choose_playback_mode(&policy(), FrameRateMatching::Off, &tv(), cur, 24.0),
+            None
+        );
     }
 
     #[test]
     fn generated_timings_count_as_60() {
         let offered = vec![Mode::new(1920, 1080, 59.963), Mode::new(1280, 720, 59.855)];
-        assert_eq!(choose_ui_mode(&policy(), &offered, None, None, None), Some(Mode::new(1920, 1080, 59.963)));
+        assert_eq!(
+            choose_ui_mode(&policy(), &offered, None, None, None),
+            Some(Mode::new(1920, 1080, 59.963))
+        );
     }
 
     #[test]
@@ -370,11 +454,28 @@ mod tests {
         let film = 24000.0 / 1001.0;
         // 48-120 Hz TV: 24 fps shown at 48 Hz, each frame twice...
         assert_eq!(
-            choose_playback_output(&policy(), FrameRateMatching::SeamlessOnly, &tv(), cur, Some((48.0, 120.0)), 24.0),
-            PlaybackOutput::Vrr { refresh: 48.0, repeat: 2 }
+            choose_playback_output(
+                &policy(),
+                FrameRateMatching::SeamlessOnly,
+                &tv(),
+                cur,
+                Some((48.0, 120.0)),
+                24.0
+            ),
+            PlaybackOutput::Vrr {
+                refresh: 48.0,
+                repeat: 2
+            }
         );
         // ...but 23.976 x 2 = 47.952 Hz is below the TV's minimum: x3.
-        match choose_playback_output(&policy(), FrameRateMatching::SeamlessOnly, &tv(), cur, Some((48.0, 120.0)), film) {
+        match choose_playback_output(
+            &policy(),
+            FrameRateMatching::SeamlessOnly,
+            &tv(),
+            cur,
+            Some((48.0, 120.0)),
+            film,
+        ) {
             PlaybackOutput::Vrr { refresh, repeat } => {
                 assert_eq!(repeat, 3);
                 assert!((refresh - 71.928).abs() < 0.001, "{refresh}");
@@ -383,17 +484,38 @@ mod tests {
         }
         // A 24-60 Hz range takes it as is.
         assert!(matches!(
-            choose_playback_output(&policy(), FrameRateMatching::SeamlessOnly, &tv(), cur, Some((24.0, 60.0)), 25.0),
+            choose_playback_output(
+                &policy(),
+                FrameRateMatching::SeamlessOnly,
+                &tv(),
+                cur,
+                Some((24.0, 60.0)),
+                25.0
+            ),
             PlaybackOutput::Vrr { repeat: 1, .. }
         ));
         // No VRR: stays, even though the TV offers a 23.976 Hz mode.
         assert_eq!(
-            choose_playback_output(&policy(), FrameRateMatching::SeamlessOnly, &tv(), cur, None, film),
+            choose_playback_output(
+                &policy(),
+                FrameRateMatching::SeamlessOnly,
+                &tv(),
+                cur,
+                None,
+                film
+            ),
             PlaybackOutput::Stay
         );
         // Even cadence already (30 fps at 60 Hz): nothing to change.
         assert_eq!(
-            choose_playback_output(&policy(), FrameRateMatching::SeamlessOnly, &tv(), cur, Some((48.0, 120.0)), 30.0),
+            choose_playback_output(
+                &policy(),
+                FrameRateMatching::SeamlessOnly,
+                &tv(),
+                cur,
+                Some((48.0, 120.0)),
+                30.0
+            ),
             PlaybackOutput::Stay
         );
     }
@@ -406,7 +528,10 @@ mod tests {
             choose_playback_output(&policy(), FrameRateMatching::Always, &tv(), cur, vrr, 24.0),
             PlaybackOutput::Mode(Mode::new(1920, 1080, 24.0))
         );
-        assert_eq!(choose_playback_output(&policy(), FrameRateMatching::Off, &tv(), cur, vrr, 24.0), PlaybackOutput::Stay);
+        assert_eq!(
+            choose_playback_output(&policy(), FrameRateMatching::Off, &tv(), cur, vrr, 24.0),
+            PlaybackOutput::Stay
+        );
     }
 
     #[test]

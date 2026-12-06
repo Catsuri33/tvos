@@ -16,7 +16,10 @@ fn handle(conn: Connection) {
     if let Some(pid) = conn.peer_pid() {
         let r = unsafe { libc::prctl(libc::PR_SET_PTRACER, pid as libc::c_ulong, 0, 0, 0) };
         if r != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EINVAL) {
-            log::warn!("can't let the shell (pid {pid}) take video surfaces: {}", std::io::Error::last_os_error());
+            log::warn!(
+                "can't let the shell (pid {pid}) take video surfaces: {}",
+                std::io::Error::last_os_error()
+            );
         }
     }
     let writer = Arc::new(Mutex::new(match conn.try_clone() {

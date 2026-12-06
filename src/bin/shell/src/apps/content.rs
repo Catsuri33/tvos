@@ -28,15 +28,30 @@ fn check(c: &Channel) -> Result<(), String> {
         return Err(format!("{} items: at most {MAX_ITEMS}", c.items.len()));
     }
     for i in &c.items {
-        if i.id.is_empty() || i.uri.is_empty() || long(&i.title) || long(&i.subtitle) || long(&i.uri) {
-            return Err(format!("item `{}`: it needs an id and a URI, and short texts", i.id));
+        if i.id.is_empty()
+            || i.uri.is_empty()
+            || long(&i.title)
+            || long(&i.subtitle)
+            || long(&i.uri)
+        {
+            return Err(format!(
+                "item `{}`: it needs an id and a URI, and short texts",
+                i.id
+            ));
         }
-        let pictures = i.image.iter().chain(i.featured.iter().flat_map(|f| std::iter::once(&f.backdrop).chain(f.logo.iter())));
+        let pictures = i.image.iter().chain(
+            i.featured
+                .iter()
+                .flat_map(|f| std::iter::once(&f.backdrop).chain(f.logo.iter())),
+        );
         if let Some(p) = pictures.into_iter().find(|p| !Path::new(p).is_absolute()) {
             return Err(format!("item `{}`: {p} isn't an absolute path", i.id));
         }
         if c.kind == ChannelKind::Featured && i.featured.is_none() {
-            return Err(format!("item `{}`: a featured item needs its details", i.id));
+            return Err(format!(
+                "item `{}`: a featured item needs its details",
+                i.id
+            ));
         }
     }
     Ok(())
@@ -53,10 +68,18 @@ impl Content {
         if let Ok(rd) = std::fs::read_dir(dir) {
             for e in rd.filter_map(|e| e.ok()) {
                 let path = e.path();
-                let Some(id) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "json")) else {
+                let Some(id) = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .filter(|_| path.extension().is_some_and(|x| x == "json"))
+                else {
                     continue;
                 };
-                match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Vec<Channel>>(&t).map_err(|e| e.to_string())) {
+                match std::fs::read_to_string(&path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| {
+                        serde_json::from_str::<Vec<Channel>>(&t).map_err(|e| e.to_string())
+                    }) {
                     Ok(channels) => {
                         by_app.insert(id.to_string(), channels);
                     }
@@ -64,7 +87,10 @@ impl Content {
                 }
             }
         }
-        Self { dir: dir.to_path_buf(), by_app }
+        Self {
+            dir: dir.to_path_buf(),
+            by_app,
+        }
     }
 
     fn save(&self, app: &str) -> std::io::Result<()> {
@@ -73,7 +99,10 @@ impl Content {
         match self.by_app.get(app) {
             Some(c) if !c.is_empty() => {
                 let tmp = path.with_extension("json.tmp");
-                std::fs::write(&tmp, serde_json::to_vec_pretty(c).map_err(std::io::Error::other)?)?;
+                std::fs::write(
+                    &tmp,
+                    serde_json::to_vec_pretty(c).map_err(std::io::Error::other)?,
+                )?;
                 std::fs::rename(tmp, path)
             }
             _ => match std::fs::remove_file(&path) {
@@ -91,7 +120,9 @@ impl Content {
         match list.iter().position(|c| c.id == channel.id) {
             Some(i) if list[i] == channel => return Ok(false),
             Some(i) => list[i] = channel,
-            None if list.len() >= MAX_CHANNELS => return Err(format!("at most {MAX_CHANNELS} channels")),
+            None if list.len() >= MAX_CHANNELS => {
+                return Err(format!("at most {MAX_CHANNELS} channels"))
+            }
             None => list.push(channel),
         }
         self.save(app).map_err(|e| e.to_string())?;
@@ -99,7 +130,9 @@ impl Content {
     }
 
     pub fn unpublish(&mut self, app: &str, id: &str) -> Result<bool, String> {
-        let Some(list) = self.by_app.get_mut(app) else { return Ok(false) };
+        let Some(list) = self.by_app.get_mut(app) else {
+            return Ok(false);
+        };
         let before = list.len();
         list.retain(|c| c.id != id);
         if list.len() == before {
@@ -140,7 +173,11 @@ impl Content {
         order
             .iter()
             .filter_map(|id| self.by_app.get_key_value(*id))
-            .flat_map(|(id, list)| list.iter().filter(|c| c.kind == ChannelKind::Featured).flat_map(move |c| c.items.iter().map(move |i| (id.as_str(), i))))
+            .flat_map(|(id, list)| {
+                list.iter()
+                    .filter(|c| c.kind == ChannelKind::Featured)
+                    .flat_map(move |c| c.items.iter().map(move |i| (id.as_str(), i)))
+            })
             .collect()
     }
 }
@@ -160,8 +197,11 @@ mod tests {
                     id: i.to_string(),
                     title: format!("T{i}"),
                     uri: format!("x://{i}"),
-                    featured: (kind == ChannelKind::Featured)
-                        .then(|| FeaturedDetails { backdrop: "/b.webp".into(), kind: "movie".into(), ..Default::default() }),
+                    featured: (kind == ChannelKind::Featured).then(|| FeaturedDetails {
+                        backdrop: "/b.webp".into(),
+                        kind: "movie".into(),
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 })
                 .collect(),
@@ -173,16 +213,41 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tvos-content-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut c = Content::load(&dir);
-        assert!(c.publish("b", channel("trend", ChannelKind::Trending, 2)).unwrap());
-        assert!(c.publish("a", channel("other", ChannelKind::Other, 1)).unwrap());
-        assert!(c.publish("b", channel("cw", ChannelKind::ContinueWatching, 1)).unwrap());
-        assert!(c.publish("a", channel("feat", ChannelKind::Featured, 1)).unwrap());
-        assert!(!c.publish("a", channel("other", ChannelKind::Other, 1)).unwrap(), "the same again: no change");
-        assert!(c.publish("a", channel("empty", ChannelKind::Trending, 0)).unwrap());
-        let rows: Vec<(&str, &str)> = c.rows(&["a", "b"]).iter().map(|(a, ch)| (*a, ch.id.as_str())).collect();
-        assert_eq!(rows, [("b", "cw"), ("b", "trend"), ("a", "other")], "by kind, then app order; empty and featured left out");
+        assert!(c
+            .publish("b", channel("trend", ChannelKind::Trending, 2))
+            .unwrap());
+        assert!(c
+            .publish("a", channel("other", ChannelKind::Other, 1))
+            .unwrap());
+        assert!(c
+            .publish("b", channel("cw", ChannelKind::ContinueWatching, 1))
+            .unwrap());
+        assert!(c
+            .publish("a", channel("feat", ChannelKind::Featured, 1))
+            .unwrap());
+        assert!(
+            !c.publish("a", channel("other", ChannelKind::Other, 1))
+                .unwrap(),
+            "the same again: no change"
+        );
+        assert!(c
+            .publish("a", channel("empty", ChannelKind::Trending, 0))
+            .unwrap());
+        let rows: Vec<(&str, &str)> = c
+            .rows(&["a", "b"])
+            .iter()
+            .map(|(a, ch)| (*a, ch.id.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [("b", "cw"), ("b", "trend"), ("a", "other")],
+            "by kind, then app order; empty and featured left out"
+        );
         assert_eq!(c.featured(&["a", "b"]).len(), 1);
-        assert!(c.rows(&["b"]).iter().all(|(a, _)| *a == "b"), "apps not listed aren't shown");
+        assert!(
+            c.rows(&["b"]).iter().all(|(a, _)| *a == "b"),
+            "apps not listed aren't shown"
+        );
         // Kept across restarts.
         let again = Content::load(&dir);
         assert_eq!(again.by_app, c.by_app);
@@ -196,7 +261,9 @@ mod tests {
     fn refuses_what_home_cant_show() {
         let mut c = Content::default();
         c.dir = std::env::temp_dir().join(format!("tvos-content-bad-{}", std::process::id()));
-        assert!(c.publish("a", channel("big", ChannelKind::Other, MAX_ITEMS + 1)).is_err());
+        assert!(c
+            .publish("a", channel("big", ChannelKind::Other, MAX_ITEMS + 1))
+            .is_err());
         let mut rel = channel("rel", ChannelKind::Other, 1);
         rel.items[0].image = Some("poster.png".into());
         assert!(c.publish("a", rel).is_err(), "relative picture");
@@ -204,9 +271,12 @@ mod tests {
         feat.items[0].featured = None;
         assert!(c.publish("a", feat).is_err(), "featured without details");
         for i in 0..MAX_CHANNELS {
-            c.publish("a", channel(&i.to_string(), ChannelKind::Other, 1)).unwrap();
+            c.publish("a", channel(&i.to_string(), ChannelKind::Other, 1))
+                .unwrap();
         }
-        assert!(c.publish("a", channel("one more", ChannelKind::Other, 1)).is_err());
+        assert!(c
+            .publish("a", channel("one more", ChannelKind::Other, 1))
+            .is_err());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 }

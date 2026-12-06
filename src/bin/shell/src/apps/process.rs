@@ -60,7 +60,8 @@ pub struct Start {
 
 fn memfd(name: &str, bytes: u64) -> std::io::Result<OwnedFd> {
     let name = std::ffi::CString::new(name).unwrap_or_default();
-    let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
+    let fd =
+        unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
     if fd < 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -98,11 +99,23 @@ unsafe impl Send for Mapping {}
 impl Mapping {
     fn new(fd: &OwnedFd, len: u64) -> std::io::Result<Self> {
         let len = len as usize;
-        let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, fd.as_raw_fd(), 0) };
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_SHARED,
+                fd.as_raw_fd(),
+                0,
+            )
+        };
         if ptr == libc::MAP_FAILED {
             return Err(std::io::Error::last_os_error());
         }
-        Ok(Self { ptr: ptr.cast(), len })
+        Ok(Self {
+            ptr: ptr.cast(),
+            len,
+        })
     }
 
     fn bytes(&self) -> &[u8] {
@@ -124,15 +137,32 @@ fn copy_frame(
     (width, height, stride): (u32, u32, u32),
     damage: &[Rect],
 ) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
-    if width == 0 || height == 0 || stride < width || (stride as u64 * height as u64 * 4) > surface.len() as u64 {
-        return Err(format!("a {width}x{height} frame (stride {stride}) doesn't fit the surface"));
+    if width == 0
+        || height == 0
+        || stride < width
+        || (stride as u64 * height as u64 * 4) > surface.len() as u64
+    {
+        return Err(format!(
+            "a {width}x{height} frame (stride {stride}) doesn't fit the surface"
+        ));
     }
-    let fresh = current.as_ref().is_none_or(|b| (b.width(), b.height()) != (width, height));
+    let fresh = current
+        .as_ref()
+        .is_none_or(|b| (b.width(), b.height()) != (width, height));
     let mut next = match current.take() {
         Some(b) if !fresh => b,
         _ => SharedPixelBuffer::new(width, height),
     };
-    let rects: Vec<Rect> = if fresh { vec![Rect { x: 0, y: 0, w: width, h: height }] } else { damage.to_vec() };
+    let rects: Vec<Rect> = if fresh {
+        vec![Rect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: height,
+        }]
+    } else {
+        damage.to_vec()
+    };
     {
         let dst = next.make_mut_bytes();
         for r in rects {
@@ -163,41 +193,57 @@ impl Running {
         let child_surface = above_four(&surface)?;
         let (sock_fd, surface_fd) = (child_sock.as_raw_fd(), child_surface.as_raw_fd());
         let mut cmd = std::process::Command::new(super::find_exec(&m.exec));
-        cmd.args(&m.args).current_dir(&m.dir).env("TVOS_APP_ID", &m.id);
+        cmd.args(&m.args)
+            .current_dir(&m.dir)
+            .env("TVOS_APP_ID", &m.id);
         unsafe {
             cmd.pre_exec(move || {
                 // dup2 leaves the copies without close-on-exec: the app
                 // gets exactly these two.
-                if libc::dup2(sock_fd, APP_SOCKET_FD) < 0 || libc::dup2(surface_fd, APP_SURFACE_FD) < 0 {
+                if libc::dup2(sock_fd, APP_SOCKET_FD) < 0
+                    || libc::dup2(surface_fd, APP_SURFACE_FD) < 0
+                {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
             });
         }
-        let mut child = cmd.spawn().map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", m.exec.display())))?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", m.exec.display())))?;
         drop((child_sock, child_surface));
         let pid = child.id() as i32;
         log::info!("apps: started {} (pid {pid})", m.id);
 
         let conn = Connection::new(ours)?;
         conn.set_write_timeout(Some(WRITE_TIMEOUT))?;
-        let writer = Arc::new(Mutex::new(Out { conn: conn.try_clone()?, ready: false, queue: Vec::new() }));
+        let writer = Arc::new(Mutex::new(Out {
+            conn: conn.try_clone()?,
+            ready: false,
+            queue: Vec::new(),
+        }));
         let exited = Arc::new(AtomicBool::new(false));
         let generation = start.generation;
 
         // Exit.
         let (flag, id, done) = (exited.clone(), m.id.clone(), sink.clone());
-        std::thread::Builder::new().name(format!("wait {id}")).spawn(move || {
-            let status = child.wait();
-            flag.store(true, Ordering::Release);
-            let (ok, how) = match status {
-                Ok(s) if s.success() => (true, "exited".to_string()),
-                Ok(s) => (false, s.to_string()),
-                Err(e) => (false, e.to_string()),
-            };
-            log::info!("apps: {id} {how}");
-            done(Update::AppExited { generation, ok, how });
-        })?;
+        std::thread::Builder::new()
+            .name(format!("wait {id}"))
+            .spawn(move || {
+                let status = child.wait();
+                flag.store(true, Ordering::Release);
+                let (ok, how) = match status {
+                    Ok(s) if s.success() => (true, "exited".to_string()),
+                    Ok(s) => (false, s.to_string()),
+                    Err(e) => (false, e.to_string()),
+                };
+                log::info!("apps: {id} {how}");
+                done(Update::AppExited {
+                    generation,
+                    ok,
+                    how,
+                });
+            })?;
 
         // Messages.
         let mapping = Mapping::new(&surface, SURFACE_BYTES)?;
@@ -253,7 +299,16 @@ impl Running {
                 }
             }
         })?;
-        Ok(Self { id: m.id.clone(), generation, pid, writer, exited, frame: None, stopping: false, system_events: false })
+        Ok(Self {
+            id: m.id.clone(),
+            generation,
+            pid,
+            writer,
+            exited,
+            frame: None,
+            stopping: false,
+            system_events: false,
+        })
     }
 
     /// Send the app an event. An app that doesn't take it in time is
@@ -262,14 +317,18 @@ impl Running {
         if self.exited.load(Ordering::Acquire) {
             return;
         }
-        let r = self.writer.lock().map_err(|_| std::io::Error::other("poisoned")).and_then(|mut w| {
-            if w.ready {
-                w.conn.send(e)
-            } else {
-                w.queue.push(e.clone());
-                Ok(())
-            }
-        });
+        let r = self
+            .writer
+            .lock()
+            .map_err(|_| std::io::Error::other("poisoned"))
+            .and_then(|mut w| {
+                if w.ready {
+                    w.conn.send(e)
+                } else {
+                    w.queue.push(e.clone());
+                    Ok(())
+                }
+            });
         if let Err(err) = r {
             log::warn!("apps: {} doesn't take events ({err}): stopped", self.id);
             self.kill();
@@ -284,13 +343,18 @@ impl Running {
         self.stopping = true;
         self.send(&AppEvent::Stop);
         let (exited, pid, id) = (self.exited.clone(), self.pid, self.id.clone());
-        let _ = std::thread::Builder::new().name(format!("stop {id}")).spawn(move || {
-            std::thread::sleep(timeout);
-            if !exited.load(Ordering::Acquire) {
-                log::warn!("apps: {id} didn't stop within {} ms: killed", timeout.as_millis());
-                unsafe { libc::kill(pid, libc::SIGKILL) };
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name(format!("stop {id}"))
+            .spawn(move || {
+                std::thread::sleep(timeout);
+                if !exited.load(Ordering::Acquire) {
+                    log::warn!(
+                        "apps: {id} didn't stop within {} ms: killed",
+                        timeout.as_millis()
+                    );
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+            });
     }
 
     pub fn kill(&self) {
@@ -314,11 +378,33 @@ mod tests {
         let mut current = None;
         let f = copy_frame(&surface, &mut current, (4, 2, 5), &[]).unwrap();
         let red: Vec<u8> = f.as_bytes().chunks(4).map(|p| p[0]).collect();
-        assert_eq!(red, [0, 1, 2, 3, 5, 6, 7, 8], "the first frame is copied whole");
+        assert_eq!(
+            red,
+            [0, 1, 2, 3, 5, 6, 7, 8],
+            "the first frame is copied whole"
+        );
         surface.iter_mut().step_by(4).for_each(|r| *r += 100);
-        let f = copy_frame(&surface, &mut current, (4, 2, 5), &[Rect { x: 1, y: 1, w: 2, h: 9 }]).unwrap();
+        let f = copy_frame(
+            &surface,
+            &mut current,
+            (4, 2, 5),
+            &[Rect {
+                x: 1,
+                y: 1,
+                w: 2,
+                h: 9,
+            }],
+        )
+        .unwrap();
         let red: Vec<u8> = f.as_bytes().chunks(4).map(|p| p[0]).collect();
-        assert_eq!(red, [0, 1, 2, 3, 5, 106, 107, 8], "then only the damage, clipped");
-        assert!(copy_frame(&surface, &mut current, (4, 3, 5), &[]).is_err(), "bigger than the surface");
+        assert_eq!(
+            red,
+            [0, 1, 2, 3, 5, 106, 107, 8],
+            "then only the damage, clipped"
+        );
+        assert!(
+            copy_frame(&surface, &mut current, (4, 3, 5), &[]).is_err(),
+            "bigger than the surface"
+        );
     }
 }

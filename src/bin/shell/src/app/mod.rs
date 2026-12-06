@@ -12,7 +12,10 @@ use crate::data;
 use crate::keyboard::{self, Key, Page};
 use crate::nav::*;
 use crate::services::{Services, Update};
-use crate::{AppEntry, AppWindow, BarSegment, ChoiceRow, DialogOption, HomeRow, InfoRow, KeyCap, NotificationRow, PanelRow, QuickTileData};
+use crate::{
+    AppEntry, AppWindow, BarSegment, ChoiceRow, DialogOption, HomeRow, InfoRow, KeyCap,
+    NotificationRow, PanelRow, QuickTileData,
+};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -52,7 +55,10 @@ pub trait Host {
     /// Variable refresh rate on or off (seamless frame rate matching).
     fn set_vrr(&self, on: bool) -> Result<(), String>;
     /// Switch the TV to an HDR signal for HDR video, or back to SDR.
-    fn set_hdr(&self, _signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>) -> Result<(), String> {
+    fn set_hdr(
+        &self,
+        _signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+    ) -> Result<(), String> {
         Err("no display owned in this backend".into())
     }
     /// Playback's output: a mode to switch to and an HDR signal to switch
@@ -63,8 +69,16 @@ pub trait Host {
         mode: Option<Mode>,
         hdr: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
     ) -> (Result<(), String>, Result<(), String>) {
-        let m = if mode.is_some() { self.switch_mode(mode) } else { Ok(()) };
-        let h = if hdr.is_some() { self.set_hdr(hdr) } else { Ok(()) };
+        let m = if mode.is_some() {
+            self.switch_mode(mode)
+        } else {
+            Ok(())
+        };
+        let h = if hdr.is_some() {
+            self.set_hdr(hdr)
+        } else {
+            Ok(())
+        };
         (m, h)
     }
     /// Show the player's video frames (the ring at `path`) under the UI, or
@@ -123,7 +137,10 @@ impl Host for NoHost {
     fn set_blank(&self, _: bool) {}
     fn switch_mode(&self, mode: Option<Mode>) -> Result<(), String> {
         if let Some(m) = mode {
-            log::info!("display: would switch to {} (no display owned in this backend)", m.label());
+            log::info!(
+                "display: would switch to {} (no display owned in this backend)",
+                m.label()
+            );
         }
         Ok(())
     }
@@ -165,7 +182,9 @@ fn unix_now() -> i64 {
 
 /// "14:05" today, "29 Nov 14:05" before.
 fn notification_time(at: i64, today: &libc::tm) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let t = local_time(at);
     let hm = format!("{:02}:{:02}", t.tm_hour, t.tm_min);
     if (t.tm_year, t.tm_yday) == (today.tm_year, today.tm_yday) {
@@ -336,7 +355,6 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
     }
 }
 
-
 impl Shell {
     pub fn new(ui: &AppWindow, services: Services, host: Rc<dyn Host>, store: Store) -> Self {
         let s = Self {
@@ -419,7 +437,13 @@ impl Shell {
         s.apps_init(ui);
         let order = s.app_order();
         let order: Vec<&str> = order.iter().map(String::as_str).collect();
-        s.apps_featured = s.apps.content.featured(&order).into_iter().map(|(a, i)| (a.to_string(), i.clone())).collect();
+        s.apps_featured = s
+            .apps
+            .content
+            .featured(&order)
+            .into_iter()
+            .map(|(a, i)| (a.to_string(), i.clone()))
+            .collect();
         s.load_featured();
         s
     }
@@ -428,7 +452,8 @@ impl Shell {
     /// (see `ViewCache`).
     fn fill_cache(&mut self) {
         self.cache = None;
-        let quick_audio = (self.nav.quick_open || self.nav.quick_audio.is_some()).then(|| self.audio_page());
+        let quick_audio =
+            (self.nav.quick_open || self.nav.quick_audio.is_some()).then(|| self.audio_page());
         self.cache = Some(ViewCache { quick_audio });
     }
 
@@ -439,7 +464,11 @@ impl Shell {
             home_apps: self.home_ids.len() + 1,
             all_apps: apps,
             home_rows: (0..self.m_home_rows.row_count())
-                .map(|i| self.m_home_rows.row_data(i).map_or(0, |r| r.cards.row_count()))
+                .map(|i| {
+                    self.m_home_rows
+                        .row_data(i)
+                        .map_or(0, |r| r.cards.row_count())
+                })
                 .collect(),
             quick_audio: match self.nav.quick_audio {
                 Some(_) => match cache.and_then(|c| c.quick_audio.as_ref()) {
@@ -466,7 +495,10 @@ impl Shell {
 
     /// The output, if this backend owns one.
     fn display(&self) -> Option<Rc<DisplayState>> {
-        self.display_cache.borrow_mut().get_or_insert_with(|| self.host.display().map(Rc::new)).clone()
+        self.display_cache
+            .borrow_mut()
+            .get_or_insert_with(|| self.host.display().map(Rc::new))
+            .clone()
     }
 
     fn display_changed(&self) {
@@ -540,7 +572,11 @@ impl Shell {
         let dev = tvos_ipc::logger::development();
         let before = dev.then(|| self.place());
         if dev && self.nav.screen != Screen::Keyboard {
-            log::info!("input: {} on {}", action.name(), before.as_deref().unwrap_or_default());
+            log::info!(
+                "input: {} on {}",
+                action.name(),
+                before.as_deref().unwrap_or_default()
+            );
         }
         self.action_inner(action);
         if let Some(before) = before {
@@ -582,7 +618,9 @@ impl Shell {
             self.notifications_version += 1;
         }
         // Home or Power closed "Keep this refresh rate?" without an answer.
-        if self.mode_confirm.is_some() && !matches!(self.nav.dialog, Some(d) if d.kind == DialogKind::ConfirmMode) {
+        if self.mode_confirm.is_some()
+            && !matches!(self.nav.dialog, Some(d) if d.kind == DialogKind::ConfirmMode)
+        {
             self.mode_revert("Refresh rate not kept");
         }
         self.fill_cache();
@@ -620,13 +658,23 @@ impl Shell {
                 // Focus the device in use; a remembered one that isn't
                 // connected can't be focused, so then the first that can.
                 let page = self.audio_page();
-                let available = |i: usize| page.options.get(i).is_some_and(|o| o.unavailable.is_none());
-                let focus = if available(page.current) { page.current } else { (0..page.options.len()).find(|&i| available(i)).unwrap_or(0) };
+                let available =
+                    |i: usize| page.options.get(i).is_some_and(|o| o.unavailable.is_none());
+                let focus = if available(page.current) {
+                    page.current
+                } else {
+                    (0..page.options.len()).find(|&i| available(i)).unwrap_or(0)
+                };
                 self.nav.open_quick_audio(focus);
             }
             Effect::QuickAudioChoose(i) => {
                 let page = self.audio_page();
-                if let Some(AudioOption { device, unavailable: None, .. }) = page.options.get(i) {
+                if let Some(AudioOption {
+                    device,
+                    unavailable: None,
+                    ..
+                }) = page.options.get(i)
+                {
                     if let Err(e) = self.set_audio_output(*device) {
                         self.save_failed(e);
                     }
@@ -651,7 +699,11 @@ impl Shell {
             }
             Effect::Seek(delta) => {
                 if self.player.info.is_some() {
-                    self.seek_to((self.player.position_ms as i64).saturating_add(delta).max(0) as u64);
+                    self.seek_to(
+                        (self.player.position_ms as i64)
+                            .saturating_add(delta)
+                            .max(0) as u64,
+                    );
                 }
                 self.show_controls();
             }
@@ -688,7 +740,10 @@ impl Shell {
     }
 
     fn dialog_content(&self, kind: DialogKind) -> (String, String, Vec<DialogOption>) {
-        let opt = |label: String, danger: bool| DialogOption { label: label.into(), danger };
+        let opt = |label: String, danger: bool| DialogOption {
+            label: label.into(),
+            danger,
+        };
         match kind {
             DialogKind::Power => (
                 "Power".into(),
@@ -741,14 +796,20 @@ impl Shell {
         let standby = std::mem::take(&mut self.tv_standby);
         if standby || self.store.get().cec_take_over_input {
             // Quiet: a box without CEC (or a desktop) wakes all the same.
-            self.request("cecd", CecRequest::ActiveSource, |r: Result<CecResponse, String>| {
-                match r {
-                    Ok(CecResponse::Error { message }) => log::warn!("cec: can't wake the TV: {message}"),
-                    Err(e) => log::info!("cec: can't wake the TV: {e}"),
-                    Ok(_) => {}
-                }
-                None
-            });
+            self.request(
+                "cecd",
+                CecRequest::ActiveSource,
+                |r: Result<CecResponse, String>| {
+                    match r {
+                        Ok(CecResponse::Error { message }) => {
+                            log::warn!("cec: can't wake the TV: {message}")
+                        }
+                        Err(e) => log::info!("cec: can't wake the TV: {e}"),
+                        Ok(_) => {}
+                    }
+                    None
+                },
+            );
         }
     }
 
@@ -812,7 +873,13 @@ impl Shell {
     {
         self.services.request::<Req, Resp>(service, req, move |r| {
             if let Some((text, tone)) = toast(r) {
-                on_ui(move |s| if tone == 2 { s.toast(text, tone) } else { s.flash(text, tone) });
+                on_ui(move |s| {
+                    if tone == 2 {
+                        s.toast(text, tone)
+                    } else {
+                        s.flash(text, tone)
+                    }
+                });
             }
         });
     }
@@ -857,7 +924,11 @@ impl Shell {
             }
             Update::App { generation, req } => self.app_request(generation, *req),
             Update::AppFrame { generation, frame } => self.app_frame(generation, frame),
-            Update::AppExited { generation, ok, how } => self.app_exited(generation, ok, how),
+            Update::AppExited {
+                generation,
+                ok,
+                how,
+            } => self.app_exited(generation, ok, how),
             Update::SettingsFile => {
                 // Another process (Settings) changed them.
                 if !self.store.refresh() {
@@ -933,7 +1004,10 @@ impl Shell {
             (Some(due), Some(retry)) => Some(due.max(retry)),
             (due, _) => due,
         };
-        let confirming = self.nav.dialog.is_some_and(|d| d.kind == DialogKind::ConfirmMode);
+        let confirming = self
+            .nav
+            .dialog
+            .is_some_and(|d| d.kind == DialogKind::ConfirmMode);
         [
             self.toast.as_ref().map(|t| t.2),
             save,
@@ -943,9 +1017,15 @@ impl Shell {
             // Its countdown, second by second.
             on(confirming, Some(now + Duration::from_secs(1))),
             self.revert_mode_at,
-            on(saver > 0 && !self.asleep && !playing, Some(self.last_input + Duration::from_secs(saver as u64 * 60))),
+            on(
+                saver > 0 && !self.asleep && !playing,
+                Some(self.last_input + Duration::from_secs(saver as u64 * 60)),
+            ),
             on(!self.asleep, Some(minute)),
-            on(self.nav.screen == Screen::Player, self.player.controls_until),
+            on(
+                self.nav.screen == Screen::Player,
+                self.player.controls_until,
+            ),
             self.hold_due(),
             self.home_held_since.map(|t| t + HOME_HOLD),
         ]
@@ -981,7 +1061,11 @@ impl Shell {
             self.volume.osd_until = None;
             changed = true;
         }
-        if self.mode_confirm.as_ref().is_some_and(|c| now >= c.deadline) {
+        if self
+            .mode_confirm
+            .as_ref()
+            .is_some_and(|c| now >= c.deadline)
+        {
             self.mode_revert("no answer");
             changed = true;
         }
@@ -995,7 +1079,11 @@ impl Shell {
         }
         let saver = self.store.get().screen_saver_minutes;
         let playing = self.player.state == Some(PlaybackState::Playing);
-        if saver > 0 && !self.asleep && !playing && now.duration_since(self.last_input) >= Duration::from_secs(saver as u64 * 60) {
+        if saver > 0
+            && !self.asleep
+            && !playing
+            && now.duration_since(self.last_input) >= Duration::from_secs(saver as u64 * 60)
+        {
             self.sleep(false);
         }
         if self.asleep {
@@ -1009,20 +1097,41 @@ impl Shell {
     }
 
     fn quick_tiles(&self, ui: &AppWindow, audio: &AudioPage) -> Vec<QuickTileData> {
-        let connected = self.net.as_ref().and_then(|n| n.interfaces.iter().find(|i| i.state == LinkState::Connected));
-        let has_wifi = self.net.as_ref().is_some_and(|n| n.interfaces.iter().any(|i| i.kind == LinkKind::Wifi));
-        let wifi_ssid = match self.net.as_ref().and_then(|n| n.wifi.as_ref()).map(|w| &w.state) {
+        let connected = self.net.as_ref().and_then(|n| {
+            n.interfaces
+                .iter()
+                .find(|i| i.state == LinkState::Connected)
+        });
+        let has_wifi = self
+            .net
+            .as_ref()
+            .is_some_and(|n| n.interfaces.iter().any(|i| i.kind == LinkKind::Wifi));
+        let wifi_ssid = match self
+            .net
+            .as_ref()
+            .and_then(|n| n.wifi.as_ref())
+            .map(|w| &w.state)
+        {
             Some(WifiState::Connected { ssid }) => Some(ssid.clone()),
             _ => None,
         };
         let (net_label, net_value) = match connected {
-            Some(i) if i.kind == LinkKind::Wifi => ("Wi-Fi", wifi_ssid.unwrap_or_else(|| "Connected".into())),
+            Some(i) if i.kind == LinkKind::Wifi => {
+                ("Wi-Fi", wifi_ssid.unwrap_or_else(|| "Connected".into()))
+            }
             Some(_) => ("Network", "Ethernet".to_string()),
             None if self.net.is_none() => ("Network", "Service not running".to_string()),
             None if has_wifi && !self.store.get().wifi_enabled => ("Wi-Fi", "Off".to_string()),
-            None => (if has_wifi { "Wi-Fi" } else { "Network" }, "Not connected".to_string()),
+            None => (
+                if has_wifi { "Wi-Fi" } else { "Network" },
+                "Not connected".to_string(),
+            ),
         };
-        let audio_value = audio.options.get(audio.current).map(|o| o.label.clone()).unwrap_or_else(|| "None".into());
+        let audio_value = audio
+            .options
+            .get(audio.current)
+            .map(|o| o.label.clone())
+            .unwrap_or_else(|| "None".into());
         let tile = |label: &str, value: String, ic: &str, active: bool| QuickTileData {
             label: label.into(),
             value: value.into(),
@@ -1030,7 +1139,16 @@ impl Shell {
             active,
         };
         vec![
-            tile(net_label, net_value, if connected.is_some_and(|i| i.kind == LinkKind::Ethernet) { "ethernet" } else { "wifi" }, connected.is_some()),
+            tile(
+                net_label,
+                net_value,
+                if connected.is_some_and(|i| i.kind == LinkKind::Ethernet) {
+                    "ethernet"
+                } else {
+                    "wifi"
+                },
+                connected.is_some(),
+            ),
             tile("Audio output", audio_value, "volume", false),
         ]
     }
@@ -1042,7 +1160,11 @@ impl Shell {
         let Some(ui) = self.ui.upgrade() else { return };
         self.sync_clock(&ui);
         self.sync_player_controls(&ui);
-        if let Some(d) = self.nav.dialog.filter(|d| d.kind == DialogKind::ConfirmMode) {
+        if let Some(d) = self
+            .nav
+            .dialog
+            .filter(|d| d.kind == DialogKind::ConfirmMode)
+        {
             let (_, body, _) = self.dialog_content(d.kind);
             ui.set_dialog_body(body.into());
         }
@@ -1051,13 +1173,41 @@ impl Shell {
     /// The clock and date, and the notifications list (its times are
     /// relative to today).
     fn sync_clock(&mut self, ui: &AppWindow) {
-        const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-        const MONTHS: [&str; 12] =
-            ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        const DAYS: [&str; 7] = [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+        ];
+        const MONTHS: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
         let now = unix_now();
         let tm = local_time(now);
         ui.set_clock(format!("{:02}:{:02}", tm.tm_hour, tm.tm_min).into());
-        ui.set_date(format!("{} {} {}", DAYS[tm.tm_wday as usize % 7], tm.tm_mday, MONTHS[tm.tm_mon as usize % 12]).into());
+        ui.set_date(
+            format!(
+                "{} {} {}",
+                DAYS[tm.tm_wday as usize % 7],
+                tm.tm_mday,
+                MONTHS[tm.tm_mon as usize % 12]
+            )
+            .into(),
+        );
 
         let unread = self.unread_notifications();
         ui.set_unread_notifications(match unread {
@@ -1110,7 +1260,11 @@ impl Shell {
         let dur = known.max(1);
         let left = dur.saturating_sub(p.position_ms);
         ui.set_player_elapsed(data::fmt_duration(p.position_ms).into());
-        ui.set_player_remaining(if known > 0 { format!("-{}", data::fmt_duration(left)).into() } else { "".into() });
+        ui.set_player_remaining(if known > 0 {
+            format!("-{}", data::fmt_duration(left)).into()
+        } else {
+            "".into()
+        });
         ui.set_player_progress((p.position_ms as f32 / dur as f32).clamp(0.0, 1.0));
         // When it ends, played from here at its pace (a stream never ends).
         let ends = if known > 0 {
@@ -1140,7 +1294,9 @@ impl Shell {
     }
 
     fn info_panel_open(&self) -> bool {
-        self.nav.screen == Screen::Player && self.nav.player_panel && self.nav.player_button == Some(PlayerButton::Info)
+        self.nav.screen == Screen::Player
+            && self.nav.player_panel
+            && self.nav.player_button == Some(PlayerButton::Info)
     }
 
     /// The Info panel's rows: video and display on the left, sound and the
@@ -1151,8 +1307,17 @@ impl Shell {
         for l in self.player_info_lines() {
             let header = if l.header != last { l.header } else { "" };
             last = l.header;
-            let row = InfoRow { header: header.into(), label: l.label.into(), value: l.value.into(), warn: l.warn };
-            if matches!(l.header, "VIDEO" | "DISPLAY") { left.push(row) } else { right.push(row) }
+            let row = InfoRow {
+                header: header.into(),
+                label: l.label.into(),
+                value: l.value.into(),
+                warn: l.warn,
+            };
+            if matches!(l.header, "VIDEO" | "DISPLAY") {
+                left.push(row)
+            } else {
+                right.push(row)
+            }
         }
         update_model(&self.m_player.info_left, left);
         update_model(&self.m_player.info_right, right);
@@ -1163,7 +1328,11 @@ impl Shell {
         let rows = self
             .panel_lines(b)
             .into_iter()
-            .map(|l| PanelRow { label: l.label.into(), detail: l.detail.into(), selected: l.selected })
+            .map(|l| PanelRow {
+                label: l.label.into(),
+                detail: l.detail.into(),
+                selected: l.selected,
+            })
             .collect();
         update_model(&self.m_player.list, rows);
     }
@@ -1176,22 +1345,43 @@ impl Shell {
         if let Some(now) = &p.now {
             ui.set_player_title(now.title.as_str().into());
             ui.set_player_subtitle(now.subtitle.as_str().into());
-            update_model(&m.badges, self.player_badges().into_iter().map(SharedString::from).collect());
+            update_model(
+                &m.badges,
+                self.player_badges()
+                    .into_iter()
+                    .map(SharedString::from)
+                    .collect(),
+            );
             let dur = p.info.as_ref().map_or(0, |i| i.duration_ms);
             update_model(
                 &m.segments,
-                tracks::bar_segments(&now.chapters, dur).into_iter().map(|(start, end)| BarSegment { start, end }).collect(),
+                tracks::bar_segments(&now.chapters, dur)
+                    .into_iter()
+                    .map(|(start, end)| BarSegment { start, end })
+                    .collect(),
             );
             match &now.about {
                 Some(a) => {
-                    ui.set_player_about_title(if a.title.is_empty() { now.title.as_str() } else { a.title.as_str() }.into());
+                    ui.set_player_about_title(
+                        if a.title.is_empty() {
+                            now.title.as_str()
+                        } else {
+                            a.title.as_str()
+                        }
+                        .into(),
+                    );
                     ui.set_player_about_details(tracks::about_details(a).into());
                     ui.set_player_about_overview(a.overview.as_str().into());
                     update_model(
                         &m.credits,
                         a.credits
                             .iter()
-                            .map(|(role, name)| InfoRow { header: "".into(), label: role.into(), value: name.into(), warn: false })
+                            .map(|(role, name)| InfoRow {
+                                header: "".into(),
+                                label: role.into(),
+                                value: name.into(),
+                                warn: false,
+                            })
                             .collect(),
                     );
                 }
@@ -1213,7 +1403,10 @@ impl Shell {
             PlayerButton::Info => 4,
         };
         update_model(&m.buttons, buttons.iter().map(|b| kind(*b)).collect());
-        let focus = self.nav.player_button.and_then(|b| buttons.iter().position(|x| *x == b));
+        let focus = self
+            .nav
+            .player_button
+            .and_then(|b| buttons.iter().position(|x| *x == b));
         ui.set_player_button_focus(focus.map_or(-1, |i| i as i32));
         let open = self.nav.player_panel && screen == Screen::Player;
         ui.set_player_panel_open(open);
@@ -1252,7 +1445,11 @@ impl Shell {
             ui.set_dialog_body(body.into());
             update_model(&self.m_dialog, options);
         }
-        let net_connected = self.net.as_ref().and_then(|n| n.interfaces.iter().find(|i| i.state == LinkState::Connected));
+        let net_connected = self.net.as_ref().and_then(|n| {
+            n.interfaces
+                .iter()
+                .find(|i| i.state == LinkState::Connected)
+        });
         ui.set_network_icon(icon(
             match net_connected {
                 Some(i) if i.kind == LinkKind::Ethernet => "ethernet",
@@ -1273,7 +1470,11 @@ impl Shell {
 
         // Quick settings
         // Focus in the notifications: no tile or button has it.
-        ui.set_quick_focus(if n.quick_notif.is_some() { -1 } else { n.quick as i32 });
+        ui.set_quick_focus(if n.quick_notif.is_some() {
+            -1
+        } else {
+            n.quick as i32
+        });
         ui.set_quick_audio_open(n.quick_audio.is_some());
         ui.set_quick_audio_focus(n.quick_audio.map(|i| i as i32).unwrap_or(-1));
         ui.set_quick_notif_focus(n.quick_notif.map(|i| i as i32).unwrap_or(-1));

@@ -11,7 +11,8 @@ use crate::edid::{self, Edid};
 use crate::hdr::{self, Eotf, Mastering, SdrInHdr};
 use crate::modes::{self, Mode};
 use drm::control::{
-    connector, crtc, dumbbuffer::DumbBuffer, framebuffer, ClipRect, Device as ControlDevice, PageFlipFlags,
+    connector, crtc, dumbbuffer::DumbBuffer, framebuffer, ClipRect, Device as ControlDevice,
+    PageFlipFlags,
 };
 use drm::Device;
 use std::fs::{File, OpenOptions};
@@ -48,7 +49,8 @@ fn exact_refresh(m: &drm::control::Mode) -> f64 {
 /// modes (1080i) would show up as duplicates of progressive rates.
 fn usable(m: &drm::control::Mode) -> bool {
     use drm::control::ModeFlags;
-    !m.flags().intersects(ModeFlags::INTERLACE | ModeFlags::DBLSCAN)
+    !m.flags()
+        .intersects(ModeFlags::INTERLACE | ModeFlags::DBLSCAN)
 }
 
 fn to_mode(m: &drm::control::Mode) -> Mode {
@@ -184,7 +186,10 @@ const FLIP_TRIES: u32 = 3;
 
 /// CLOCK_MONOTONIC now, the clock of DRM event timestamps.
 fn monotonic_now() -> Duration {
-    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
     Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
 }
@@ -195,7 +200,9 @@ fn monotonic_now() -> Duration {
 /// a second old: a driver on another clock) gives `now`, when it was read.
 fn flip_instant(stamp: Duration, mono_now: Duration, now: Instant) -> Instant {
     match mono_now.checked_sub(stamp) {
-        Some(age) if !stamp.is_zero() && age < Duration::from_secs(1) => now.checked_sub(age).unwrap_or(now),
+        Some(age) if !stamp.is_zero() && age < Duration::from_secs(1) => {
+            now.checked_sub(age).unwrap_or(now)
+        }
         _ => now,
     }
 }
@@ -213,8 +220,15 @@ impl KmsDisplay {
         preferred_hz: Option<f64>,
     ) -> io::Result<Self> {
         let card = Card(OpenOptions::new().read(true).write(true).open(path)?);
-        let driver = card.get_driver().map(|d| d.name().to_string_lossy().into_owned()).unwrap_or_default();
-        let present = if COPYING_DRIVERS.contains(&driver.as_str()) { Present::Damage } else { Present::Flip };
+        let driver = card
+            .get_driver()
+            .map(|d| d.name().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let present = if COPYING_DRIVERS.contains(&driver.as_str()) {
+            Present::Damage
+        } else {
+            Present::Flip
+        };
         let res = card.resource_handles()?;
 
         // Connected outputs the policy allows, most preferred first; the
@@ -250,14 +264,22 @@ impl KmsDisplay {
 
         let edid = read_edid(&card, conn.handle());
         let vrr_capable = prop_value(&card, conn.handle(), "vrr_capable").is_some_and(|v| v != 0);
-        let max_bpc = prop_value(&card, conn.handle(), "max bpc")
-            .map(|v| (v, prop_range_max(&card, conn.handle(), "max bpc").unwrap_or(v)));
+        let max_bpc = prop_value(&card, conn.handle(), "max bpc").map(|v| {
+            (
+                v,
+                prop_range_max(&card, conn.handle(), "max bpc").unwrap_or(v),
+            )
+        });
         let hdr_metadata = prop_value(&card, conn.handle(), "HDR_OUTPUT_METADATA").is_some();
-        let usable_modes: Vec<drm::control::Mode> = conn.modes().iter().filter(|m| usable(m)).copied().collect();
+        let usable_modes: Vec<drm::control::Mode> =
+            conn.modes().iter().filter(|m| usable(m)).copied().collect();
         let offered: Vec<Mode> = usable_modes.iter().map(to_mode).collect();
         let native = usable_modes
             .iter()
-            .find(|m| m.mode_type().contains(drm::control::ModeTypeFlags::PREFERRED))
+            .find(|m| {
+                m.mode_type()
+                    .contains(drm::control::ModeTypeFlags::PREFERRED)
+            })
             .map(|m| to_mode(m).size());
 
         // The CRTC currently driving this connector (firmware/boot state).
@@ -265,17 +287,30 @@ impl KmsDisplay {
             .current_encoder()
             .and_then(|e| card.get_encoder(e).ok())
             .and_then(|e| e.crtc());
-        let current_mode = current_crtc.and_then(|c| card.get_crtc(c).ok()).and_then(|c| c.mode());
+        let current_mode = current_crtc
+            .and_then(|c| card.get_crtc(c).ok())
+            .and_then(|c| c.mode());
 
         let firmware = current_mode.as_ref().map(to_mode);
         let auto = modes::choose_auto_ui_mode(policy, &offered, firmware)
             .ok_or_else(|| io::Error::other("display offers no mode the policy accepts"))?;
-        let wanted = modes::choose_ui_mode(policy, &offered, firmware, preferred_size, preferred_hz).unwrap_or(auto);
+        let wanted =
+            modes::choose_ui_mode(policy, &offered, firmware, preferred_size, preferred_hz)
+                .unwrap_or(auto);
         if let Some((w, h)) = preferred_size.filter(|&s| s != wanted.size()) {
-            log::warn!("display: preferred {w}x{h} isn't offered; using {}", wanted.size_label());
+            log::warn!(
+                "display: preferred {w}x{h} isn't offered; using {}",
+                wanted.size_label()
+            );
         }
-        if let Some(hz) = preferred_hz.filter(|&hz| (wanted.refresh - hz).abs() >= tvos_policy::UI_REFRESH_TOLERANCE_HZ) {
-            log::warn!("display: preferred {hz} Hz isn't offered at {}; using {}", wanted.size_label(), wanted.rate_label());
+        if let Some(hz) = preferred_hz
+            .filter(|&hz| (wanted.refresh - hz).abs() >= tvos_policy::UI_REFRESH_TOLERANCE_HZ)
+        {
+            log::warn!(
+                "display: preferred {hz} Hz isn't offered at {}; using {}",
+                wanted.size_label(),
+                wanted.rate_label()
+            );
         }
         let drm_mode = current_mode
             .filter(|m| to_mode(m) == wanted)
@@ -303,7 +338,11 @@ impl KmsDisplay {
         let (b1, f1, m1) = scanout_buffer(&card, (w as u32, h as u32), false)?;
         card.set_crtc(crtc, Some(f0), (0, 0), &[conn.handle()], Some(drm_mode))?;
         // Video planes only where scanout is real (not a copy to a host).
-        let planes = if present == Present::Flip { planes::find(&card, crtc) } else { None };
+        let planes = if present == Present::Flip {
+            planes::find(&card, crtc)
+        } else {
+            None
+        };
 
         let mode = to_mode(&drm_mode);
         log::info!(
@@ -425,11 +464,22 @@ impl KmsDisplay {
     /// with i915: 66-150 ms per 1080p frame rendering in place. Copying the
     /// damaged rows out of cached memory is a sequential write, which
     /// write-combining is made for.
-    pub fn present_shadow(&mut self, shadow: &[u32], stride: usize, damage: &[(i32, i32, u32, u32)]) -> io::Result<()> {
+    pub fn present_shadow(
+        &mut self,
+        shadow: &[u32],
+        stride: usize,
+        damage: &[(i32, i32, u32, u32)],
+    ) -> io::Result<()> {
         let (w, h) = self.size();
         // A full-screen change covers whatever the older buffer lacks.
-        let full = damage.iter().any(|&(x, y, dw, dh)| x <= 0 && y <= 0 && x + dw as i32 >= w as i32 && y + dh as i32 >= h as i32);
-        let older = if self.present == Present::Flip && !full { self.prev_damage.as_slice() } else { &[] };
+        let full = damage.iter().any(|&(x, y, dw, dh)| {
+            x <= 0 && y <= 0 && x + dw as i32 >= w as i32 && y + dh as i32 >= h as i32
+        });
+        let older = if self.present == Present::Flip && !full {
+            self.prev_damage.as_slice()
+        } else {
+            &[]
+        };
         let rects = copy_rects(damage, older, w, h);
         let stride_dst = self.stride();
         let hdr = self.hdr.take();
@@ -439,7 +489,10 @@ impl KmsDisplay {
             Some(conv) => {
                 for &(x1, y1, x2, y2) in &rects {
                     for row in y1..y2 {
-                        conv.convert_row(&shadow[row * stride + x1..row * stride + x2], &mut px[row * stride_dst + x1..row * stride_dst + x2]);
+                        conv.convert_row(
+                            &shadow[row * stride + x1..row * stride + x2],
+                            &mut px[row * stride_dst + x1..row * stride_dst + x2],
+                        );
                     }
                 }
             }
@@ -474,7 +527,10 @@ impl KmsDisplay {
         }
         self.settle_flip();
         let fb = self.fbs[self.back];
-        match self.card.page_flip(self.crtc, fb, PageFlipFlags::EVENT, None) {
+        match self
+            .card
+            .page_flip(self.crtc, fb, PageFlipFlags::EVENT, None)
+        {
             Ok(()) => self.wait_flip()?,
             // The late flip still hasn't happened: skip this frame rather
             // than wait (the UI keeps running; the next frame tries again).
@@ -482,7 +538,8 @@ impl KmsDisplay {
             // Drivers without page flip support: fall back to a mode set.
             Err(_) => {
                 let mode = self.card.get_crtc(self.crtc)?.mode();
-                self.card.set_crtc(self.crtc, Some(fb), (0, 0), &[self.connector], mode)?;
+                self.card
+                    .set_crtc(self.crtc, Some(fb), (0, 0), &[self.connector], mode)?;
             }
         }
         self.back ^= 1;
@@ -499,7 +556,10 @@ impl KmsDisplay {
                 return Ok(());
             }
         }
-        log::warn!("display: no page flip event after {:?}; going on without it", FLIP_WAIT * FLIP_TRIES);
+        log::warn!(
+            "display: no page flip event after {:?}; going on without it",
+            FLIP_WAIT * FLIP_TRIES
+        );
         self.flip_pending = true;
         self.last_flip = None;
         Ok(())
@@ -520,8 +580,13 @@ impl KmsDisplay {
         let deadline = Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let mut pfd = libc::pollfd { fd: self.card.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-            let r = unsafe { libc::poll(&mut pfd, 1, left.as_millis().min(i32::MAX as u128) as i32) };
+            let mut pfd = libc::pollfd {
+                fd: self.card.0.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let r =
+                unsafe { libc::poll(&mut pfd, 1, left.as_millis().min(i32::MAX as u128) as i32) };
             if r < 0 {
                 let e = io::Error::last_os_error();
                 if e.kind() == io::ErrorKind::Interrupted {
@@ -532,7 +597,8 @@ impl KmsDisplay {
             if r > 0 {
                 for ev in self.card.receive_events()? {
                     if let drm::control::Event::PageFlip(f) = ev {
-                        self.last_flip = Some(flip_instant(f.duration, monotonic_now(), Instant::now()));
+                        self.last_flip =
+                            Some(flip_instant(f.duration, monotonic_now(), Instant::now()));
                         self.flip_pending = false;
                         return Ok(true);
                     }
@@ -560,7 +626,13 @@ impl KmsDisplay {
     /// Light the screen again with the last presented frame.
     pub fn unblank(&mut self) -> io::Result<()> {
         let front = self.fbs[self.front()];
-        self.card.set_crtc(self.crtc, Some(front), (0, 0), &[self.connector], Some(self.current))
+        self.card.set_crtc(
+            self.crtc,
+            Some(front),
+            (0, 0),
+            &[self.connector],
+            Some(self.current),
+        )
     }
 
     /// Turn variable refresh rate on or off (CRTC property `VRR_ENABLED`).
@@ -571,13 +643,18 @@ impl KmsDisplay {
             return Ok(());
         }
         if on && !self.info.vrr_capable {
-            return Err(io::Error::other("this output can't do variable refresh rate"));
+            return Err(io::Error::other(
+                "this output can't do variable refresh rate",
+            ));
         }
         let prop = find_prop(&self.card, self.crtc, "VRR_ENABLED")
             .ok_or_else(|| io::Error::other("the driver has no VRR_ENABLED property"))?;
         self.card.set_property(self.crtc, prop, on as u64)?;
         self.vrr_on = on;
-        log::info!("display: variable refresh rate {}", if on { "on" } else { "off" });
+        log::info!(
+            "display: variable refresh rate {}",
+            if on { "on" } else { "off" }
+        );
         Ok(())
     }
 
@@ -609,7 +686,8 @@ impl KmsDisplay {
             return Ok(());
         }
         let front = self.fbs[self.front()];
-        self.card.set_crtc(self.crtc, Some(front), (0, 0), &[self.connector], Some(m))?;
+        self.card
+            .set_crtc(self.crtc, Some(front), (0, 0), &[self.connector], Some(m))?;
         self.current = m;
         self.info.mode = mode;
         log::info!("display: now {}", mode.label());
@@ -643,7 +721,13 @@ impl KmsDisplay {
 
     /// Show `bufs` (the first one, black) in `mode`, and free the old ones.
     fn install_buffers(&mut self, bufs: Buffers, mode: drm::control::Mode) -> io::Result<()> {
-        if let Err(e) = self.card.set_crtc(self.crtc, Some(bufs.1[0]), (0, 0), &[self.connector], Some(mode)) {
+        if let Err(e) = self.card.set_crtc(
+            self.crtc,
+            Some(bufs.1[0]),
+            (0, 0),
+            &[self.connector],
+            Some(mode),
+        ) {
             self.destroy_buffers(bufs);
             return Err(e);
         }
@@ -662,8 +746,9 @@ impl KmsDisplay {
     }
 
     fn set_conn_prop(&self, name: &str, value: u64) -> io::Result<()> {
-        let prop = find_prop(&self.card, self.connector, name)
-            .ok_or_else(|| io::Error::other(format!("the driver has no {name} property on this output")))?;
+        let prop = find_prop(&self.card, self.connector, name).ok_or_else(|| {
+            io::Error::other(format!("the driver has no {name} property on this output"))
+        })?;
         self.card.set_property(self.connector, prop, value)
     }
 
@@ -672,7 +757,11 @@ impl KmsDisplay {
     /// TV resyncs once, not once for each. Without the atomic API, or if
     /// the driver refuses the commit, one after the other as before.
     /// Returns how each went.
-    pub fn switch_output(&mut self, mode: Option<Mode>, hdr: Option<(Eotf, Mastering)>) -> (io::Result<()>, io::Result<()>) {
+    pub fn switch_output(
+        &mut self,
+        mode: Option<Mode>,
+        hdr: Option<(Eotf, Mastering)>,
+    ) -> (io::Result<()>, io::Result<()>) {
         let mode = mode.filter(|m| *m != self.info.mode);
         if mode.is_none() && hdr.is_none() {
             return (Ok(()), Ok(()));
@@ -680,7 +769,9 @@ impl KmsDisplay {
         if self.planes.is_some() && mode.is_some() && hdr.is_some() {
             match self.commit_output(mode, hdr) {
                 Ok(()) => return (Ok(()), Ok(())),
-                Err(e) => log::warn!("display: mode and HDR in one commit refused ({e}); one after the other"),
+                Err(e) => log::warn!(
+                    "display: mode and HDR in one commit refused ({e}); one after the other"
+                ),
             }
         }
         let m = mode.map_or(Ok(()), |m| self.set_mode(m));
@@ -691,7 +782,11 @@ impl KmsDisplay {
     /// The mode and the HDR signal in one modeset (see `switch_output`):
     /// the CRTC's mode, the connector's `max bpc`, `Colorspace` and HDR
     /// metadata, and new 10-bit buffers on the primary plane.
-    fn commit_output(&mut self, mode: Option<Mode>, hdr: Option<(Eotf, Mastering)>) -> io::Result<()> {
+    fn commit_output(
+        &mut self,
+        mode: Option<Mode>,
+        hdr: Option<(Eotf, Mastering)>,
+    ) -> io::Result<()> {
         use drm::control::property::Value;
         use drm::control::AtomicCommitFlags;
         self.leave_planes()?;
@@ -703,19 +798,29 @@ impl KmsDisplay {
             .ok_or_else(|| io::Error::other("mode not offered by the display"))?;
         let (eotf, mastering) = hdr.ok_or_else(|| io::Error::other("no HDR signal"))?;
         if !self.info.hdr_metadata {
-            return Err(io::Error::other("the driver can't send HDR metadata on this output"));
+            return Err(io::Error::other(
+                "the driver can't send HDR metadata on this output",
+            ));
         }
         if self.info.max_bpc.is_none_or(|(_, max)| max < 10) {
             return Err(io::Error::other("the output can't send 10 bits per colour"));
         }
         let bt2020 = enum_value(&self.card, self.connector, "Colorspace", "BT2020_RGB")
-            .ok_or_else(|| io::Error::other("the driver can't signal BT.2020 colours on this output"))?;
+            .ok_or_else(|| {
+                io::Error::other("the driver can't signal BT.2020 colours on this output")
+            })?;
         let missing = |name: &str| io::Error::other(format!("no {name} property"));
-        let crtc_prop = |name: &str| find_prop(&self.card, self.crtc, name).ok_or_else(|| missing(name));
-        let conn_prop = |name: &str| find_prop(&self.card, self.connector, name).ok_or_else(|| missing(name));
+        let crtc_prop =
+            |name: &str| find_prop(&self.card, self.crtc, name).ok_or_else(|| missing(name));
+        let conn_prop =
+            |name: &str| find_prop(&self.card, self.connector, name).ok_or_else(|| missing(name));
         let (mode_id, active) = (crtc_prop("MODE_ID")?, crtc_prop("ACTIVE")?);
-        let (crtc_id, bpc, colorspace, metadata) =
-            (conn_prop("CRTC_ID")?, conn_prop("max bpc")?, conn_prop("Colorspace")?, conn_prop("HDR_OUTPUT_METADATA")?);
+        let (crtc_id, bpc, colorspace, metadata) = (
+            conn_prop("CRTC_ID")?,
+            conn_prop("max bpc")?,
+            conn_prop("Colorspace")?,
+            conn_prop("HDR_OUTPUT_METADATA")?,
+        );
         let (w, h) = target.size();
         let bufs = self.new_buffers((w, h), true)?;
         let blob = |data: &[u8]| -> io::Result<u64> {
@@ -748,7 +853,9 @@ impl KmsDisplay {
         req.add_raw_property(self.connector.into(), bpc, 10);
         req.add_raw_property(self.connector.into(), colorspace, bt2020);
         req.add_raw_property(self.connector.into(), metadata, hdr_blob);
-        let r = self.card.atomic_commit(AtomicCommitFlags::ALLOW_MODESET, req);
+        let r = self
+            .card
+            .atomic_commit(AtomicCommitFlags::ALLOW_MODESET, req);
         // The kernel holds what it uses: the mode's blob can go either way.
         let _ = self.card.destroy_property_blob(mode_blob);
         if let Err(e) = r {
@@ -797,7 +904,8 @@ impl KmsDisplay {
                 return Ok(());
             }
             let bufs = self.new_buffers(self.size(), false)?;
-            let colorspace = enum_value(&self.card, self.connector, "Colorspace", "Default").unwrap_or(0);
+            let colorspace =
+                enum_value(&self.card, self.connector, "Colorspace", "Default").unwrap_or(0);
             let mut result = self.set_conn_prop("HDR_OUTPUT_METADATA", 0);
             result = result.and(self.set_conn_prop("Colorspace", colorspace));
             if let Some(bpc) = self.sdr_bpc.take() {
@@ -812,15 +920,22 @@ impl KmsDisplay {
             return result.and(r);
         };
         if !self.info.hdr_metadata {
-            return Err(io::Error::other("the driver can't send HDR metadata on this output"));
+            return Err(io::Error::other(
+                "the driver can't send HDR metadata on this output",
+            ));
         }
         if self.info.max_bpc.is_none_or(|(_, max)| max < 10) {
             return Err(io::Error::other("the output can't send 10 bits per colour"));
         }
         let bt2020 = enum_value(&self.card, self.connector, "Colorspace", "BT2020_RGB")
-            .ok_or_else(|| io::Error::other("the driver can't signal BT.2020 colours on this output"))?;
+            .ok_or_else(|| {
+                io::Error::other("the driver can't signal BT.2020 colours on this output")
+            })?;
         let bufs = self.new_buffers(self.size(), true)?;
-        let blob = match self.card.create_property_blob(&hdr::output_metadata(eotf, &mastering)) {
+        let blob = match self
+            .card
+            .create_property_blob(&hdr::output_metadata(eotf, &mastering))
+        {
             Ok(drm::control::property::Value::Blob(id)) => id,
             Ok(_) => unreachable!("create_property_blob makes blobs"),
             Err(e) => {
@@ -837,7 +952,10 @@ impl KmsDisplay {
             // Back to how it was.
             let _ = self.set_conn_prop("HDR_OUTPUT_METADATA", self.hdr_blob.unwrap_or(0));
             if self.hdr.is_none() {
-                let _ = self.set_conn_prop("Colorspace", enum_value(&self.card, self.connector, "Colorspace", "Default").unwrap_or(0));
+                let _ = self.set_conn_prop(
+                    "Colorspace",
+                    enum_value(&self.card, self.connector, "Colorspace", "Default").unwrap_or(0),
+                );
                 if let Some(bpc) = sdr_bpc {
                     let _ = self.set_conn_prop("max bpc", bpc);
                 }
@@ -901,7 +1019,11 @@ impl KmsDisplay {
         Ok((bufs.2[back].pixels(), stride))
     }
 
-    fn plane_request(&self, video: &Placement, ui: UiPlane) -> Option<drm::control::atomic::AtomicModeReq> {
+    fn plane_request(
+        &self,
+        video: &Placement,
+        ui: UiPlane,
+    ) -> Option<drm::control::atomic::AtomicModeReq> {
         let planes = self.planes.as_ref()?;
         let ui_fb = match (ui, &self.ui_bufs) {
             (UiPlane::Off, _) | (_, None) => None,
@@ -915,7 +1037,9 @@ impl KmsDisplay {
     /// the scaling), with the UI plane on: nothing is shown.
     pub fn test_planes(&self, video: &Placement) -> io::Result<()> {
         use drm::control::AtomicCommitFlags;
-        let req = self.plane_request(video, UiPlane::Off).ok_or_else(|| io::Error::other("no video planes"))?;
+        let req = self
+            .plane_request(video, UiPlane::Off)
+            .ok_or_else(|| io::Error::other("no video planes"))?;
         self.card.atomic_commit(AtomicCommitFlags::TEST_ONLY, req)
     }
 
@@ -923,9 +1047,14 @@ impl KmsDisplay {
     /// it is on screen. Video framebuffers let go of are destroyed then.
     pub fn present_planes(&mut self, video: &Placement, ui: UiPlane) -> io::Result<()> {
         use drm::control::AtomicCommitFlags;
-        let req = self.plane_request(video, ui).ok_or_else(|| io::Error::other("no video planes"))?;
+        let req = self
+            .plane_request(video, ui)
+            .ok_or_else(|| io::Error::other("no video planes"))?;
         self.settle_flip();
-        self.card.atomic_commit(AtomicCommitFlags::PAGE_FLIP_EVENT | AtomicCommitFlags::NONBLOCK, req)?;
+        self.card.atomic_commit(
+            AtomicCommitFlags::PAGE_FLIP_EVENT | AtomicCommitFlags::NONBLOCK,
+            req,
+        )?;
         self.wait_flip()?;
         self.in_planes = true;
         match ui {
@@ -952,12 +1081,15 @@ impl KmsDisplay {
             self.drop_plane_buffers();
             return Ok(());
         }
-        let Some(planes) = self.planes.as_ref() else { return Ok(()) };
+        let Some(planes) = self.planes.as_ref() else {
+            return Ok(());
+        };
         let back = self.back;
         self.maps[back].pixels().fill(0);
         let req = planes.request_ui_only(self.crtc, self.size(), self.fbs[back]);
         // A blocking commit: done once the screen shows it.
-        self.card.atomic_commit(drm::control::AtomicCommitFlags::empty(), req)?;
+        self.card
+            .atomic_commit(drm::control::AtomicCommitFlags::empty(), req)?;
         self.in_planes = false;
         self.ui_on = false;
         if self.present == Present::Flip {
@@ -995,16 +1127,27 @@ impl Drop for KmsDisplay {
 
 /// A black scanout buffer, XRGB8888 or (`deep`) XRGB2101010, its
 /// framebuffer, and its mapping.
-fn scanout_buffer(card: &Card, (w, h): (u32, u32), deep: bool) -> io::Result<(DumbBuffer, framebuffer::Handle, Mapping)> {
+fn scanout_buffer(
+    card: &Card,
+    (w, h): (u32, u32),
+    deep: bool,
+) -> io::Result<(DumbBuffer, framebuffer::Handle, Mapping)> {
     use drm::buffer::DrmFourcc;
-    let format = if deep { DrmFourcc::Xrgb2101010 } else { DrmFourcc::Xrgb8888 };
+    let format = if deep {
+        DrmFourcc::Xrgb2101010
+    } else {
+        DrmFourcc::Xrgb8888
+    };
     let mut db = card.create_dumb_buffer((w, h), format, 32)?;
     let mapping = {
         let mut map = card.map_dumb_buffer(&mut db)?;
         let bytes: &mut [u8] = map.as_mut();
         // Start black: same as what the TV shows while it syncs.
         bytes.fill(0);
-        let m = Mapping { ptr: bytes.as_mut_ptr(), len: bytes.len() };
+        let m = Mapping {
+            ptr: bytes.as_mut_ptr(),
+            len: bytes.len(),
+        };
         // Kept mapped: `Mapping` unmaps it when the buffer goes.
         std::mem::forget(map);
         m
@@ -1022,14 +1165,20 @@ fn scanout_buffer(card: &Card, (w, h): (u32, u32), deep: bool) -> io::Result<(Du
 }
 
 /// A clear ARGB8888 buffer for the UI plane, its framebuffer, its mapping.
-fn argb_buffer(card: &Card, (w, h): (u32, u32)) -> io::Result<(DumbBuffer, framebuffer::Handle, Mapping)> {
+fn argb_buffer(
+    card: &Card,
+    (w, h): (u32, u32),
+) -> io::Result<(DumbBuffer, framebuffer::Handle, Mapping)> {
     use drm::buffer::DrmFourcc;
     let mut db = card.create_dumb_buffer((w, h), DrmFourcc::Argb8888, 32)?;
     let mapping = {
         let mut map = card.map_dumb_buffer(&mut db)?;
         let bytes: &mut [u8] = map.as_mut();
         bytes.fill(0);
-        let m = Mapping { ptr: bytes.as_mut_ptr(), len: bytes.len() };
+        let m = Mapping {
+            ptr: bytes.as_mut_ptr(),
+            len: bytes.len(),
+        };
         std::mem::forget(map);
         m
     };
@@ -1066,18 +1215,32 @@ pub fn copy_rects(
         .collect()
 }
 
-fn copy_into(dst: &mut [u32], dst_stride: usize, src: &[u32], src_stride: usize, rects: &[(usize, usize, usize, usize)]) {
+fn copy_into(
+    dst: &mut [u32],
+    dst_stride: usize,
+    src: &[u32],
+    src_stride: usize,
+    rects: &[(usize, usize, usize, usize)],
+) {
     for &(x1, y1, x2, y2) in rects {
         for row in y1..y2 {
-            dst[row * dst_stride + x1..row * dst_stride + x2].copy_from_slice(&src[row * src_stride + x1..row * src_stride + x2]);
+            dst[row * dst_stride + x1..row * dst_stride + x2]
+                .copy_from_slice(&src[row * src_stride + x1..row * src_stride + x2]);
         }
     }
 }
 
-fn find_prop<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str) -> Option<drm::control::property::Handle> {
+fn find_prop<T: drm::control::ResourceHandle>(
+    card: &Card,
+    obj: T,
+    name: &str,
+) -> Option<drm::control::property::Handle> {
     let props = card.get_properties(obj).ok()?;
     let (handles, _) = props.as_props_and_values();
-    handles.iter().copied().find(|h| card.get_property(*h).is_ok_and(|i| i.name().to_bytes() == name.as_bytes()))
+    handles.iter().copied().find(|h| {
+        card.get_property(*h)
+            .is_ok_and(|i| i.name().to_bytes() == name.as_bytes())
+    })
 }
 
 fn prop_value<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str) -> Option<u64> {
@@ -1086,17 +1249,28 @@ fn prop_value<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str) 
     handles
         .iter()
         .zip(values)
-        .find(|(h, _)| card.get_property(**h).is_ok_and(|i| i.name().to_bytes() == name.as_bytes()))
+        .find(|(h, _)| {
+            card.get_property(**h)
+                .is_ok_and(|i| i.name().to_bytes() == name.as_bytes())
+        })
         .map(|(_, v)| *v)
 }
 
 /// The raw value of `value` in the enum property `name`.
-fn enum_value<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str, value: &str) -> Option<u64> {
+fn enum_value<T: drm::control::ResourceHandle>(
+    card: &Card,
+    obj: T,
+    name: &str,
+    value: &str,
+) -> Option<u64> {
     let prop = find_prop(card, obj, name)?;
     match card.get_property(prop).ok()?.value_type() {
-        drm::control::property::ValueType::Enum(e) => {
-            e.values().1.iter().find(|v| v.name().to_bytes() == value.as_bytes()).map(|v| v.value())
-        }
+        drm::control::property::ValueType::Enum(e) => e
+            .values()
+            .1
+            .iter()
+            .find(|v| v.name().to_bytes() == value.as_bytes())
+            .map(|v| v.value()),
         _ => None,
     }
 }
@@ -1105,7 +1279,10 @@ fn enum_value<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str, 
 fn prop_range_max<T: drm::control::ResourceHandle>(card: &Card, obj: T, name: &str) -> Option<u64> {
     let props = card.get_properties(obj).ok()?;
     let (handles, _) = props.as_props_and_values();
-    let info = handles.iter().filter_map(|h| card.get_property(*h).ok()).find(|i| i.name().to_bytes() == name.as_bytes())?;
+    let info = handles
+        .iter()
+        .filter_map(|h| card.get_property(*h).ok())
+        .find(|i| i.name().to_bytes() == name.as_bytes())?;
     match info.value_type() {
         drm::control::property::ValueType::UnsignedRange(_, max) => Some(*max),
         _ => None,
@@ -1138,7 +1315,11 @@ pub fn find_card(policy: &DisplayPolicy) -> Option<std::path::PathBuf> {
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("card")))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("card"))
+        })
         .collect();
     cards.sort();
     let best_rank = |p: &std::path::PathBuf| -> Option<usize> {
@@ -1152,7 +1333,11 @@ pub fn find_card(policy: &DisplayPolicy) -> Option<std::path::PathBuf> {
             .filter_map(|i| policy.output_rank(i.interface().as_str()))
             .min()
     };
-    cards.into_iter().filter_map(|p| best_rank(&p).map(|r| (r, p))).min_by_key(|(r, _)| *r).map(|(_, p)| p)
+    cards
+        .into_iter()
+        .filter_map(|p| best_rank(&p).map(|r| (r, p)))
+        .min_by_key(|(r, _)| *r)
+        .map(|(_, p)| p)
 }
 
 #[cfg(test)]
@@ -1164,10 +1349,16 @@ mod tests {
         let now = Instant::now();
         let mono = Duration::from_secs(1000);
         // Flipped 7 ms before the event was read.
-        assert_eq!(flip_instant(mono - Duration::from_millis(7), mono, now), now - Duration::from_millis(7));
+        assert_eq!(
+            flip_instant(mono - Duration::from_millis(7), mono, now),
+            now - Duration::from_millis(7)
+        );
         // Nonsense timestamps: when the event was read.
         assert_eq!(flip_instant(Duration::ZERO, mono, now), now);
-        assert_eq!(flip_instant(mono + Duration::from_millis(5), mono, now), now);
+        assert_eq!(
+            flip_instant(mono + Duration::from_millis(5), mono, now),
+            now
+        );
         assert_eq!(flip_instant(mono - Duration::from_secs(5), mono, now), now);
         // Same clock as Instant: a stamp taken now lands within a millisecond.
         let stamp = monotonic_now();
@@ -1182,7 +1373,10 @@ mod tests {
     fn flipped_buffers_always_show_the_whole_frame() {
         let (w, h, pitch) = (64u32, 48u32, 70usize); // pitch > width, like real buffers
         let mut shadow = vec![0u32; (w * h) as usize];
-        let mut bufs = [vec![0u32; pitch * h as usize], vec![0u32; pitch * h as usize]];
+        let mut bufs = [
+            vec![0u32; pitch * h as usize],
+            vec![0u32; pitch * h as usize],
+        ];
         let mut back = 1;
         let mut prev: Vec<(i32, i32, u32, u32)> = Vec::new();
         let mut seed = 0x2545F491u32;
@@ -1229,9 +1423,21 @@ mod tests {
         let mut shadow = vec![0u32; 8];
         let mut bufs = [vec![0u32; 8], vec![0u32; 8]];
         shadow[0] = 1; // frame 1 changes pixel 0, drawn into buffer 1
-        copy_into(&mut bufs[1], 8, &shadow, 8, &copy_rects(&[(0, 0, 1, 1)], &[], w, h));
+        copy_into(
+            &mut bufs[1],
+            8,
+            &shadow,
+            8,
+            &copy_rects(&[(0, 0, 1, 1)], &[], w, h),
+        );
         shadow[7] = 2; // frame 2 changes pixel 7, drawn into buffer 0
-        copy_into(&mut bufs[0], 8, &shadow, 8, &copy_rects(&[(7, 0, 1, 1)], &[], w, h));
+        copy_into(
+            &mut bufs[0],
+            8,
+            &shadow,
+            8,
+            &copy_rects(&[(7, 0, 1, 1)], &[], w, h),
+        );
         assert_ne!(bufs[0], shadow, "buffer 0 misses frame 1's change");
     }
 }

@@ -162,7 +162,9 @@ impl ChapterInfo {
 }
 
 /// `null` reads as the default: Jellyfin sends both null and nothing.
-fn or_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+fn or_default<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(
+    d: D,
+) -> Result<T, D::Error> {
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
@@ -181,7 +183,9 @@ impl Item {
     }
 
     pub fn runtime_ms(&self) -> Option<u64> {
-        self.run_time_ticks.map(|t| t / TICKS_PER_MS).filter(|t| *t > 0)
+        self.run_time_ticks
+            .map(|t| t / TICKS_PER_MS)
+            .filter(|t| *t > 0)
     }
 
     /// Where it was left, 0 from the start.
@@ -224,7 +228,9 @@ fn is_local(host: &str) -> bool {
         Some((h, p)) if !host.ends_with(']') && p.parse::<u16>().is_ok() => h,
         _ => host,
     };
-    let name = name.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    let name = name
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
     if let Ok(a) = name.parse::<Ipv4Addr>() {
         return a.is_private() || a.is_loopback() || a.is_link_local();
     }
@@ -234,8 +240,12 @@ fn is_local(host: &str) -> bool {
     }
     let last = name.rsplit('.').next().unwrap_or_default();
     // A number in the last place is an address in an odd notation.
-    let number = last.is_empty() || last.starts_with("0x") || last.bytes().all(|b| b.is_ascii_digit());
-    !number && (!name.contains('.') || name.ends_with(".home.arpa") || matches!(last, "local" | "lan" | "home" | "internal"))
+    let number =
+        last.is_empty() || last.starts_with("0x") || last.bytes().all(|b| b.is_ascii_digit());
+    !number
+        && (!name.contains('.')
+            || name.ends_with(".home.arpa")
+            || matches!(last, "local" | "lan" | "home" | "internal"))
 }
 
 /// The addresses to try for what the user typed. Encrypted first; plain
@@ -246,7 +256,9 @@ pub fn candidates(typed: &str) -> Vec<String> {
     // As copied from a browser: "http://nas:8096/web/#/home".
     let t = typed.trim().split(['#', '?']).next().unwrap_or_default();
     let lower = t.to_ascii_lowercase();
-    let scheme = ["http://", "https://"].into_iter().find(|s| lower.starts_with(s));
+    let scheme = ["http://", "https://"]
+        .into_iter()
+        .find(|s| lower.starts_with(s));
     let t = &t[scheme.map_or(0, str::len)..];
     if t.contains("://") || t.contains(|c: char| c.is_whitespace() || c.is_control() || c == '@') {
         return vec![];
@@ -260,7 +272,10 @@ pub fn candidates(typed: &str) -> Vec<String> {
     // "/web" is only dropped from the path: a host may have that name.
     let path = format!("/{path}");
     let path = path.trim_end_matches("index.html").trim_end_matches('/');
-    let path = path.strip_suffix("/web").unwrap_or(path).trim_end_matches('/');
+    let path = path
+        .strip_suffix("/web")
+        .unwrap_or(path)
+        .trim_end_matches('/');
     if let Some(scheme) = scheme {
         return vec![format!("{scheme}{host}{path}")];
     }
@@ -272,9 +287,16 @@ pub fn candidates(typed: &str) -> Vec<String> {
     if !is_local(host) {
         vec![format!("https://{host}{path}")]
     } else if has_port {
-        vec![format!("https://{host}{path}"), format!("http://{host}{path}")]
+        vec![
+            format!("https://{host}{path}"),
+            format!("http://{host}{path}"),
+        ]
     } else {
-        vec![format!("https://{host}{path}"), format!("http://{host}:8096{path}"), format!("http://{host}{path}")]
+        vec![
+            format!("https://{host}{path}"),
+            format!("http://{host}:8096{path}"),
+            format!("http://{host}{path}"),
+        ]
     }
 }
 
@@ -283,15 +305,22 @@ pub fn usual_port(typed: &str) -> Option<String> {
     let first = candidates(typed).into_iter().last()?;
     let (scheme, rest) = first.split_once("://")?;
     let host = rest.split('/').next()?;
-    let typed_scheme = ["http://", "https://"].iter().any(|s| typed.trim().to_ascii_lowercase().starts_with(s));
+    let typed_scheme = ["http://", "https://"]
+        .iter()
+        .any(|s| typed.trim().to_ascii_lowercase().starts_with(s));
     let (host, port) = match host.rsplit_once(':').filter(|_| !host.ends_with(']')) {
         Some(x) => x,
         // Without a scheme, the usual port was tried already.
         None if typed_scheme => (host, "0"),
         None => return None,
     };
-    (port.parse::<u16>().is_ok_and(|p| p != 8096) && is_local(host))
-        .then(|| if typed_scheme { format!("{scheme}://{host}:8096") } else { format!("{host}:8096") })
+    (port.parse::<u16>().is_ok_and(|p| p != 8096) && is_local(host)).then(|| {
+        if typed_scheme {
+            format!("{scheme}://{host}:8096")
+        } else {
+            format!("{host}:8096")
+        }
+    })
 }
 
 fn is_id(s: &str) -> bool {
@@ -302,7 +331,9 @@ fn is_id(s: &str) -> bool {
 fn encoded(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -310,7 +341,9 @@ fn encoded(s: &str) -> String {
 
 /// A value inside the quotes of the Authorization header.
 fn quoted(s: &str) -> String {
-    s.chars().filter(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\\' | ',')).collect()
+    s.chars()
+        .filter(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\\' | ','))
+        .collect()
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, Error> {
@@ -340,7 +373,12 @@ pub struct Api {
 
 impl Api {
     pub fn new(http: Client, url: &str, device_id: &str, user: Option<User>) -> Self {
-        Self { http, url: url.trim_end_matches('/').into(), device_id: device_id.into(), user }
+        Self {
+            http,
+            url: url.trim_end_matches('/').into(),
+            device_id: device_id.into(),
+            user,
+        }
     }
 
     pub fn headers(&self) -> Headers {
@@ -356,7 +394,11 @@ impl Api {
     }
 
     fn get<T: for<'de> Deserialize<'de>>(&self, path: &str) -> Result<T, Error> {
-        parse(&self.http.get(&format!("{}{path}", self.url), &self.headers(), MAX_JSON)?)
+        parse(
+            &self
+                .http
+                .get(&format!("{}{path}", self.url), &self.headers(), MAX_JSON)?,
+        )
     }
 
     /// Same server, same sign-in.
@@ -365,11 +407,19 @@ impl Api {
     }
 
     fn post(&self, path: &str, body: &serde_json::Value) -> Result<Vec<u8>, Error> {
-        self.http.post(&format!("{}{path}", self.url), &self.headers(), &body.to_string(), MAX_JSON)
+        self.http.post(
+            &format!("{}{path}", self.url),
+            &self.headers(),
+            &body.to_string(),
+            MAX_JSON,
+        )
     }
 
     fn user_id(&self) -> &str {
-        self.user.as_ref().map(|u| u.id.as_str()).unwrap_or_default()
+        self.user
+            .as_ref()
+            .map(|u| u.id.as_str())
+            .unwrap_or_default()
     }
 
     /// Whether a Jellyfin server answers there, and its name.
@@ -382,7 +432,9 @@ impl Api {
             server_name: String,
         }
         const PATH: &str = "/System/Info/Public";
-        let (body, located) = self.http.get_located(&format!("{}{PATH}", self.url), &self.headers(), MAX_JSON)?;
+        let (body, located) =
+            self.http
+                .get_located(&format!("{}{PATH}", self.url), &self.headers(), MAX_JSON)?;
         let i: Info = parse(&body)?;
         // Redirected to HTTPS: used from now on, as a sign-in can't follow a
         // redirect and would send the password in the clear first.
@@ -393,7 +445,11 @@ impl Api {
         if !is_id(&i.id) {
             return Err(Error::Network("this isn't a Jellyfin server".into()));
         }
-        let name = if i.server_name.is_empty() { "Jellyfin".into() } else { i.server_name };
+        let name = if i.server_name.is_empty() {
+            "Jellyfin".into()
+        } else {
+            i.server_name
+        };
         Ok(Server { url, name })
     }
 
@@ -411,8 +467,14 @@ impl Api {
     /// A new code to show.
     pub fn quick_connect(&self) -> Result<QuickConnect, Error> {
         let q: QuickConnect = parse(&self.post("/QuickConnect/Initiate", &serde_json::json!({}))?)?;
-        let ok = |s: &str, max| !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric());
-        if ok(&q.code, 12) && ok(&q.secret, 256) { Ok(q) } else { Err(Error::Network("the server's answer makes no sense".into())) }
+        let ok = |s: &str, max| {
+            !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric())
+        };
+        if ok(&q.code, 12) && ok(&q.secret, 256) {
+            Ok(q)
+        } else {
+            Err(Error::Network("the server's answer makes no sense".into()))
+        }
     }
 
     /// Whether the code was entered by a signed-in user.
@@ -423,15 +485,22 @@ impl Api {
             #[serde(default)]
             authenticated: bool,
         }
-        self.get::<Answer>(&format!("/QuickConnect/Connect?secret={}", q.secret)).map(|a| a.authenticated)
+        self.get::<Answer>(&format!("/QuickConnect/Connect?secret={}", q.secret))
+            .map(|a| a.authenticated)
     }
 
     pub fn sign_in_with_code(&self, q: &QuickConnect) -> Result<User, Error> {
-        self.signed_in("/Users/AuthenticateWithQuickConnect", &serde_json::json!({ "Secret": q.secret }))
+        self.signed_in(
+            "/Users/AuthenticateWithQuickConnect",
+            &serde_json::json!({ "Secret": q.secret }),
+        )
     }
 
     pub fn sign_in(&self, name: &str, password: &str) -> Result<User, Error> {
-        self.signed_in("/Users/AuthenticateByName", &serde_json::json!({ "Username": name, "Pw": password }))
+        self.signed_in(
+            "/Users/AuthenticateByName",
+            &serde_json::json!({ "Username": name, "Pw": password }),
+        )
     }
 
     fn signed_in(&self, path: &str, body: &serde_json::Value) -> Result<User, Error> {
@@ -451,12 +520,17 @@ impl Api {
         if !is_id(&a.user.id) || a.access_token.is_empty() {
             return Err(Error::Network("the server's answer makes no sense".into()));
         }
-        Ok(User { id: a.user.id, name: a.user.name, token: a.access_token })
+        Ok(User {
+            id: a.user.id,
+            name: a.user.name,
+            token: a.access_token,
+        })
     }
 
     /// The server forgets the token.
     pub fn sign_out(&self) -> Result<(), Error> {
-        self.post("/Sessions/Logout", &serde_json::json!({})).map(|_| ())
+        self.post("/Sessions/Logout", &serde_json::json!({}))
+            .map(|_| ())
     }
 
     fn items(&self, path: &str) -> Result<Items, Error> {
@@ -471,16 +545,33 @@ impl Api {
         let a: Answer = self.get(path)?;
         let received = a.items.len();
         // One that can't be read is left out, not the whole page.
-        let read = |v| serde_json::from_value::<Item>(v).map_err(|e| log::warn!("jellyfin: item left out: {e}")).ok();
-        let items: Vec<Item> = a.items.into_iter().filter_map(read).filter(|i| is_id(&i.id)).collect();
-        Ok(Items { items, received, total: a.total_record_count })
+        let read = |v| {
+            serde_json::from_value::<Item>(v)
+                .map_err(|e| log::warn!("jellyfin: item left out: {e}"))
+                .ok()
+        };
+        let items: Vec<Item> = a
+            .items
+            .into_iter()
+            .filter_map(read)
+            .filter(|i| is_id(&i.id))
+            .collect();
+        Ok(Items {
+            items,
+            received,
+            total: a.total_record_count,
+        })
     }
 
     /// Every film, or every show, by name, from the `start`th.
     // Uncollapsed: a film in a collection is listed itself, where the server
     // would put the collection, which can't be opened here.
     pub fn library(&self, kind: Kind, start: usize) -> Result<Items, Error> {
-        let kind = if kind == Kind::Series { "Series" } else { "Movie" };
+        let kind = if kind == Kind::Series {
+            "Series"
+        } else {
+            "Movie"
+        };
         self.items(&format!(
             "/Items?userId={}&includeItemTypes={kind}&recursive=true&sortBy=SortName&sortOrder=Ascending\
              &startIndex={start}&limit={PAGE}&enableImageTypes=Primary&imageTypeLimit=1&collapseBoxSetItems=false&fields=Overview",
@@ -508,7 +599,10 @@ impl Api {
     }
 
     pub fn seasons(&self, series: &str) -> Result<Items, Error> {
-        self.items(&format!("/Shows/{series}/Seasons?userId={}&fields=Overview&limit={MAX_CHILDREN}", self.user_id()))
+        self.items(&format!(
+            "/Shows/{series}/Seasons?userId={}&fields=Overview&limit={MAX_CHILDREN}",
+            self.user_id()
+        ))
     }
 
     pub fn episodes(&self, series: &str, season: &str) -> Result<Items, Error> {
@@ -521,27 +615,47 @@ impl Api {
     /// One item as it is now (its position changes as it is watched).
     pub fn item(&self, id: &str) -> Result<Item, Error> {
         let i: Item = self.get(&format!("/Items/{id}?userId={}", self.user_id()))?;
-        if is_id(&i.id) { Ok(i) } else { Err(Error::Network("the server's answer makes no sense".into())) }
+        if is_id(&i.id) {
+            Ok(i)
+        } else {
+            Err(Error::Network("the server's answer makes no sense".into()))
+        }
     }
 
     /// Genres, people and chapters of one item, for the player.
     pub fn details(&self, id: &str) -> Result<Details, Error> {
-        self.get(&format!("/Items/{id}?userId={}&fields=Genres,People,Chapters", self.user_id()))
+        self.get(&format!(
+            "/Items/{id}?userId={}&fields=Genres,People,Chapters",
+            self.user_id()
+        ))
     }
 
     /// The poster, about `width` pixels wide.
     pub fn poster(&self, id: &str, width: u32, height: u32) -> Result<Vec<u8>, Error> {
-        let url = format!("{}/Items/{id}/Images/Primary?fillWidth={width}&fillHeight={height}&quality=90", self.url);
+        let url = format!(
+            "{}/Items/{id}/Images/Primary?fillWidth={width}&fillHeight={height}&quality=90",
+            self.url
+        );
         self.http.get(&url, &self.headers(), MAX_IMAGE)
     }
 
     /// The file itself, as it is: `static` means never transcoded. The
     /// token goes in the headers.
     pub fn stream_url(&self, id: &str) -> String {
-        format!("{}/Videos/{id}/stream?static=true&mediaSourceId={id}", self.url)
+        format!(
+            "{}/Videos/{id}/stream?static=true&mediaSourceId={id}",
+            self.url
+        )
     }
 
-    pub fn report(&self, what: Report, id: &str, play_session: &str, position_ms: u64, paused: bool) -> Result<(), Error> {
+    pub fn report(
+        &self,
+        what: Report,
+        id: &str,
+        play_session: &str,
+        position_ms: u64,
+        paused: bool,
+    ) -> Result<(), Error> {
         let path = match what {
             Report::Started => "/Sessions/Playing",
             Report::Progress => "/Sessions/Playing/Progress",
@@ -595,59 +709,148 @@ mod tests {
                 }
                 let mut b = vec![0; len];
                 r.read_exact(&mut b).unwrap();
-                let _ = write!(s, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
                 let _ = tx.send((first, auth, String::from_utf8(b).unwrap()));
             }
         });
-        let user = User { id: "ab12".into(), name: "Ana".into(), token: "t0k\"en".into() };
+        let user = User {
+            id: "ab12".into(),
+            name: "Ana".into(),
+            token: "t0k\"en".into(),
+        };
         (Api::new(Client::default(), &url, "dev-1", Some(user)), rx)
     }
 
     #[test]
     fn addresses_to_try() {
-        assert_eq!(candidates("nas"), ["https://nas", "http://nas:8096", "http://nas"]);
-        assert_eq!(candidates(" 192.168.1.5:8096/ "), ["https://192.168.1.5:8096", "http://192.168.1.5:8096"]);
+        assert_eq!(
+            candidates("nas"),
+            ["https://nas", "http://nas:8096", "http://nas"]
+        );
+        assert_eq!(
+            candidates(" 192.168.1.5:8096/ "),
+            ["https://192.168.1.5:8096", "http://192.168.1.5:8096"]
+        );
         assert_eq!(candidates("HTTP://NAS/Jelly/"), ["http://nas/Jelly"]);
-        assert_eq!(candidates("http://web"), ["http://web"], "a host of that name");
+        assert_eq!(
+            candidates("http://web"),
+            ["http://web"],
+            "a host of that name"
+        );
         assert_eq!(candidates("https://web/web/#/home"), ["https://web"]);
-        assert_eq!(candidates("a.example/jf"), ["https://a.example/jf"], "no plain HTTP outside the home network");
-        for copied in ["/web/#/home", "/web/index.html#!/login.html?x=y", "/web", "/web/", "/#/home"] {
-            assert_eq!(candidates(&format!("http://10.0.0.9:8096{copied}")), ["http://10.0.0.9:8096"], "{copied}");
+        assert_eq!(
+            candidates("a.example/jf"),
+            ["https://a.example/jf"],
+            "no plain HTTP outside the home network"
+        );
+        for copied in [
+            "/web/#/home",
+            "/web/index.html#!/login.html?x=y",
+            "/web",
+            "/web/",
+            "/#/home",
+        ] {
+            assert_eq!(
+                candidates(&format!("http://10.0.0.9:8096{copied}")),
+                ["http://10.0.0.9:8096"],
+                "{copied}"
+            );
         }
-        assert_eq!(candidates("http://nas/jelly/web/#/home"), ["http://nas/jelly"]);
+        assert_eq!(
+            candidates("http://nas/jelly/web/#/home"),
+            ["http://nas/jelly"]
+        );
         assert_eq!(candidates("8.8.8.8:8096"), ["https://8.8.8.8:8096"]);
-        assert_eq!(candidates("http://a.example"), ["http://a.example"], "unless asked for");
-        for local in ["jelly.local", "jellyfin.home:8096", "10.0.2.2:8096", "[fe80::1]:8096", "127.0.0.1"] {
+        assert_eq!(
+            candidates("http://a.example"),
+            ["http://a.example"],
+            "unless asked for"
+        );
+        for local in [
+            "jelly.local",
+            "jellyfin.home:8096",
+            "10.0.2.2:8096",
+            "[fe80::1]:8096",
+            "127.0.0.1",
+        ] {
             assert!(candidates(local).len() > 1, "{local}");
         }
-        for far in ["134744072", "172.32.0.1", "[2001:db8::1]:8096", "local.example.com"] {
+        for far in [
+            "134744072",
+            "172.32.0.1",
+            "[2001:db8::1]:8096",
+            "local.example.com",
+        ] {
             assert_eq!(candidates(far).len(), 1, "{far}");
         }
-        for bad in ["", "  ", "a b", "ftp://x", "http://", "user@host", "#/home", "user@host/web/#x"] {
+        for bad in [
+            "",
+            "  ",
+            "a b",
+            "ftp://x",
+            "http://",
+            "user@host",
+            "#/home",
+            "user@host/web/#x",
+        ] {
             assert!(candidates(bad).is_empty(), "{bad}");
         }
     }
 
     #[test]
     fn the_usual_port_is_offered_for_another_one() {
-        assert_eq!(usual_port("192.168.1.190:8086").as_deref(), Some("192.168.1.190:8096"));
-        assert_eq!(usual_port("http://nas:80/web/#/home").as_deref(), Some("http://nas:8096"));
-        assert_eq!(usual_port("http://192.168.1.20").as_deref(), Some("http://192.168.1.20:8096"));
-        for none in ["192.168.1.190:8096", "nas", "httpbox", "a.example:8086", "", "8.8.8.8:1"] {
+        assert_eq!(
+            usual_port("192.168.1.190:8086").as_deref(),
+            Some("192.168.1.190:8096")
+        );
+        assert_eq!(
+            usual_port("http://nas:80/web/#/home").as_deref(),
+            Some("http://nas:8096")
+        );
+        assert_eq!(
+            usual_port("http://192.168.1.20").as_deref(),
+            Some("http://192.168.1.20:8096")
+        );
+        for none in [
+            "192.168.1.190:8096",
+            "nas",
+            "httpbox",
+            "a.example:8086",
+            "",
+            "8.8.8.8:1",
+        ] {
             assert_eq!(usual_port(none), None, "{none}");
         }
     }
 
     #[test]
     fn sign_in_with_a_code() {
-        let (api, rx) = server(200, r#"{"Code":"123456","Secret":"ab12","Authenticated":true}"#);
+        let (api, rx) = server(
+            200,
+            r#"{"Code":"123456","Secret":"ab12","Authenticated":true}"#,
+        );
         let q = api.quick_connect().unwrap();
         assert_eq!(q.code, "123456");
         assert!(api.quick_connect_approved(&q).unwrap());
-        assert!(rx.recv().unwrap().0.starts_with("POST /QuickConnect/Initiate"));
-        assert!(rx.recv().unwrap().0.starts_with("GET /QuickConnect/Connect?secret=ab12"));
+        assert!(rx
+            .recv()
+            .unwrap()
+            .0
+            .starts_with("POST /QuickConnect/Initiate"));
+        assert!(rx
+            .recv()
+            .unwrap()
+            .0
+            .starts_with("GET /QuickConnect/Connect?secret=ab12"));
         let (bad, _rx) = server(200, r#"{"Code":"1","Secret":"a&b"}"#);
-        assert!(bad.quick_connect().is_err(), "a secret that would change the URL");
+        assert!(
+            bad.quick_connect().is_err(),
+            "a secret that would change the URL"
+        );
     }
 
     #[test]
@@ -665,26 +868,55 @@ mod tests {
         let got = api.library(Kind::Movie, 100).unwrap();
         assert_eq!((got.items.len(), got.received, got.total), (2, 4, 7));
         let a = &got.items[0];
-        assert_eq!((a.runtime_ms(), a.resume_ms(), a.progress()), (Some(3_600_000), 1_800_000, 0.5));
+        assert_eq!(
+            (a.runtime_ms(), a.resume_ms(), a.progress()),
+            (Some(3_600_000), 1_800_000, 0.5)
+        );
         assert!(a.has_poster() && a.overview.is_empty());
-        assert_eq!((got.items[1].kind, got.items[1].has_poster(), got.items[1].progress()), (Kind::Other, false, 0.0));
+        assert_eq!(
+            (
+                got.items[1].kind,
+                got.items[1].has_poster(),
+                got.items[1].progress()
+            ),
+            (Kind::Other, false, 0.0)
+        );
         let (line, auth, _) = rx.recv().unwrap();
-        assert!(line.contains("includeItemTypes=Movie") && line.contains("startIndex=100") && line.contains("userId=ab12"), "{line}");
+        assert!(
+            line.contains("includeItemTypes=Movie")
+                && line.contains("startIndex=100")
+                && line.contains("userId=ab12"),
+            "{line}"
+        );
         assert!(!line.contains("t0k"), "the token is never in the URL");
-        assert!(auth.contains("Token=\"t0ken\"") && auth.contains("DeviceId=\"dev-1\""), "{auth}");
+        assert!(
+            auth.contains("Token=\"t0ken\"") && auth.contains("DeviceId=\"dev-1\""),
+            "{auth}"
+        );
     }
 
     #[test]
     fn what_is_searched_stays_in_its_parameter() {
-        let (api, rx) = server(200, r#"{"Items":[{"Id":"01","Type":"Series"}],"TotalRecordCount":1}"#);
+        let (api, rx) = server(
+            200,
+            r#"{"Items":[{"Id":"01","Type":"Series"}],"TotalRecordCount":1}"#,
+        );
         assert_eq!(api.search("é a&b=c#/ +%", 0).unwrap().items.len(), 1);
         let line = rx.recv().unwrap().0;
-        assert!(line.contains("&searchTerm=%C3%A9%20a%26b%3Dc%23%2F%20%2B%25&includeItemTypes=Movie,Series&"), "{line}");
+        assert!(
+            line.contains(
+                "&searchTerm=%C3%A9%20a%26b%3Dc%23%2F%20%2B%25&includeItemTypes=Movie,Series&"
+            ),
+            "{line}"
+        );
     }
 
     #[test]
     fn signing_in() {
-        let (api, rx) = server(200, r#"{"User":{"Id":"ab-12","Name":"Ana"},"AccessToken":"secret"}"#);
+        let (api, rx) = server(
+            200,
+            r#"{"User":{"Id":"ab-12","Name":"Ana"},"AccessToken":"secret"}"#,
+        );
         let u = api.sign_in("Ana", "p\"w").unwrap();
         assert_eq!((u.id.as_str(), u.token.as_str()), ("ab-12", "secret"));
         assert!(!format!("{u:?}").contains("secret"));
@@ -706,12 +938,16 @@ mod tests {
     #[test]
     fn progress_reports() {
         let (api, rx) = server(204, "");
-        api.report(Report::Progress, "00ff", "ps", 1500, true).unwrap();
+        api.report(Report::Progress, "00ff", "ps", 1500, true)
+            .unwrap();
         let (line, _, body) = rx.recv().unwrap();
         assert!(line.starts_with("POST /Sessions/Playing/Progress "));
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["PositionTicks"], 15_000_000u64);
-        assert_eq!((&v["IsPaused"], &v["ItemId"]), (&true.into(), &"00ff".into()));
+        assert_eq!(
+            (&v["IsPaused"], &v["ItemId"]),
+            (&true.into(), &"00ff".into())
+        );
     }
 
     #[test]

@@ -133,10 +133,14 @@ pub enum PlayerCommand {
     /// tracks no longer listed go, new ones are read, the one shown stays if
     /// it is still listed (and still fits the audio in use). Answered with
     /// `PlayerEvent::Subtitles`. Without effect on a container.
-    SetSubtitles { subtitles: Vec<SubtitleSpec> },
+    SetSubtitles {
+        subtitles: Vec<SubtitleSpec>,
+    },
     /// What the display can do, for `PlayerEvent::Display`'s plan. Sent
     /// before `Open`, and again whenever it changes.
-    Display { caps: DisplayCaps },
+    Display {
+        caps: DisplayCaps,
+    },
     /// The screen's size: video frames are scaled to it (letterboxed). Sent
     /// by the shell before `Play` and whenever the output mode changes.
     /// `signal`: what the TV gets. SDR: HDR video is tone-mapped into 8-bit
@@ -154,14 +158,23 @@ pub enum PlayerCommand {
     },
     Play,
     Pause,
-    Seek { position_ms: u64 },
+    Seek {
+        position_ms: u64,
+    },
     Stop,
-    SelectAudio { index: usize },
-    SelectSubtitle { index: Option<usize> },
+    SelectAudio {
+        index: usize,
+    },
+    SelectSubtitle {
+        index: Option<usize>,
+    },
     /// The volume of output `output` (an `AudioOutput::id`) is now
     /// `percent`: sent as the user moves it, ahead of the settings file
     /// that the player also follows.
-    Volume { output: String, percent: u32 },
+    Volume {
+        output: String,
+        percent: u32,
+    },
 }
 
 fn is_zero(v: &u64) -> bool {
@@ -188,14 +201,22 @@ pub enum PlayerInput {
 
 impl PlayerInput {
     pub fn container(uri: impl Into<String>, headers: Vec<(String, String)>) -> Self {
-        Self::Container { uri: uri.into(), headers }
+        Self::Container {
+            uri: uri.into(),
+            headers,
+        }
     }
 
     /// What names it in logs and in `MediaInfo::uri`.
     pub fn uri(&self) -> String {
         match self {
             Self::Container { uri, .. } => uri.clone(),
-            Self::Custom(c) => c.video.as_ref().or(c.audio.first().map(|a| &a.source)).map(|s| s.uri.clone()).unwrap_or_default(),
+            Self::Custom(c) => c
+                .video
+                .as_ref()
+                .or(c.audio.first().map(|a| &a.source))
+                .map(|s| s.uri.clone())
+                .unwrap_or_default(),
         }
     }
 }
@@ -246,7 +267,13 @@ pub struct SourceSpec {
 
 impl SourceSpec {
     pub fn new(uri: impl Into<String>) -> Self {
-        Self { uri: uri.into(), headers: vec![], format: None, offset_ms: 0, frame_rate: None }
+        Self {
+            uri: uri.into(),
+            headers: vec![],
+            format: None,
+            offset_ms: 0,
+            frame_rate: None,
+        }
     }
 }
 
@@ -534,38 +561,65 @@ pub struct AudioStats {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum PlayerEvent {
-    Opened { info: MediaInfo },
+    Opened {
+        info: MediaInfo,
+    },
     /// The subtitle tracks on offer changed (`SetSubtitles`, or another
     /// audio track with subtitles of its own): the whole list, as
     /// `MediaInfo::subtitle_tracks` was.
-    Subtitles { tracks: Vec<Track> },
+    Subtitles {
+        tracks: Vec<Track>,
+    },
     /// What the display should do for this video, once it has opened (after
     /// `Opened`, before anything plays): the shell does it, sends `Output`
     /// with the signal it got, then `Play`. Sent for sound-only titles too
     /// (an empty plan).
-    Display { plan: DisplayPlan },
+    Display {
+        plan: DisplayPlan,
+    },
     /// Where it is, for whoever keeps the viewer's place: once it has
     /// opened (at `start_ms`), whenever it starts or pauses, and every 10 s
     /// while it plays.
-    Progress { position_ms: u64, duration_ms: u64, paused: bool },
+    Progress {
+        position_ms: u64,
+        duration_ms: u64,
+        paused: bool,
+    },
     /// Video frames are in the ring at `path` (tvos_media::video), at the
     /// size given by `Output`.
-    Video { path: String, width: u32, height: u32 },
+    Video {
+        path: String,
+        width: u32,
+        height: u32,
+    },
     /// A frame went into the ring while the media clock is stopped (a seek
     /// while paused, the first frame before playing): no time makes it
     /// due, so the shell is told to look.
     Frame,
     /// Something the user should know that doesn't stop playback.
-    Notice { message: String },
+    Notice {
+        message: String,
+    },
     /// What the player is doing, for the information panel. Sent every
     /// second while something is open.
-    Stats { stats: PlaybackStats },
-    State { state: PlaybackState },
-    Position { position_ms: u64 },
-    Error { message: String },
+    Stats {
+        stats: PlaybackStats,
+    },
+    State {
+        state: PlaybackState,
+    },
+    Position {
+        position_ms: u64,
+    },
+    Error {
+        message: String,
+    },
     /// The tracks in use (`Track::index`); after `Opened` and after every
     /// change.
-    Tracks { audio: Option<usize>, subtitle: Option<usize> },
+    Tracks {
+        audio: Option<usize>,
+        subtitle: Option<usize>,
+    },
 }
 
 // ------------------------------------------------------------------ net ----
@@ -582,10 +636,15 @@ pub enum NetRequest {
     /// Join a network. `passphrase` for a protected network netd hasn't
     /// joined before; `None` for open or saved networks. The answer only
     /// says the attempt started; the outcome arrives in `WifiStatus`.
-    WifiConnect { ssid: String, passphrase: Option<String> },
+    WifiConnect {
+        ssid: String,
+        passphrase: Option<String>,
+    },
     WifiDisconnect,
     /// Delete a saved network (its password) and leave it if connected.
-    WifiForget { ssid: String },
+    WifiForget {
+        ssid: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -671,14 +730,24 @@ pub enum BtRequest {
     /// Keep the connection open and receive a `Status` after every change.
     Subscribe,
     /// Look for devices to pair (`on`), or stop looking.
-    Scan { on: bool },
+    Scan {
+        on: bool,
+    },
     /// Pair, trust and connect a device found by a scan. The answer only
     /// says the attempt started; the outcome arrives in `BtStatus`.
-    Pair { address: String },
-    Connect { address: String },
-    Disconnect { address: String },
+    Pair {
+        address: String,
+    },
+    Connect {
+        address: String,
+    },
+    Disconnect {
+        address: String,
+    },
     /// Remove a paired device: it has to be paired again to be used.
-    Forget { address: String },
+    Forget {
+        address: String,
+    },
 }
 
 // Encoded and sent, never kept in bulk: the size gap is harmless.
@@ -776,9 +845,15 @@ impl BtProfile {
             // A2DP sink.
             BtProfile::Audio => &["0000110b-0000-1000-8000-00805f9b34fb"],
             // HFP hands-free, HSP headset.
-            BtProfile::Calls => &["0000111e-0000-1000-8000-00805f9b34fb", "00001108-0000-1000-8000-00805f9b34fb"],
+            BtProfile::Calls => &[
+                "0000111e-0000-1000-8000-00805f9b34fb",
+                "00001108-0000-1000-8000-00805f9b34fb",
+            ],
             // AVRCP target and controller.
-            BtProfile::Remote => &["0000110c-0000-1000-8000-00805f9b34fb", "0000110e-0000-1000-8000-00805f9b34fb"],
+            BtProfile::Remote => &[
+                "0000110c-0000-1000-8000-00805f9b34fb",
+                "0000110e-0000-1000-8000-00805f9b34fb",
+            ],
         }
     }
 
@@ -786,7 +861,14 @@ impl BtProfile {
 
     /// The profiles among a device's UUIDs.
     pub fn offered(uuids: &[String]) -> Vec<BtProfile> {
-        Self::ALL.into_iter().filter(|p| p.uuids().iter().any(|u| uuids.iter().any(|x| x.eq_ignore_ascii_case(u)))).collect()
+        Self::ALL
+            .into_iter()
+            .filter(|p| {
+                p.uuids()
+                    .iter()
+                    .any(|u| uuids.iter().any(|x| x.eq_ignore_ascii_case(u)))
+            })
+            .collect()
     }
 }
 
@@ -854,7 +936,9 @@ pub enum InitRequest {
     /// Keep the connection open and receive the services after every
     /// change (one started, exited or restarted).
     Subscribe,
-    Restart { service: String },
+    Restart {
+        service: String,
+    },
     Poweroff,
     Reboot,
 }
@@ -1019,11 +1103,18 @@ pub enum DevRequest {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum DevEvent {
     /// A USB device was plugged in (`name`: what it calls itself).
-    Connected { id: String, name: String },
-    Removed { id: String },
+    Connected {
+        id: String,
+        name: String,
+    },
+    Removed {
+        id: String,
+    },
     /// Every storage volume devd knows about. Sent on subscribe and after
     /// any change.
-    Volumes { volumes: Vec<Volume> },
+    Volumes {
+        volumes: Vec<Volume>,
+    },
 }
 
 /// A filesystem on a drive that is not part of the system.
@@ -1044,14 +1135,19 @@ pub struct Volume {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum VolumeState {
-    Mounted { path: String, read_only: bool, free_bytes: u64 },
+    Mounted {
+        path: String,
+        read_only: bool,
+        free_bytes: u64,
+    },
     /// A format storage.toml doesn't list.
     Unsupported,
     /// devd runs without --manage and doesn't mount anything.
     NotMounted,
-    Failed { message: String },
+    Failed {
+        message: String,
+    },
 }
-
 
 // ------------------------------------------------------------------ cec ----
 
@@ -1066,7 +1162,9 @@ pub enum CecRequest {
     /// Put the TV into standby.
     Standby,
     /// Volume step on the audio system (or TV) via User Control Pressed.
-    Volume { up: bool },
+    Volume {
+        up: bool,
+    },
     Mute,
 }
 
@@ -1107,20 +1205,45 @@ mod tests {
 
     #[test]
     fn open_takes_a_container_or_a_custom_input() {
-        let c = PlayerCommand::Open { input: PlayerInput::container("https://x/a.mkv", vec![("A".into(), "b".into())]), start_ms: 0 };
+        let c = PlayerCommand::Open {
+            input: PlayerInput::container("https://x/a.mkv", vec![("A".into(), "b".into())]),
+            start_ms: 0,
+        };
         let json = serde_json::to_string(&c).unwrap();
-        assert_eq!(json, r#"{"type":"open","input":{"kind":"container","uri":"https://x/a.mkv","headers":[["A","b"]]}}"#);
-        assert!(matches!(serde_json::from_str::<PlayerCommand>(&json).unwrap(), PlayerCommand::Open { start_ms: 0, .. }));
+        assert_eq!(
+            json,
+            r#"{"type":"open","input":{"kind":"container","uri":"https://x/a.mkv","headers":[["A","b"]]}}"#
+        );
+        assert!(matches!(
+            serde_json::from_str::<PlayerCommand>(&json).unwrap(),
+            PlayerCommand::Open { start_ms: 0, .. }
+        ));
         // Everything but the sources' places is optional.
         let json = r#"{"type":"open","start_ms":5,"input":{"kind":"custom","video":{"uri":"/v.hevc","format":"hevc","frame_rate":[24000,1001]},
             "audio":[{"source":{"uri":"/a.ac3","offset_ms":-40},"language":"eng","default":true}],
             "subtitles":[{"source":{"uri":"/a.srt"},"audio":[0]}]}}"#;
-        let PlayerCommand::Open { input: PlayerInput::Custom(c), start_ms: 5 } = serde_json::from_str(json).unwrap() else { panic!() };
-        assert_eq!(c.video.as_ref().and_then(|v| v.frame_rate), Some((24000, 1001)));
-        assert_eq!((c.audio[0].source.offset_ms, c.audio[0].default), (-40, true));
-        assert_eq!((c.subtitles[0].audio.clone(), c.subtitles[0].forced), (vec![0], false));
+        let PlayerCommand::Open {
+            input: PlayerInput::Custom(c),
+            start_ms: 5,
+        } = serde_json::from_str(json).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            c.video.as_ref().and_then(|v| v.frame_rate),
+            Some((24000, 1001))
+        );
+        assert_eq!(
+            (c.audio[0].source.offset_ms, c.audio[0].default),
+            (-40, true)
+        );
+        assert_eq!(
+            (c.subtitles[0].audio.clone(), c.subtitles[0].forced),
+            (vec![0], false)
+        );
         assert_eq!(PlayerInput::Custom(c).uri(), "/v.hevc");
-        let set: PlayerCommand = serde_json::from_str(r#"{"type":"set-subtitles","subtitles":[]}"#).unwrap();
+        let set: PlayerCommand =
+            serde_json::from_str(r#"{"type":"set-subtitles","subtitles":[]}"#).unwrap();
         assert!(matches!(set, PlayerCommand::SetSubtitles { .. }));
     }
 }

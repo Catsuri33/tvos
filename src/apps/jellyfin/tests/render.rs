@@ -38,9 +38,16 @@ fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
 #[test]
 fn jellyfin_asks_for_a_server_then_the_address() {
     let (p, _) = render("setup", "");
-    assert_eq!(pixel(&p, 1500, 440), FOCUS, "the server address row has the focus");
+    assert_eq!(
+        pixel(&p, 1500, 440),
+        FOCUS,
+        "the server address row has the focus"
+    );
     let (_, log) = render("address", "ok");
-    assert!(log.contains(r#""title":"Server address""#) && log.contains(r#""layout":"address""#), "{log}");
+    assert!(
+        log.contains(r#""title":"Server address""#) && log.contains(r#""layout":"address""#),
+        "{log}"
+    );
 }
 
 #[test]
@@ -55,10 +62,16 @@ fn the_library_is_a_grid_of_posters() {
 fn signing_out_is_asked_first_and_answered_no_unless_yes_is_chosen() {
     // Account > Sign out: Cancel is focused.
     for no in ["ok", "back"] {
-        let (_, log) = render("sign-out-no", &format!("library-demo down down right down ok {no}"));
+        let (_, log) = render(
+            "sign-out-no",
+            &format!("library-demo down down right down ok {no}"),
+        );
         assert!(!log.contains("Signed out"), "{no}: {log}");
     }
-    let (_, log) = render("sign-out-yes", "library-demo down down right down ok down ok");
+    let (_, log) = render(
+        "sign-out-yes",
+        "library-demo down down right down ok down ok",
+    );
     assert!(log.contains("Signed out of Jellyfin"), "{log}");
 }
 
@@ -66,7 +79,10 @@ fn signing_out_is_asked_first_and_answered_no_unless_yes_is_chosen() {
 fn search_is_above_the_films_and_finds_films_and_shows() {
     // Up from Films: Search; OK types what to look for.
     let (_, log) = render("search", "library-demo up ok");
-    assert!(log.contains(r#""title":"Search""#) && log.contains(r#""done_label":"Search""#), "{log}");
+    assert!(
+        log.contains(r#""title":"Search""#) && log.contains(r#""done_label":"Search""#),
+        "{log}"
+    );
     // What was found: the first result has the focus, under the bar.
     let (p, _) = render("found", "library-demo up right search-demo down");
     assert_eq!(pixel(&p, 468, 400), FOCUS, "the first result's ring");
@@ -75,8 +91,14 @@ fn search_is_above_the_films_and_finds_films_and_shows() {
 #[test]
 fn a_film_plays_with_the_token_in_the_headers_only() {
     let (_, log) = render("play", "library-demo right ok ok");
-    let play = log.lines().find(|l| l.contains(r#""type":"play""#)).expect(&log);
+    let play = log
+        .lines()
+        .find(|l| l.contains(r#""type":"play""#))
+        .expect(&log);
     assert!(play.contains("/Videos/f000/stream?static=true"), "{play}");
-    assert!(play.contains(r#""headers":[["Authorization","…"]]"#), "{play}");
+    assert!(
+        play.contains(r#""headers":[["Authorization","…"]]"#),
+        "{play}"
+    );
     assert!(!log.contains("Token="), "the token is never logged");
 }

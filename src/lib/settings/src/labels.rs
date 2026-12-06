@@ -39,7 +39,11 @@ pub fn passthrough_short(f: &str) -> &str {
 
 /// A sample rate: "48 kHz", "44.1 kHz".
 pub fn rate(r: u32) -> String {
-    if r.is_multiple_of(1000) { format!("{} kHz", r / 1000) } else { format!("{:.1} kHz", r as f64 / 1000.0) }
+    if r.is_multiple_of(1000) {
+        format!("{} kHz", r / 1000)
+    } else {
+        format!("{:.1} kHz", r as f64 / 1000.0)
+    }
 }
 
 /// A PCM channel count as a speaker layout: "Stereo", "5.1", "7.1".

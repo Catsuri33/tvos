@@ -101,7 +101,10 @@ impl Shell {
     /// back, the same one is still there.
     pub(super) fn featured_tick(&mut self, now: Instant) {
         let f = &mut self.featured;
-        let shown = self.nav.screen == Screen::Home && !self.nav.quick_open && self.nav.dialog.is_none() && !self.asleep;
+        let shown = self.nav.screen == Screen::Home
+            && !self.nav.quick_open
+            && self.nav.dialog.is_none()
+            && !self.asleep;
         if f.count < 2 || !shown {
             f.next_at = None;
             return;

@@ -35,12 +35,21 @@ impl Shell {
         }
         let id = a.active.as_ref()?;
         let o = a.outputs.iter().find(|o| &o.id == id)?;
-        let saved = self.store.get().audio_devices.get(id).and_then(|d| d.volume_percent);
+        let saved = self
+            .store
+            .get()
+            .audio_devices
+            .get(id)
+            .and_then(|d| d.volume_percent);
         let percent = match &self.volume.policy {
             Some(p) => p.percent(saved, o.kind),
             None => saved.or(o.volume_percent)?,
         };
-        Some(LocalVolume { id: id.clone(), name: self.store.get().audio_name(id, &o.name), percent })
+        Some(LocalVolume {
+            id: id.clone(),
+            name: self.store.get().audio_name(id, &o.name),
+            percent,
+        })
     }
 
     /// A volume key: `steps` up or down.
@@ -71,7 +80,12 @@ impl Shell {
         } else {
             match self.volume.before_mute.take() {
                 Some((id, p)) if id == v.id => p,
-                _ => self.volume.policy.as_ref().map(|p| p.step(0, 1)).unwrap_or(0),
+                _ => self
+                    .volume
+                    .policy
+                    .as_ref()
+                    .map(|p| p.step(0, 1))
+                    .unwrap_or(0),
             }
         };
         self.set_volume(&v, to);
@@ -88,10 +102,16 @@ impl Shell {
         let (id, name) = (v.id.clone(), v.name.clone());
         self.store.update_later(move |s| {
             let fresh = s.new_audio_device(&name);
-            s.audio_devices.entry(id.clone()).or_insert(fresh).volume_percent = Some(percent);
+            s.audio_devices
+                .entry(id.clone())
+                .or_insert(fresh)
+                .volume_percent = Some(percent);
         });
         if self.player.state.is_some_and(|s| s != PlaybackState::Idle) {
-            self.services.player(PlayerCommand::Volume { output: v.id.clone(), percent });
+            self.services.player(PlayerCommand::Volume {
+                output: v.id.clone(),
+                percent,
+            });
         }
     }
 

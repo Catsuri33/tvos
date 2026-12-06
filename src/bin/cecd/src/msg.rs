@@ -22,19 +22,30 @@ pub fn parse(m: &[u8]) -> Option<Message> {
     let from = header >> 4;
     let opcode = *m.get(1)?;
     Some(match opcode {
-        0x44 => Message::UserControlPressed { from, operand: *m.get(2)? },
+        0x44 => Message::UserControlPressed {
+            from,
+            operand: *m.get(2)?,
+        },
         0x45 => Message::UserControlReleased { from },
         0x8f => Message::GiveDevicePowerStatus { from },
-        0x90 => Message::ReportPowerStatus { from, on: *m.get(2)? == 0 },
-        0x8d => Message::MenuRequest { from, kind: *m.get(2)? },
+        0x90 => Message::ReportPowerStatus {
+            from,
+            on: *m.get(2)? == 0,
+        },
+        0x8d => Message::MenuRequest {
+            from,
+            kind: *m.get(2)?,
+        },
         0x85 if header & 0xf == BROADCAST => Message::RequestActiveSource,
         0x82 if header & 0xf == BROADCAST => Message::ActiveSource {
             address: u16::from_be_bytes([*m.get(2)?, *m.get(3)?]),
         },
         0x80 | 0x81 if header & 0xf == BROADCAST => {
             let at = if opcode == 0x80 { 4 } else { 2 };
-            Message::Routing { address: u16::from_be_bytes([*m.get(at)?, *m.get(at + 1)?]) }
-        },
+            Message::Routing {
+                address: u16::from_be_bytes([*m.get(at)?, *m.get(at + 1)?]),
+            }
+        }
         0x86 if header == BROADCAST => Message::SetStreamPath {
             address: u16::from_be_bytes([*m.get(2)?, *m.get(3)?]),
         },
@@ -48,7 +59,13 @@ fn header(from: u8, to: u8) -> u8 {
 }
 
 pub fn format_pa(pa: u16) -> String {
-    format!("{}.{}.{}.{}", pa >> 12, (pa >> 8) & 0xf, (pa >> 4) & 0xf, pa & 0xf)
+    format!(
+        "{}.{}.{}.{}",
+        pa >> 12,
+        (pa >> 8) & 0xf,
+        (pa >> 4) & 0xf,
+        pa & 0xf
+    )
 }
 
 pub fn image_view_on(me: u8) -> Vec<u8> {
@@ -85,14 +102,29 @@ mod tests {
 
     #[test]
     fn parses_remote_key_from_tv() {
-        assert_eq!(parse(&[0x04, 0x44, 0x01]), Some(Message::UserControlPressed { from: 0, operand: 0x01 }));
+        assert_eq!(
+            parse(&[0x04, 0x44, 0x01]),
+            Some(Message::UserControlPressed {
+                from: 0,
+                operand: 0x01
+            })
+        );
         assert_eq!(parse(&[0x04]), None);
     }
 
     #[test]
     fn parses_the_tv_selecting_a_stream_path() {
-        assert_eq!(parse(&[0x0f, 0x86, 0x10, 0]), Some(Message::SetStreamPath { address: 0x1000 }));
-        assert_eq!(parse(&[0x1f, 0x86, 0x10, 0]), Some(Message::Other { from: 1, opcode: 0x86 }));
+        assert_eq!(
+            parse(&[0x0f, 0x86, 0x10, 0]),
+            Some(Message::SetStreamPath { address: 0x1000 })
+        );
+        assert_eq!(
+            parse(&[0x1f, 0x86, 0x10, 0]),
+            Some(Message::Other {
+                from: 1,
+                opcode: 0x86
+            })
+        );
         assert_eq!(parse(&[0x0f, 0x86, 0x10]), None);
     }
 

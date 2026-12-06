@@ -43,7 +43,11 @@ impl BtOutput {
 
 /// "/org/bluez/hci0/dev_00_11_22_33_44_55" → "00:11:22:33:44:55".
 pub fn address_of(device_path: &str) -> Option<String> {
-    let a = device_path.rsplit('/').next()?.strip_prefix("dev_")?.replace('_', ":");
+    let a = device_path
+        .rsplit('/')
+        .next()?
+        .strip_prefix("dev_")?
+        .replace('_', ":");
     (a.len() == 17).then_some(a)
 }
 
@@ -56,9 +60,17 @@ fn format_bits(format: u16) -> u32 {
 /// codec name → its capabilities).
 fn codecs_of(bus: &Connection, path: &str) -> Vec<String> {
     match bus
-        .call_method(Some("org.bluealsa"), path, Some("org.bluealsa.PCM1"), "GetCodecs", &())
-        .and_then(|r| r.body().deserialize::<HashMap<String, HashMap<String, OwnedValue>>>())
-    {
+        .call_method(
+            Some("org.bluealsa"),
+            path,
+            Some("org.bluealsa.PCM1"),
+            "GetCodecs",
+            &(),
+        )
+        .and_then(|r| {
+            r.body()
+                .deserialize::<HashMap<String, HashMap<String, OwnedValue>>>()
+        }) {
         Ok(m) => m.into_keys().collect(),
         Err(e) => {
             // A stream being removed (the device leaving) has no PCM1
@@ -71,11 +83,19 @@ fn codecs_of(bus: &Connection, path: &str) -> Vec<String> {
 
 /// `codecs` (with `current` among them) in the policy's order; any it
 /// doesn't list last.
-fn ordered(mut codecs: Vec<String>, current: &str, policy: Option<&BluetoothPolicy>) -> Vec<String> {
+fn ordered(
+    mut codecs: Vec<String>,
+    current: &str,
+    policy: Option<&BluetoothPolicy>,
+) -> Vec<String> {
     if !codecs.iter().any(|c| c.eq_ignore_ascii_case(current)) {
         codecs.push(current.to_string());
     }
-    let rank = |c: &String| policy.and_then(|p| p.codecs.iter().position(|x| x.eq_ignore_ascii_case(c))).unwrap_or(usize::MAX);
+    let rank = |c: &String| {
+        policy
+            .and_then(|p| p.codecs.iter().position(|x| x.eq_ignore_ascii_case(c)))
+            .unwrap_or(usize::MAX)
+    };
     codecs.sort_by_key(rank);
     codecs.dedup();
     codecs
@@ -83,7 +103,11 @@ fn ordered(mut codecs: Vec<String>, current: &str, policy: Option<&BluetoothPoli
 
 /// The outputs among bluez-alsa's objects (`objs`, kept by a follower);
 /// device names are asked from BlueZ on `bus`.
-pub fn outputs(bus: &Connection, objs: &Objects, policy: Option<&BluetoothPolicy>) -> Vec<BtOutput> {
+pub fn outputs(
+    bus: &Connection,
+    objs: &Objects,
+    policy: Option<&BluetoothPolicy>,
+) -> Vec<BtOutput> {
     let mut out: Vec<(u32, BtOutput)> = objs
         .iter()
         .filter_map(|(path, ifs)| {
@@ -95,8 +119,14 @@ pub fn outputs(bus: &Connection, objs: &Objects, policy: Option<&BluetoothPolicy
             }
             let device: OwnedObjectPath = prop(p, "Device")?;
             let address = address_of(device.as_str())?;
-            let name: String =
-                get_prop(bus, "org.bluez", device.as_str(), "org.bluez.Device1", "Alias").unwrap_or_else(|| address.clone());
+            let name: String = get_prop(
+                bus,
+                "org.bluez",
+                device.as_str(),
+                "org.bluez.Device1",
+                "Alias",
+            )
+            .unwrap_or_else(|| address.clone());
             let channels: u8 = prop(p, "Channels").unwrap_or(2);
             let rate: u32 = prop(p, "Sampling").unwrap_or(48000);
             let codec: String = prop(p, "Codec").unwrap_or_else(|| "SBC".into());
@@ -107,7 +137,13 @@ pub fn outputs(bus: &Connection, objs: &Objects, policy: Option<&BluetoothPolicy
                 monitor_name: name.clone(),
                 pcm_max_channels: channels as u32,
                 pcm_rates: vec![rate],
-                formats: vec![FormatCaps { name: codec.clone(), channels: channels as u32, rates: vec![rate], bits: vec![bits], max_kbps: None }],
+                formats: vec![FormatCaps {
+                    name: codec.clone(),
+                    channels: channels as u32,
+                    rates: vec![rate],
+                    bits: vec![bits],
+                    max_kbps: None,
+                }],
                 connection: "Bluetooth".into(),
                 latency_ms: (delay > 0).then_some((delay as u32 + 5) / 10),
                 card: "bluez-alsa".into(),
@@ -137,16 +173,30 @@ pub fn outputs(bus: &Connection, objs: &Objects, policy: Option<&BluetoothPolicy
 
 /// The codec a device should use: its setting if it takes it, else Auto.
 pub fn wanted(o: &BtOutput, settings: &Settings, policy: Option<&BluetoothPolicy>) -> String {
-    let chosen = settings.audio_devices.get(&o.device_id()).and_then(|d| d.codec.clone());
+    let chosen = settings
+        .audio_devices
+        .get(&o.device_id())
+        .and_then(|d| d.codec.clone());
     chosen
-        .and_then(|c| o.codecs.iter().find(|x| x.eq_ignore_ascii_case(&c)).cloned())
+        .and_then(|c| {
+            o.codecs
+                .iter()
+                .find(|x| x.eq_ignore_ascii_case(&c))
+                .cloned()
+        })
         .or_else(|| policy.and_then(|p| p.auto_codec(&o.codecs).cloned()))
         .unwrap_or_else(|| o.codec.clone())
 }
 
 /// Switch each device to the codec it should use. `asked`: the codec last
 /// asked of each PCM, so a refusal isn't asked again and again.
-pub fn apply_codecs(bus: &Connection, outs: &[BtOutput], settings: &Settings, policy: Option<&BluetoothPolicy>, asked: &mut HashMap<String, String>) {
+pub fn apply_codecs(
+    bus: &Connection,
+    outs: &[BtOutput],
+    settings: &Settings,
+    policy: Option<&BluetoothPolicy>,
+    asked: &mut HashMap<String, String>,
+) {
     asked.retain(|path, _| outs.iter().any(|o| &o.path == path));
     for o in outs {
         let want = wanted(o, settings, policy);
@@ -155,9 +205,19 @@ pub fn apply_codecs(bus: &Connection, outs: &[BtOutput], settings: &Settings, po
         }
         asked.insert(o.path.clone(), want.clone());
         let props: HashMap<String, OwnedValue> = HashMap::new();
-        match bus.call_method(Some("org.bluealsa"), o.path.as_str(), Some("org.bluealsa.PCM1"), "SelectCodec", &(want.as_str(), props)) {
+        match bus.call_method(
+            Some("org.bluealsa"),
+            o.path.as_str(),
+            Some("org.bluealsa.PCM1"),
+            "SelectCodec",
+            &(want.as_str(), props),
+        ) {
             Ok(_) => log::info!("bluetooth: {} now {want} (was {})", o.name, o.codec),
-            Err(e) => log::warn!("bluetooth: {} won't take {want}: {e}; keeping {}", o.name, o.codec),
+            Err(e) => log::warn!(
+                "bluetooth: {} won't take {want}: {e}; keeping {}",
+                o.name,
+                o.codec
+            ),
         }
     }
 }
@@ -168,7 +228,10 @@ mod tests {
 
     #[test]
     fn address_from_bluez_path() {
-        assert_eq!(address_of("/org/bluez/hci0/dev_00_1B_66_AA_BB_CC").as_deref(), Some("00:1B:66:AA:BB:CC"));
+        assert_eq!(
+            address_of("/org/bluez/hci0/dev_00_1B_66_AA_BB_CC").as_deref(),
+            Some("00:1B:66:AA:BB:CC")
+        );
         assert_eq!(address_of("/org/bluez/hci0"), None);
     }
 
@@ -179,7 +242,10 @@ mod tests {
             ldac_quality: tvos_policy::LdacQuality::Adaptive,
             profiles: vec!["a2dp-source".into()],
         };
-        assert_eq!(ordered(vec!["AAC".into(), "aptX".into()], "SBC", Some(&p)), vec!["aptX", "AAC", "SBC"]);
+        assert_eq!(
+            ordered(vec!["AAC".into(), "aptX".into()], "SBC", Some(&p)),
+            vec!["aptX", "AAC", "SBC"]
+        );
         assert_eq!(ordered(vec![], "SBC", None), vec!["SBC"]);
     }
 

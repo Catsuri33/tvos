@@ -34,17 +34,25 @@ pub fn policy_dir() -> PathBuf {
 }
 
 fn load<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| PolicyError { file: path.into(), message: e.to_string() })?;
+    let text = std::fs::read_to_string(path).map_err(|e| PolicyError {
+        file: path.into(),
+        message: e.to_string(),
+    })?;
     parse(path, &text)
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(path: &Path, text: &str) -> Result<T> {
-    toml::from_str(text).map_err(|e| PolicyError { file: path.into(), message: e.to_string() })
+    toml::from_str(text).map_err(|e| PolicyError {
+        file: path.into(),
+        message: e.to_string(),
+    })
 }
 
 fn invalid(path: &Path, message: impl Into<String>) -> PolicyError {
-    PolicyError { file: path.into(), message: message.into() }
+    PolicyError {
+        file: path.into(),
+        message: message.into(),
+    }
 }
 
 // --------------------------------------------------------- display modes ---
@@ -89,7 +97,9 @@ pub struct DisplayPolicy {
 }
 
 /// Kernel connector type names an `outputs` entry may use.
-pub const KNOWN_OUTPUTS: [&str; 9] = ["HDMI-A", "HDMI-B", "DP", "eDP", "DVI-D", "DVI-I", "VGA", "DSI", "Virtual"];
+pub const KNOWN_OUTPUTS: [&str; 9] = [
+    "HDMI-A", "HDMI-B", "DP", "eDP", "DVI-D", "DVI-I", "VGA", "DSI", "Virtual",
+];
 
 impl DisplayPolicy {
     pub fn load() -> Result<Self> {
@@ -115,23 +125,42 @@ impl DisplayPolicy {
 
     fn validate(&self, path: &Path) -> Result<()> {
         if self.outputs.is_empty() {
-            return Err(invalid(path, "`outputs` must list at least one output type"));
+            return Err(invalid(
+                path,
+                "`outputs` must list at least one output type",
+            ));
         }
         for o in &self.outputs {
             if !KNOWN_OUTPUTS.contains(&o.as_str()) {
-                return Err(invalid(path, format!("unknown output type `{o}` (known: {})", KNOWN_OUTPUTS.join(", "))));
+                return Err(invalid(
+                    path,
+                    format!(
+                        "unknown output type `{o}` (known: {})",
+                        KNOWN_OUTPUTS.join(", ")
+                    ),
+                ));
             }
         }
         if self.ui.is_empty() {
             return Err(invalid(path, "`ui` must list at least one mode"));
         }
         let bad_rate = |r: f64| !(1.0..=240.0).contains(&r);
-        if self.ui.iter().any(|m| bad_rate(m.refresh) || m.width == 0 || m.height == 0) {
+        if self
+            .ui
+            .iter()
+            .any(|m| bad_rate(m.refresh) || m.width == 0 || m.height == 0)
+        {
             return Err(invalid(path, "`ui` contains an invalid mode"));
         }
         for p in &self.playback {
             if p.refresh.is_empty() || p.refresh.iter().any(|&r| bad_rate(r)) {
-                return Err(invalid(path, format!("playback {}x{} has invalid refresh rates", p.width, p.height)));
+                return Err(invalid(
+                    path,
+                    format!(
+                        "playback {}x{} has invalid refresh rates",
+                        p.width, p.height
+                    ),
+                ));
             }
         }
         if !(0.0..1.0).contains(&self.refresh_matching.tolerance_hz) {
@@ -145,7 +174,11 @@ impl DisplayPolicy {
     /// for "60", and for menus that difference doesn't matter. Playback
     /// matching is exact (see `refresh_matching.tolerance_hz`).
     pub fn accepts_ui(&self, width: u32, height: u32, refresh: f64) -> bool {
-        self.ui.iter().any(|m| m.width == width && m.height == height && (m.refresh - refresh).abs() < UI_REFRESH_TOLERANCE_HZ)
+        self.ui.iter().any(|m| {
+            m.width == width
+                && m.height == height
+                && (m.refresh - refresh).abs() < UI_REFRESH_TOLERANCE_HZ
+        })
     }
 }
 
@@ -248,7 +281,10 @@ impl AudioPolicy {
             }
         }
         if !self.pcm_rates.contains(&48000) {
-            return Err(invalid(path, "pcm_rates must include 48000 (the resampling target)"));
+            return Err(invalid(
+                path,
+                "pcm_rates must include 48000 (the resampling target)",
+            ));
         }
         if !(2..=8).contains(&self.max_pcm_channels) {
             return Err(invalid(path, "max_pcm_channels must be 2..=8"));
@@ -264,8 +300,14 @@ impl AudioPolicy {
             return Err(invalid(path, "volume.range_db must be 10..=96"));
         }
         let i = v.initial_percent;
-        if [i.hdmi, i.analog, i.usb, i.bluetooth].iter().any(|&p| p > 100) {
-            return Err(invalid(path, "volume.initial_percent values must be 0..=100"));
+        if [i.hdmi, i.analog, i.usb, i.bluetooth]
+            .iter()
+            .any(|&p| p > 100)
+        {
+            return Err(invalid(
+                path,
+                "volume.initial_percent values must be 0..=100",
+            ));
         }
         Ok(())
     }
@@ -295,15 +337,24 @@ impl TextMap {
         let mut keys = HashMap::new();
         for (key, levels) in raw.keys {
             if !(2..=4).contains(&levels.len()) {
-                return Err(invalid(path, format!("`{key}` needs two to four character levels")));
+                return Err(invalid(
+                    path,
+                    format!("`{key}` needs two to four character levels"),
+                ));
             }
-            let chars = levels.iter().map(|s| {
-                let mut chars = s.chars();
-                match (chars.next(), chars.next()) {
-                    (Some(ch), None) => Ok(ch),
-                    _ => Err(invalid(path, format!("`{key}`: {s:?} is not one character"))),
-                }
-            }).collect::<Result<Vec<_>>>()?;
+            let chars = levels
+                .iter()
+                .map(|s| {
+                    let mut chars = s.chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(ch), None) => Ok(ch),
+                        _ => Err(invalid(
+                            path,
+                            format!("`{key}`: {s:?} is not one character"),
+                        )),
+                    }
+                })
+                .collect::<Result<Vec<_>>>()?;
             keys.insert(key.to_ascii_lowercase(), chars);
         }
         Ok(Self { keys })
@@ -323,7 +374,15 @@ impl TextMap {
 // ------------------------------------------------------------- bluetooth ---
 
 /// A2DP codecs this image builds bluez-alsa with, as bluez-alsa spells them.
-pub const BT_CODECS: &[&str] = &["SBC", "AAC", "aptX", "aptX-HD", "LDAC", "FastStream", "Opus"];
+pub const BT_CODECS: &[&str] = &[
+    "SBC",
+    "AAC",
+    "aptX",
+    "aptX-HD",
+    "LDAC",
+    "FastStream",
+    "Opus",
+];
 /// Profiles bluez-alsa can offer here.
 pub const BT_PROFILES: &[&str] = &["a2dp-source", "a2dp-sink", "hfp-ag", "hsp-ag"];
 
@@ -365,16 +424,25 @@ impl BluetoothPolicy {
     fn validate(&self, path: &Path) -> Result<()> {
         for c in &self.codecs {
             if !BT_CODECS.contains(&c.as_str()) {
-                return Err(invalid(path, format!("unknown codec `{c}` (known: {})", BT_CODECS.join(", "))));
+                return Err(invalid(
+                    path,
+                    format!("unknown codec `{c}` (known: {})", BT_CODECS.join(", ")),
+                ));
             }
         }
         for p in &self.profiles {
             if !BT_PROFILES.contains(&p.as_str()) {
-                return Err(invalid(path, format!("unknown profile `{p}` (known: {})", BT_PROFILES.join(", "))));
+                return Err(invalid(
+                    path,
+                    format!("unknown profile `{p}` (known: {})", BT_PROFILES.join(", ")),
+                ));
             }
         }
         if !self.profiles.iter().any(|p| p == "a2dp-source") {
-            return Err(invalid(path, "profiles must include a2dp-source (headphones and speakers)"));
+            return Err(invalid(
+                path,
+                "profiles must include a2dp-source (headphones and speakers)",
+            ));
         }
         Ok(())
     }
@@ -516,8 +584,10 @@ impl Keymap {
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| PolicyError { file: path.into(), message: e.to_string() })?;
+        let text = std::fs::read_to_string(path).map_err(|e| PolicyError {
+            file: path.into(),
+            message: e.to_string(),
+        })?;
         Self::parse(path, &text)
     }
 
@@ -534,7 +604,10 @@ impl Keymap {
                 return Err(invalid(path, "repeat.rate_hz must be 1..=30"));
             }
         }
-        Ok(Self { keys, repeat: raw.repeat })
+        Ok(Self {
+            keys,
+            repeat: raw.repeat,
+        })
     }
 
     pub fn lookup(&self, key: &str) -> Option<Action> {
@@ -586,16 +659,29 @@ impl AppsPolicy {
 
     fn validate(&self, path: &Path) -> Result<()> {
         if self.dirs.is_empty() {
-            return Err(invalid(path, "dirs must name at least the system apps' folder"));
+            return Err(invalid(
+                path,
+                "dirs must name at least the system apps' folder",
+            ));
         }
         if let Some(d) = self.dirs.iter().find(|d| !d.is_absolute()) {
-            return Err(invalid(path, format!("{} is not an absolute path", d.display())));
+            return Err(invalid(
+                path,
+                format!("{} is not an absolute path", d.display()),
+            ));
         }
-        if let Some(p) = self.uri.keys().find(|p| p.is_empty() || p.contains(char::is_whitespace)) {
+        if let Some(p) = self
+            .uri
+            .keys()
+            .find(|p| p.is_empty() || p.contains(char::is_whitespace))
+        {
             return Err(invalid(path, format!("bad URI pattern `{p}`")));
         }
         if !(100..=10_000).contains(&self.stop_timeout_ms) {
-            return Err(invalid(path, "stop_timeout_ms must be between 100 and 10000"));
+            return Err(invalid(
+                path,
+                "stop_timeout_ms must be between 100 and 10000",
+            ));
         }
         Ok(())
     }
@@ -604,7 +690,9 @@ impl AppsPolicy {
     /// set: desktop development runs the apps from the source tree.
     pub fn app_dirs(&self) -> Vec<PathBuf> {
         match std::env::var_os("TVOS_APPS_DIRS") {
-            Some(v) => std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).collect(),
+            Some(v) => std::env::split_paths(&v)
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect(),
             None => self.dirs.clone(),
         }
     }
@@ -620,20 +708,48 @@ mod tests {
 
     #[test]
     fn bluetooth_policy_from_the_repository() {
-        let p = BluetoothPolicy::load_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/bluetooth.toml")).unwrap();
-        assert_eq!(p.auto_codec(&["SBC".into(), "AAC".into(), "aptX".into()]).map(String::as_str), Some("aptX"));
-        assert_eq!(p.auto_codec(&["SBC".into(), "FastStream".into()]).map(String::as_str), Some("SBC"), "FastStream only by choice");
+        let p = BluetoothPolicy::load_from(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/bluetooth.toml"),
+        )
+        .unwrap();
+        assert_eq!(
+            p.auto_codec(&["SBC".into(), "AAC".into(), "aptX".into()])
+                .map(String::as_str),
+            Some("aptX")
+        );
+        assert_eq!(
+            p.auto_codec(&["SBC".into(), "FastStream".into()])
+                .map(String::as_str),
+            Some("SBC"),
+            "FastStream only by choice"
+        );
         let all: Vec<String> = BT_CODECS.iter().map(|c| c.to_string()).collect();
         let args = p.bluealsa_args(true, &all).join(" ");
         assert!(args.starts_with("-p a2dp-source "), "{args}");
-        assert!(args.contains("-c LDAC") && args.contains("-c aptX-HD") && args.contains("--ldac-abr --ldac-quality=high"), "{args}");
+        assert!(
+            args.contains("-c LDAC")
+                && args.contains("-c aptX-HD")
+                && args.contains("--ldac-abr --ldac-quality=high"),
+            "{args}"
+        );
         assert!(!args.contains("Opus"), "{args}");
         // A bluealsa built with SBC only: no codec flag at all.
-        assert_eq!(p.bluealsa_args(true, &["SBC".into()]), vec!["-p", "a2dp-source"]);
+        assert_eq!(
+            p.bluealsa_args(true, &["SBC".into()]),
+            vec!["-p", "a2dp-source"]
+        );
         let path = std::env::temp_dir().join(format!("bt-policy-{}.toml", std::process::id()));
-        std::fs::write(&path, "codecs = [\"MP3\"]\nldac_quality = \"high\"\nprofiles = [\"a2dp-source\"]\n").unwrap();
+        std::fs::write(
+            &path,
+            "codecs = [\"MP3\"]\nldac_quality = \"high\"\nprofiles = [\"a2dp-source\"]\n",
+        )
+        .unwrap();
         assert!(BluetoothPolicy::load_from(&path).is_err(), "unknown codec");
-        std::fs::write(&path, "codecs = [\"AAC\"]\nldac_quality = \"high\"\nprofiles = [\"a2dp-source\"]\n").unwrap();
+        std::fs::write(
+            &path,
+            "codecs = [\"AAC\"]\nldac_quality = \"high\"\nprofiles = [\"a2dp-source\"]\n",
+        )
+        .unwrap();
         let p = BluetoothPolicy::load_from(&path).unwrap();
         assert_eq!(p.codecs, vec!["AAC", "SBC"]);
         assert_eq!(p.bluealsa_args(false, &all), vec!["-c", "AAC"]);
@@ -642,7 +758,9 @@ mod tests {
 
     #[test]
     fn volume_is_even_in_decibels() {
-        let v = AudioPolicy::load_from(&repo_policy().join("audio-formats.toml")).unwrap().volume;
+        let v = AudioPolicy::load_from(&repo_policy().join("audio-formats.toml"))
+            .unwrap()
+            .volume;
         let db = |p| 20.0 * v.gain(p).log10();
         assert_eq!(v.gain(100), 1.0);
         assert_eq!(v.gain(0), 0.0);
@@ -664,7 +782,11 @@ mod tests {
         // An external TV or monitor beats a laptop's own panel.
         assert!(display.output_rank("HDMI-A") < display.output_rank("eDP"));
         assert!(display.output_rank("DP") < display.output_rank("eDP"));
-        assert_eq!(display.output_rank("Virtual"), None, "the VM output is only in the QEMU board's policy");
+        assert_eq!(
+            display.output_rank("Virtual"),
+            None,
+            "the VM output is only in the QEMU board's policy"
+        );
         let storage = StoragePolicy::load_from(&dir.join("storage.toml")).unwrap();
         assert!(storage.read_only && storage.fs("vfat").is_some());
         let evdev = Keymap::load_from(&dir.join("keymaps/evdev.toml")).unwrap();
@@ -697,9 +819,18 @@ mod tests {
 
     #[test]
     fn apps_policy_in_the_repo_loads() {
-        let p = AppsPolicy::load_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/apps.toml")).unwrap();
+        let p = AppsPolicy::load_from(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/apps.toml"),
+        )
+        .unwrap();
         assert_eq!(p.dirs[0], Path::new("/usr/share/tvos/apps"));
-        assert!(AppsPolicy::parse(Path::new("x"), "dirs = [\"apps\"]\nstop_timeout_ms = 1000").is_err(), "relative dir");
-        assert!(AppsPolicy::parse(Path::new("x"), "dirs = [\"/a\"]\nstop_timeout_ms = 5").is_err(), "timeout");
+        assert!(
+            AppsPolicy::parse(Path::new("x"), "dirs = [\"apps\"]\nstop_timeout_ms = 1000").is_err(),
+            "relative dir"
+        );
+        assert!(
+            AppsPolicy::parse(Path::new("x"), "dirs = [\"/a\"]\nstop_timeout_ms = 5").is_err(),
+            "timeout"
+        );
     }
 }

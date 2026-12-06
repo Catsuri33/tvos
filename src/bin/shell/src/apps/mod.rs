@@ -52,9 +52,17 @@ impl Registry {
     pub fn scan(dirs: &[PathBuf], policy: &AppsPolicy) -> Self {
         let mut r = Registry::default();
         for (n, dir) in dirs.iter().enumerate() {
-            let source = if n == 0 { AppSource::System } else { AppSource::Installed };
+            let source = if n == 0 {
+                AppSource::System
+            } else {
+                AppSource::Installed
+            };
             let mut folders: Vec<PathBuf> = match std::fs::read_dir(dir) {
-                Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.join("app.toml").is_file()).collect(),
+                Ok(rd) => rd
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .filter(|p| p.join("app.toml").is_file())
+                    .collect(),
                 Err(e) => {
                     log::info!("apps: {}: {e}", dir.display());
                     continue;
@@ -67,19 +75,43 @@ impl Registry {
                         Some(first) => r.broken.push(Broken {
                             dir: folder,
                             source,
-                            error: format!("{} is already the id of {}", m.id, first.manifest.dir.display()),
+                            error: format!(
+                                "{} is already the id of {}",
+                                m.id,
+                                first.manifest.dir.display()
+                            ),
                         }),
-                        None => r.apps.push(Entry { manifest: m, source }),
+                        None => r.apps.push(Entry {
+                            manifest: m,
+                            source,
+                        }),
                     },
                     Err(e) => {
                         log::warn!("apps: {}: {e}", folder.display());
-                        r.broken.push(Broken { dir: folder, source, error: e });
+                        r.broken.push(Broken {
+                            dir: folder,
+                            source,
+                            error: e,
+                        });
                     }
                 }
             }
         }
-        let rank = |a: &Entry| policy.order.iter().position(|id| *id == a.manifest.id).unwrap_or(usize::MAX);
-        r.apps.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.manifest.name.to_lowercase().cmp(&b.manifest.name.to_lowercase())));
+        let rank = |a: &Entry| {
+            policy
+                .order
+                .iter()
+                .position(|id| *id == a.manifest.id)
+                .unwrap_or(usize::MAX)
+        };
+        r.apps.sort_by(|a, b| {
+            rank(a).cmp(&rank(b)).then_with(|| {
+                a.manifest
+                    .name
+                    .to_lowercase()
+                    .cmp(&b.manifest.name.to_lowercase())
+            })
+        });
         for (pattern, id) in &policy.uri {
             match Pattern::parse(pattern) {
                 Ok(p) => r.defaults.push((p, id.clone())),
@@ -89,8 +121,16 @@ impl Registry {
         log::info!(
             "apps: {} ({}){}",
             r.apps.len(),
-            r.apps.iter().map(|a| a.manifest.id.as_str()).collect::<Vec<_>>().join(", "),
-            if r.broken.is_empty() { String::new() } else { format!(", {} refused", r.broken.len()) }
+            r.apps
+                .iter()
+                .map(|a| a.manifest.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            if r.broken.is_empty() {
+                String::new()
+            } else {
+                format!(", {} refused", r.broken.len())
+            }
         );
         r
     }
@@ -105,7 +145,14 @@ impl Registry {
     /// installed one, then the first by id.
     pub fn resolve(&self, uri: &str) -> Option<&Entry> {
         let u = Uri::parse(uri)?;
-        let handles = |a: &Entry| a.manifest.handles.iter().filter(|p| p.matches(&u)).map(Pattern::specificity).max();
+        let handles = |a: &Entry| {
+            a.manifest
+                .handles
+                .iter()
+                .filter(|p| p.matches(&u))
+                .map(Pattern::specificity)
+                .max()
+        };
         let chosen = self
             .defaults
             .iter()
@@ -123,7 +170,9 @@ impl Registry {
                 .iter()
                 .filter_map(|a| Some((handles(a)?, a)))
                 .max_by(|(sa, a), (sb, b)| {
-                    sa.cmp(sb).then_with(|| a.system().cmp(&b.system())).then_with(|| b.manifest.id.cmp(&a.manifest.id))
+                    sa.cmp(sb)
+                        .then_with(|| a.system().cmp(&b.system()))
+                        .then_with(|| b.manifest.id.cmp(&a.manifest.id))
                 })
                 .map(|(_, a)| a)
         })
@@ -131,7 +180,11 @@ impl Registry {
 
     /// The patterns apps.toml makes `id` the one to open.
     pub fn defaults_of(&self, id: &str) -> Vec<String> {
-        self.defaults.iter().filter(|(_, a)| a == id).map(|(p, _)| p.to_string()).collect()
+        self.defaults
+            .iter()
+            .filter(|(_, a)| a == id)
+            .map(|(p, _)| p.to_string())
+            .collect()
     }
 }
 
@@ -141,7 +194,11 @@ impl Registry {
 pub fn home_list(all: &[&str], order: &[String], hidden: &[String]) -> Vec<String> {
     let shown = |id: &str| !hidden.iter().any(|h| h == id);
     let mut out: Vec<String> = Vec::new();
-    for id in order.iter().map(String::as_str).filter(|id| all.contains(id) && shown(id)) {
+    for id in order
+        .iter()
+        .map(String::as_str)
+        .filter(|id| all.contains(id) && shown(id))
+    {
         if !out.iter().any(|o| o == id) {
             out.push(id.to_string());
         }
@@ -165,7 +222,10 @@ pub fn find_exec(exec: &Path) -> PathBuf {
     if exec.components().count() > 1 || exec.is_absolute() {
         return exec.to_path_buf();
     }
-    if let Some(here) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(exec))) {
+    if let Some(here) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join(exec)))
+    {
         if here.is_file() {
             return here;
         }
@@ -188,17 +248,35 @@ mod tests {
     }
 
     fn policy(text: &str) -> AppsPolicy {
-        AppsPolicy::parse(Path::new("apps.toml"), &format!("dirs = [\"/x\"]\nstop_timeout_ms = 1000\n{text}")).unwrap()
+        AppsPolicy::parse(
+            Path::new("apps.toml"),
+            &format!("dirs = [\"/x\"]\nstop_timeout_ms = 1000\n{text}"),
+        )
+        .unwrap()
     }
 
     #[test]
     fn home_follows_the_viewers_order_then_the_policys() {
         let all = ["files", "settings", "hello", "movies"];
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(home_list(&all, &[], &[]), s(&all), "nothing chosen: apps.toml's order");
-        assert_eq!(home_list(&all, &s(&["hello", "files"]), &[]), s(&["hello", "files", "settings", "movies"]));
-        assert_eq!(home_list(&all, &s(&["hello", "gone"]), &s(&["files"])), s(&["hello", "settings", "movies"]), "hidden and uninstalled left out");
-        assert_eq!(home_list(&all, &[], &s(&["files", "settings", "hello", "movies"])), Vec::<String>::new());
+        assert_eq!(
+            home_list(&all, &[], &[]),
+            s(&all),
+            "nothing chosen: apps.toml's order"
+        );
+        assert_eq!(
+            home_list(&all, &s(&["hello", "files"]), &[]),
+            s(&["hello", "files", "settings", "movies"])
+        );
+        assert_eq!(
+            home_list(&all, &s(&["hello", "gone"]), &s(&["files"])),
+            s(&["hello", "settings", "movies"]),
+            "hidden and uninstalled left out"
+        );
+        assert_eq!(
+            home_list(&all, &[], &s(&["files", "settings", "hello", "movies"])),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -216,15 +294,35 @@ mod tests {
         let p = policy("order = [\"tvos.settings\"]");
         let r = Registry::scan(&[sys.clone(), data.clone()], &p);
         let ids: Vec<&str> = r.apps.iter().map(|a| a.manifest.id.as_str()).collect();
-        assert_eq!(ids, ["tvos.settings", "tvos.files", "org.example.movies", "org.example.shows"], "policy order, then by name");
+        assert_eq!(
+            ids,
+            [
+                "tvos.settings",
+                "tvos.files",
+                "org.example.movies",
+                "org.example.shows"
+            ],
+            "policy order, then by name"
+        );
         assert_eq!(r.broken.len(), 2, "a taken id and a bad manifest");
         assert!(r.get("tvos.files").unwrap().system());
         assert!(!r.get("org.example.movies").unwrap().system());
 
         let who = |u: &str| r.resolve(u).map(|a| a.manifest.id.clone());
-        assert_eq!(who("tmdb://movie/1003596").as_deref(), Some("org.example.movies"));
-        assert_eq!(who("tmdb://show/1396/1/1").as_deref(), Some("org.example.shows"), "the more specific pattern");
-        assert_eq!(who("file:///run/media/A/x.mkv").as_deref(), Some("tvos.files"), "a system app first");
+        assert_eq!(
+            who("tmdb://movie/1003596").as_deref(),
+            Some("org.example.movies")
+        );
+        assert_eq!(
+            who("tmdb://show/1396/1/1").as_deref(),
+            Some("org.example.shows"),
+            "the more specific pattern"
+        );
+        assert_eq!(
+            who("file:///run/media/A/x.mkv").as_deref(),
+            Some("tvos.files"),
+            "a system app first"
+        );
         assert_eq!(who("https://example.com"), None);
         assert_eq!(who("not a uri"), None);
 
@@ -233,7 +331,11 @@ mod tests {
         let r = Registry::scan(&[sys, data], &p);
         let who = |u: &str| r.resolve(u).map(|a| a.manifest.id.clone());
         assert_eq!(who("file:///x").as_deref(), Some("org.example.movies"));
-        assert_eq!(who("tmdb://show/1").as_deref(), Some("org.example.movies"), "the most specific entry");
+        assert_eq!(
+            who("tmdb://show/1").as_deref(),
+            Some("org.example.movies"),
+            "the most specific entry"
+        );
         assert_eq!(
             who("tmdb://movie/1").as_deref(),
             Some("org.example.movies"),

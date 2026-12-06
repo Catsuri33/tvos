@@ -78,7 +78,14 @@ pub struct Nav {
 /// On the films: searching is a choice, not where one starts.
 impl Default for Nav {
     fn default() -> Self {
-        Self { section: SECTION_FILMS, in_content: false, on_bar: false, item: 0, row: 0, rows: Vec::new() }
+        Self {
+            section: SECTION_FILMS,
+            in_content: false,
+            on_bar: false,
+            item: 0,
+            row: 0,
+            rows: Vec::new(),
+        }
     }
 }
 
@@ -100,7 +107,11 @@ impl Nav {
     }
 
     fn columns(&self) -> usize {
-        if self.section == SECTION_ACCOUNT { 1 } else { COLUMNS }
+        if self.section == SECTION_ACCOUNT {
+            1
+        } else {
+            COLUMNS
+        }
     }
 
     fn library(&mut self, action: Action, n: usize) -> Vec<Step> {
@@ -121,7 +132,11 @@ impl Nav {
                 Action::Right | Action::Ok if self.section == SECTION_SEARCH => {
                     (self.in_content, self.on_bar) = (true, true);
                     // OK goes straight to typing.
-                    if action == Action::Ok { vec![Step::Do(Effect::Search)] } else { moved }
+                    if action == Action::Ok {
+                        vec![Step::Do(Effect::Search)]
+                    } else {
+                        moved
+                    }
                 }
                 Action::Right | Action::Ok if n > 0 => {
                     self.in_content = true;
@@ -254,9 +269,15 @@ mod tests {
 
     #[test]
     fn back_from_the_code_returns_to_the_setup_row() {
-        let mut j = Nav { row: 1, ..Default::default() };
+        let mut j = Nav {
+            row: 1,
+            ..Default::default()
+        };
         j.push();
-        assert_eq!(j.handle(Action::Back, &at(Place::Over, 1)), vec![Step::Do(Effect::Parent)]);
+        assert_eq!(
+            j.handle(Action::Back, &at(Place::Over, 1)),
+            vec![Step::Do(Effect::Parent)]
+        );
         assert_eq!(j.row, 1);
     }
 
@@ -264,7 +285,10 @@ mod tests {
     fn library_grid() {
         let c = at(Place::Library, 12); // rows of 5, 5, 2
         let mut j = Nav::default();
-        assert_eq!(j.handle(Action::Down, &c), vec![Step::Do(Effect::Section(SECTION_SHOWS))]);
+        assert_eq!(
+            j.handle(Action::Down, &c),
+            vec![Step::Do(Effect::Section(SECTION_SHOWS))]
+        );
         j.handle(Action::Right, &c);
         assert!(j.in_content);
         for _ in 0..9 {
@@ -287,10 +311,16 @@ mod tests {
     fn the_search_bar_is_above_the_results() {
         let (none, some) = (at(Place::Library, 0), at(Place::Library, 7));
         let mut j = Nav::default();
-        assert_eq!(j.handle(Action::Up, &none), vec![Step::Do(Effect::Section(SECTION_SEARCH))]);
+        assert_eq!(
+            j.handle(Action::Up, &none),
+            vec![Step::Do(Effect::Section(SECTION_SEARCH))]
+        );
         assert_eq!(j.handle(Action::Ok, &none), vec![Step::Do(Effect::Search)]);
         j.clamp(&none);
-        assert!(j.in_content && j.on_bar, "nothing found yet: still on the bar");
+        assert!(
+            j.in_content && j.on_bar,
+            "nothing found yet: still on the bar"
+        );
         assert!(j.handle(Action::Down, &none).is_empty());
         j.handle(Action::Down, &some);
         assert!(!j.on_bar);
@@ -302,7 +332,12 @@ mod tests {
         assert_eq!(j.handle(Action::Ok, &some), vec![Step::Do(Effect::Search)]);
         j.handle(Action::Back, &some);
         assert!(!j.in_content && !j.on_bar, "back on the sections");
-        let mut j = Nav { section: SECTION_SEARCH, in_content: true, item: 3, ..Default::default() };
+        let mut j = Nav {
+            section: SECTION_SEARCH,
+            in_content: true,
+            item: 3,
+            ..Default::default()
+        };
         j.clamp(&none);
         assert!(j.in_content && j.on_bar, "the results went away");
     }
@@ -310,7 +345,11 @@ mod tests {
     #[test]
     fn account_is_one_column() {
         let c = at(Place::Library, 2);
-        let mut j = Nav { section: SECTION_ACCOUNT, in_content: true, ..Default::default() };
+        let mut j = Nav {
+            section: SECTION_ACCOUNT,
+            in_content: true,
+            ..Default::default()
+        };
         assert!(j.handle(Action::Right, &c).is_empty());
         j.handle(Action::Down, &c);
         assert_eq!(j.item, 1);
@@ -321,7 +360,11 @@ mod tests {
     #[test]
     fn pages_stack_and_give_the_row_back() {
         let c = at(Place::Page, 4);
-        let mut j = Nav { item: 7, in_content: true, ..Default::default() };
+        let mut j = Nav {
+            item: 7,
+            in_content: true,
+            ..Default::default()
+        };
         j.push();
         j.handle(Action::Down, &c);
         j.handle(Action::Down, &c);
@@ -331,13 +374,21 @@ mod tests {
         assert_eq!(j.handle(Action::Back, &c), vec![Step::Do(Effect::Parent)]);
         assert_eq!(j.row, 2);
         assert_eq!(j.handle(Action::Back, &c), vec![Step::Do(Effect::Parent)]);
-        assert_eq!((j.item, j.in_content), (7, true), "the library is where it was");
+        assert_eq!(
+            (j.item, j.in_content),
+            (7, true),
+            "the library is where it was"
+        );
     }
 
     #[test]
     fn an_empty_library_keeps_focus_on_the_sections() {
         let c = at(Place::Library, 0);
-        let mut j = Nav { in_content: true, item: 3, ..Default::default() };
+        let mut j = Nav {
+            in_content: true,
+            item: 3,
+            ..Default::default()
+        };
         j.clamp(&c);
         assert!(!j.in_content);
         assert!(j.handle(Action::Right, &c).is_empty());

@@ -10,14 +10,31 @@ fn main() {
     // libva, where the system has it (not the QEMU board's): frames for
     // display planes are exported as DMA-BUFs with it. Without it, frames
     // are always converted by the CPU.
-    let vaapi = cc::Build::new().file("csrc/va_probe.c").cargo_metadata(false).cargo_warnings(false).try_compile("tav_va_probe").is_ok();
+    let vaapi = cc::Build::new()
+        .file("csrc/va_probe.c")
+        .cargo_metadata(false)
+        .cargo_warnings(false)
+        .try_compile("tav_va_probe")
+        .is_ok();
     let mut build = cc::Build::new();
-    build.file("csrc/tav.c").file("csrc/tonemap.c").include("csrc").warnings(true);
+    build
+        .file("csrc/tav.c")
+        .file("csrc/tonemap.c")
+        .include("csrc")
+        .warnings(true);
     if vaapi {
         build.define("TAV_VAAPI", None);
     }
     build.compile("tav");
-    let mut libs = vec!["avformat", "avcodec", "swscale", "swresample", "avutil", "ass", "asound"];
+    let mut libs = vec![
+        "avformat",
+        "avcodec",
+        "swscale",
+        "swresample",
+        "avutil",
+        "ass",
+        "asound",
+    ];
     if vaapi {
         libs.push("va");
     }

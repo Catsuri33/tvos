@@ -34,7 +34,13 @@ fn chars(s: &str) -> Vec<Cap> {
 
 /// The rows for a page; letters in capitals while `shift` is on.
 pub fn rows(page: Page, shift: bool) -> Vec<Vec<Cap>> {
-    let letters = |s: &str| if shift { chars(&s.to_uppercase()) } else { chars(s) };
+    let letters = |s: &str| {
+        if shift {
+            chars(&s.to_uppercase())
+        } else {
+            chars(s)
+        }
+    };
     let mut out = match page {
         Page::Letters => vec![
             chars("1234567890"),
@@ -64,7 +70,12 @@ pub fn rows(page: Page, shift: bool) -> Vec<Vec<Cap>> {
             },
         ],
     };
-    out.push(vec![(Key::Page, 2), (Key::Space, 4), (Key::Reveal, 2), (Key::Done, 2)]);
+    out.push(vec![
+        (Key::Page, 2),
+        (Key::Space, 4),
+        (Key::Reveal, 2),
+        (Key::Done, 2),
+    ]);
     out
 }
 
@@ -100,7 +111,11 @@ pub fn step(rows: &[Vec<Cap>], (r, c): (usize, usize), dir: Dir) -> Option<(usiz
         Dir::Left => (c > 0).then(|| (r, c - 1)),
         Dir::Right => (c + 1 < rows[r].len()).then(|| (r, c + 1)),
         Dir::Up | Dir::Down => {
-            let to = if dir == Dir::Up { r.checked_sub(1)? } else { r + 1 };
+            let to = if dir == Dir::Up {
+                r.checked_sub(1)?
+            } else {
+                r + 1
+            };
             let target = rows.get(to)?;
             let x = centre(&rows[r], c);
             let col = (0..target.len()).min_by_key(|&i| centre(target, i).abs_diff(x))?;
@@ -123,8 +138,15 @@ mod tests {
     fn every_row_is_ten_units() {
         for page in [Page::Letters, Page::Symbols] {
             for shift in [false, true] {
-                for row in rows(page, shift).into_iter().chain(address_rows(page, shift)) {
-                    assert_eq!(row.iter().map(|c| c.1 as u32).sum::<u32>(), 10, "{page:?} {row:?}");
+                for row in rows(page, shift)
+                    .into_iter()
+                    .chain(address_rows(page, shift))
+                {
+                    assert_eq!(
+                        row.iter().map(|c| c.1 as u32).sum::<u32>(),
+                        10,
+                        "{page:?} {row:?}"
+                    );
                 }
             }
         }
@@ -140,7 +162,11 @@ mod tests {
         assert_eq!(r[4][step(&r, (3, 7), Dir::Down).unwrap().1].0, Key::Done);
         // From the Space bar up -> a letter above its middle.
         let up = step(&r, (4, 1), Dir::Up).unwrap();
-        assert!(matches!(r[up.0][up.1].0, Key::Char('x' | 'c')), "{:?}", r[up.0][up.1]);
+        assert!(
+            matches!(r[up.0][up.1].0, Key::Char('x' | 'c')),
+            "{:?}",
+            r[up.0][up.1]
+        );
         assert_eq!(step(&r, (0, 0), Dir::Up), None);
         assert_eq!(step(&r, (4, 3), Dir::Right), None);
     }

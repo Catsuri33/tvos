@@ -81,7 +81,9 @@ impl Publisher {
                 return false;
             }
             if q.msgs.len() >= MAX_QUEUED {
-                log::warn!("publish: a subscriber stopped reading ({MAX_QUEUED} messages queued); dropped");
+                log::warn!(
+                    "publish: a subscriber stopped reading ({MAX_QUEUED} messages queued); dropped"
+                );
                 s.close(&mut q);
                 return false;
             }
@@ -98,14 +100,20 @@ impl Publisher {
         let Ok(c) = conn.try_clone() else { return };
         let _ = c.set_write_timeout(Some(WRITE_TIMEOUT));
         let sub = Arc::new(Subscriber {
-            queue: Mutex::new(Queue { msgs: VecDeque::from([bytes]), closed: false }),
+            queue: Mutex::new(Queue {
+                msgs: VecDeque::from([bytes]),
+                closed: false,
+            }),
             ready: Condvar::new(),
             conn: c,
         });
         // Under the lock, so nothing published meanwhile is missed.
         let mut subs = self.subs.lock().unwrap();
         let s = sub.clone();
-        match std::thread::Builder::new().name("publisher".into()).spawn(move || writer(&s)) {
+        match std::thread::Builder::new()
+            .name("publisher".into())
+            .spawn(move || writer(&s))
+        {
             Ok(_) => subs.push(sub),
             Err(e) => {
                 log::warn!("publish: no thread for a new subscriber: {e}");
@@ -116,7 +124,12 @@ impl Publisher {
 
     #[cfg(test)]
     fn subscribers(&self) -> usize {
-        self.subs.lock().unwrap().iter().filter(|s| !s.queue.lock().unwrap().closed).count()
+        self.subs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| !s.queue.lock().unwrap().closed)
+            .count()
     }
 }
 
@@ -193,7 +206,9 @@ mod tests {
         let (a, b) = UnixStream::pair().unwrap();
         p.subscribe(&Connection::new(a).unwrap(), &String::new());
         let mut client = Connection::new(b).unwrap();
-        client.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
 
         let big = "x".repeat(16 * 1024);
         let start = Instant::now();
@@ -204,7 +219,11 @@ mod tests {
             // one's write timeout.
             assert_eq!(client.recv::<String>().unwrap().as_ref(), Some(&big));
         }
-        assert!(start.elapsed() < WRITE_TIMEOUT * 4, "took {:?}", start.elapsed());
+        assert!(
+            start.elapsed() < WRITE_TIMEOUT * 4,
+            "took {:?}",
+            start.elapsed()
+        );
         assert_eq!(p.subscribers(), 1, "the stuck subscriber was dropped");
     }
 }

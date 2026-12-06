@@ -32,7 +32,12 @@ use tvos_display::hdr::{Eotf, SdrInHdr};
 use tvos_display::kms::{Dmabuf, KmsDisplay, Placement, UiPlane, VideoFb};
 use tvos_media::video::{mono_ns, Encoding, Kind, Pick, Ring, SubtitleLayer};
 
-const CLEAR: PremultipliedRgbaColor = PremultipliedRgbaColor { red: 0, green: 0, blue: 0, alpha: 0 };
+const CLEAR: PremultipliedRgbaColor = PremultipliedRgbaColor {
+    red: 0,
+    green: 0,
+    blue: 0,
+    alpha: 0,
+};
 
 pub struct VideoLayer {
     ring: Ring,
@@ -109,12 +114,19 @@ impl VideoLayer {
     /// Show the ring at `path`, reusing `spare`'s buffers when they are of
     /// the screen's size (their old contents don't matter: the layer
     /// starts `fresh`, so all of the UI is drawn again before it is read).
-    pub fn open(path: &Path, (w, h): (u32, u32), hdr: Option<Eotf>, spare: &mut Option<Spare>) -> std::io::Result<Self> {
+    pub fn open(
+        path: &Path,
+        (w, h): (u32, u32),
+        hdr: Option<Eotf>,
+        spare: &mut Option<Spare>,
+    ) -> std::io::Result<Self> {
         let ring = Ring::open(path)?;
         // The player's DMA-BUFs are taken from its process.
         let pidfd = match ring.kind() {
             Kind::Planes => {
-                let pid = ring.owner_pid().ok_or_else(|| std::io::Error::other("no player process in the ring's path"))?;
+                let pid = ring
+                    .owner_pid()
+                    .ok_or_else(|| std::io::Error::other("no player process in the ring's path"))?;
                 let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
                 if fd < 0 {
                     return Err(std::io::Error::last_os_error());
@@ -125,14 +137,22 @@ impl VideoLayer {
         };
         log::info!(
             "video: showing {} from {} ({:?}, screen {w}x{h}{})",
-            if pidfd.is_some() { "GPU frames on a display plane" } else { "frames" },
+            if pidfd.is_some() {
+                "GPU frames on a display plane"
+            } else {
+                "frames"
+            },
             path.display(),
             ring.size(),
             hdr.map(|e| format!(", {e:?} signal")).unwrap_or_default()
         );
         let n = w as usize * h as usize;
         let Spare { overlay, ui_hdr } = spare.take().unwrap_or_default();
-        let overlay = if overlay.len() == n { overlay } else { vec![CLEAR; n] };
+        let overlay = if overlay.len() == n {
+            overlay
+        } else {
+            vec![CLEAR; n]
+        };
         // Kept while SDR too (unused then), for the next HDR title.
         let ui_hdr = if ui_hdr.len() == n || (hdr.is_none() && !ui_hdr.is_empty()) {
             ui_hdr
@@ -169,7 +189,10 @@ impl VideoLayer {
 
     /// The big buffers, for the next title (after `close`).
     pub fn into_spare(mut self) -> Spare {
-        Spare { overlay: std::mem::take(&mut self.overlay), ui_hdr: std::mem::take(&mut self.ui_hdr) }
+        Spare {
+            overlay: std::mem::take(&mut self.overlay),
+            ui_hdr: std::mem::take(&mut self.ui_hdr),
+        }
     }
 
     /// The display was reset (mode, signal, blanking): the video plane went
@@ -198,7 +221,11 @@ impl VideoLayer {
     /// The framebuffer of surface `i` of the player's table, made the first
     /// time it is shown. A new table (the player's decoder started again)
     /// lets go of the older ones.
-    fn video_fb(&mut self, disp: &mut KmsDisplay, i: usize) -> Result<tvos_display::kms::Placement, String> {
+    fn video_fb(
+        &mut self,
+        disp: &mut KmsDisplay,
+        i: usize,
+    ) -> Result<tvos_display::kms::Placement, String> {
         let (gen, table) = self.ring.surfaces();
         if gen != self.table_gen {
             for f in self.imported.drain(..).flatten() {
@@ -206,7 +233,9 @@ impl VideoLayer {
             }
             self.table_gen = gen;
         }
-        let s = *table.get(i).ok_or_else(|| format!("surface {i} isn't in the player's table"))?;
+        let s = *table
+            .get(i)
+            .ok_or_else(|| format!("surface {i} isn't in the player's table"))?;
         if self.imported.len() < table.len() {
             self.imported.resize_with(table.len(), || None);
         }
@@ -214,7 +243,10 @@ impl VideoLayer {
             let pidfd = self.pidfd.as_ref().ok_or("not a plane ring")?;
             let fd = unsafe { libc::syscall(libc::SYS_pidfd_getfd, pidfd.as_fd(), s.fd, 0) };
             if fd < 0 {
-                return Err(format!("can't take the player's surface: {}", std::io::Error::last_os_error()));
+                return Err(format!(
+                    "can't take the player's surface: {}",
+                    std::io::Error::last_os_error()
+                ));
             }
             let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
             let d = Dmabuf {
@@ -226,7 +258,9 @@ impl VideoLayer {
                 offsets: s.offsets,
                 pitches: s.pitches,
             };
-            let fb = disp.import_video(fd.as_fd(), &d).map_err(|e| format!("{}: {e}", fourcc_name(s.fourcc)))?;
+            let fb = disp
+                .import_video(fd.as_fd(), &d)
+                .map_err(|e| format!("{}: {e}", fourcc_name(s.fourcc)))?;
             self.imported[i] = Some(fb);
         }
         let f = self.ring.plane_frame(self.shown.ok_or("no frame")?);
@@ -247,18 +281,33 @@ impl VideoLayer {
     /// the UI was drawn again since the last time), and wait for the
     /// screen. The frames shown before it are free for the player then.
     pub fn present_planes(&mut self, disp: &mut KmsDisplay, ui: bool) -> PlaneOutcome {
-        let Some(slot) = self.shown else { return PlaneOutcome::Shown };
+        let Some(slot) = self.shown else {
+            return PlaneOutcome::Shown;
+        };
         let surface = self.ring.plane_frame(slot).surface as usize;
         let placement = match self.video_fb(disp, surface) {
             Ok(p) => p,
             Err(e) => return self.refuse(e),
         };
         // Each new kind of picture (format, size, place) is tried first.
-        let fourcc = self.ring.surfaces().1.get(surface).map(|s| s.fourcc).unwrap_or(0);
+        let fourcc = self
+            .ring
+            .surfaces()
+            .1
+            .get(surface)
+            .map(|s| s.fourcc)
+            .unwrap_or(0);
         let key = (fourcc, self.table_gen, placement.src, placement.dst);
         if !self.accepted.contains(&key) {
             if let Err(e) = disp.test_planes(&placement) {
-                return self.refuse(format!("{} {}x{} to {}x{}: {e}", fourcc_name(fourcc), placement.src[2], placement.src[3], placement.dst.2, placement.dst.3));
+                return self.refuse(format!(
+                    "{} {}x{} to {}x{}: {e}",
+                    fourcc_name(fourcc),
+                    placement.src[2],
+                    placement.src[3],
+                    placement.dst.2,
+                    placement.dst.3
+                ));
             }
             log::info!(
                 "video: {} {}x{} on the video plane at {}x{}+{}+{}",
@@ -291,7 +340,10 @@ impl VideoLayer {
         let visible = self.subtitles.is_some() || self.rows.iter().any(|&r| r);
         let ui_plane = if !visible {
             UiPlane::Off
-        } else if ui || !self.on_plane || self.ui_dirty.iter().any(|d| d & (1 << self.ui_parity) != 0) {
+        } else if ui
+            || !self.on_plane
+            || self.ui_dirty.iter().any(|d| d & (1 << self.ui_parity) != 0)
+        {
             match self.draw_ui_plane(disp) {
                 Ok(()) => UiPlane::New,
                 Err(e) => return self.refuse(format!("no UI plane buffer: {e}")),
@@ -320,7 +372,9 @@ impl VideoLayer {
         let sub_stride = self.ring.stride() / 4;
         let subs = self.subtitles.map(|l| {
             let b = self.ring.subtitle_buffer(l.buffer as usize);
-            (l.rows, unsafe { std::slice::from_raw_parts(b.as_ptr() as *const u32, b.len() / 4) })
+            (l.rows, unsafe {
+                std::slice::from_raw_parts(b.as_ptr() as *const u32, b.len() / 4)
+            })
         });
         for y in 0..self.height.min(px.len() / stride.max(1)) {
             if self.ui_dirty[y] & bit == 0 {
@@ -336,7 +390,10 @@ impl VideoLayer {
                 (false, Some(s)) => out[..s.len()].copy_from_slice(s),
                 (true, sub) => {
                     let ov = &self.overlay[y * self.width..y * self.width + w];
-                    let hdr = self.hdr.is_some().then(|| &self.ui_hdr[y * self.width..y * self.width + w]);
+                    let hdr = self
+                        .hdr
+                        .is_some()
+                        .then(|| &self.ui_hdr[y * self.width..y * self.width + w]);
                     for (x, (o, p)) in out.iter_mut().zip(ov).enumerate() {
                         let ui = match hdr {
                             Some(h) => argb_from10(h[x], p.alpha),
@@ -382,7 +439,11 @@ impl VideoLayer {
                 if let Some(conv) = &self.hdr {
                     let out = &mut self.ui_hdr[row * self.width..(row + 1) * self.width];
                     for (o, p) in out.iter_mut().zip(px) {
-                        *o = if p.alpha == 0 { 0 } else { self.colours.premultiplied10(conv, p) };
+                        *o = if p.alpha == 0 {
+                            0
+                        } else {
+                            self.colours.premultiplied10(conv, p)
+                        };
                     }
                 }
             }
@@ -416,7 +477,11 @@ impl VideoLayer {
             Pick::Keep => false,
         };
         if self.stats.2.elapsed() > Duration::from_secs(10) {
-            log::info!("video: {} frames shown, {} dropped (late) in the last 10 s", self.stats.0, self.stats.1);
+            log::info!(
+                "video: {} frames shown, {} dropped (late) in the last 10 s",
+                self.stats.0,
+                self.stats.1
+            );
             self.stats = (0, 0, Instant::now());
         }
         new
@@ -430,7 +495,10 @@ impl VideoLayer {
         let (vw, vh) = (vw as usize, vh as usize);
         let src_stride = self.ring.stride();
         // A plane ring has no pixels: black under the UI.
-        let frame = self.shown.filter(|_| self.ring.kind() == Kind::Pixels).map(|i| self.ring.frame(i));
+        let frame = self
+            .shown
+            .filter(|_| self.ring.kind() == Kind::Pixels)
+            .map(|i| self.ring.frame(i));
         let w = self.width.min(stride);
         let rows = self.height.min(dst.len() / stride.max(1));
         let n = vw.min(w);
@@ -438,7 +506,9 @@ impl VideoLayer {
             // The picture's row (none before the first frame, or below a
             // ring of another size during a mode change).
             let src: Option<&[u32]> = match frame {
-                Some(f) if y < vh => Some(unsafe { std::slice::from_raw_parts(f[y * src_stride..].as_ptr() as *const u32, n) }),
+                Some(f) if y < vh => Some(unsafe {
+                    std::slice::from_raw_parts(f[y * src_stride..].as_ptr() as *const u32, n)
+                }),
                 _ => None,
             };
             let out = &mut dst[y * stride..y * stride + w];
@@ -471,7 +541,11 @@ impl VideoLayer {
                         a => {
                             let k = 255 - a as u32;
                             let v = *o;
-                            let mix = |shift: u32| (((c >> shift) & 0x3ff) + (((v >> shift) & 0x3ff) * k + 127) / 255).min(1023) << shift;
+                            let mix = |shift: u32| {
+                                (((c >> shift) & 0x3ff) + (((v >> shift) & 0x3ff) * k + 127) / 255)
+                                    .min(1023)
+                                    << shift
+                            };
                             mix(20) | mix(10) | mix(0)
                         }
                     };
@@ -486,7 +560,9 @@ impl VideoLayer {
                     a => {
                         let k = 255 - a as u32;
                         let v = *o;
-                        let mix = |ov: u8, shift: u32| (ov as u32 + (((v >> shift) & 0xff) * k + 127) / 255).min(255) << shift;
+                        let mix = |ov: u8, shift: u32| {
+                            (ov as u32 + (((v >> shift) & 0xff) * k + 127) / 255).min(255) << shift
+                        };
                         *o = mix(p.red, 16) | mix(p.green, 8) | mix(p.blue, 0);
                     }
                 }
@@ -521,7 +597,10 @@ impl ColourCache {
     const SIZE: usize = 8192;
 
     fn new() -> Self {
-        Self { keys: vec![0; Self::SIZE], values: vec![[0; 3]; Self::SIZE] }
+        Self {
+            keys: vec![0; Self::SIZE],
+            values: vec![[0; 3]; Self::SIZE],
+        }
     }
 
     /// A premultiplied UI pixel in the signal, premultiplied XRGB2101010.
@@ -546,18 +625,27 @@ fn over(top: u32, under: u32) -> u32 {
     if k == 0 {
         return top;
     }
-    let ch = |shift: u32| (((top >> shift) & 0xff) + (((under >> shift) & 0xff) * k + 127) / 255).min(255) << shift;
+    let ch = |shift: u32| {
+        (((top >> shift) & 0xff) + (((under >> shift) & 0xff) * k + 127) / 255).min(255) << shift
+    };
     ch(24) | ch(16) | ch(8) | ch(0)
 }
 
 /// "P010", "NV12": a DRM format's name.
 fn fourcc_name(f: u32) -> String {
-    f.to_le_bytes().iter().map(|&b| if b.is_ascii_graphic() { b as char } else { '?' }).collect()
+    f.to_le_bytes()
+        .iter()
+        .map(|&b| if b.is_ascii_graphic() { b as char } else { '?' })
+        .collect()
 }
 
 impl Drop for VideoLayer {
     fn drop(&mut self) {
-        log::info!("video: {} frames shown, {} dropped (late) since the last report; stopped", self.stats.0, self.stats.1);
+        log::info!(
+            "video: {} frames shown, {} dropped (late) since the last report; stopped",
+            self.stats.0,
+            self.stats.1
+        );
         self.ring.release_shown();
     }
 }
@@ -571,33 +659,62 @@ mod tests {
         let ring = Ring::create(4, 2, 2).unwrap();
         let path = ring.path().to_path_buf();
         let i = ring.acquire().unwrap();
-        ring.frame_mut(i).chunks_mut(4).for_each(|p| p.copy_from_slice(&[0x40, 0x80, 0xC0, 0])); // B G R X
+        ring.frame_mut(i)
+            .chunks_mut(4)
+            .for_each(|p| p.copy_from_slice(&[0x40, 0x80, 0xC0, 0])); // B G R X
         ring.publish(i, 0, 0);
         let mut v = VideoLayer::open(&path, (4, 2), None, &mut None).unwrap();
         assert!(v.tick(Duration::ZERO));
         // Row 1, pixel 0: half-transparent white (premultiplied 128).
-        v.overlay[4] = PremultipliedRgbaColor { red: 128, green: 128, blue: 128, alpha: 128 };
+        v.overlay[4] = PremultipliedRgbaColor {
+            red: 128,
+            green: 128,
+            blue: 128,
+            alpha: 128,
+        };
         v.ui_rendered(&[(0, 0, 4, 2)]);
         // A wider scanout buffer (pitch > width), like real ones.
         let mut dst = vec![0xDEAD_BEEFu32; 6 * 2];
         v.compose(&mut dst, 6);
         assert_eq!(dst[0], 0xC08040, "untouched picture");
-        assert_eq!(dst[6], (128 + (0xC0 * 127 + 127) / 255) << 16 | (128 + (0x80 * 127 + 127) / 255) << 8 | (128 + (0x40 * 127 + 127) / 255));
+        assert_eq!(
+            dst[6],
+            (128 + (0xC0 * 127 + 127) / 255) << 16
+                | (128 + (0x80 * 127 + 127) / 255) << 8
+                | (128 + (0x40 * 127 + 127) / 255)
+        );
         assert_eq!(dst[7], 0xC08040);
         assert_eq!(dst[4], 0xDEAD_BEEF, "padding past the width is left alone");
     }
 
     #[test]
     fn ui_plane_pixels_are_premultiplied_argb() {
-        let half_white = PremultipliedRgbaColor { red: 128, green: 128, blue: 128, alpha: 128 };
+        let half_white = PremultipliedRgbaColor {
+            red: 128,
+            green: 128,
+            blue: 128,
+            alpha: 128,
+        };
         assert_eq!(argb(&half_white), 0x8080_8080);
         assert_eq!(argb(&CLEAR), 0);
         // In PQ, SDR white is 203 nits: about 58% of the signal, premultiplied.
         let conv = SdrInHdr::new(Eotf::Pq);
         let mut cache = ColourCache::new();
-        let white = PremultipliedRgbaColor { red: 255, green: 255, blue: 255, alpha: 255 };
+        let white = PremultipliedRgbaColor {
+            red: 255,
+            green: 255,
+            blue: 255,
+            alpha: 255,
+        };
         let w10 = cache.premultiplied10(&conv, &white);
-        assert_eq!(w10, tvos_display::hdr::pack10(conv.components(255, 255, 255)[0], conv.components(255, 255, 255)[1], conv.components(255, 255, 255)[2]));
+        assert_eq!(
+            w10,
+            tvos_display::hdr::pack10(
+                conv.components(255, 255, 255)[0],
+                conv.components(255, 255, 255)[1],
+                conv.components(255, 255, 255)[2]
+            )
+        );
         let w = argb_from10(w10, 255);
         assert_eq!(w >> 24, 255);
         let r = (w >> 16) & 0xff;
@@ -627,7 +744,12 @@ mod tests {
             for x in (w as usize * 2 / 3)..w as usize {
                 let a = if x % 7 == 0 { 200 } else { 255 };
                 let c = ((x * 3 + y) % 256) as u8;
-                v.overlay[y * w as usize + x] = PremultipliedRgbaColor { red: (c as u32 * a / 255) as u8, green: (c as u32 * a / 255) as u8, blue: 40, alpha: a as u8 };
+                v.overlay[y * w as usize + x] = PremultipliedRgbaColor {
+                    red: (c as u32 * a / 255) as u8,
+                    green: (c as u32 * a / 255) as u8,
+                    blue: 40,
+                    alpha: a as u8,
+                };
             }
         }
         let t = Instant::now();
@@ -660,8 +782,18 @@ mod tests {
         ring.publish(i, 0, 0);
         let mut v = VideoLayer::open(&path, (2, 1), Some(Eotf::Pq), &mut None).unwrap();
         assert!(v.tick(Duration::ZERO));
-        v.overlay[0] = PremultipliedRgbaColor { red: 255, green: 255, blue: 255, alpha: 255 };
-        v.overlay[1] = PremultipliedRgbaColor { red: 128, green: 128, blue: 128, alpha: 128 };
+        v.overlay[0] = PremultipliedRgbaColor {
+            red: 255,
+            green: 255,
+            blue: 255,
+            alpha: 255,
+        };
+        v.overlay[1] = PremultipliedRgbaColor {
+            red: 128,
+            green: 128,
+            blue: 128,
+            alpha: 128,
+        };
         v.ui_rendered(&[(0, 0, 2, 1)]);
         let mut dst = vec![0u32; 2];
         v.compose(&mut dst, 2);
@@ -670,14 +802,23 @@ mod tests {
         // Over black, a premultiplied half white is the converted colour
         // scaled by its alpha (the old per-frame blend rounds the same way).
         let old = conv.blend((128, 128, 128, 128), 0);
-        assert!(((dst[1] >> 20) as i32 - (old >> 20) as i32).abs() <= 1, "{:x} vs {:x}", dst[1], old);
+        assert!(
+            ((dst[1] >> 20) as i32 - (old >> 20) as i32).abs() <= 1,
+            "{:x} vs {:x}",
+            dst[1],
+            old
+        );
     }
 
     #[test]
     fn the_ui_goes_over_the_subtitles() {
         let opaque_red = 0xFFFF_0000;
         assert_eq!(over(opaque_red, 0xFF00_FF00), opaque_red);
-        assert_eq!(over(0, 0x8040_4040), 0x8040_4040, "clear UI shows the subtitle");
+        assert_eq!(
+            over(0, 0x8040_4040),
+            0x8040_4040,
+            "clear UI shows the subtitle"
+        );
         // Half-transparent white over opaque black text outline.
         assert_eq!(over(0x8080_8080, 0xFF00_0000), 0xFF80_8080);
     }

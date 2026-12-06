@@ -42,7 +42,9 @@ pub struct Counts {
 pub enum Effect {
     Moved,
     /// OK on settings row `row` of the open category.
-    ActivateSetting { row: usize },
+    ActivateSetting {
+        row: usize,
+    },
     /// Back on a sub-page (an audio device's settings): the category's
     /// own rows are shown again.
     CloseSubPage,
@@ -204,7 +206,9 @@ impl Nav {
                 self.settings_in_detail = false;
                 moved
             }
-            Action::Ok => vec![Effect::ActivateSetting { row: self.settings_row }],
+            Action::Ok => vec![Effect::ActivateSetting {
+                row: self.settings_row,
+            }],
             _ => vec![],
         }
     }
@@ -215,7 +219,10 @@ mod tests {
     use super::*;
 
     fn counts() -> Counts {
-        Counts { setting_rows: 5, choice_enabled: vec![true, false, true] }
+        Counts {
+            setting_rows: 5,
+            choice_enabled: vec![true, false, true],
+        }
     }
 
     #[test]
@@ -265,7 +272,10 @@ mod tests {
         assert_eq!(n.handle(Action::Back, &c), vec![Effect::CloseSubPage]);
         assert_eq!((n.settings_row, n.sub_depth()), (1, 1));
         assert_eq!(n.handle(Action::Back, &c), vec![Effect::CloseSubPage]);
-        assert_eq!((n.settings_row, n.sub_depth(), n.settings_in_detail), (2, 0, true));
+        assert_eq!(
+            (n.settings_row, n.sub_depth(), n.settings_in_detail),
+            (2, 0, true)
+        );
         // A second Back leaves the detail pane as usual.
         n.handle(Action::Back, &c);
         assert!(!n.settings_in_detail);
@@ -277,7 +287,10 @@ mod tests {
         let mut n = Nav::new();
         n.open_settings(CAT_DISPLAY);
         n.handle(Action::Down, &c);
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::ActivateSetting { row: 1 }]);
+        assert_eq!(
+            n.handle(Action::Ok, &c),
+            vec![Effect::ActivateSetting { row: 1 }]
+        );
     }
 
     #[test]

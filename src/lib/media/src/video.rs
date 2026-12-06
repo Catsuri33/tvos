@@ -145,7 +145,10 @@ struct Header {
 
 /// CLOCK_MONOTONIC in nanoseconds: the time base both processes share.
 pub fn mono_ns() -> i64 {
-    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
     ts.tv_sec * 1_000_000_000 + ts.tv_nsec
 }
@@ -193,7 +196,14 @@ impl Ring {
 
     fn map(file: &File, len: usize) -> io::Result<*mut u8> {
         let p = unsafe {
-            libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, file.as_raw_fd(), 0)
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                file.as_raw_fd(),
+                0,
+            )
         };
         if p == libc::MAP_FAILED {
             return Err(io::Error::last_os_error());
@@ -216,10 +226,18 @@ impl Ring {
     fn create_kind(kind: Kind, width: u32, height: u32, slots: usize) -> io::Result<Self> {
         let slots = slots.clamp(2, MAX_SLOTS);
         let stride = width as usize * 4;
-        let frame_size = if kind == Kind::Pixels { stride * height as usize } else { 0 };
+        let frame_size = if kind == Kind::Pixels {
+            stride * height as usize
+        } else {
+            0
+        };
         // One subtitle buffer more than frames can name: one is always free.
         // Pages are only used where something is drawn.
-        let (subs, sub_size) = if kind == Kind::Planes { (slots + 1, (stride * height as usize).next_multiple_of(4096)) } else { (0, 0) };
+        let (subs, sub_size) = if kind == Kind::Planes {
+            (slots + 1, (stride * height as usize).next_multiple_of(4096))
+        } else {
+            (0, 0)
+        };
         let data_offset = std::mem::size_of::<Header>().next_multiple_of(4096);
         let len = data_offset + frame_size * slots + sub_size * subs;
         let fd = unsafe { libc::memfd_create(c"tvos-video".as_ptr(), libc::MFD_CLOEXEC) };
@@ -244,7 +262,12 @@ impl Ring {
             h.magic = MAGIC;
         }
         let path = PathBuf::from(format!("/proc/{}/fd/{fd}", std::process::id()));
-        Ok(Self { _file: file, path, ptr, len })
+        Ok(Self {
+            _file: file,
+            path,
+            ptr,
+            len,
+        })
     }
 
     /// Where the other side opens this ring.
@@ -260,7 +283,12 @@ impl Ring {
             return Err(io::Error::other("video ring too small"));
         }
         let ptr = Self::map(&file, len)?;
-        let r = Self { _file: file, path: path.into(), ptr, len };
+        let r = Self {
+            _file: file,
+            path: path.into(),
+            ptr,
+            len,
+        };
         let h = r.header();
         let data = h.frame_size as usize * h.slots as usize + h.sub_size as usize * h.subs as usize;
         if h.magic != MAGIC || h.data_offset as usize + data > len {
@@ -282,12 +310,22 @@ impl Ring {
     }
 
     pub fn kind(&self) -> Kind {
-        if self.header().kind == 1 { Kind::Planes } else { Kind::Pixels }
+        if self.header().kind == 1 {
+            Kind::Planes
+        } else {
+            Kind::Pixels
+        }
     }
 
     /// The player's process (it owns the surfaces' fds), from the path.
     pub fn owner_pid(&self) -> Option<i32> {
-        self.path.to_str()?.strip_prefix("/proc/")?.split('/').next()?.parse().ok()
+        self.path
+            .to_str()?
+            .strip_prefix("/proc/")?
+            .split('/')
+            .next()?
+            .parse()
+            .ok()
     }
 
     /// Subtitle buffer `i` (plane rings), screen-sized ARGB8888.
@@ -324,14 +362,22 @@ impl Ring {
         PlaneFrame {
             surface: s.surface,
             src: s.src,
-            dst: (s.dst[0], s.dst[1], s.dst[2].max(0) as u32, s.dst[3].max(0) as u32),
+            dst: (
+                s.dst[0],
+                s.dst[1],
+                s.dst[2].max(0) as u32,
+                s.dst[3].max(0) as u32,
+            ),
             encoding: match s.encoding {
                 2 => Encoding::Bt2020,
                 1 => Encoding::Bt709,
                 _ => Encoding::Bt601,
             },
             full_range: s.full_range != 0,
-            subtitles: s.sub.checked_sub(1).map(|buffer| SubtitleLayer { buffer, rows: (s.sub_rows[0], s.sub_rows[1]) }),
+            subtitles: s.sub.checked_sub(1).map(|buffer| SubtitleLayer {
+                buffer,
+                rows: (s.sub_rows[0], s.sub_rows[1]),
+            }),
         }
     }
 
@@ -382,7 +428,10 @@ impl Ring {
     /// A free slot to decode into, if any.
     pub fn acquire(&self) -> Option<usize> {
         (0..self.slots()).find(|&i| {
-            self.slot(i).state.compare_exchange(FREE, WRITING, Ordering::AcqRel, Ordering::Relaxed).is_ok()
+            self.slot(i)
+                .state
+                .compare_exchange(FREE, WRITING, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
         })
     }
 
@@ -444,14 +493,21 @@ impl Ring {
     pub fn flush(&self) -> u64 {
         let g = self.header().generation.fetch_add(1, Ordering::AcqRel) + 1;
         for i in 0..self.slots() {
-            let _ = self.slot(i).state.compare_exchange(READY, FREE, Ordering::AcqRel, Ordering::Relaxed);
+            let _ = self.slot(i).state.compare_exchange(
+                READY,
+                FREE,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            );
         }
         g
     }
 
     /// How many frames wait to be shown.
     pub fn queued(&self) -> usize {
-        (0..self.slots()).filter(|&i| self.slot(i).state.load(Ordering::Acquire) == READY).count()
+        (0..self.slots())
+            .filter(|&i| self.slot(i).state.load(Ordering::Acquire) == READY)
+            .count()
     }
 
     pub fn set_clock(&self, c: ClockPoint) {
@@ -501,7 +557,9 @@ impl Ring {
                 continue;
             }
             if s.generation.load(Ordering::Relaxed) != gen {
-                let _ = s.state.compare_exchange(READY, FREE, Ordering::AcqRel, Ordering::Relaxed);
+                let _ = s
+                    .state
+                    .compare_exchange(READY, FREE, Ordering::AcqRel, Ordering::Relaxed);
                 continue;
             }
             let pts = s.pts_ns.load(Ordering::Relaxed);
@@ -527,7 +585,10 @@ impl Ring {
         // Claim it first: the player may have flushed it (a seek) and even
         // be writing into it again since it was looked at.
         let c = self.slot(chosen.0);
-        if c.state.compare_exchange(READY, SHOWN, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        if c.state
+            .compare_exchange(READY, SHOWN, Ordering::AcqRel, Ordering::Relaxed)
+            .is_err()
+        {
             return Pick::Keep;
         }
         if c.generation.load(Ordering::Relaxed) != self.generation() {
@@ -546,31 +607,49 @@ impl Ring {
                 // screen until the flip: freed then, see
                 // `release_shown_except`.
                 SHOWN if !planes => {
-                    let _ = s.state.compare_exchange(SHOWN, FREE, Ordering::AcqRel, Ordering::Relaxed);
+                    let _ =
+                        s.state
+                            .compare_exchange(SHOWN, FREE, Ordering::AcqRel, Ordering::Relaxed);
                 }
-                READY if s.pts_ns.load(Ordering::Relaxed) < chosen.1
-                    && s.state.compare_exchange(READY, FREE, Ordering::AcqRel, Ordering::Relaxed).is_ok() =>
+                READY
+                    if s.pts_ns.load(Ordering::Relaxed) < chosen.1
+                        && s.state
+                            .compare_exchange(READY, FREE, Ordering::AcqRel, Ordering::Relaxed)
+                            .is_ok() =>
                 {
                     dropped += 1;
                 }
                 _ => {}
             }
         }
-        Pick::Show { slot: chosen.0, dropped }
+        Pick::Show {
+            slot: chosen.0,
+            dropped,
+        }
     }
 
     /// The screen now shows slot `keep` (the flip happened): every other
     /// shown frame is free again.
     pub fn release_shown_except(&self, keep: usize) {
         for i in (0..self.slots()).filter(|&i| i != keep) {
-            let _ = self.slot(i).state.compare_exchange(SHOWN, FREE, Ordering::AcqRel, Ordering::Relaxed);
+            let _ = self.slot(i).state.compare_exchange(
+                SHOWN,
+                FREE,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            );
         }
     }
 
     /// The shell lets go of what it shows (playback ended).
     pub fn release_shown(&self) {
         for i in 0..self.slots() {
-            let _ = self.slot(i).state.compare_exchange(SHOWN, FREE, Ordering::AcqRel, Ordering::Relaxed);
+            let _ = self.slot(i).state.compare_exchange(
+                SHOWN,
+                FREE,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            );
         }
     }
 }
@@ -607,10 +686,14 @@ mod tests {
         }
         assert!(w.acquire().is_none(), "all four slots taken");
         assert_eq!(r.pick(-1, false), Pick::Keep, "nothing due yet");
-        let Pick::Show { slot, dropped: 0 } = r.pick(10_000_000, false) else { panic!() };
+        let Pick::Show { slot, dropped: 0 } = r.pick(10_000_000, false) else {
+            panic!()
+        };
         assert_eq!(r.frame(slot)[0], 0);
         // The shell fell behind: at 100 ms, the 80 ms frame shows and 40 is dropped.
-        let Pick::Show { slot, dropped } = r.pick(100_000_000, false) else { panic!() };
+        let Pick::Show { slot, dropped } = r.pick(100_000_000, false) else {
+            panic!()
+        };
         assert_eq!((r.frame(slot)[0], dropped), (80, 1));
         // Shown and dropped slots are free again for the player.
         assert_eq!(w.queued(), 1);
@@ -627,7 +710,9 @@ mod tests {
         assert_eq!(w.queued(), 0);
         // Seeked to 5 s while paused: the first frame starts at 5.02 s.
         put(&w, 5020, g);
-        let Pick::Show { slot, .. } = r.pick(5_000_000_000, true) else { panic!() };
+        let Pick::Show { slot, .. } = r.pick(5_000_000_000, true) else {
+            panic!()
+        };
         assert_eq!(r.frame(slot)[0], (5020 % 256) as u8);
         assert_eq!(r.pick(5_000_000_000, true), Pick::Keep);
     }
@@ -636,8 +721,20 @@ mod tests {
     fn plane_frames_stay_shown_until_the_flip_past_them() {
         let w = Ring::create_planes(1920, 1080, 4).unwrap();
         let r = Ring::open(w.path()).unwrap();
-        assert_eq!((r.kind(), r.owner_pid()), (Kind::Planes, Some(std::process::id() as i32)));
-        let s = Surface { fd: 7, width: 3840, height: 2176, fourcc: 1, modifier: 9, planes: 2, offsets: [0, 9, 0, 0], pitches: [7680; 4] };
+        assert_eq!(
+            (r.kind(), r.owner_pid()),
+            (Kind::Planes, Some(std::process::id() as i32))
+        );
+        let s = Surface {
+            fd: 7,
+            width: 3840,
+            height: 2176,
+            fourcc: 1,
+            modifier: 9,
+            planes: 2,
+            offsets: [0, 9, 0, 0],
+            pitches: [7680; 4],
+        };
         w.set_surfaces(1, &[s]);
         w.set_surfaces(1, &[s, Surface { fd: 8, ..s }]);
         assert_eq!(r.surfaces(), (1, vec![s, Surface { fd: 8, ..s }]));
@@ -651,11 +748,23 @@ mod tests {
         };
         for ms in [0, 40] {
             let i = w.acquire().unwrap();
-            w.publish_plane(i, &PlaneFrame { surface: ms as u32 / 40, ..f }, ms * 1_000_000, 0);
+            w.publish_plane(
+                i,
+                &PlaneFrame {
+                    surface: ms as u32 / 40,
+                    ..f
+                },
+                ms * 1_000_000,
+                0,
+            );
         }
-        let Pick::Show { slot: a, .. } = r.pick(0, false) else { panic!() };
+        let Pick::Show { slot: a, .. } = r.pick(0, false) else {
+            panic!()
+        };
         assert_eq!(r.plane_frame(a), PlaneFrame { surface: 0, ..f });
-        let Pick::Show { slot: b, .. } = r.pick(40_000_000, false) else { panic!() };
+        let Pick::Show { slot: b, .. } = r.pick(40_000_000, false) else {
+            panic!()
+        };
         assert_eq!(r.plane_frame(b).surface, 1);
         // Both are still the screen's until it has flipped to the new one.
         assert!(w.acquire().is_some() && w.acquire().is_some() && w.acquire().is_none());
@@ -670,19 +779,44 @@ mod tests {
     fn subtitle_buffers_are_only_drawn_into_while_no_frame_names_them() {
         let w = Ring::create_planes(64, 32, 3).unwrap();
         let r = Ring::open(w.path()).unwrap();
-        let f = PlaneFrame { surface: 0, src: [0; 4], dst: (0, 0, 64, 32), encoding: Encoding::Bt709, full_range: false, subtitles: None };
+        let f = PlaneFrame {
+            surface: 0,
+            src: [0; 4],
+            dst: (0, 0, 64, 32),
+            encoding: Encoding::Bt709,
+            full_range: false,
+            subtitles: None,
+        };
         // Four buffers for three frames: one is always free.
         let b = w.free_subtitle_buffer(None).unwrap();
         w.subtitle_buffer_mut(b as usize)[64 * 4 * 20] = 0xAB;
-        let with = PlaneFrame { subtitles: Some(SubtitleLayer { buffer: b, rows: (20, 30) }), ..f };
+        let with = PlaneFrame {
+            subtitles: Some(SubtitleLayer {
+                buffer: b,
+                rows: (20, 30),
+            }),
+            ..f
+        };
         for ms in [0, 40, 80] {
             let i = w.acquire().unwrap();
             w.publish_plane(i, &with, ms * 1_000_000, 0);
         }
-        assert_ne!(w.free_subtitle_buffer(None), Some(b), "named by waiting frames");
+        assert_ne!(
+            w.free_subtitle_buffer(None),
+            Some(b),
+            "named by waiting frames"
+        );
         assert!(w.free_subtitle_buffer(None).is_some());
-        let Pick::Show { slot, .. } = r.pick(0, false) else { panic!() };
-        assert_eq!(r.plane_frame(slot).subtitles, Some(SubtitleLayer { buffer: b, rows: (20, 30) }));
+        let Pick::Show { slot, .. } = r.pick(0, false) else {
+            panic!()
+        };
+        assert_eq!(
+            r.plane_frame(slot).subtitles,
+            Some(SubtitleLayer {
+                buffer: b,
+                rows: (20, 30)
+            })
+        );
         assert_eq!(r.subtitle_buffer(b as usize)[64 * 4 * 20], 0xAB);
         assert_eq!(r.subtitle_buffer(b as usize).len() % 4096, 0);
     }
@@ -690,7 +824,11 @@ mod tests {
     #[test]
     fn clock_round_trips() {
         let (w, r) = ring();
-        let c = ClockPoint { media_ns: 5_000_000_000, mono_ns: 100, rate: 1 };
+        let c = ClockPoint {
+            media_ns: 5_000_000_000,
+            mono_ns: 100,
+            rate: 1,
+        };
         w.set_clock(c);
         assert_eq!(r.clock(), c);
         assert_eq!(r.clock().at(1_000_100), 5_001_000_000);

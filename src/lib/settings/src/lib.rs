@@ -356,14 +356,20 @@ impl Settings {
     /// A device's settings: what is saved for it, else the defaults for a
     /// device never seen before.
     pub fn audio_device(&self, id: &str) -> AudioDevice {
-        self.audio_devices.get(id).cloned().unwrap_or_else(|| self.new_audio_device(""))
+        self.audio_devices
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| self.new_audio_device(""))
     }
 
     /// What device `id` is called on screen: the name the user gave it, else
     /// `reported` (what it says now), else the name it last reported.
     pub fn audio_name(&self, id: &str, reported: &str) -> String {
         match self.audio_devices.get(id) {
-            Some(AudioDevice { display_name: Some(n), .. }) => n.clone(),
+            Some(AudioDevice {
+                display_name: Some(n),
+                ..
+            }) => n.clone(),
             _ if !reported.is_empty() => reported.into(),
             Some(d) => d.name.clone(),
             None => String::new(),
@@ -377,7 +383,11 @@ impl Settings {
 
     /// Defaults for a newly seen device named `name`.
     pub fn new_audio_device(&self, name: &str) -> AudioDevice {
-        AudioDevice { name: name.into(), surround: self.legacy_surround.unwrap_or(SurroundMode::Auto), ..Default::default() }
+        AudioDevice {
+            name: name.into(),
+            surround: self.legacy_surround.unwrap_or(SurroundMode::Auto),
+            ..Default::default()
+        }
     }
 }
 
@@ -417,7 +427,9 @@ pub const DEFERRED_WRITE: std::time::Duration = std::time::Duration::from_secs(1
 /// tells writes apart even within one tick of the clock.
 fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())))
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())))
 }
 
 /// The file's settings. A missing file means defaults; a corrupt file is
@@ -450,7 +462,11 @@ impl Lock {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("toml.lock"))?;
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path.with_extension("toml.lock"))?;
         if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
             return Err(std::io::Error::last_os_error());
         }
@@ -474,7 +490,13 @@ impl Store {
     pub fn open_at(path: PathBuf) -> Self {
         let stamp = stamp(&path);
         let settings = read(&path);
-        Self { path, settings, stamp, dirty_since: None, pending: Vec::new() }
+        Self {
+            path,
+            settings,
+            stamp,
+            dirty_since: None,
+            pending: Vec::new(),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -560,7 +582,12 @@ impl Store {
         for c in &self.pending {
             c(&mut next);
         }
-        write_atomic(&self.path, toml::to_string_pretty(&next).map_err(std::io::Error::other)?.as_bytes())?;
+        write_atomic(
+            &self.path,
+            toml::to_string_pretty(&next)
+                .map_err(std::io::Error::other)?
+                .as_bytes(),
+        )?;
         self.stamp = stamp(&self.path);
         self.settings = next;
         self.pending.clear();
@@ -608,7 +635,12 @@ impl Reader {
     }
 
     pub fn at(path: PathBuf) -> Self {
-        Self { path, stamp: None, settings: Settings::default(), changed: None }
+        Self {
+            path,
+            stamp: None,
+            settings: Settings::default(),
+            changed: None,
+        }
     }
 
     /// The default settings file, watched: `on_change` runs (on a watcher
@@ -626,7 +658,10 @@ impl Reader {
             on_change();
         });
         match r {
-            Ok(()) => Self { changed: Some(changed), ..Self::at(path) },
+            Ok(()) => Self {
+                changed: Some(changed),
+                ..Self::at(path)
+            },
             Err(e) => {
                 // Read on every `get`: changes still count, at the
                 // caller's next wake.
@@ -640,7 +675,9 @@ impl Reader {
     pub fn get(&mut self) -> &Settings {
         // Watched: told it changed, so read it, whatever its time and size.
         let told = match &self.changed {
-            Some(c) if !c.swap(false, std::sync::atomic::Ordering::AcqRel) => return &self.settings,
+            Some(c) if !c.swap(false, std::sync::atomic::Ordering::AcqRel) => {
+                return &self.settings
+            }
             Some(_) => true,
             None => false,
         };
@@ -692,15 +729,25 @@ mod tests {
     fn power_button_defaults_to_sleep_and_round_trips() {
         assert_eq!(Settings::default().power_button, PowerButton::Sleep);
         let old: Settings = toml::from_str("screen_saver_minutes = 5").unwrap();
-        assert_eq!(old.power_button, PowerButton::Sleep, "files from before the setting");
+        assert_eq!(
+            old.power_button,
+            PowerButton::Sleep,
+            "files from before the setting"
+        );
         for b in PowerButton::ALL {
-            let s = Settings { power_button: b, ..Settings::default() };
+            let s = Settings {
+                power_button: b,
+                ..Settings::default()
+            };
             let text = toml::to_string(&s).unwrap();
             assert_eq!(toml::from_str::<Settings>(&text).unwrap().power_button, b);
         }
-        assert!(toml::to_string(&Settings { power_button: PowerButton::PowerOff, ..Settings::default() })
-            .unwrap()
-            .contains("power_button = \"power-off\""));
+        assert!(toml::to_string(&Settings {
+            power_button: PowerButton::PowerOff,
+            ..Settings::default()
+        })
+        .unwrap()
+        .contains("power_button = \"power-off\""));
     }
 
     #[test]
@@ -708,7 +755,9 @@ mod tests {
         let path = tmp("reader");
         let mut r = Reader::at(path.clone());
         assert_eq!(r.get(), &Settings::default());
-        Store::open_at(path.clone()).update(|s| s.screen_saver_minutes = 30).unwrap();
+        Store::open_at(path.clone())
+            .update(|s| s.screen_saver_minutes = 30)
+            .unwrap();
         assert_eq!(r.get().screen_saver_minutes, 30);
         std::fs::write(&path, "not = [toml").unwrap();
         assert_eq!(r.get(), &Settings::default());
@@ -723,8 +772,11 @@ mod tests {
             let _ = tx.send(());
         });
         assert_eq!(r.get(), &Settings::default());
-        Store::open_at(path.clone()).update(|s| s.screen_saver_minutes = 30).unwrap();
-        rx.recv_timeout(std::time::Duration::from_secs(5)).expect("told about the write");
+        Store::open_at(path.clone())
+            .update(|s| s.screen_saver_minutes = 30)
+            .unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("told about the write");
         assert_eq!(r.get().screen_saver_minutes, 30);
     }
 
@@ -739,10 +791,18 @@ mod tests {
         .unwrap();
         let mut s = Store::open_at(path.clone());
         assert!(s.get().reduce_motion, "known keys still read");
-        assert!(!path.with_extension("toml.bad").exists(), "the file isn't thrown away");
+        assert!(
+            !path.with_extension("toml.bad").exists(),
+            "the file isn't thrown away"
+        );
         s.update(|s| s.screen_saver_minutes = 5).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("future_flag = 3") && text.contains("[future_table]") && text.contains("future_eq"), "{text}");
+        assert!(
+            text.contains("future_flag = 3")
+                && text.contains("[future_table]")
+                && text.contains("future_eq"),
+            "{text}"
+        );
         assert_eq!(Reader::at(path).get().screen_saver_minutes, 5);
     }
 
@@ -774,25 +834,49 @@ mod tests {
         app.update(|s| s.reduce_motion = true).unwrap();
         assert!(!shell.get().reduce_motion, "not seen before a refresh");
         assert!(shell.refresh());
-        assert!(shell.get().reduce_motion && shell.get().screen_saver_minutes == 5, "theirs read, ours kept on top");
+        assert!(
+            shell.get().reduce_motion && shell.get().screen_saver_minutes == 5,
+            "theirs read, ours kept on top"
+        );
         shell.flush().unwrap();
         let on_disk = Store::open_at(path.clone()).get().clone();
         assert!(on_disk.reduce_motion && on_disk.screen_saver_minutes == 5);
         // A write from an old copy doesn't undo the other's change.
         app.update(|s| s.hdr = HdrMode::Off).unwrap();
         let on_disk = Store::open_at(path).get().clone();
-        assert_eq!((on_disk.hdr, on_disk.screen_saver_minutes), (HdrMode::Off, 5));
+        assert_eq!(
+            (on_disk.hdr, on_disk.screen_saver_minutes),
+            (HdrMode::Off, 5)
+        );
         assert!(!app.refresh(), "its own write is not news");
     }
 
     #[test]
     fn audio_device_names() {
         let mut s = Settings::default();
-        assert_eq!(s.audio_name("usb:1", "Headset"), "Headset", "unknown: what it reports");
-        s.audio_devices.insert("usb:1".into(), AudioDevice { name: "Headset".into(), ..Default::default() });
-        assert_eq!(s.audio_name("usb:1", ""), "Headset", "unplugged: what it last reported");
+        assert_eq!(
+            s.audio_name("usb:1", "Headset"),
+            "Headset",
+            "unknown: what it reports"
+        );
+        s.audio_devices.insert(
+            "usb:1".into(),
+            AudioDevice {
+                name: "Headset".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            s.audio_name("usb:1", ""),
+            "Headset",
+            "unplugged: what it last reported"
+        );
         s.audio_devices.get_mut("usb:1").unwrap().display_name = Some("Kitchen".into());
-        assert_eq!(s.audio_name("usb:1", "Headset"), "Kitchen", "the user's name wins");
+        assert_eq!(
+            s.audio_name("usb:1", "Headset"),
+            "Kitchen",
+            "the user's name wins"
+        );
         let text = toml::to_string(&s).unwrap();
         assert!(text.contains("display_name = \"Kitchen\""));
         assert_eq!(toml::from_str::<Settings>(&text).unwrap(), s);
@@ -823,7 +907,9 @@ mod tests {
         let path = tmp("refresh");
         let mut s = Store::open_at(path.clone());
         s.update(|s| s.reduce_motion = true).unwrap();
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("ui_refresh_hz"));
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("ui_refresh_hz"));
         s.update(|s| s.ui_refresh_hz = Some(50.0)).unwrap();
         assert_eq!(Store::open_at(path.clone()).get().ui_refresh_hz, Some(50.0));
         s.update(|s| s.ui_resolution = Some((1920, 1080))).unwrap();
@@ -835,25 +921,43 @@ mod tests {
         let path = tmp("audio");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         // A file from before per-device audio settings.
-        std::fs::write(&path, "surround = \"stereo\"\n[audio_delay_ms]\n\"hdmi:0:0\" = 40\n").unwrap();
+        std::fs::write(
+            &path,
+            "surround = \"stereo\"\n[audio_delay_ms]\n\"hdmi:0:0\" = 40\n",
+        )
+        .unwrap();
         let mut s = Store::open_at(path.clone());
-        assert_eq!(s.get().audio_device("usb:1234:abcd:Headset").surround, SurroundMode::Stereo);
+        assert_eq!(
+            s.get().audio_device("usb:1234:abcd:Headset").surround,
+            SurroundMode::Stereo
+        );
         s.update(|s| {
             let mut tv = s.new_audio_device("Living room TV");
             tv.surround = SurroundMode::Auto;
             tv.passthrough_off = vec!["dts".into()];
-            s.audio_devices.insert("hdmi:4c2d0f71:Living room TV".into(), tv);
+            s.audio_devices
+                .insert("hdmi:4c2d0f71:Living room TV".into(), tv);
             let mut hp = s.new_audio_device("Headset");
             hp.delay_ms = 60;
             s.audio_devices.insert("usb:1234:abcd:Headset".into(), hp);
         })
         .unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("audio_delay_ms") && !text.starts_with("surround"), "{text}");
+        assert!(
+            !text.contains("audio_delay_ms") && !text.starts_with("surround"),
+            "{text}"
+        );
         let s = Store::open_at(path).get().clone();
-        assert_eq!(s.audio_device("hdmi:4c2d0f71:Living room TV").passthrough_off, vec!["dts".to_string()]);
+        assert_eq!(
+            s.audio_device("hdmi:4c2d0f71:Living room TV")
+                .passthrough_off,
+            vec!["dts".to_string()]
+        );
         assert_eq!(s.audio_device("usb:1234:abcd:Headset").delay_ms, 60);
-        assert_eq!(s.audio_device("usb:1234:abcd:Headset").surround, SurroundMode::Stereo);
+        assert_eq!(
+            s.audio_device("usb:1234:abcd:Headset").surround,
+            SurroundMode::Stereo
+        );
     }
 
     #[test]
@@ -861,7 +965,10 @@ mod tests {
         let old: Settings = toml::from_str("reduce_motion = true").unwrap();
         assert_eq!(old.keyboard_layout, KeyboardLayout::Us);
         for layout in KeyboardLayout::ALL {
-            let settings = Settings { keyboard_layout: layout, ..old.clone() };
+            let settings = Settings {
+                keyboard_layout: layout,
+                ..old.clone()
+            };
             let restored: Settings = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
             assert_eq!(restored, settings);
         }
@@ -871,7 +978,11 @@ mod tests {
     fn former_film_only_value_reads_as_always_and_keeps_other_settings() {
         let path = tmp("film-only");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "match_frame_rate = \"film-only\"\nreduce_motion = true\n").unwrap();
+        std::fs::write(
+            &path,
+            "match_frame_rate = \"film-only\"\nreduce_motion = true\n",
+        )
+        .unwrap();
         let s = Store::open_at(path.clone());
         assert_eq!(s.get().match_frame_rate, FrameRateMatching::Always);
         assert!(s.get().reduce_motion, "the rest of the file is not reset");

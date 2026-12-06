@@ -20,7 +20,10 @@ const LEASE_ADDR: Ipv4Addr = Ipv4Addr::new(192, 168, 77, 10);
 
 fn device_path(conn: &Connection, iface: &str) -> Option<String> {
     let objs = managed_objects(conn, "net.connman.iwd", "/").ok()?;
-    objs.iter().find_map(|(p, ifs)| (prop::<String>(ifs.get("net.connman.iwd.Device")?, "Name")? == iface).then(|| p.to_string()))
+    objs.iter().find_map(|(p, ifs)| {
+        (prop::<String>(ifs.get("net.connman.iwd.Device")?, "Name")? == iface)
+            .then(|| p.to_string())
+    })
 }
 
 pub fn run(iface: &str) -> ! {
@@ -47,7 +50,13 @@ pub fn run(iface: &str) -> ! {
         log::error!("testbed: {iface}: cannot switch to access point mode: {e}");
     }
     loop {
-        match conn.call_method(Some("net.connman.iwd"), dev.as_str(), Some("net.connman.iwd.AccessPoint"), "Start", &(SSID, PASSPHRASE)) {
+        match conn.call_method(
+            Some("net.connman.iwd"),
+            dev.as_str(),
+            Some("net.connman.iwd.AccessPoint"),
+            "Start",
+            &(SSID, PASSPHRASE),
+        ) {
             Ok(_) => break,
             Err(e) => {
                 log::warn!("testbed: starting the access point: {e}");
@@ -88,8 +97,14 @@ fn serve_dhcp(iface: &str) -> ! {
         if n < 240 || p[0] != 1 || p[236..240] != [99, 130, 83, 99] {
             continue;
         }
-        let Some(kind) = option(p, 53).and_then(|v| v.first().copied()) else { continue };
-        log::info!("testbed: DHCP {} from {:02x?}", if kind == 1 { "discover" } else { "request" }, &p[28..34]);
+        let Some(kind) = option(p, 53).and_then(|v| v.first().copied()) else {
+            continue;
+        };
+        log::info!(
+            "testbed: DHCP {} from {:02x?}",
+            if kind == 1 { "discover" } else { "request" },
+            &p[28..34]
+        );
         let reply_kind = match kind {
             1 => 2, // DISCOVER -> OFFER
             3 => 5, // REQUEST -> ACK
@@ -106,9 +121,17 @@ fn serve_dhcp(iface: &str) -> ! {
         r[28..44].copy_from_slice(&p[28..44]); // chaddr
         r[236..240].copy_from_slice(&[99, 130, 83, 99]);
         let a = AP_ADDR.octets();
-        r.extend_from_slice(&[53, 1, reply_kind, 54, 4, a[0], a[1], a[2], a[3], 51, 4, 0, 0, 0x0e, 0x10]);
-        r.extend_from_slice(&[1, 4, 255, 255, 255, 0, 3, 4, a[0], a[1], a[2], a[3], 6, 4, a[0], a[1], a[2], a[3], 255]);
-        if sock.send_to(&r, SocketAddrV4::new(Ipv4Addr::BROADCAST, 68)).is_ok() && reply_kind == 5 {
+        r.extend_from_slice(&[
+            53, 1, reply_kind, 54, 4, a[0], a[1], a[2], a[3], 51, 4, 0, 0, 0x0e, 0x10,
+        ]);
+        r.extend_from_slice(&[
+            1, 4, 255, 255, 255, 0, 3, 4, a[0], a[1], a[2], a[3], 6, 4, a[0], a[1], a[2], a[3], 255,
+        ]);
+        if sock
+            .send_to(&r, SocketAddrV4::new(Ipv4Addr::BROADCAST, 68))
+            .is_ok()
+            && reply_kind == 5
+        {
             log::info!("testbed: leased {LEASE_ADDR}");
         }
     }

@@ -53,12 +53,20 @@ pub struct Follower {
 impl Follower {
     /// Follow `service`'s objects (its ObjectManager at `root`) on `bus`;
     /// `changed` runs, on the follower's threads, after every change.
-    pub fn start(bus: &'static SystemBus, service: &'static str, root: &'static str, changed: impl Fn() + Send + Sync + 'static) -> Self {
-        let f = Self { tree: Arc::default() };
+    pub fn start(
+        bus: &'static SystemBus,
+        service: &'static str,
+        root: &'static str,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        let f = Self {
+            tree: Arc::default(),
+        };
         let changed: Changed = Arc::new(changed);
         let tree = f.tree.clone();
-        let spawned =
-            std::thread::Builder::new().name(format!("follow {service}")).spawn(move || run(bus, service, root, &tree, &changed));
+        let spawned = std::thread::Builder::new()
+            .name(format!("follow {service}"))
+            .spawn(move || run(bus, service, root, &tree, &changed));
         if let Err(e) = spawned {
             log::error!("dbus: can't follow {service}: {e}");
         }
@@ -73,7 +81,13 @@ impl Follower {
 }
 
 /// Follow forever, one bus connection after another.
-fn run(bus: &'static SystemBus, service: &'static str, root: &'static str, tree: &Arc<Mutex<Tree>>, changed: &Changed) {
+fn run(
+    bus: &'static SystemBus,
+    service: &'static str,
+    root: &'static str,
+    tree: &Arc<Mutex<Tree>>,
+    changed: &Changed,
+) {
     loop {
         let conn = bus.wait();
         if let Err(e) = follow(&conn, service, root, tree, changed) {
@@ -89,8 +103,17 @@ fn run(bus: &'static SystemBus, service: &'static str, root: &'static str, tree:
 }
 
 /// Follow on one connection, until it breaks.
-fn follow(conn: &Connection, service: &'static str, root: &'static str, tree: &Arc<Mutex<Tree>>, changed: &Changed) -> zbus::Result<()> {
-    let signals = MatchRule::builder().msg_type(Type::Signal).sender(service)?.build();
+fn follow(
+    conn: &Connection,
+    service: &'static str,
+    root: &'static str,
+    tree: &Arc<Mutex<Tree>>,
+    changed: &Changed,
+) -> zbus::Result<()> {
+    let signals = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(service)?
+        .build();
     let signals = MessageIterator::for_match_rule(signals, conn, Some(QUEUE))?;
     let owners = MatchRule::builder()
         .msg_type(Type::Signal)
@@ -104,14 +127,19 @@ fn follow(conn: &Connection, service: &'static str, root: &'static str, tree: &A
     // Owner changes on their own thread; it ends with the connection.
     {
         let (conn, tree, changed) = (conn.clone(), tree.clone(), changed.clone());
-        std::thread::Builder::new().name(format!("owner {service}")).spawn(move || {
-            for msg in owners.flatten() {
-                let Ok((_, _, new)) = msg.body().deserialize::<(String, String, String)>() else { continue };
-                let new = (!new.is_empty()).then_some(new);
-                reload(&conn, service, root, &tree, new);
-                changed();
-            }
-        })?;
+        std::thread::Builder::new()
+            .name(format!("owner {service}"))
+            .spawn(move || {
+                for msg in owners.flatten() {
+                    let Ok((_, _, new)) = msg.body().deserialize::<(String, String, String)>()
+                    else {
+                        continue;
+                    };
+                    let new = (!new.is_empty()).then_some(new);
+                    reload(&conn, service, root, &tree, new);
+                    changed();
+                }
+            })?;
     }
 
     // Now that every change is queued: who owns it, and what it has.
@@ -127,16 +155,21 @@ fn follow(conn: &Connection, service: &'static str, root: &'static str, tree: &A
         if t.owner.is_none() || from != t.owner {
             continue;
         }
-        let Some(objects) = t.objects.as_mut() else { continue };
+        let Some(objects) = t.objects.as_mut() else {
+            continue;
+        };
         let member = header.member().map(|m| m.as_str()).unwrap_or_default();
         let applied = match (header.interface().map(|i| i.as_str()), member) {
-            (Some("org.freedesktop.DBus.ObjectManager"), "InterfacesAdded") => {
-                msg.body().deserialize::<(OwnedObjectPath, HashMap<String, Props>)>().map(|(path, ifaces)| {
+            (Some("org.freedesktop.DBus.ObjectManager"), "InterfacesAdded") => msg
+                .body()
+                .deserialize::<(OwnedObjectPath, HashMap<String, Props>)>()
+                .map(|(path, ifaces)| {
                     objects.entry(path).or_default().extend(ifaces);
-                })
-            }
-            (Some("org.freedesktop.DBus.ObjectManager"), "InterfacesRemoved") => {
-                msg.body().deserialize::<(OwnedObjectPath, Vec<String>)>().map(|(path, ifaces)| {
+                }),
+            (Some("org.freedesktop.DBus.ObjectManager"), "InterfacesRemoved") => msg
+                .body()
+                .deserialize::<(OwnedObjectPath, Vec<String>)>()
+                .map(|(path, ifaces)| {
                     if let Some(o) = objects.get_mut(&path) {
                         for i in &ifaces {
                             o.remove(i);
@@ -145,20 +178,24 @@ fn follow(conn: &Connection, service: &'static str, root: &'static str, tree: &A
                             objects.remove(&path);
                         }
                     }
-                })
-            }
+                }),
             (Some("org.freedesktop.DBus.Properties"), "PropertiesChanged") => {
-                let Some(path) = header.path().map(|p| OwnedObjectPath::from(p.to_owned())) else { continue };
-                msg.body().deserialize::<(String, Props, Vec<String>)>().map(|(iface, set, gone)| {
-                    // An interface the copy doesn't have yet is added by
-                    // its InterfacesAdded; changes to it come after.
-                    if let Some(props) = objects.get_mut(&path).and_then(|o| o.get_mut(&iface)) {
-                        props.extend(set);
-                        for g in &gone {
-                            props.remove(g);
+                let Some(path) = header.path().map(|p| OwnedObjectPath::from(p.to_owned())) else {
+                    continue;
+                };
+                msg.body()
+                    .deserialize::<(String, Props, Vec<String>)>()
+                    .map(|(iface, set, gone)| {
+                        // An interface the copy doesn't have yet is added by
+                        // its InterfacesAdded; changes to it come after.
+                        if let Some(props) = objects.get_mut(&path).and_then(|o| o.get_mut(&iface))
+                        {
+                            props.extend(set);
+                            for g in &gone {
+                                props.remove(g);
+                            }
                         }
-                    }
-                })
+                    })
             }
             _ => continue,
         };
@@ -168,7 +205,9 @@ fn follow(conn: &Connection, service: &'static str, root: &'static str, tree: &A
             Err(e) => log::debug!("dbus: {service}: unreadable {member} signal: {e}"),
         }
     }
-    Err(zbus::Error::InputOutput(Arc::new(std::io::Error::other("connection closed"))))
+    Err(zbus::Error::InputOutput(Arc::new(std::io::Error::other(
+        "connection closed",
+    ))))
 }
 
 /// The service is now owned by `owner`: read its objects again (or forget

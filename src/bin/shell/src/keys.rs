@@ -3,7 +3,11 @@
 use tvos_ipc::Action;
 
 #[cfg(feature = "desktop")]
-pub fn desktop_key(text: &str, repeat: bool, shortcuts: &tvos_policy::Keymap) -> tvos_input::InputEvent {
+pub fn desktop_key(
+    text: &str,
+    repeat: bool,
+    shortcuts: &tvos_policy::Keymap,
+) -> tvos_input::InputEvent {
     use slint::platform::Key;
 
     let is = |k: Key| text == slint::SharedString::from(k).as_str();
@@ -65,6 +69,9 @@ pub fn load_optional_keymap(name: &str) -> tvos_policy::Keymap {
 mod tests {
     #[test]
     fn unreadable_optional_map_leaves_an_empty_map() {
-        assert_eq!(super::load_optional_keymap("\0"), tvos_policy::Keymap::default());
+        assert_eq!(
+            super::load_optional_keymap("\0"),
+            tvos_policy::Keymap::default()
+        );
     }
 }

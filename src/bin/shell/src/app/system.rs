@@ -4,7 +4,9 @@
 //! system apps use (decision 0022).
 
 use super::*;
-use tvos_ipc::app::{DisplayInfo, InputDeviceInfo, PowerAction, SystemEvent, SystemRequest, WireMode};
+use tvos_ipc::app::{
+    DisplayInfo, InputDeviceInfo, PowerAction, SystemEvent, SystemRequest, WireMode,
+};
 use tvos_settings::outputs;
 
 /// One output in Quick settings' list.
@@ -25,7 +27,10 @@ pub(super) struct AudioPage {
 
 impl AudioPage {
     pub(super) fn enabled(&self) -> Vec<bool> {
-        self.options.iter().map(|o| o.unavailable.is_none()).collect()
+        self.options
+            .iter()
+            .map(|o| o.unavailable.is_none())
+            .collect()
     }
 
     pub(super) fn rows(&self) -> Vec<ChoiceRow> {
@@ -61,11 +66,19 @@ pub(super) const MODE_CONFIRM_SECS: u64 = 15;
 /// A mode change in words: the rate alone when only it changes ("50 Hz"),
 /// else the whole mode ("2160p 60 Hz").
 pub(super) fn mode_change_label(from: Mode, to: Mode) -> String {
-    if from.size() == to.size() { to.rate_label() } else { to.label() }
+    if from.size() == to.size() {
+        to.rate_label()
+    } else {
+        to.label()
+    }
 }
 
 pub(super) fn wire(m: Mode) -> WireMode {
-    WireMode { width: m.width, height: m.height, refresh: m.refresh }
+    WireMode {
+        width: m.width,
+        height: m.height,
+        refresh: m.refresh,
+    }
 }
 
 impl Shell {
@@ -76,7 +89,13 @@ impl Shell {
         let s = self.store.get();
         let list = outputs::device_list(s, self.audio.as_ref());
         // What Auto picks: audiod's choice when no device is preferred.
-        let latest = self.audio.as_ref().and_then(|a| if s.audio_output.is_none() { a.active.clone() } else { None });
+        let latest = self.audio.as_ref().and_then(|a| {
+            if s.audio_output.is_none() {
+                a.active.clone()
+            } else {
+                None
+            }
+        });
         let auto_name = latest.and_then(|id| list.iter().find(|d| d.0 == id).map(|d| d.1.clone()));
         let mut options = vec![AudioOption {
             label: match auto_name {
@@ -95,9 +114,17 @@ impl Shell {
                 (None, Some(Err(why))) => Some(why),
                 (None, None) => Some("Not connected. Plug it in to choose it.".to_string()),
             };
-            options.push(AudioOption { label: name.clone(), unavailable, device: Some(i) });
+            options.push(AudioOption {
+                label: name.clone(),
+                unavailable,
+                device: Some(i),
+            });
         }
-        let current = s.audio_output.as_ref().and_then(|p| list.iter().position(|d| &d.0 == p)).map_or(0, |i| i + 1);
+        let current = s
+            .audio_output
+            .as_ref()
+            .and_then(|p| list.iter().position(|d| &d.0 == p))
+            .map_or(0, |i| i + 1);
         AudioPage { options, current }
     }
 
@@ -108,9 +135,15 @@ impl Shell {
         let s = self.store.get();
         let list = outputs::device_list(s, self.audio.as_ref());
         // (id, name, connected)
-        let dev = index.and_then(|i| list.get(i).map(|d| (d.0.clone(), d.1.clone(), d.2.is_some())));
+        let dev = index.and_then(|i| {
+            list.get(i)
+                .map(|d| (d.0.clone(), d.1.clone(), d.2.is_some()))
+        });
         if let Some((id, name, false)) = &dev {
-            if let (Some(Ok(())), Some(address)) = (outputs::bt_connectable(s, self.bt.as_ref(), id), outputs::bt_address(id)) {
+            if let (Some(Ok(())), Some(address)) = (
+                outputs::bt_connectable(s, self.bt.as_ref(), id),
+                outputs::bt_address(id),
+            ) {
                 let address = address.to_string();
                 self.bt_request(BtRequest::Connect { address });
                 self.flash(format!("Connecting to {name}…"), 1);
@@ -126,7 +159,10 @@ impl Shell {
             Ok(BtResponse::Error { message }) => Some((message, 2)),
             Err(e) => {
                 log::warn!("btd unreachable: {e}");
-                Some(("The Bluetooth service isn't responding. Try again.".to_string(), 2))
+                Some((
+                    "The Bluetooth service isn't responding. Try again.".to_string(),
+                    2,
+                ))
             }
             _ => None,
         });
@@ -138,11 +174,18 @@ impl Shell {
     /// failed.
     pub(super) fn net_changed(&mut self, n: Option<NetStatus>) {
         let connected = |s: &Option<NetStatus>, name: &str| {
-            s.as_ref().is_some_and(|n| n.interfaces.iter().any(|i| i.name == name && i.state == LinkState::Connected))
+            s.as_ref().is_some_and(|n| {
+                n.interfaces
+                    .iter()
+                    .any(|i| i.name == name && i.state == LinkState::Connected)
+            })
         };
         if let Some(new) = &n {
             for i in &new.interfaces {
-                if i.state == LinkState::Connected && self.net.is_some() && !connected(&self.net, &i.name) {
+                if i.state == LinkState::Connected
+                    && self.net.is_some()
+                    && !connected(&self.net, &i.name)
+                {
                     let what = match (&i.kind, new.wifi.as_ref().map(|w| &w.state)) {
                         (LinkKind::Wifi, Some(WifiState::Connected { ssid })) => ssid.clone(),
                         (LinkKind::Wifi, _) => "Wi-Fi".into(),
@@ -171,14 +214,22 @@ impl Shell {
                 let was = old.devices.iter().find(|o| o.address == d.address);
                 match (was.map(|o| o.connected), d.connected) {
                     // Kept: a device dropping out is worth finding later.
-                    (Some(false) | None, true) => toasts.push((format!("{} connected", d.name), 0, false)),
-                    (Some(true), false) => toasts.push((format!("{} disconnected", d.name), 1, true)),
+                    (Some(false) | None, true) => {
+                        toasts.push((format!("{} connected", d.name), 0, false))
+                    }
+                    (Some(true), false) => {
+                        toasts.push((format!("{} disconnected", d.name), 1, true))
+                    }
                     _ => {}
                 }
             }
             if let Some(p) = &new.prompt {
                 if old.prompt.as_ref() != Some(p) {
-                    toasts.push((format!("Type {} on {}, then press Enter", p.code, p.name), 1, false));
+                    toasts.push((
+                        format!("Type {} on {}, then press Enter", p.code, p.name),
+                        1,
+                        false,
+                    ));
                 }
             }
         }
@@ -212,7 +263,13 @@ impl Shell {
         let fresh: Vec<(String, String)> = st
             .outputs
             .iter()
-            .filter(|o| self.store.get().audio_devices.get(&o.id).is_none_or(|d| d.name != o.name))
+            .filter(|o| {
+                self.store
+                    .get()
+                    .audio_devices
+                    .get(&o.id)
+                    .is_none_or(|d| d.name != o.name)
+            })
             .map(|o| (o.id.clone(), o.name.clone()))
             .collect();
         if !fresh.is_empty() {
@@ -227,7 +284,11 @@ impl Shell {
             }
         }
         if before.is_some() && st.active != before {
-            if let Some(o) = st.active.as_ref().and_then(|id| st.outputs.iter().find(|o| &o.id == id)) {
+            if let Some(o) = st
+                .active
+                .as_ref()
+                .and_then(|id| st.outputs.iter().find(|o| &o.id == id))
+            {
                 let name = self.store.get().audio_name(&o.id, &o.name);
                 self.flash(format!("Sound on {name}"), 0);
             }
@@ -247,18 +308,33 @@ impl Shell {
                 1 => v[0].clone(),
                 _ => format!("{} and {}", v[..v.len() - 1].join(", "), v[v.len() - 1]),
             };
-            let added: Vec<&Volume> = volumes.iter().filter(|v| !old.iter().any(|o| o.id == v.id)).collect();
-            let removed: Vec<String> = old.iter().filter(|o| !volumes.iter().any(|v| v.id == o.id)).map(name).collect();
-            let (ok, bad): (Vec<&Volume>, Vec<&Volume>) = added.into_iter().partition(|v| v.state != VolumeState::Unsupported);
+            let added: Vec<&Volume> = volumes
+                .iter()
+                .filter(|v| !old.iter().any(|o| o.id == v.id))
+                .collect();
+            let removed: Vec<String> = old
+                .iter()
+                .filter(|o| !volumes.iter().any(|v| v.id == o.id))
+                .map(name)
+                .collect();
+            let (ok, bad): (Vec<&Volume>, Vec<&Volume>) = added
+                .into_iter()
+                .partition(|v| v.state != VolumeState::Unsupported);
             if !removed.is_empty() {
                 let verb = if removed.len() == 1 { "was" } else { "were" };
                 self.flash(format!("{} {verb} removed", names(removed)), 1);
             }
             if let Some(v) = bad.first() {
-                self.toast(format!("{}: {} drives aren't supported", name(v), v.format), 2);
+                self.toast(
+                    format!("{}: {} drives aren't supported", name(v), v.format),
+                    2,
+                );
             }
             if !ok.is_empty() {
-                self.flash(format!("{} connected", names(ok.iter().map(|v| name(v)).collect())), 0);
+                self.flash(
+                    format!("{} connected", names(ok.iter().map(|v| name(v)).collect())),
+                    0,
+                );
             }
         }
         self.volumes = Some(volumes);
@@ -290,8 +366,15 @@ impl Shell {
 
     /// Try a resolution and refresh rate (asked by `app`) and ask the
     /// viewer to keep it.
-    pub(super) fn pick_mode(&mut self, size: Option<(u32, u32)>, hz: Option<f64>, app: Option<u64>) {
-        let (Some(previous), Some(mode)) = (self.display().map(|d| d.ui_mode), self.mode_for(size, hz)) else {
+    pub(super) fn pick_mode(
+        &mut self,
+        size: Option<(u32, u32)>,
+        hz: Option<f64>,
+        app: Option<u64>,
+    ) {
+        let (Some(previous), Some(mode)) =
+            (self.display().map(|d| d.ui_mode), self.mode_for(size, hz))
+        else {
             log::warn!("display: no mode for {size:?} at {hz:?} Hz");
             return self.mode_result(app, false, "No display is owned here".into());
         };
@@ -312,7 +395,11 @@ impl Shell {
         self.mode_switched = false;
         match self.set_ui_mode(mode) {
             Ok(()) => {
-                log::info!("display: trying {} (was {})", mode.label(), previous.label());
+                log::info!(
+                    "display: trying {} (was {})",
+                    mode.label(),
+                    previous.label()
+                );
                 self.mode_confirm = Some(ModeConfirm {
                     previous,
                     new_mode: mode,
@@ -321,11 +408,17 @@ impl Shell {
                     deadline: Instant::now() + Duration::from_secs(MODE_CONFIRM_SECS),
                     app,
                 });
-                self.nav.dialog = Some(Dialog { kind: DialogKind::ConfirmMode, focus: CONFIRM_REVERT });
+                self.nav.dialog = Some(Dialog {
+                    kind: DialogKind::ConfirmMode,
+                    focus: CONFIRM_REVERT,
+                });
             }
             Err(e) => {
                 log::warn!("display: can't switch to {}: {e}", mode.label());
-                let text = format!("The TV couldn't switch to {}", mode_change_label(previous, mode));
+                let text = format!(
+                    "The TV couldn't switch to {}",
+                    mode_change_label(previous, mode)
+                );
                 self.toast(text.clone(), 2);
                 self.mode_result(app, false, text);
             }
@@ -337,7 +430,9 @@ impl Shell {
         if !keep {
             return self.mode_revert("not kept");
         }
-        let Some(c) = self.mode_confirm.take() else { return };
+        let Some(c) = self.mode_confirm.take() else {
+            return;
+        };
         let (size, hz) = (c.new_size, c.new_hz);
         let saved = self.store.update(move |s| {
             s.ui_resolution = size;
@@ -353,8 +448,14 @@ impl Shell {
 
     /// Go back to the mode from before the pending change.
     pub(super) fn mode_revert(&mut self, why: &str) {
-        let Some(c) = self.mode_confirm.take() else { return };
-        if self.nav.dialog.is_some_and(|d| d.kind == DialogKind::ConfirmMode) {
+        let Some(c) = self.mode_confirm.take() else {
+            return;
+        };
+        if self
+            .nav
+            .dialog
+            .is_some_and(|d| d.kind == DialogKind::ConfirmMode)
+        {
             self.nav.dialog = None;
         }
         let text = match self.set_ui_mode(c.previous) {
@@ -365,8 +466,14 @@ impl Shell {
                 t
             }
             Err(e) => {
-                log::warn!("display: can't go back to {} ({why}): {e}", c.previous.label());
-                let t = format!("Couldn't go back to {}", mode_change_label(c.new_mode, c.previous));
+                log::warn!(
+                    "display: can't go back to {} ({why}): {e}",
+                    c.previous.label()
+                );
+                let t = format!(
+                    "Couldn't go back to {}",
+                    mode_change_label(c.new_mode, c.previous)
+                );
                 self.toast(t.clone(), 2);
                 t
             }
@@ -459,14 +566,24 @@ impl Shell {
         if !self.apps.running.iter().any(|r| r.system_events) {
             return;
         }
-        let news = (self.display_info(), self.input_devices_info(), self.app_infos());
+        let news = (
+            self.display_info(),
+            self.input_devices_info(),
+            self.app_infos(),
+        );
         if self.apps.news.as_ref() == Some(&news) {
             return;
         }
         let events = [
-            SystemEvent::Display { display: news.0.clone() },
-            SystemEvent::InputDevices { devices: news.1.clone() },
-            SystemEvent::Apps { apps: news.2.clone() },
+            SystemEvent::Display {
+                display: news.0.clone(),
+            },
+            SystemEvent::InputDevices {
+                devices: news.1.clone(),
+            },
+            SystemEvent::Apps {
+                apps: news.2.clone(),
+            },
         ];
         self.send_news(&events);
         self.apps.news = Some(news);
@@ -475,9 +592,15 @@ impl Shell {
     /// The system's news as it is now.
     pub(super) fn system_news_events(&self) -> [SystemEvent; 3] {
         [
-            SystemEvent::Display { display: self.display_info() },
-            SystemEvent::InputDevices { devices: self.input_devices_info() },
-            SystemEvent::Apps { apps: self.app_infos() },
+            SystemEvent::Display {
+                display: self.display_info(),
+            },
+            SystemEvent::InputDevices {
+                devices: self.input_devices_info(),
+            },
+            SystemEvent::Apps {
+                apps: self.app_infos(),
+            },
         ]
     }
 
@@ -491,10 +614,20 @@ impl Shell {
 
     /// A system API request from the app of run `generation`.
     pub(super) fn system_request(&mut self, generation: u64, req: SystemRequest) {
-        let Some(r) = self.apps.running.iter_mut().find(|r| r.generation == generation) else { return };
+        let Some(r) = self
+            .apps
+            .running
+            .iter_mut()
+            .find(|r| r.generation == generation)
+        else {
+            return;
+        };
         let system = self.apps.registry.get(&r.id).is_some_and(|a| a.system());
         if !system {
-            log::warn!("apps: {} isn't a system app and used the system API: stopped", r.id);
+            log::warn!(
+                "apps: {} isn't a system app and used the system API: stopped",
+                r.id
+            );
             r.kill();
             return;
         }
@@ -504,7 +637,10 @@ impl Shell {
                 r.system_events = true;
                 self.system_news();
             }
-            SystemRequest::SetUiMode { resolution, refresh_hz } => self.pick_mode(resolution, refresh_hz, Some(generation)),
+            SystemRequest::SetUiMode {
+                resolution,
+                refresh_hz,
+            } => self.pick_mode(resolution, refresh_hz, Some(generation)),
             SystemRequest::PowerMenu { focus } => {
                 self.nav.dialog = Some(Dialog {
                     kind: DialogKind::Power,

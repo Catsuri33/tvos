@@ -7,29 +7,56 @@ use std::time::Duration;
 use tvos_ipc::*;
 
 pub fn start() {
-    follow("netd", NetRequest::Subscribe, |r: NetResponse| match r {
-        NetResponse::Status(s) => Some(Update::Net(Some(s))),
-        _ => None,
-    }, || Update::Net(None));
-    follow("btd", BtRequest::Subscribe, |r: BtResponse| match r {
-        BtResponse::Status(s) => Some(Update::Bt(Some(s))),
-        _ => None,
-    }, || Update::Bt(None));
-    follow("audiod", AudioRequest::Subscribe, |r: AudioResponse| match r {
-        AudioResponse::Status(s) => Some(Update::Audio(Some(s))),
-        _ => None,
-    }, || Update::Audio(None));
-    follow("init", InitRequest::Subscribe, |r: InitResponse| match r {
-        InitResponse::Services { services } => Some(Update::Services(Some(services))),
-        _ => None,
-    }, || Update::Services(None));
-    follow("cecd", CecRequest::Subscribe, |r: CecResponse| match r {
-        CecResponse::Status(s) => Some(Update::Cec(Some(s))),
-        _ => None,
-    }, || Update::Cec(None));
+    follow(
+        "netd",
+        NetRequest::Subscribe,
+        |r: NetResponse| match r {
+            NetResponse::Status(s) => Some(Update::Net(Some(s))),
+            _ => None,
+        },
+        || Update::Net(None),
+    );
+    follow(
+        "btd",
+        BtRequest::Subscribe,
+        |r: BtResponse| match r {
+            BtResponse::Status(s) => Some(Update::Bt(Some(s))),
+            _ => None,
+        },
+        || Update::Bt(None),
+    );
+    follow(
+        "audiod",
+        AudioRequest::Subscribe,
+        |r: AudioResponse| match r {
+            AudioResponse::Status(s) => Some(Update::Audio(Some(s))),
+            _ => None,
+        },
+        || Update::Audio(None),
+    );
+    follow(
+        "init",
+        InitRequest::Subscribe,
+        |r: InitResponse| match r {
+            InitResponse::Services { services } => Some(Update::Services(Some(services))),
+            _ => None,
+        },
+        || Update::Services(None),
+    );
+    follow(
+        "cecd",
+        CecRequest::Subscribe,
+        |r: CecResponse| match r {
+            CecResponse::Status(s) => Some(Update::Cec(Some(s))),
+            _ => None,
+        },
+        || Update::Cec(None),
+    );
     // The shell writes settings too (volume, audio output, the menus' mode).
     let path = tvos_settings::data_dir().join("settings.toml");
-    if let Err(e) = tvos_watch::on_change(&path, || crate::later(|s| s.update(Update::SettingsFile))) {
+    if let Err(e) =
+        tvos_watch::on_change(&path, || crate::later(|s| s.update(Update::SettingsFile)))
+    {
         log::warn!("{}: can't watch ({e})", path.display());
     }
 }
@@ -77,16 +104,21 @@ fn follow<Req, Msg>(
 }
 
 /// Fire-and-forget request; the reply (or error) goes to `done`.
-pub fn request<Req, Resp>(service: &'static str, req: Req, done: impl FnOnce(Result<Resp, String>) + Send + 'static)
-where
+pub fn request<Req, Resp>(
+    service: &'static str,
+    req: Req,
+    done: impl FnOnce(Result<Resp, String>) + Send + 'static,
+) where
     Req: serde::Serialize + Send + 'static,
     Resp: serde::de::DeserializeOwned + Send + 'static,
 {
     std::thread::spawn(move || {
         let r = (|| {
             let mut c = Connection::connect(service).map_err(|e| format!("{service}: {e}"))?;
-            c.set_read_timeout(Some(Duration::from_secs(3))).map_err(|e| e.to_string())?;
-            c.call::<Req, Resp>(&req).map_err(|e| format!("{service}: {e}"))
+            c.set_read_timeout(Some(Duration::from_secs(3)))
+                .map_err(|e| e.to_string())?;
+            c.call::<Req, Resp>(&req)
+                .map_err(|e| format!("{service}: {e}"))
         })();
         done(r);
     });

@@ -128,14 +128,22 @@ pub fn prepare(item: Item, dir: &Path) -> Option<Featured> {
             None
         }
     });
-    Some(Featured { item, backdrop, logo })
+    Some(Featured {
+        item,
+        backdrop,
+        logo,
+    })
 }
 
 /// A featured title an app published (decision 0022), as Home shows them.
 pub fn from_app(title: &str, d: &tvos_ipc::app::FeaturedDetails) -> Item {
     Item {
         title: title.into(),
-        kind: if d.kind == "series" { Kind::Series } else { Kind::Movie },
+        kind: if d.kind == "series" {
+            Kind::Series
+        } else {
+            Kind::Movie
+        },
         year: d.year,
         genres: d.genres.clone(),
         runtime_min: d.runtime_min,
@@ -149,7 +157,10 @@ pub fn from_app(title: &str, d: &tvos_ipc::app::FeaturedDetails) -> Item {
 }
 
 fn decode(path: &Path) -> Result<image::DynamicImage, String> {
-    let mut reader = image::ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+    let mut reader = image::ImageReader::open(path)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MAX_DECODE_BYTES);
     reader.limits(limits);
@@ -173,9 +184,18 @@ fn logo(path: &Path) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
     }
     let img = image::imageops::crop_imm(&img, x0, y0, x1 - x0, y1 - y0).to_image();
     let (w, h) = img.dimensions();
-    let scale = (LOGO_BOX.0 as f64 / w as f64).min(LOGO_BOX.1 as f64 / h as f64).min(1.0);
-    let (tw, th) = (((w as f64 * scale).round() as u32).max(1), ((h as f64 * scale).round() as u32).max(1));
-    let img = if (tw, th) == (w, h) { img } else { image::imageops::resize(&img, tw, th, image::imageops::FilterType::Triangle) };
+    let scale = (LOGO_BOX.0 as f64 / w as f64)
+        .min(LOGO_BOX.1 as f64 / h as f64)
+        .min(1.0);
+    let (tw, th) = (
+        ((w as f64 * scale).round() as u32).max(1),
+        ((h as f64 * scale).round() as u32).max(1),
+    );
+    let img = if (tw, th) == (w, h) {
+        img
+    } else {
+        image::imageops::resize(&img, tw, th, image::imageops::FilterType::Triangle)
+    };
     Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), tw, th))
 }
 
@@ -186,11 +206,23 @@ fn backdrop(path: &Path) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
     let (sw, sh) = STAGE;
     // Scale so it covers the stage, then cut the overflow off both sides.
     let scale = (sw as f64 / w as f64).max(sh as f64 / h as f64);
-    let (tw, th) = (((w as f64 * scale).round() as u32).max(sw), ((h as f64 * scale).round() as u32).max(sh));
-    let scaled = if (tw, th) == (w, h) { img } else { image::imageops::thumbnail(&img, tw, th) };
-    let mut cropped = image::imageops::crop_imm(&scaled, (tw - sw) / 2, (th - sh) / 2, sw, sh).to_image();
+    let (tw, th) = (
+        ((w as f64 * scale).round() as u32).max(sw),
+        ((h as f64 * scale).round() as u32).max(sh),
+    );
+    let scaled = if (tw, th) == (w, h) {
+        img
+    } else {
+        image::imageops::thumbnail(&img, tw, th)
+    };
+    let mut cropped =
+        image::imageops::crop_imm(&scaled, (tw - sw) / 2, (th - sh) / 2, sw, sh).to_image();
     shade(&mut cropped);
-    Ok(SharedPixelBuffer::clone_from_slice(cropped.as_raw(), sw, sh))
+    Ok(SharedPixelBuffer::clone_from_slice(
+        cropped.as_raw(),
+        sw,
+        sh,
+    ))
 }
 
 /// The shades Home draws over a backdrop so its text and apps read on any
@@ -203,11 +235,20 @@ fn backdrop(path: &Path) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
 /// had; positions are taken at pixel centres, as Slint does.
 const SHADES: [Shade; 3] = [
     // @linear-gradient(90deg, #0B0D10E6 0%, #0B0D10A6 30%, #0B0D1000 62%), full stage
-    Shade { length: STAGE.0, stops: &[(0.0, 0xE6), (0.30, 0xA6), (0.62, 0x00)] },
+    Shade {
+        length: STAGE.0,
+        stops: &[(0.0, 0xE6), (0.30, 0xA6), (0.62, 0x00)],
+    },
     // @linear-gradient(0deg, #0B0D10 0%, #0B0D10E0 22%, #0B0D1000 52%), full stage, from the bottom
-    Shade { length: STAGE.1, stops: &[(0.0, 0xFF), (0.22, 0xE0), (0.52, 0x00)] },
+    Shade {
+        length: STAGE.1,
+        stops: &[(0.0, 0xFF), (0.22, 0xE0), (0.52, 0x00)],
+    },
     // @linear-gradient(180deg, #0B0D1099 0%, #0B0D1000 100%), the top 200 px
-    Shade { length: 200, stops: &[(0.0, 0x99), (1.0, 0x00)] },
+    Shade {
+        length: 200,
+        stops: &[(0.0, 0x99), (1.0, 0x00)],
+    },
 ];
 
 /// `Theme.ground`.
@@ -254,7 +295,11 @@ fn shade(img: &mut image::RgbImage) {
             // 0deg: from the bottom edge up; 180deg: from the top down,
             // over its own height only.
             let bottom = 1.0 - at(&SHADES[1], h - 1 - y);
-            let top = if y < SHADES[2].length { 1.0 - at(&SHADES[2], y) } else { 1.0 };
+            let top = if y < SHADES[2].length {
+                1.0 - at(&SHADES[2], y)
+            } else {
+                1.0
+            };
             bottom * top
         })
         .collect();
@@ -262,7 +307,9 @@ fn shade(img: &mut image::RgbImage) {
         for (x, p) in row.enumerate() {
             let keep = cols[x] * rows[y];
             for c in 0..3 {
-                p[c] = (GROUND[c] * (1.0 - keep) + p[c] as f32 * keep).round().clamp(0.0, 255.0) as u8;
+                p[c] = (GROUND[c] * (1.0 - keep) + p[c] as f32 * keep)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
             }
         }
     }
@@ -301,10 +348,18 @@ mod tests {
 
     #[test]
     fn shipped_list_parses() {
-        let f: File = toml::from_str(&std::fs::read_to_string(shipped().join("featured.toml")).unwrap()).unwrap();
+        let f: File =
+            toml::from_str(&std::fs::read_to_string(shipped().join("featured.toml")).unwrap())
+                .unwrap();
         assert_eq!(f.item.len(), 3);
-        assert_eq!(details(&f.item[0]), "2026 · Film · Adventure, Action, Fantasy · 2h 52m · 12");
-        assert_eq!(details(&f.item[2]), "2026 · Series · Sci-fi & Fantasy, Drama · 1 season · TV-14");
+        assert_eq!(
+            details(&f.item[0]),
+            "2026 · Film · Adventure, Action, Fantasy · 2h 52m · 12"
+        );
+        assert_eq!(
+            details(&f.item[2]),
+            "2026 · Series · Sci-fi & Fantasy, Drama · 1 season · TV-14"
+        );
     }
 
     #[test]
@@ -321,7 +376,11 @@ mod tests {
         let path = dir.join("logo.png");
         img.save(&path).unwrap();
         let l = logo(&path).unwrap();
-        assert_eq!((l.width(), l.height()), (540, 135), "trimmed to 1600x400, then fit 540 wide");
+        assert_eq!(
+            (l.width(), l.height()),
+            (540, 135),
+            "trimmed to 1600x400, then fit 540 wide"
+        );
         let clear = dir.join("clear.png");
         image::RgbaImage::new(10, 10).save(&clear).unwrap();
         assert!(logo(&clear).is_err());

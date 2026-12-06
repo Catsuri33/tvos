@@ -13,7 +13,10 @@ pub struct Clock {
 
 impl Clock {
     pub fn new() -> Self {
-        Self { base_media: Duration::ZERO, base_wall: None }
+        Self {
+            base_media: Duration::ZERO,
+            base_wall: None,
+        }
     }
 
     pub fn now(&self, wall: Instant) -> Duration {

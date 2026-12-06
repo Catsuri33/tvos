@@ -23,7 +23,11 @@ const MAX_TEXT: usize = 256;
 
 impl KeyboardView {
     pub(super) fn page(&self) -> Page {
-        if self.symbols { Page::Symbols } else { Page::Letters }
+        if self.symbols {
+            Page::Symbols
+        } else {
+            Page::Letters
+        }
     }
 
     /// The keys, as the app asked for them.
@@ -93,12 +97,18 @@ impl Shell {
         ui.set_kb_focus(focus);
         ui.set_kb_title(kb.request.title.as_str().into());
         ui.set_kb_subtitle(kb.request.subtitle.as_str().into());
-        let shown: String = if kb.reveal || !password { kb.text.clone() } else { "•".repeat(n) };
+        let shown: String = if kb.reveal || !password {
+            kb.text.clone()
+        } else {
+            "•".repeat(n)
+        };
         ui.set_kb_text(shown.into());
         let (min, max) = (kb.min_len(), kb.request.max_len as usize);
         let (hint, warn) = match &kb.error {
             Some(e) => (e.clone(), true),
-            None if n == 0 && !kb.request.empty_hint.is_empty() => (kb.request.empty_hint.clone(), false),
+            None if n == 0 && !kb.request.empty_hint.is_empty() => {
+                (kb.request.empty_hint.clone(), false)
+            }
             None if n == 0 && min > 0 => (format!("At least {min} characters"), false),
             None if max > 0 => (format!("{n} of {max} characters"), false),
             None => (format!("{n} characters"), false),
@@ -120,9 +130,16 @@ impl Shell {
     /// submits text typed on a real keyboard, but after the arrows have moved
     /// across the on-screen keys it is OK and presses the focused key.
     pub fn input(&mut self, ev: tvos_input::InputEvent) {
-        let typing =
-            self.nav.screen == Screen::Keyboard && self.nav.dialog.is_none() && !self.nav.quick_open && !self.asleep;
-        if typing && matches!(ev.action, Some(Action::Up | Action::Down | Action::Left | Action::Right)) {
+        let typing = self.nav.screen == Screen::Keyboard
+            && self.nav.dialog.is_none()
+            && !self.nav.quick_open
+            && !self.asleep;
+        if typing
+            && matches!(
+                ev.action,
+                Some(Action::Up | Action::Down | Action::Left | Action::Right)
+            )
+        {
             // Arrows move across the on-screen keys: Enter presses the focused one.
             self.keyboard.typed = false;
         }

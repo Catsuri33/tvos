@@ -40,11 +40,12 @@ fn usage() -> ! {
 
 fn main() {
     tvos_ipc::logger::init("shell");
-    let mut backend = if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some() {
-        "desktop".to_string()
-    } else {
-        "kms".to_string()
-    };
+    let mut backend =
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some() {
+            "desktop".to_string()
+        } else {
+            "kms".to_string()
+        };
     let mut script = String::new();
     let mut connect = false;
     let mut args = std::env::args().skip(1);
@@ -72,12 +73,16 @@ fn main() {
 }
 
 /// Wire the window, the shell state and the timers. Shared by all backends.
-pub fn start(ui: &AppWindow, services: services::Services, host: Rc<dyn app::Host>, splash: Option<Duration>) {
+pub fn start(
+    ui: &AppWindow,
+    services: services::Services,
+    host: Rc<dyn app::Host>,
+    splash: Option<Duration>,
+) {
     let store = tvos_settings::Store::open();
     let shell = app::Shell::new(ui, services, host, store);
     SHELL.with(|s| *s.borrow_mut() = Some(shell));
     with_shell(|s| s.sync());
-
 
     if let Some(d) = splash {
         slint::Timer::single_shot(d, || {
@@ -94,9 +99,13 @@ thread_local! {
 /// Run `Shell::tick` at `at` (`None`: nothing due).
 pub fn arm_tick(at: Option<std::time::Instant>) {
     TICK.with(|t| match at {
-        Some(at) => t.start(slint::TimerMode::SingleShot, at.saturating_duration_since(std::time::Instant::now()), || {
-            with_shell(|s| s.tick());
-        }),
+        Some(at) => t.start(
+            slint::TimerMode::SingleShot,
+            at.saturating_duration_since(std::time::Instant::now()),
+            || {
+                with_shell(|s| s.tick());
+            },
+        ),
         None => t.stop(),
     });
 }
@@ -113,7 +122,12 @@ pub fn service_sink() -> services::Sink {
 #[cfg(feature = "desktop")]
 fn run_desktop() {
     let ui = AppWindow::new().expect("create window");
-    start(&ui, services::Services::start(service_sink()), Rc::new(app::NoHost), Some(Duration::from_millis(1200)));
+    start(
+        &ui,
+        services::Services::start(service_sink()),
+        Rc::new(app::NoHost),
+        Some(Duration::from_millis(1200)),
+    );
     let shortcuts = keys::load_optional_keymap("keyboard");
     let up_shortcuts = shortcuts.clone();
     ui.on_key(move |text, repeat| {
@@ -125,9 +139,17 @@ fn run_desktop() {
     ui.on_key_up(move |text| {
         // Only OK's and Home's releases matter (a press or a hold).
         use tvos_ipc::Action;
-        let action = keys::desktop_key(&text, false, &up_shortcuts).action.filter(|a| matches!(a, Action::Ok | Action::Home));
+        let action = keys::desktop_key(&text, false, &up_shortcuts)
+            .action
+            .filter(|a| matches!(a, Action::Ok | Action::Home));
         if action.is_some() {
-            with_shell(|s| s.input(tvos_input::InputEvent { action, release: true, ..Default::default() }));
+            with_shell(|s| {
+                s.input(tvos_input::InputEvent {
+                    action,
+                    release: true,
+                    ..Default::default()
+                })
+            });
         }
         action.is_some()
     });

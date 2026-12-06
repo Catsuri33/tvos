@@ -17,7 +17,12 @@ impl Session {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => log::warn!("jellyfin: {}: {e}", path.display()),
         }
-        Self { device_id: device_id(), server: None, user: None, others: vec![] }
+        Self {
+            device_id: device_id(),
+            server: None,
+            user: None,
+            others: vec![],
+        }
     }
 
     /// Use `server`, the one in use kept aside with its sign-in. A server
@@ -56,7 +61,11 @@ impl Session {
         let tmp = path.with_extension("json.tmp");
         // Made afresh, so its mode is ours.
         let _ = std::fs::remove_file(&tmp);
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
         f.write_all(&data)?;
         f.sync_all()?;
         std::fs::rename(&tmp, path)?;
@@ -84,19 +93,43 @@ mod tests {
 
     #[test]
     fn servers_keep_their_sign_in() {
-        let server = |u: &str| Server { url: u.into(), name: u.into() };
-        let user = |n: &str| Some(User { id: "ab".into(), name: n.into(), token: "t".into() });
+        let server = |u: &str| Server {
+            url: u.into(),
+            name: u.into(),
+        };
+        let user = |n: &str| {
+            Some(User {
+                id: "ab".into(),
+                name: n.into(),
+                token: "t".into(),
+            })
+        };
         // A file from before there were several.
         let mut s: Session = serde_json::from_str(r#"{"device_id":"d","server":{"url":"a","name":"a"},"user":{"id":"ab","name":"ana","token":"t"}}"#).unwrap();
         s.use_server(server("b"));
         assert_eq!((s.user.clone(), s.others.len()), (None, 1));
         s.user = user("bob");
         s.use_server(server("a"));
-        assert_eq!((s.user.clone(), s.others.len()), (user("ana").map(|u| User { id: "ab".into(), ..u }), 1));
+        assert_eq!(
+            (s.user.clone(), s.others.len()),
+            (
+                user("ana").map(|u| User {
+                    id: "ab".into(),
+                    ..u
+                }),
+                1
+            )
+        );
         s.use_server(server("a"));
         assert_eq!(s.others.len(), 1, "the same one again");
         s.remove_server();
-        assert_eq!((s.server.clone().unwrap().url.as_str(), s.user.clone().unwrap().name.as_str()), ("b", "bob"));
+        assert_eq!(
+            (
+                s.server.clone().unwrap().url.as_str(),
+                s.user.clone().unwrap().name.as_str()
+            ),
+            ("b", "bob")
+        );
         s.remove_server();
         assert!(s.server.is_none() && s.user.is_none());
     }
@@ -107,13 +140,27 @@ mod tests {
         let path = dir.join("jellyfin.json");
         let mut s = Session::load(&path);
         assert_eq!((s.device_id.len(), &s.server), (32, &None));
-        s.server = Some(Server { url: "http://nas:8096".into(), name: "Den".into() });
-        s.user = Some(User { id: "ab".into(), name: "Ana".into(), token: "t".into() });
+        s.server = Some(Server {
+            url: "http://nas:8096".into(),
+            name: "Den".into(),
+        });
+        s.user = Some(User {
+            id: "ab".into(),
+            name: "Ana".into(),
+            token: "t".into(),
+        });
         s.save(&path).unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert!(Session::load(&path) == s);
         std::fs::write(&path, "{").unwrap();
-        assert_eq!(Session::load(&path).user, None, "a damaged file: signed out");
+        assert_eq!(
+            Session::load(&path).user,
+            None,
+            "a damaged file: signed out"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -32,7 +32,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tvos_dbus::{bus_owner, get_prop, managed_objects, prop, prop_strings, Follower, Objects, Props, SystemBus};
+use tvos_dbus::{
+    bus_owner, get_prop, managed_objects, prop, prop_strings, Follower, Objects, Props, SystemBus,
+};
 use tvos_ipc::*;
 use zbus::blocking::Connection as Bus;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
@@ -78,14 +80,20 @@ impl State {
     fn set_status(&mut self, s: BtStatus) {
         if self.status != s {
             self.status = s;
-            self.publisher.publish(&BtResponse::Status(self.status.clone()));
+            self.publisher
+                .publish(&BtResponse::Status(self.status.clone()));
         }
     }
 
     fn error(&mut self, address: &str, name: &str, message: String) {
         log::warn!("bt: {name} ({address}): {message}");
         self.errors += 1;
-        self.last_error = Some(BtError { address: address.into(), name: name.into(), message, seq: self.errors });
+        self.last_error = Some(BtError {
+            address: address.into(),
+            name: name.into(),
+            message,
+            seq: self.errors,
+        });
     }
 }
 
@@ -115,7 +123,11 @@ fn objects(bus: &Bus) -> zbus::Result<Objects> {
     managed_objects(bus, BLUEZ, "/")
 }
 
-fn device_prop<T: TryFrom<zbus::zvariant::OwnedValue>>(bus: &Bus, device: &OwnedObjectPath, name: &str) -> Option<T> {
+fn device_prop<T: TryFrom<zbus::zvariant::OwnedValue>>(
+    bus: &Bus,
+    device: &OwnedObjectPath,
+    name: &str,
+) -> Option<T> {
     get_prop(bus, BLUEZ, device.as_str(), "org.bluez.Device1", name)
 }
 
@@ -142,7 +154,10 @@ pub fn kind(icon: &str, appearance: Option<u16>, name: &str) -> BtDeviceKind {
         "computer" => BtDeviceKind::Computer,
         _ => {
             let n = name.to_lowercase();
-            if ["controller", "gamepad", "joy-con", "dualsense", "dualshock"].iter().any(|w| n.contains(w)) {
+            if ["controller", "gamepad", "joy-con", "dualsense", "dualshock"]
+                .iter()
+                .any(|w| n.contains(w))
+            {
                 BtDeviceKind::Controller
             } else if n.contains("remote") {
                 BtDeviceKind::Remote
@@ -158,7 +173,13 @@ pub fn sort_devices(devices: &mut [BtDevice]) {
     devices.sort_by(|a, b| {
         b.paired
             .cmp(&a.paired)
-            .then_with(|| if a.paired { a.name.to_lowercase().cmp(&b.name.to_lowercase()) } else { std::cmp::Ordering::Equal })
+            .then_with(|| {
+                if a.paired {
+                    a.name.to_lowercase().cmp(&b.name.to_lowercase())
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
             .then_with(|| b.rssi.unwrap_or(i16::MIN).cmp(&a.rssi.unwrap_or(i16::MIN)))
             .then_with(|| a.name.cmp(&b.name))
     });
@@ -166,14 +187,21 @@ pub fn sort_devices(devices: &mut [BtDevice]) {
 
 /// The first adapter (hci0 on every box with one).
 fn adapter(objs: &Objects) -> Option<(String, &Props)> {
-    let mut v: Vec<(String, &Props)> =
-        objs.iter().filter_map(|(p, ifs)| Some((p.to_string(), ifs.get("org.bluez.Adapter1")?))).collect();
+    let mut v: Vec<(String, &Props)> = objs
+        .iter()
+        .filter_map(|(p, ifs)| Some((p.to_string(), ifs.get("org.bluez.Adapter1")?)))
+        .collect();
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v.into_iter().next()
 }
 
 fn status(objs: &Objects, st: &State) -> BtStatus {
-    let Some((apath, a)) = adapter(objs) else { return BtStatus { last_error: st.last_error.clone(), ..Default::default() } };
+    let Some((apath, a)) = adapter(objs) else {
+        return BtStatus {
+            last_error: st.last_error.clone(),
+            ..Default::default()
+        };
+    };
     let mut devices: Vec<BtDevice> = objs
         .iter()
         .filter(|(p, _)| p.as_str().starts_with(&format!("{apath}/")))
@@ -203,7 +231,9 @@ fn status(objs: &Objects, st: &State) -> BtStatus {
                 connected: prop(d, "Connected").unwrap_or(false),
                 busy: st.busy.contains(&address),
                 rssi: prop(d, "RSSI"),
-                battery: ifs.get("org.bluez.Battery1").and_then(|b| prop(b, "Percentage")),
+                battery: ifs
+                    .get("org.bluez.Battery1")
+                    .and_then(|b| prop(b, "Percentage")),
                 audio,
                 profiles: BtProfile::offered(&uuids),
                 name,
@@ -214,7 +244,9 @@ fn status(objs: &Objects, st: &State) -> BtStatus {
     sort_devices(&mut devices);
     BtStatus {
         adapter: Some(BtAdapter {
-            name: prop(a, "Alias").or_else(|| prop(a, "Name")).unwrap_or_default(),
+            name: prop(a, "Alias")
+                .or_else(|| prop(a, "Name"))
+                .unwrap_or_default(),
             address: prop(a, "Address").unwrap_or_default(),
             powered: prop(a, "Powered").unwrap_or(false),
             discovering: prop(a, "Discovering").unwrap_or(false),
@@ -242,7 +274,13 @@ struct Agent {
 impl Agent {
     /// Only pairings started from the TV are answered.
     fn asked(&self, device: &OwnedObjectPath) -> Result<(), AgentError> {
-        if self.shared.lock().unwrap().pairing.contains(device.as_str()) {
+        if self
+            .shared
+            .lock()
+            .unwrap()
+            .pairing
+            .contains(device.as_str())
+        {
             Ok(())
         } else {
             log::info!("bt: refused a pairing nobody asked for ({device})");
@@ -253,13 +291,23 @@ impl Agent {
     fn show(&self, device: &OwnedObjectPath, code: String) {
         let Some(bus) = bus() else { return };
         let props: Props = bus
-            .call_method(Some(BLUEZ), device.as_str(), Some("org.freedesktop.DBus.Properties"), "GetAll", &("org.bluez.Device1",))
+            .call_method(
+                Some(BLUEZ),
+                device.as_str(),
+                Some("org.freedesktop.DBus.Properties"),
+                "GetAll",
+                &("org.bluez.Device1",),
+            )
             .and_then(|r| r.body().deserialize())
             .unwrap_or_default();
         let address: String = prop(&props, "Address").unwrap_or_default();
         let name: String = prop(&props, "Alias").unwrap_or_else(|| address.clone());
         log::info!("bt: {name}: type the code shown on the TV, then Enter");
-        self.shared.lock().unwrap().prompt = Some(BtPrompt { address, name, code });
+        self.shared.lock().unwrap().prompt = Some(BtPrompt {
+            address,
+            name,
+            code,
+        });
         wake();
     }
 }
@@ -272,7 +320,9 @@ impl Agent {
     /// (old controllers and headsets) the usual "0000".
     fn request_pin_code(&self, device: OwnedObjectPath) -> Result<String, AgentError> {
         self.asked(&device)?;
-        let icon: String = bus().and_then(|b| device_prop(&b, &device, "Icon")).unwrap_or_default();
+        let icon: String = bus()
+            .and_then(|b| device_prop(&b, &device, "Icon"))
+            .unwrap_or_default();
         if icon == "input-keyboard" {
             let pin = format!("{:06}", random() % 1_000_000);
             self.show(&device, pin.clone());
@@ -291,7 +341,9 @@ impl Agent {
     /// The TV has no keypad to type a passkey the device shows.
     fn request_passkey(&self, device: OwnedObjectPath) -> Result<u32, AgentError> {
         self.asked(&device)?;
-        Err(AgentError::Rejected("can't type a passkey on the TV".into()))
+        Err(AgentError::Rejected(
+            "can't type a passkey on the TV".into(),
+        ))
     }
 
     fn display_passkey(&self, device: OwnedObjectPath, passkey: u32, entered: u16) {
@@ -302,7 +354,11 @@ impl Agent {
 
     /// Numeric comparison and "just works": accepted for pairings the user
     /// started (the TV has nothing to compare a number on).
-    fn request_confirmation(&self, device: OwnedObjectPath, _passkey: u32) -> Result<(), AgentError> {
+    fn request_confirmation(
+        &self,
+        device: OwnedObjectPath,
+        _passkey: u32,
+    ) -> Result<(), AgentError> {
         self.asked(&device)
     }
 
@@ -314,7 +370,9 @@ impl Agent {
     /// device with Auto connect off (the others are trusted), allowed only
     /// while the user is connecting it; or a pairing in progress.
     fn authorize_service(&self, device: OwnedObjectPath, _uuid: String) -> Result<(), AgentError> {
-        let address: String = bus().and_then(|b| device_prop(&b, &device, "Address")).unwrap_or_default();
+        let address: String = bus()
+            .and_then(|b| device_prop(&b, &device, "Address"))
+            .unwrap_or_default();
         if self.shared.lock().unwrap().manual.contains(&address) {
             Ok(())
         } else {
@@ -344,7 +402,9 @@ fn bluez_error(e: &zbus::Error) -> String {
         other => return other.to_string(),
     };
     match name.trim_start_matches("org.bluez.Error.") {
-        "AuthenticationFailed" | "AuthenticationRejected" => "Pairing failed. Put the device in pairing mode and try again.".into(),
+        "AuthenticationFailed" | "AuthenticationRejected" => {
+            "Pairing failed. Put the device in pairing mode and try again.".into()
+        }
         "AuthenticationCanceled" | "Canceled" => "Pairing was cancelled.".into(),
         "AuthenticationTimeout" | "ConnectionAttemptFailed" | "Failed" | "PageTimeout" => {
             "The device didn't answer. Make sure it's on, nearby and in pairing mode.".into()
@@ -359,26 +419,45 @@ fn bluez_error(e: &zbus::Error) -> String {
 fn device_path(objs: &Objects, address: &str) -> Option<(String, String)> {
     objs.iter().find_map(|(p, ifs)| {
         let d = ifs.get("org.bluez.Device1")?;
-        (prop::<String>(d, "Address").as_deref() == Some(address))
-            .then(|| (p.to_string(), prop(d, "Alias").unwrap_or_else(|| address.to_string())))
+        (prop::<String>(d, "Address").as_deref() == Some(address)).then(|| {
+            (
+                p.to_string(),
+                prop(d, "Alias").unwrap_or_else(|| address.to_string()),
+            )
+        })
     })
 }
 
 fn call(bus: &Bus, path: &str, iface: &str, method: &str) -> zbus::Result<()> {
-    bus.call_method(Some(BLUEZ), path, Some(iface), method, &()).map(|_| ())
+    bus.call_method(Some(BLUEZ), path, Some(iface), method, &())
+        .map(|_| ())
 }
 
 fn set_prop(bus: &Bus, path: &str, iface: &str, name: &str, value: Value<'_>) -> zbus::Result<()> {
-    bus.call_method(Some(BLUEZ), path, Some("org.freedesktop.DBus.Properties"), "Set", &(iface, name, value)).map(|_| ())
+    bus.call_method(
+        Some(BLUEZ),
+        path,
+        Some("org.freedesktop.DBus.Properties"),
+        "Set",
+        &(iface, name, value),
+    )
+    .map(|_| ())
 }
 
 /// Run a slow BlueZ call (pair, connect) in its own thread, the device
 /// shown busy meanwhile.
-fn spawn_device_call(shared: &Shared, address: String, name: String, f: impl FnOnce(&Bus) -> zbus::Result<()> + Send + 'static) {
+fn spawn_device_call(
+    shared: &Shared,
+    address: String,
+    name: String,
+    f: impl FnOnce(&Bus) -> zbus::Result<()> + Send + 'static,
+) {
     let shared = shared.clone();
     shared.lock().unwrap().busy.insert(address.clone());
     std::thread::spawn(move || {
-        let r = bus().ok_or(zbus::Error::Failure("no bus".into())).and_then(|b| f(&b));
+        let r = bus()
+            .ok_or(zbus::Error::Failure("no bus".into()))
+            .and_then(|b| f(&b));
         {
             let mut st = shared.lock().unwrap();
             st.busy.remove(&address);
@@ -395,7 +474,10 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
         return Err("btd only observes on this machine (no --manage)".into());
     }
     let bus = &bus().ok_or("Bluetooth isn't available (no system bus)")?;
-    let objs = BLUEZ_OBJECTS.get().and_then(|f| f.objects()).ok_or("Bluetooth isn't available (bluetoothd isn't running)")?;
+    let objs = BLUEZ_OBJECTS
+        .get()
+        .and_then(|f| f.objects())
+        .ok_or("Bluetooth isn't available (bluetoothd isn't running)")?;
     let (apath, a) = adapter(&objs).ok_or("No Bluetooth adapter")?;
     if !prop::<bool>(a, "Powered").unwrap_or(false) {
         return match req {
@@ -403,7 +485,9 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
             _ => Err("Bluetooth is off".into()),
         };
     }
-    let find = |address: &str| device_path(&objs, address).ok_or_else(|| format!("{address} isn't in range"));
+    let find = |address: &str| {
+        device_path(&objs, address).ok_or_else(|| format!("{address} isn't in range"))
+    };
     match req {
         BtRequest::Scan { on: true } => {
             shared.lock().unwrap().scan_until = Some(Instant::now() + SCAN_LEASE);
@@ -430,7 +514,11 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
                 // Discovery slows connections down: stop it for the pairing.
                 let _ = call(bus, &apath, "org.bluez.Adapter1", "StopDiscovery");
                 let r = match call(bus, &path, "org.bluez.Device1", "Pair") {
-                    Err(zbus::Error::MethodError(n, _, _)) if n.as_str() == "org.bluez.Error.AlreadyExists" => Ok(()),
+                    Err(zbus::Error::MethodError(n, _, _))
+                        if n.as_str() == "org.bluez.Error.AlreadyExists" =>
+                    {
+                        Ok(())
+                    }
                     r => r,
                 };
                 {
@@ -456,7 +544,9 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
                 st.manual.insert(address.clone());
                 st.held_off.remove(&address);
             }
-            spawn_device_call(shared, address, name, move |bus| call(bus, &path, "org.bluez.Device1", "Connect"));
+            spawn_device_call(shared, address, name, move |bus| {
+                call(bus, &path, "org.bluez.Device1", "Connect")
+            });
             Ok(())
         }
         BtRequest::Disconnect { address } => {
@@ -478,9 +568,15 @@ fn command(shared: &Shared, req: BtRequest) -> Result<(), String> {
                 st.held_off.remove(&address);
             }
             let p = ObjectPath::try_from(path.as_str()).map_err(|e| e.to_string())?;
-            bus.call_method(Some(BLUEZ), apath.as_str(), Some("org.bluez.Adapter1"), "RemoveDevice", &(p,))
-                .map(|_| ())
-                .map_err(|e| bluez_error(&e))
+            bus.call_method(
+                Some(BLUEZ),
+                apath.as_str(),
+                Some("org.bluez.Adapter1"),
+                "RemoveDevice",
+                &(p,),
+            )
+            .map(|_| ())
+            .map_err(|e| bluez_error(&e))
         }
         BtRequest::Status | BtRequest::Subscribe => Ok(()),
     }
@@ -531,8 +627,20 @@ fn testbed_peer(hci: &str) -> ! {
         };
         if present {
             let a = ObjectPath::try_from(agent).unwrap();
-            let _ = bus.call_method(Some(BLUEZ), "/org/bluez", Some("org.bluez.AgentManager1"), "RegisterAgent", &(a.clone(), "NoInputNoOutput"));
-            let _ = bus.call_method(Some(BLUEZ), "/org/bluez", Some("org.bluez.AgentManager1"), "RequestDefaultAgent", &(a,));
+            let _ = bus.call_method(
+                Some(BLUEZ),
+                "/org/bluez",
+                Some("org.bluez.AgentManager1"),
+                "RegisterAgent",
+                &(a.clone(), "NoInputNoOutput"),
+            );
+            let _ = bus.call_method(
+                Some(BLUEZ),
+                "/org/bluez",
+                Some("org.bluez.AgentManager1"),
+                "RequestDefaultAgent",
+                &(a,),
+            );
             let i = "org.bluez.Adapter1";
             let r = set_prop(&bus, &path, i, "Alias", Value::from("TVOS Test Speaker"))
                 .and_then(|_| set_prop(&bus, &path, i, "Powered", Value::from(true)))
@@ -565,7 +673,14 @@ fn testbed_peer(hci: &str) -> ! {
 ///     refuses it unless the user is connecting it (`State::manual`); one
 ///     that gets through anyway (LE devices: BlueZ connects them when they
 ///     advertise) is disconnected.
-fn auto_connect(bus: &Bus, objs: &Objects, shared: &Shared, st: &BtStatus, off: &[String], next_try: &mut HashMap<String, Instant>) {
+fn auto_connect(
+    bus: &Bus,
+    objs: &Objects,
+    shared: &Shared,
+    st: &BtStatus,
+    off: &[String],
+    next_try: &mut HashMap<String, Instant>,
+) {
     enum Do {
         Trust(bool),
         Drop,
@@ -575,14 +690,24 @@ fn auto_connect(bus: &Bus, objs: &Objects, shared: &Shared, st: &BtStatus, off: 
     let mut todo: Vec<(String, String, Do)> = Vec::new();
     {
         let mut s = shared.lock().unwrap();
-        let audio_connected = st.devices.iter().any(|d| d.paired && d.audio && d.connected);
-        let mut quiet = s.scan_until.is_none() && s.pairing.is_empty() && !s.auto_trying && !audio_connected;
+        let audio_connected = st
+            .devices
+            .iter()
+            .any(|d| d.paired && d.audio && d.connected);
+        let mut quiet =
+            s.scan_until.is_none() && s.pairing.is_empty() && !s.auto_trying && !audio_connected;
         for d in st.devices.iter().filter(|d| d.paired) {
             let auto = !off.contains(&d.address);
-            let Some((path, name)) = device_path(objs, &d.address) else { continue };
+            let Some((path, name)) = device_path(objs, &d.address) else {
+                continue;
+            };
             let trusted = OwnedObjectPath::try_from(path.as_str())
                 .ok()
-                .and_then(|p| objs.get(&p)?.get("org.bluez.Device1").and_then(|p| prop::<bool>(p, "Trusted")))
+                .and_then(|p| {
+                    objs.get(&p)?
+                        .get("org.bluez.Device1")
+                        .and_then(|p| prop::<bool>(p, "Trusted"))
+                })
                 .unwrap_or(false);
             if trusted != auto {
                 todo.push((path.clone(), name.clone(), Do::Trust(auto)));
@@ -625,8 +750,17 @@ fn auto_connect(bus: &Bus, objs: &Objects, shared: &Shared, st: &BtStatus, off: 
     // Not under the lock: the agent and IPC requests need it.
     for (path, name, what) in todo {
         match what {
-            Do::Trust(auto) => match set_prop(bus, &path, "org.bluez.Device1", "Trusted", Value::from(auto)) {
-                Ok(()) => log::info!("bt: {name}: auto connect {}", if auto { "on" } else { "off" }),
+            Do::Trust(auto) => match set_prop(
+                bus,
+                &path,
+                "org.bluez.Device1",
+                "Trusted",
+                Value::from(auto),
+            ) {
+                Ok(()) => log::info!(
+                    "bt: {name}: auto connect {}",
+                    if auto { "on" } else { "off" }
+                ),
                 Err(e) => log::warn!("bt: {name}: can't set Trusted: {e}"),
             },
             Do::Drop => {
@@ -655,35 +789,74 @@ fn auto_connect(bus: &Bus, objs: &Objects, shared: &Shared, st: &BtStatus, off: 
 /// connects (BlueZ connects everything a device offers), and connected
 /// again when switched back on. `applied`: what was done for each device
 /// this connection, so nothing is asked twice.
-fn apply_profiles(bus: &Bus, objs: &Objects, st: &BtStatus, off: &std::collections::BTreeMap<String, Vec<String>>, applied: &mut HashMap<String, Vec<BtProfile>>) {
+fn apply_profiles(
+    bus: &Bus,
+    objs: &Objects,
+    st: &BtStatus,
+    off: &std::collections::BTreeMap<String, Vec<String>>,
+    applied: &mut HashMap<String, Vec<BtProfile>>,
+) {
     for d in st.devices.iter().filter(|d| d.paired) {
         if !d.connected {
             applied.remove(&d.address);
             continue;
         }
-        let want_off: Vec<BtProfile> =
-            d.profiles.iter().copied().filter(|p| off.get(&d.address).is_some_and(|v| v.iter().any(|x| x == p.as_str()))).collect();
+        let want_off: Vec<BtProfile> = d
+            .profiles
+            .iter()
+            .copied()
+            .filter(|p| {
+                off.get(&d.address)
+                    .is_some_and(|v| v.iter().any(|x| x == p.as_str()))
+            })
+            .collect();
         let before = applied.get(&d.address).cloned().unwrap_or_default();
         if applied.contains_key(&d.address) && before == want_off {
             continue;
         }
-        let Some((path, name)) = device_path(objs, &d.address) else { continue };
+        let Some((path, name)) = device_path(objs, &d.address) else {
+            continue;
+        };
         let offered: Vec<String> = OwnedObjectPath::try_from(path.as_str())
             .ok()
-            .and_then(|p| objs.get(&p)?.get("org.bluez.Device1").map(|d| prop_strings(d, "UUIDs")))
+            .and_then(|p| {
+                objs.get(&p)?
+                    .get("org.bluez.Device1")
+                    .map(|d| prop_strings(d, "UUIDs"))
+            })
             .unwrap_or_default();
-        let uuids = |p: BtProfile| p.uuids().iter().filter(|u| offered.iter().any(|x| x.eq_ignore_ascii_case(u))).map(|u| u.to_string()).collect::<Vec<_>>();
+        let uuids = |p: BtProfile| {
+            p.uuids()
+                .iter()
+                .filter(|u| offered.iter().any(|x| x.eq_ignore_ascii_case(u)))
+                .map(|u| u.to_string())
+                .collect::<Vec<_>>()
+        };
         for p in want_off.iter().filter(|p| !before.contains(p)) {
             for u in uuids(*p) {
-                match bus.call_method(Some(BLUEZ), path.as_str(), Some("org.bluez.Device1"), "DisconnectProfile", &(u.as_str(),)) {
+                match bus.call_method(
+                    Some(BLUEZ),
+                    path.as_str(),
+                    Some("org.bluez.Device1"),
+                    "DisconnectProfile",
+                    &(u.as_str(),),
+                ) {
                     Ok(_) => log::info!("bt: {name}: {} off", p.as_str()),
-                    Err(e) => log::info!("bt: {name}: {} off (it wasn't connected: {e})", p.as_str()),
+                    Err(e) => {
+                        log::info!("bt: {name}: {} off (it wasn't connected: {e})", p.as_str())
+                    }
                 }
             }
         }
         for p in before.iter().filter(|p| !want_off.contains(p)) {
             for u in uuids(*p) {
-                match bus.call_method(Some(BLUEZ), path.as_str(), Some("org.bluez.Device1"), "ConnectProfile", &(u.as_str(),)) {
+                match bus.call_method(
+                    Some(BLUEZ),
+                    path.as_str(),
+                    Some("org.bluez.Device1"),
+                    "ConnectProfile",
+                    &(u.as_str(),),
+                ) {
                     Ok(_) => log::info!("bt: {name}: {} on", p.as_str()),
                     Err(e) => log::warn!("bt: {name}: can't connect {} ({u}): {e}", p.as_str()),
                 }
@@ -702,7 +875,12 @@ fn run(shared: Shared) {
     let system = BUS.get_or_init(|| {
         SystemBus::new(move |b| {
             if managing() {
-                b.object_server().at(AGENT_PATH, Agent { shared: agent_shared.clone() })?;
+                b.object_server().at(
+                    AGENT_PATH,
+                    Agent {
+                        shared: agent_shared.clone(),
+                    },
+                )?;
             }
             Ok(())
         })
@@ -724,12 +902,30 @@ fn run(shared: Shared) {
         match follower.objects() {
             Some(objs) => {
                 // Observing only: nothing to register.
-                let owner = if managing() { bus_owner(&bus, BLUEZ) } else { None };
+                let owner = if managing() {
+                    bus_owner(&bus, BLUEZ)
+                } else {
+                    None
+                };
                 if let Some(owner) = owner.filter(|o| agent_owner.as_ref() != Some(o)) {
                     let path = ObjectPath::try_from(AGENT_PATH).unwrap();
                     let r = bus
-                        .call_method(Some(BLUEZ), "/org/bluez", Some("org.bluez.AgentManager1"), "RegisterAgent", &(path.clone(), "KeyboardDisplay"))
-                        .and_then(|_| bus.call_method(Some(BLUEZ), "/org/bluez", Some("org.bluez.AgentManager1"), "RequestDefaultAgent", &(path,)));
+                        .call_method(
+                            Some(BLUEZ),
+                            "/org/bluez",
+                            Some("org.bluez.AgentManager1"),
+                            "RegisterAgent",
+                            &(path.clone(), "KeyboardDisplay"),
+                        )
+                        .and_then(|_| {
+                            bus.call_method(
+                                Some(BLUEZ),
+                                "/org/bluez",
+                                Some("org.bluez.AgentManager1"),
+                                "RequestDefaultAgent",
+                                &(path,),
+                            )
+                        });
                     match r {
                         Ok(_) => {
                             if agent_owner.as_ref().is_some_and(|(b, _)| *b != owner.0) {
@@ -745,7 +941,13 @@ fn run(shared: Shared) {
                         Err(e) => log::warn!("bt: cannot register the agent: {e}"),
                     }
                 }
-                let apath = adapter(&objs).map(|(p, a)| (p, prop::<bool>(a, "Powered").unwrap_or(false), prop::<String>(a, "Address")));
+                let apath = adapter(&objs).map(|(p, a)| {
+                    (
+                        p,
+                        prop::<bool>(a, "Powered").unwrap_or(false),
+                        prop::<String>(a, "Address"),
+                    )
+                });
                 match &apath {
                     Some((p, powered, address)) => {
                         if adapter_seen.as_deref() != Some(p.as_str()) {
@@ -757,7 +959,13 @@ fn run(shared: Shared) {
                         let want = settings.get().bluetooth_enabled;
                         if *powered != want && managing() {
                             let onoff = if want { "on" } else { "off" };
-                            match set_prop(&bus, p, "org.bluez.Adapter1", "Powered", Value::from(want)) {
+                            match set_prop(
+                                &bus,
+                                p,
+                                "org.bluez.Adapter1",
+                                "Powered",
+                                Value::from(want),
+                            ) {
                                 Ok(()) => log::info!("bt: adapter {onoff}"),
                                 Err(e) => log::warn!("bt: can't turn the adapter {onoff}: {e}"),
                             }
@@ -800,7 +1008,17 @@ fn run(shared: Shared) {
                 // Log connections.
                 for d in st.devices.iter().filter(|d| d.paired) {
                     if known.insert(d.address.clone(), d.connected) != Some(d.connected) {
-                        log::info!("bt: {} ({:?}, {}) {}", d.name, d.kind, d.address, if d.connected { "connected" } else { "not connected" });
+                        log::info!(
+                            "bt: {} ({:?}, {}) {}",
+                            d.name,
+                            d.kind,
+                            d.address,
+                            if d.connected {
+                                "connected"
+                            } else {
+                                "not connected"
+                            }
+                        );
                     }
                 }
                 if managing() && st.adapter.as_ref().is_some_and(|a| a.powered) {
@@ -820,7 +1038,10 @@ fn run(shared: Shared) {
                 }
                 let mut s = shared.lock().unwrap();
                 let last_error = s.last_error.clone();
-                s.set_status(BtStatus { last_error, ..Default::default() });
+                s.set_status(BtStatus {
+                    last_error,
+                    ..Default::default()
+                });
             }
         }
         // Asleep until something changes, or the next deadline: the scan
@@ -850,22 +1071,33 @@ fn exec_bluealsa(extra: &[String]) -> ! {
             std::process::exit(1);
         }
     };
-    let own_profiles = extra.iter().any(|a| a == "-p" || a.starts_with("--profile"));
-    let built = match std::process::Command::new("/usr/bin/bluealsa").arg("--help").output() {
+    let own_profiles = extra
+        .iter()
+        .any(|a| a == "-p" || a.starts_with("--profile"));
+    let built = match std::process::Command::new("/usr/bin/bluealsa")
+        .arg("--help")
+        .output()
+    {
         Ok(o) => built_codecs(&String::from_utf8_lossy(&o.stdout)),
         Err(e) => {
             log::error!("can't ask bluealsa its codecs: {e}");
             vec![]
         }
     };
-    let missing: Vec<&String> = policy.codecs.iter().filter(|c| !built.iter().any(|b| b.eq_ignore_ascii_case(c))).collect();
+    let missing: Vec<&String> = policy
+        .codecs
+        .iter()
+        .filter(|c| !built.iter().any(|b| b.eq_ignore_ascii_case(c)))
+        .collect();
     if !missing.is_empty() {
         log::warn!("bluetooth.toml lists codecs this bluealsa wasn't built with: {missing:?}; left out (built: {built:?})");
     }
     let mut args = policy.bluealsa_args(!own_profiles, &built);
     args.extend(extra.iter().cloned());
     log::info!("bluealsa {}", args.join(" "));
-    let e = std::process::Command::new("/usr/bin/bluealsa").args(&args).exec();
+    let e = std::process::Command::new("/usr/bin/bluealsa")
+        .args(&args)
+        .exec();
     log::error!("can't run bluealsa: {e}");
     std::process::exit(1);
 }
@@ -875,9 +1107,15 @@ fn exec_bluealsa(extra: &[String]) -> ! {
 /// lines listing them).
 fn built_codecs(help: &str) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
-    for line in help.lines().skip_while(|l| !l.starts_with("Available BT audio codecs")) {
+    for line in help
+        .lines()
+        .skip_while(|l| !l.starts_with("Available BT audio codecs"))
+    {
         let line = line.trim();
-        if let Some(list) = line.strip_prefix("a2dp-source:").or_else(|| line.strip_prefix("a2dp-sink:")) {
+        if let Some(list) = line
+            .strip_prefix("a2dp-source:")
+            .or_else(|| line.strip_prefix("a2dp-sink:"))
+        {
             for c in list.split(',').map(str::trim).filter(|c| !c.is_empty()) {
                 if !v.iter().any(|x| x.eq_ignore_ascii_case(c)) {
                     v.push(c.to_string());
@@ -895,7 +1133,11 @@ fn main() {
         exec_bluealsa(&args[i + 1..]);
     }
     // QEMU testbed only (services.d/bt-testbed.toml).
-    if let Some(hci) = args.iter().position(|a| a == "--testbed-peer").and_then(|i| args.get(i + 1)) {
+    if let Some(hci) = args
+        .iter()
+        .position(|a| a == "--testbed-peer")
+        .and_then(|i| args.get(i + 1))
+    {
         testbed_peer(hci);
     }
     let manage = std::env::args().any(|a| a == "--manage");
@@ -921,7 +1163,8 @@ fn main() {
                 BtRequest::Status => BtResponse::Status(shared.lock().unwrap().status.clone()),
                 BtRequest::Subscribe => {
                     let st = shared.lock().unwrap();
-                    st.publisher.subscribe(&c, &BtResponse::Status(st.status.clone()));
+                    st.publisher
+                        .subscribe(&c, &BtResponse::Status(st.status.clone()));
                     continue;
                 }
                 other => {
@@ -963,26 +1206,46 @@ mod tests {
     #[test]
     fn codecs_bluealsa_was_built_with() {
         let help = "Usage:\n  bluealsa [OPTION]...\n\nAvailable BT audio codecs:\n  a2dp-source:\tSBC, MPEG24, aptX, aptX-HD\n  a2dp-sink:\tSBC, MPEG24, FastStream\n  hfp-*:\tCVSD, LC3-SWB\n";
-        assert_eq!(built_codecs(help), vec!["SBC", "MPEG24", "aptX", "aptX-HD", "FastStream"]);
+        assert_eq!(
+            built_codecs(help),
+            vec!["SBC", "MPEG24", "aptX", "aptX-HD", "FastStream"]
+        );
         assert!(built_codecs("no list here").is_empty());
     }
 
     #[test]
     fn device_kinds() {
-        assert_eq!(kind("input-gaming", None, "Xbox Wireless Controller"), BtDeviceKind::Controller);
-        assert_eq!(kind("", Some(0x03C4), "Xbox Wireless Controller"), BtDeviceKind::Controller);
-        assert_eq!(kind("audio-headset", None, "WH-1000XM4"), BtDeviceKind::Headphones);
+        assert_eq!(
+            kind("input-gaming", None, "Xbox Wireless Controller"),
+            BtDeviceKind::Controller
+        );
+        assert_eq!(
+            kind("", Some(0x03C4), "Xbox Wireless Controller"),
+            BtDeviceKind::Controller
+        );
+        assert_eq!(
+            kind("audio-headset", None, "WH-1000XM4"),
+            BtDeviceKind::Headphones
+        );
         assert_eq!(kind("audio-card", None, "Soundbar"), BtDeviceKind::Speaker);
         assert_eq!(kind("input-keyboard", None, "K380"), BtDeviceKind::Keyboard);
         assert_eq!(kind("", Some(0x0180), "Remote"), BtDeviceKind::Remote);
         // No class or appearance: the name tells.
-        assert_eq!(kind("", None, "DualSense Wireless Controller"), BtDeviceKind::Controller);
+        assert_eq!(
+            kind("", None, "DualSense Wireless Controller"),
+            BtDeviceKind::Controller
+        );
         assert_eq!(kind("", None, "Thing"), BtDeviceKind::Other);
     }
 
     #[test]
     fn paired_first_then_strongest() {
-        let mut v = vec![dev("weak", false, Some(-80)), dev("Zed", true, None), dev("strong", false, Some(-40)), dev("abc", true, None)];
+        let mut v = vec![
+            dev("weak", false, Some(-80)),
+            dev("Zed", true, None),
+            dev("strong", false, Some(-40)),
+            dev("abc", true, None),
+        ];
         sort_devices(&mut v);
         let names: Vec<&str> = v.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, vec!["abc", "Zed", "strong", "weak"]);

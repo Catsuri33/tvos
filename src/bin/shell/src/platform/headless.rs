@@ -104,15 +104,34 @@ impl FakeTv {
         let m = Mode::new(1920, 1080, 60.0);
         let film = [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0];
         let mut tv: Vec<Mode> = film.iter().map(|&r| Mode::new(3840, 2160, r)).collect();
-        tv.extend(film.iter().chain(&[100.0, 119.88, 120.0]).map(|&r| Mode::new(1920, 1080, r)));
-        tv.extend([Mode::new(2560, 1440, 60.0), Mode::new(2560, 1440, 120.0), Mode::new(1280, 720, 60.0)]);
-        tv.extend([Mode::new(1280, 720, 50.0), Mode::new(1024, 768, 60.0), Mode::new(640, 480, 60.0)]);
+        tv.extend(
+            film.iter()
+                .chain(&[100.0, 119.88, 120.0])
+                .map(|&r| Mode::new(1920, 1080, r)),
+        );
+        tv.extend([
+            Mode::new(2560, 1440, 60.0),
+            Mode::new(2560, 1440, 120.0),
+            Mode::new(1280, 720, 60.0),
+        ]);
+        tv.extend([
+            Mode::new(1280, 720, 50.0),
+            Mode::new(1024, 768, 60.0),
+            Mode::new(640, 480, 60.0),
+        ]);
         let (gpu_vrr, tv_vrr, hdr, offered) = match kind {
             "tv" => (true, Some((48.0, 120.0)), true, tv),
             "tv-novrr" => (false, Some((48.0, 120.0)), true, tv),
             _ => (false, None, false, vec![Mode::new(1920, 1080, 50.0), m]),
         };
-        Self { mode: m.into(), ui_mode: m.into(), gpu_vrr, tv_vrr, hdr, offered }
+        Self {
+            mode: m.into(),
+            ui_mode: m.into(),
+            gpu_vrr,
+            tv_vrr,
+            hdr,
+            offered,
+        }
     }
 }
 
@@ -132,10 +151,15 @@ impl app::Host for FakeTv {
             vrr_capable: self.gpu_vrr,
             video_planes: false,
             // The QEMU board's simulated TV, for the full TVs.
-            edid: self.hdr.then(|| {
-                let bin = include_bytes!("../../../../../external/board/qemu/firmware/edid/tvos-tv.bin");
-                tvos_display::edid::parse(bin).ok()
-            }).flatten(),
+            edid: self
+                .hdr
+                .then(|| {
+                    let bin = include_bytes!(
+                        "../../../../../external/board/qemu/firmware/edid/tvos-tv.bin"
+                    );
+                    tvos_display::edid::parse(bin).ok()
+                })
+                .flatten(),
             driver: if self.gpu_vrr { "amdgpu" } else { "i915" }.into(),
             max_bpc: Some((8, 12)),
             hdr_metadata: self.hdr,
@@ -150,9 +174,15 @@ impl app::Host for FakeTv {
         log::info!("display: (simulated) VRR {}", if on { "on" } else { "off" });
         Ok(())
     }
-    fn set_hdr(&self, signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>) -> Result<(), String> {
+    fn set_hdr(
+        &self,
+        signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+    ) -> Result<(), String> {
         match signal {
-            Some((eotf, m)) => log::info!("display: (simulated) HDR signal {eotf:?}, mastering peak {} nits", m.max_nits),
+            Some((eotf, m)) => log::info!(
+                "display: (simulated) HDR signal {eotf:?}, mastering peak {} nits",
+                m.max_nits
+            ),
             None => log::info!("display: (simulated) SDR signal"),
         }
         Ok(())
@@ -194,17 +224,28 @@ fn bench(window: &MinimalSoftwareWindow, heap: &mut [Xrgb], card: &str) {
             r.render(heap, W as usize);
         });
     });
-    let card = match std::fs::OpenOptions::new().read(true).write(true).open(card) {
+    let card = match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(card)
+    {
         Ok(f) => Card(f),
         Err(e) => return log::error!("bench: {card}: {e}"),
     };
-    let mut db = card.create_dumb_buffer((W, H), drm::buffer::DrmFourcc::Xrgb8888, 32).expect("dumb buffer");
+    let mut db = card
+        .create_dumb_buffer((W, H), drm::buffer::DrmFourcc::Xrgb8888, 32)
+        .expect("dumb buffer");
     let pitch = {
         use drm::buffer::Buffer;
         db.pitch() as usize / 4
     };
     let mut map = card.map_dumb_buffer(&mut db).expect("map");
-    let px: &mut [Xrgb] = unsafe { std::slice::from_raw_parts_mut(map.as_mut().as_mut_ptr() as *mut Xrgb, map.as_mut().len() / 4) };
+    let px: &mut [Xrgb] = unsafe {
+        std::slice::from_raw_parts_mut(
+            map.as_mut().as_mut_ptr() as *mut Xrgb,
+            map.as_mut().len() / 4,
+        )
+    };
     let direct = time(&mut || {
         window.draw_if_needed(|r| {
             r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
@@ -217,7 +258,8 @@ fn bench(window: &MinimalSoftwareWindow, heap: &mut [Xrgb], card: &str) {
             r.render(heap, W as usize);
         });
         for row in 0..H as usize {
-            px[row * pitch..row * pitch + W as usize].copy_from_slice(&heap[row * W as usize..(row + 1) * W as usize]);
+            px[row * pitch..row * pitch + W as usize]
+                .copy_from_slice(&heap[row * W as usize..(row + 1) * W as usize]);
         }
     });
     log::info!("bench (full 1080p frame, avg of {N}): RAM {ram:?} | straight into the dumb buffer {direct:?} | RAM + copy {copied:?}");
@@ -233,12 +275,19 @@ fn live() -> bool {
 pub fn run(script: &str, connect: bool) {
     LIVE.store(connect, Ordering::Relaxed);
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
-    slint::platform::set_platform(Box::new(Headless { window: window.clone() })).expect("platform");
+    slint::platform::set_platform(Box::new(Headless {
+        window: window.clone(),
+    }))
+    .expect("platform");
     window.set_size(PhysicalSize::new(W, H));
 
     let ui = AppWindow::new().expect("create window");
     ui.show().expect("show");
-    let svc = if connect { services::Services::start(crate::service_sink()) } else { services::Services::disconnected() };
+    let svc = if connect {
+        services::Services::start(crate::service_sink())
+    } else {
+        services::Services::disconnected()
+    };
     crate::start(&ui, svc, Rc::new(app::NoHost), None);
     // Home's pictures, before the first frame.
     if let Some(t) = with_shell(|s| s.featured_loading()).flatten() {
@@ -258,8 +307,16 @@ pub fn run(script: &str, connect: bool) {
             // remote does: on an app tile, holding OK opens its options,
             // tapping it the app; holding Home opens quick settings,
             // tapping it goes Home.
-            let action = if step.starts_with("home") { tvos_ipc::Action::Home } else { tvos_ipc::Action::Ok };
-            let key = |release| tvos_input::InputEvent { action: Some(action), release, ..Default::default() };
+            let action = if step.starts_with("home") {
+                tvos_ipc::Action::Home
+            } else {
+                tvos_ipc::Action::Ok
+            };
+            let key = |release| tvos_input::InputEvent {
+                action: Some(action),
+                release,
+                ..Default::default()
+            };
             with_shell(|s| s.input(key(false)));
             // The hold is timed on the real clock: let it pass too.
             let held = if step.ends_with("hold") { 700 } else { 100 };
@@ -279,7 +336,9 @@ pub fn run(script: &str, connect: bool) {
             }
             // The poster is decoded on a thread, on the real clock.
             let until = std::time::Instant::now() + Duration::from_secs(20);
-            while !with_shell(|s| s.poster_ready()).unwrap_or(true) && std::time::Instant::now() < until {
+            while !with_shell(|s| s.poster_ready()).unwrap_or(true)
+                && std::time::Instant::now() < until
+            {
                 std::thread::sleep(Duration::from_millis(20));
                 advance(16);
             }
@@ -329,13 +388,21 @@ pub fn run(script: &str, connect: bool) {
                 card: "HDA Intel PCH".into(),
                 chip: Some("Intel Kabylake HDMI".into()),
                 formats: vec![
-                    f("LPCM", 8, &[32000, 44100, 48000, 88200, 96000, 176400, 192000], &[16, 20, 24], None),
+                    f(
+                        "LPCM",
+                        8,
+                        &[32000, 44100, 48000, 88200, 96000, 176400, 192000],
+                        &[16, 20, 24],
+                        None,
+                    ),
                     f("AC-3", 8, &[32000, 44100, 48000], &[], Some(640)),
                     f("E-AC-3", 8, &[44100, 48000], &[], None),
                     f("Dolby TrueHD", 8, &[48000, 96000, 192000], &[], None),
                     f("DTS-HD", 8, &[48000, 96000, 192000], &[], None),
                 ],
-                speakers: ["FL/FR", "LFE", "FC", "RL/RR", "RLC/RRC"].map(String::from).to_vec(),
+                speakers: ["FL/FR", "LFE", "FC", "RL/RR", "RLC/RRC"]
+                    .map(String::from)
+                    .to_vec(),
                 latency_ms: Some(20),
                 sample_formats: vec![],
             };
@@ -355,11 +422,25 @@ pub fn run(script: &str, connect: bool) {
                         pcm_rates: vec![44100, 48000, 88200, 96000],
                         pcm_bits: vec![16, 24],
                         pcm_channels: vec![2, 6, 8],
-                        ..out("hdmi:110c2f00:AVR-X2800H", "AVR-X2800H", OutputKind::Hdmi, &["ac3", "eac3", "truehd", "dtshd-ma"], 8, "hw:0,3")
+                        ..out(
+                            "hdmi:110c2f00:AVR-X2800H",
+                            "AVR-X2800H",
+                            OutputKind::Hdmi,
+                            &["ac3", "eac3", "truehd", "dtshd-ma"],
+                            8,
+                            "hw:0,3",
+                        )
                     },
                     AudioOutput {
                         details: headset,
-                        ..out("usb:046d:0a44:Logitech USB Headset", "Logitech USB Headset", OutputKind::Usb, &[], 2, "hw:1,0")
+                        ..out(
+                            "usb:046d:0a44:Logitech USB Headset",
+                            "Logitech USB Headset",
+                            OutputKind::Usb,
+                            &[],
+                            2,
+                            "hw:1,0",
+                        )
                     },
                     AudioOutput {
                         details: AudioDetails {
@@ -371,7 +452,14 @@ pub fn run(script: &str, connect: bool) {
                         },
                         codec: Some("AAC".into()),
                         codecs: vec!["LDAC".into(), "aptX".into(), "AAC".into(), "SBC".into()],
-                        ..out("bt:AC:80:0A:00:00:02:WH-1000XM4", "WH-1000XM4", OutputKind::Bluetooth, &[], 2, "bluealsa:DEV=AC:80:0A:00:00:02,PROFILE=a2dp")
+                        ..out(
+                            "bt:AC:80:0A:00:00:02:WH-1000XM4",
+                            "WH-1000XM4",
+                            OutputKind::Bluetooth,
+                            &[],
+                            2,
+                            "bluealsa:DEV=AC:80:0A:00:00:02,PROFILE=a2dp",
+                        )
                     },
                 ],
                 active: Some("usb:046d:0a44:Logitech USB Headset".into()),
@@ -382,28 +470,88 @@ pub fn run(script: &str, connect: bool) {
             // A paired Xbox controller (connected) and headphones (off),
             // and what a scan found, a keyboard waiting for its code.
             use tvos_ipc::*;
-            let dev = |address: &str, name: &str, kind, paired, connected, rssi, battery, audio| BtDevice {
-                address: address.into(),
-                name: name.into(),
-                kind,
-                paired,
-                connected,
-                busy: false,
-                rssi,
-                battery,
-                audio,
-                profiles: if audio { vec![BtProfile::Audio, BtProfile::Calls, BtProfile::Remote] } else { vec![] },
+            let dev = |address: &str, name: &str, kind, paired, connected, rssi, battery, audio| {
+                BtDevice {
+                    address: address.into(),
+                    name: name.into(),
+                    kind,
+                    paired,
+                    connected,
+                    busy: false,
+                    rssi,
+                    battery,
+                    audio,
+                    profiles: if audio {
+                        vec![BtProfile::Audio, BtProfile::Calls, BtProfile::Remote]
+                    } else {
+                        vec![]
+                    },
+                }
             };
             let status = BtStatus {
-                adapter: Some(BtAdapter { name: "TV OS".into(), address: "8C:F8:C5:12:34:56".into(), powered: true, discovering: true }),
+                adapter: Some(BtAdapter {
+                    name: "TV OS".into(),
+                    address: "8C:F8:C5:12:34:56".into(),
+                    powered: true,
+                    discovering: true,
+                }),
                 devices: vec![
-                    dev("98:7A:14:00:00:01", "Xbox Wireless Controller", BtDeviceKind::Controller, true, true, None, Some(80), false),
-                    dev("AC:80:0A:00:00:02", "WH-1000XM4", BtDeviceKind::Headphones, true, false, None, None, true),
-                    dev("A0:5A:5E:00:00:03", "DualSense Wireless Controller", BtDeviceKind::Controller, false, false, Some(-52), None, false),
-                    dev("F4:73:35:00:00:04", "Keyboard K380", BtDeviceKind::Keyboard, false, false, Some(-60), None, false),
-                    dev("10:94:97:00:00:05", "JBL Flip 6", BtDeviceKind::Speaker, false, false, Some(-78), None, true),
+                    dev(
+                        "98:7A:14:00:00:01",
+                        "Xbox Wireless Controller",
+                        BtDeviceKind::Controller,
+                        true,
+                        true,
+                        None,
+                        Some(80),
+                        false,
+                    ),
+                    dev(
+                        "AC:80:0A:00:00:02",
+                        "WH-1000XM4",
+                        BtDeviceKind::Headphones,
+                        true,
+                        false,
+                        None,
+                        None,
+                        true,
+                    ),
+                    dev(
+                        "A0:5A:5E:00:00:03",
+                        "DualSense Wireless Controller",
+                        BtDeviceKind::Controller,
+                        false,
+                        false,
+                        Some(-52),
+                        None,
+                        false,
+                    ),
+                    dev(
+                        "F4:73:35:00:00:04",
+                        "Keyboard K380",
+                        BtDeviceKind::Keyboard,
+                        false,
+                        false,
+                        Some(-60),
+                        None,
+                        false,
+                    ),
+                    dev(
+                        "10:94:97:00:00:05",
+                        "JBL Flip 6",
+                        BtDeviceKind::Speaker,
+                        false,
+                        false,
+                        Some(-78),
+                        None,
+                        true,
+                    ),
                 ],
-                prompt: Some(BtPrompt { address: "F4:73:35:00:00:04".into(), name: "Keyboard K380".into(), code: "482915".into() }),
+                prompt: Some(BtPrompt {
+                    address: "F4:73:35:00:00:04".into(),
+                    name: "Keyboard K380".into(),
+                    code: "482915".into(),
+                }),
                 last_error: None,
             };
             with_shell(|s| s.update(services::Update::Bt(Some(status))));
@@ -426,17 +574,36 @@ pub fn run(script: &str, connect: bool) {
             };
             let status = NetStatus {
                 interfaces: vec![
-                    iface("eth0", LinkKind::Ethernet, "52:54:00:12:34:56", "192.168.1.20"),
+                    iface(
+                        "eth0",
+                        LinkKind::Ethernet,
+                        "52:54:00:12:34:56",
+                        "192.168.1.20",
+                    ),
                     iface("wlan0", LinkKind::Wifi, "02:00:00:00:00:00", "192.168.1.21"),
                 ],
                 wifi: Some(WifiStatus {
                     device: "wlan0".into(),
                     enabled: true,
-                    state: WifiState::Connected { ssid: "Living Room".into() },
+                    state: WifiState::Connected {
+                        ssid: "Living Room".into(),
+                    },
                     scanning: false,
                     networks: vec![
-                        WifiNetwork { ssid: "Living Room".into(), security: WifiSecurity::Psk, signal_dbm: -48, known: true, connected: true },
-                        WifiNetwork { ssid: "Neighbour 5G".into(), security: WifiSecurity::Psk, signal_dbm: -83, known: false, connected: false },
+                        WifiNetwork {
+                            ssid: "Living Room".into(),
+                            security: WifiSecurity::Psk,
+                            signal_dbm: -48,
+                            known: true,
+                            connected: true,
+                        },
+                        WifiNetwork {
+                            ssid: "Neighbour 5G".into(),
+                            security: WifiSecurity::Psk,
+                            signal_dbm: -83,
+                            known: false,
+                            connected: false,
+                        },
                     ],
                     last_error: None,
                 }),
@@ -469,7 +636,11 @@ pub fn run(script: &str, connect: bool) {
             let (label, src) = spec.split_once('=').unwrap_or((spec, ""));
             let state = match src.strip_prefix('!') {
                 Some(_) => tvos_ipc::VolumeState::Unsupported,
-                None => tvos_ipc::VolumeState::Mounted { path: src.into(), read_only: true, free_bytes: 9_300_000_000 },
+                None => tvos_ipc::VolumeState::Mounted {
+                    path: src.into(),
+                    read_only: true,
+                    free_bytes: 9_300_000_000,
+                },
             };
             volumes.push(tvos_ipc::Volume {
                 id: format!("sd{}1", (b'a' + volumes.len() as u8) as char),
@@ -480,7 +651,11 @@ pub fn run(script: &str, connect: bool) {
                 state,
             });
             let v = volumes.clone();
-            with_shell(|s| s.update(services::Update::Dev(tvos_ipc::DevEvent::Volumes { volumes: v })));
+            with_shell(|s| {
+                s.update(services::Update::Dev(tvos_ipc::DevEvent::Volumes {
+                    volumes: v,
+                }))
+            });
             advance(400);
         } else if let Some(action) = crate::keys::script_action(step) {
             with_shell(|s| s.action(action));
@@ -498,7 +673,15 @@ pub fn run(script: &str, connect: bool) {
 /// with DTS-HD on a receiver, decoded on the GPU.
 fn demo_player(app_details: bool) {
     use tvos_ipc::*;
-    fn track(index: usize, codec: &str, lang: Option<&str>, ch: Option<u32>, title: &str, forced: bool, sdh: bool) -> Track {
+    fn track(
+        index: usize,
+        codec: &str,
+        lang: Option<&str>,
+        ch: Option<u32>,
+        title: &str,
+        forced: bool,
+        sdh: bool,
+    ) -> Track {
         Track {
             index,
             codec: codec.into(),
@@ -524,13 +707,53 @@ fn demo_player(app_details: bool) {
         // Two DTS-HD tracks, French forced and full subtitles,
         // and English SDH.
         audio_tracks: vec![
-            track(1, "dts", Some("fre"), Some(6), "DTS-HDMA / 2262 Kbps / 5.1 / Français", false, false),
-            track(2, "dts", Some("eng"), Some(6), "DTS-HDMA / 3814 Kbps / 5.1 / English", false, false),
+            track(
+                1,
+                "dts",
+                Some("fre"),
+                Some(6),
+                "DTS-HDMA / 2262 Kbps / 5.1 / Français",
+                false,
+                false,
+            ),
+            track(
+                2,
+                "dts",
+                Some("eng"),
+                Some(6),
+                "DTS-HDMA / 3814 Kbps / 5.1 / English",
+                false,
+                false,
+            ),
         ],
         subtitle_tracks: vec![
-            track(3, "hdmv_pgs_subtitle", Some("fre"), None, "Sous-titres Français forcés PGS", true, false),
-            track(4, "hdmv_pgs_subtitle", Some("fre"), None, "Sous-titres Français complets PGS", false, false),
-            track(5, "hdmv_pgs_subtitle", Some("eng"), None, "English Subtitles SDH PGS", false, true),
+            track(
+                3,
+                "hdmv_pgs_subtitle",
+                Some("fre"),
+                None,
+                "Sous-titres Français forcés PGS",
+                true,
+                false,
+            ),
+            track(
+                4,
+                "hdmv_pgs_subtitle",
+                Some("fre"),
+                None,
+                "Sous-titres Français complets PGS",
+                false,
+                false,
+            ),
+            track(
+                5,
+                "hdmv_pgs_subtitle",
+                Some("eng"),
+                None,
+                "English Subtitles SDH PGS",
+                false,
+                true,
+            ),
         ],
         decoder: "hevc (GPU)".into(),
     };
@@ -584,9 +807,12 @@ fn demo_player(app_details: bool) {
         position_ms: 754_000,
     };
     // The demo poster, from the source tree (headless renders run there).
-    let poster = std::fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/demo/poster.jpg"))
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned());
+    let poster = std::fs::canonicalize(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../assets/demo/poster.jpg"
+    ))
+    .ok()
+    .map(|p| p.to_string_lossy().into_owned());
     let about = app_details.then(|| tvos_ipc::app::PlayAbout {
         year: Some(2026),
         runtime_min: Some(172),
@@ -599,15 +825,36 @@ fn demo_player(app_details: bool) {
         poster,
         ..Default::default()
     });
-    let ch = |title: &str, min: u64| tvos_ipc::app::Chapter { title: title.into(), start_ms: min * 60_000 };
+    let ch = |title: &str, min: u64| tvos_ipc::app::Chapter {
+        title: title.into(),
+        start_ms: min * 60_000,
+    };
     let chapters = if app_details {
-        vec![ch("Opening", 0), ch("Troy", 9), ch("The Cyclops", 48), ch("Circe", 101), ch("Ithaca", 148), ch("Credits", 164)]
+        vec![
+            ch("Opening", 0),
+            ch("Troy", 9),
+            ch("The Cyclops", 48),
+            ch("Circe", 101),
+            ch("Ithaca", 148),
+            ch("Credits", 164),
+        ]
     } else {
         vec![]
     };
     with_shell(|s| {
-        s.show_player_demo("The Odyssey", "", about, chapters, info, stats, "Switched to 23.976 Hz");
+        s.show_player_demo(
+            "The Odyssey",
+            "",
+            about,
+            chapters,
+            info,
+            stats,
+            "Switched to 23.976 Hz",
+        );
         // English sound, French forced subtitles.
-        s.update(services::Update::Player(Box::new(PlayerEvent::Tracks { audio: Some(2), subtitle: Some(3) })));
+        s.update(services::Update::Player(Box::new(PlayerEvent::Tracks {
+            audio: Some(2),
+            subtitle: Some(3),
+        })));
     });
 }

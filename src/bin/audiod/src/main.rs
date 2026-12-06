@@ -27,8 +27,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use tvos_alsa::{
-    analog_outputs, enabled_passthrough, fixed_bits, fixed_rate, hdmi_pins, max_channels, passthrough_formats, pcm_bit_choices, pcm_channel_choices,
-    pcm_rate_choices, unmute_analog, usb_outputs, AnalogOutput, SinkCaps,
+    analog_outputs, enabled_passthrough, fixed_bits, fixed_rate, hdmi_pins, max_channels,
+    passthrough_formats, pcm_bit_choices, pcm_channel_choices, pcm_rate_choices, unmute_analog,
+    usb_outputs, AnalogOutput, SinkCaps,
 };
 use tvos_ipc::*;
 use tvos_policy::AudioPolicy;
@@ -56,7 +57,11 @@ impl Arrivals {
 
     /// The output plugged in last among those `usable` accepts.
     fn latest(&self, usable: impl Fn(&str) -> bool) -> Option<&String> {
-        self.seq.iter().filter(|(id, _)| usable(id)).max_by_key(|(_, s)| **s).map(|(id, _)| id)
+        self.seq
+            .iter()
+            .filter(|(id, _)| usable(id))
+            .max_by_key(|(_, s)| **s)
+            .map(|(id, _)| id)
     }
 }
 
@@ -74,7 +79,9 @@ fn output(
     AudioOutput {
         supported_passthrough: passthrough_formats(policy, caps),
         // PCM only: the volume is ours (decision 0015).
-        volume_percent: passthrough.is_empty().then(|| policy.volume.percent(dev.volume_percent, kind)),
+        volume_percent: passthrough
+            .is_empty()
+            .then(|| policy.volume.percent(dev.volume_percent, kind)),
         passthrough,
         max_pcm_channels: max_channels(policy, caps, &dev),
         device_max_channels: caps.pcm_max_channels.max(2),
@@ -133,41 +140,99 @@ fn scan(
     for a in &analog {
         if unmuted.insert(a.card_id.clone()) {
             match unmute_analog(a.card, policy.analog_volume_percent) {
-                Ok(set) => log::info!("card {} ({}): analog playback at {}%: {set:?}", a.card, a.card_id, policy.analog_volume_percent),
-                Err(e) => log::warn!("card {} ({}): can't unmute analog playback: {e}", a.card, a.card_id),
+                Ok(set) => log::info!(
+                    "card {} ({}): analog playback at {}%: {set:?}",
+                    a.card,
+                    a.card_id,
+                    policy.analog_volume_percent
+                ),
+                Err(e) => log::warn!(
+                    "card {} ({}): can't unmute analog playback: {e}",
+                    a.card,
+                    a.card_id
+                ),
             }
         }
     }
     unmuted.retain(|id| analog.iter().any(|a| &a.card_id == id));
-    let analog_caps: HashMap<u32, SinkCaps> = analog.iter().map(|a| (a.card, tvos_alsa::analog_caps(proc_asound, a.card))).collect();
+    let analog_caps: HashMap<u32, SinkCaps> = analog
+        .iter()
+        .map(|a| (a.card, tvos_alsa::analog_caps(proc_asound, a.card)))
+        .collect();
     let headphone = |a: &AnalogOutput| a.jack.starts_with("Headphone");
     for a in analog.iter().filter(|a| a.connected && !headphone(a)) {
-        outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &analog_caps[&a.card], Some(format!("hw:{},0", a.card))));
+        outputs.push(output(
+            policy,
+            settings,
+            a.device_id(),
+            a.name.clone(),
+            OutputKind::Analog,
+            &analog_caps[&a.card],
+            Some(format!("hw:{},0", a.card)),
+        ));
     }
     // Each card's connected HDMI pins (in ELD order) play through its
     // connected HDMI PCM devices (in number order).
     let mut hdmi_used: HashMap<u32, usize> = HashMap::new();
     let mut hdmi_pcms: HashMap<u32, Vec<u32>> = HashMap::new();
     for pin in hdmi_pins(proc_asound) {
-        let name = if pin.caps.monitor_name.is_empty() { "HDMI".into() } else { pin.caps.monitor_name.clone() };
+        let name = if pin.caps.monitor_name.is_empty() {
+            "HDMI".into()
+        } else {
+            pin.caps.monitor_name.clone()
+        };
         let k = hdmi_used.entry(pin.card).or_default();
-        let pcms = hdmi_pcms.entry(pin.card).or_insert_with(|| tvos_alsa::connected_hdmi_pcms(pin.card));
+        let pcms = hdmi_pcms
+            .entry(pin.card)
+            .or_insert_with(|| tvos_alsa::connected_hdmi_pcms(pin.card));
         let pcm = pcms.get(*k).map(|d| format!("hw:{},{d}", pin.card));
         *k += 1;
-        outputs.push(output(policy, settings, pin.device_id(), name, OutputKind::Hdmi, &pin.caps, pcm));
+        outputs.push(output(
+            policy,
+            settings,
+            pin.device_id(),
+            name,
+            OutputKind::Hdmi,
+            &pin.caps,
+            pcm,
+        ));
     }
     for a in analog.iter().filter(|a| a.connected && headphone(a)) {
-        outputs.push(output(policy, settings, a.device_id(), a.name.clone(), OutputKind::Analog, &analog_caps[&a.card], Some(format!("hw:{},0", a.card))));
+        outputs.push(output(
+            policy,
+            settings,
+            a.device_id(),
+            a.name.clone(),
+            OutputKind::Analog,
+            &analog_caps[&a.card],
+            Some(format!("hw:{},0", a.card)),
+        ));
     }
     for usb in usb_outputs(proc_asound) {
-        outputs.push(output(policy, settings, usb.device_id(), usb.name.clone(), OutputKind::Usb, &usb.caps, Some(format!("hw:{},0", usb.card))));
+        outputs.push(output(
+            policy,
+            settings,
+            usb.device_id(),
+            usb.name.clone(),
+            OutputKind::Usb,
+            &usb.caps,
+            Some(format!("hw:{},0", usb.card)),
+        ));
     }
     // Bluetooth headphones and speakers, in the order they connected.
     for bt in bluetooth {
         outputs.push(AudioOutput {
             codec: Some(bt.codec.clone()),
             codecs: bt.codecs.clone(),
-            ..output(policy, settings, bt.device_id(), bt.name.clone(), OutputKind::Bluetooth, &bt.caps, Some(bt.pcm.clone()))
+            ..output(
+                policy,
+                settings,
+                bt.device_id(),
+                bt.name.clone(),
+                OutputKind::Bluetooth,
+                &bt.caps,
+                Some(bt.pcm.clone()),
+            )
         });
     }
     // Two identical devices: the second gets a suffix so each has its own id.
@@ -192,12 +257,19 @@ fn scan(
         .cloned();
     // Sound decoded here is scaled here; bitstreams leave the volume to
     // the receiver or TV, over HDMI-CEC.
-    let volume_method = active.as_ref().and_then(|a| outputs.iter().find(|o| &o.id == a)).map(|o| match (o.volume_percent, o.kind) {
-        (Some(_), _) => VolumeMethod::Software,
-        (None, OutputKind::Hdmi) => VolumeMethod::Cec,
-        (None, _) => VolumeMethod::None,
-    });
-    AudioStatus { outputs, active, volume_method }
+    let volume_method = active
+        .as_ref()
+        .and_then(|a| outputs.iter().find(|o| &o.id == a))
+        .map(|o| match (o.volume_percent, o.kind) {
+            (Some(_), _) => VolumeMethod::Software,
+            (None, OutputKind::Hdmi) => VolumeMethod::Cec,
+            (None, _) => VolumeMethod::None,
+        });
+    AudioStatus {
+        outputs,
+        active,
+        volume_method,
+    }
 }
 
 fn main() {
@@ -223,15 +295,20 @@ fn main() {
             static BUS: OnceLock<tvos_dbus::SystemBus> = OnceLock::new();
             let bus = BUS.get_or_init(|| tvos_dbus::SystemBus::new(|_| Ok(())));
             let w = wake.clone();
-            let bluealsa = tvos_dbus::Follower::start(bus, "org.bluealsa", "/org/bluealsa", move || w.wake());
+            let bluealsa =
+                tvos_dbus::Follower::start(bus, "org.bluealsa", "/org/bluealsa", move || w.wake());
             // The shell writes the settings.
             let w = wake.clone();
             let mut settings = tvos_settings::Reader::watched(move || w.wake());
             // Codecs and their order (decision 0021); without it, each
             // device keeps the codec bluez-alsa agreed.
-            let bt_policy = tvos_policy::BluetoothPolicy::load().map_err(|e| log::error!("{e}")).ok();
+            let bt_policy = tvos_policy::BluetoothPolicy::load()
+                .map_err(|e| log::error!("{e}"))
+                .ok();
             let mut asked = HashMap::new();
-            let receive = bt_policy.as_ref().is_some_and(|p| p.profiles.iter().any(|x| x == "a2dp-sink"));
+            let receive = bt_policy
+                .as_ref()
+                .is_some_and(|p| p.profiles.iter().any(|x| x == "a2dp-sink"));
             let mut receiver = receiver::Receiver::default();
             loop {
                 let conn = bus.get();
@@ -239,12 +316,25 @@ fn main() {
                 let bt = match conn.as_ref().zip(objs.as_ref()) {
                     Some((c, o)) => {
                         let outs = bluetooth::outputs(c, o, bt_policy.as_ref());
-                        bluetooth::apply_codecs(c, &outs, settings.get(), bt_policy.as_ref(), &mut asked);
+                        bluetooth::apply_codecs(
+                            c,
+                            &outs,
+                            settings.get(),
+                            bt_policy.as_ref(),
+                            &mut asked,
+                        );
                         outs
                     }
                     None => vec![],
                 };
-                let s = scan(&policy, settings.get(), &mut arrivals, &mut unmuted, Path::new("/proc/asound"), &bt);
+                let s = scan(
+                    &policy,
+                    settings.get(),
+                    &mut arrivals,
+                    &mut unmuted,
+                    Path::new("/proc/asound"),
+                    &bt,
+                );
                 if last.as_ref() != Some(&s) {
                     for o in &s.outputs {
                         log::info!(
@@ -269,7 +359,11 @@ fn main() {
                     last = Some(s.clone());
                     shared.lock().unwrap().set_status(s.clone());
                 }
-                let active_pcm = s.active.as_ref().and_then(|id| s.outputs.iter().find(|o| &o.id == id)).and_then(|o| o.pcm.as_deref());
+                let active_pcm = s
+                    .active
+                    .as_ref()
+                    .and_then(|id| s.outputs.iter().find(|o| &o.id == id))
+                    .and_then(|o| o.pcm.as_deref());
                 receiver.update(receive, active_pcm);
                 wake.wait(None);
             }
@@ -285,10 +379,13 @@ fn main() {
     server.serve(move |mut c| {
         while let Ok(Some(req)) = c.recv::<AudioRequest>() {
             let resp = match req {
-                AudioRequest::Status => AudioResponse::Status(shared.lock().unwrap().status.clone()),
+                AudioRequest::Status => {
+                    AudioResponse::Status(shared.lock().unwrap().status.clone())
+                }
                 AudioRequest::Subscribe => {
                     let s = shared.lock().unwrap();
-                    s.publisher.subscribe(&c, &AudioResponse::Status(s.status.clone()));
+                    s.publisher
+                        .subscribe(&c, &AudioResponse::Status(s.status.clone()));
                     continue;
                 }
             };
@@ -310,7 +407,8 @@ impl Shared {
     fn set_status(&mut self, s: AudioStatus) {
         if self.status != s {
             self.status = s;
-            self.publisher.publish(&AudioResponse::Status(self.status.clone()));
+            self.publisher
+                .publish(&AudioResponse::Status(self.status.clone()));
         }
     }
 }
@@ -329,6 +427,9 @@ mod tests {
         a.update(&["hdmi:tv".into(), "usb:headset".into()]);
         assert_eq!(a.latest(|_| true).map(String::as_str), Some("usb:headset"));
         // A disabled headset is skipped: Auto falls back to the TV.
-        assert_eq!(a.latest(|id| id != "usb:headset").map(String::as_str), Some("hdmi:tv"));
+        assert_eq!(
+            a.latest(|id| id != "usb:headset").map(String::as_str),
+            Some("hdmi:tv")
+        );
     }
 }

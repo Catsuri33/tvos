@@ -7,7 +7,10 @@ use crate::apps::content::Content;
 use crate::apps::process::{Running, Start};
 use crate::apps::Registry;
 use crate::{HomeCard, HomeRow};
-use tvos_ipc::app::{AppInfo, AppRequest, ChannelKind, PlayRequest, PlaybackProgress, PlaybackResult, Preferences, TextRequest, Tone};
+use tvos_ipc::app::{
+    AppInfo, AppRequest, ChannelKind, PlayRequest, PlaybackProgress, PlaybackResult, Preferences,
+    TextRequest, Tone,
+};
 
 /// Card pictures on Home: 16:9, at their size on the stage.
 const CARD: (u32, u32) = (400, 225);
@@ -38,8 +41,11 @@ pub(super) struct AppsView {
     pub(super) news: Option<SystemNews>,
 }
 
-pub(super) type SystemNews =
-    (Option<tvos_ipc::app::DisplayInfo>, Option<Vec<tvos_ipc::app::InputDeviceInfo>>, Vec<AppInfo>);
+pub(super) type SystemNews = (
+    Option<tvos_ipc::app::DisplayInfo>,
+    Option<Vec<tvos_ipc::app::InputDeviceInfo>>,
+    Vec<AppInfo>,
+);
 
 impl Shell {
     /// Load the apps and what they published; fill Home and All apps.
@@ -65,7 +71,9 @@ impl Shell {
                     Ok(img) => {
                         let img = img.into_rgba8();
                         let (w, h) = img.dimensions();
-                        Some(slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(img.as_raw(), w, h)))
+                        Some(slint::Image::from_rgba8(
+                            slint::SharedPixelBuffer::clone_from_slice(img.as_raw(), w, h),
+                        ))
                     }
                     Err(e) => {
                         log::warn!("apps: {}: {e}", p.display());
@@ -82,7 +90,14 @@ impl Shell {
                 }
             })
             .collect();
-        self.apps.tiles = self.apps.registry.apps.iter().map(|a| a.manifest.id.clone()).zip(tiles.iter().cloned()).collect();
+        self.apps.tiles = self
+            .apps
+            .registry
+            .apps
+            .iter()
+            .map(|a| a.manifest.id.clone())
+            .zip(tiles.iter().cloned())
+            .collect();
         ui.set_all_apps(ModelRc::new(VecModel::from(tiles)));
         ui.set_home_apps(ModelRc::from(self.m_home_apps.clone()));
         self.home_changed();
@@ -101,7 +116,10 @@ impl Shell {
     }
 
     pub(super) fn running(&self, generation: u64) -> Option<&Running> {
-        self.apps.running.iter().find(|r| r.generation == generation)
+        self.apps
+            .running
+            .iter()
+            .find(|r| r.generation == generation)
     }
 
     /// Settings > Apps' list: every app, and the folders that failed.
@@ -126,34 +144,56 @@ impl Shell {
                 }
             })
             .collect();
-        v.extend(r.broken.iter().map(|b| AppInfo {
-            id: String::new(),
-            name: b.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-            version: String::new(),
-            source: b.source,
-            dir: b.dir.to_string_lossy().into_owned(),
-            handles: vec![],
-            default_for: vec![],
-            running: false,
-            channels: 0,
-            error: Some(b.error.clone()),
+        v.extend(r.broken.iter().map(|b| {
+            AppInfo {
+                id: String::new(),
+                name: b
+                    .dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                version: String::new(),
+                source: b.source,
+                dir: b.dir.to_string_lossy().into_owned(),
+                handles: vec![],
+                default_for: vec![],
+                running: false,
+                channels: 0,
+                error: Some(b.error.clone()),
+            }
         }));
         v
     }
 
     /// The size apps draw at: the stage at the window's scale.
     fn app_size(&self) -> (u32, u32, f32) {
-        let scale = self.ui.upgrade().map_or(1.0, |ui| ui.window().scale_factor()).clamp(0.5, 2.0);
-        ((1920.0 * scale).round() as u32, (1080.0 * scale).round() as u32, scale)
+        let scale = self
+            .ui
+            .upgrade()
+            .map_or(1.0, |ui| ui.window().scale_factor())
+            .clamp(0.5, 2.0);
+        (
+            (1920.0 * scale).round() as u32,
+            (1080.0 * scale).round() as u32,
+            scale,
+        )
     }
 
     fn preferences(&self) -> Preferences {
-        Preferences { reduce_motion: self.store.get().reduce_motion }
+        Preferences {
+            reduce_motion: self.store.get().reduce_motion,
+        }
     }
 
     /// Start app `i` of Home's list (Home, All apps).
     pub(super) fn launch_index(&mut self, i: usize) {
-        if let Some(id) = self.apps.registry.apps.get(i).map(|a| a.manifest.id.clone()) {
+        if let Some(id) = self
+            .apps
+            .registry
+            .apps
+            .get(i)
+            .map(|a| a.manifest.id.clone())
+        {
             self.launch(&id, None);
         }
     }
@@ -161,7 +201,12 @@ impl Shell {
     /// Show app `id` with `uri` (`None`: its start screen): the one already
     /// open, back on top, else a new one.
     pub(super) fn launch(&mut self, id: &str, uri: Option<String>) {
-        if let Some(k) = self.apps.running.iter().position(|r| r.id == id && !r.stopping) {
+        if let Some(k) = self
+            .apps
+            .running
+            .iter()
+            .position(|r| r.id == id && !r.stopping)
+        {
             // Open already: back to it, closing what was opened over it.
             self.leave_overlays();
             self.nav.back_to_app(k);
@@ -179,7 +224,13 @@ impl Shell {
         };
         self.apps.next_generation += 1;
         let (width, height, scale) = self.app_size();
-        let start = Start { generation: self.apps.next_generation, width, height, scale, preferences: self.preferences() };
+        let start = Start {
+            generation: self.apps.next_generation,
+            width,
+            height,
+            scale,
+            preferences: self.preferences(),
+        };
         match Running::spawn(&entry, start, crate::service_sink()) {
             Ok(mut r) => {
                 // Over the player or the keyboard (a link from another
@@ -226,7 +277,12 @@ impl Shell {
 
     /// Open `uri` with the app that handles it.
     pub(super) fn open_uri(&mut self, uri: &str) {
-        match self.apps.registry.resolve(uri).map(|a| a.manifest.id.clone()) {
+        match self
+            .apps
+            .registry
+            .resolve(uri)
+            .map(|a| a.manifest.id.clone())
+        {
             Some(id) => self.launch(&id, Some(uri.to_string())),
             None => {
                 let scheme = uri.split(':').next().unwrap_or(uri);
@@ -237,7 +293,13 @@ impl Shell {
 
     /// OK on a card of Home's rows.
     pub(super) fn open_card(&mut self, row: usize, card: usize) {
-        if let Some(uri) = self.apps.rows.get(row).and_then(|(_, uris)| uris.get(card)).cloned() {
+        if let Some(uri) = self
+            .apps
+            .rows
+            .get(row)
+            .and_then(|(_, uris)| uris.get(card))
+            .cloned()
+        {
             self.open_uri(&uri);
         }
     }
@@ -245,7 +307,10 @@ impl Shell {
     /// The app on screen gets an action.
     pub(super) fn app_action(&mut self, action: Action) {
         if let Some(r) = self.apps.running.last() {
-            r.send(&AppEvent::Action { action, repeat: self.repeat });
+            r.send(&AppEvent::Action {
+                action,
+                repeat: self.repeat,
+            });
         }
     }
 
@@ -259,8 +324,16 @@ impl Shell {
 
     /// The app on top closes: back to what was under it.
     fn close_top(&mut self) {
-        let Some(mut r) = self.apps.running.pop() else { return };
-        if self.player.owner.as_ref().is_some_and(|(g, _)| *g == r.generation) && self.player.state.is_some() {
+        let Some(mut r) = self.apps.running.pop() else {
+            return;
+        };
+        if self
+            .player
+            .owner
+            .as_ref()
+            .is_some_and(|(g, _)| *g == r.generation)
+            && self.player.state.is_some()
+        {
             self.stop_playback();
         }
         r.stop(self.apps.stop_timeout);
@@ -285,8 +358,20 @@ impl Shell {
 
     /// An app's process ended.
     pub(super) fn app_exited(&mut self, generation: u64, ok: bool, how: String) {
-        let Some(k) = self.apps.running.iter().position(|r| r.generation == generation) else { return };
-        let name = self.apps.registry.get(&self.apps.running[k].id).map(|a| a.manifest.name.clone()).unwrap_or_default();
+        let Some(k) = self
+            .apps
+            .running
+            .iter()
+            .position(|r| r.generation == generation)
+        else {
+            return;
+        };
+        let name = self
+            .apps
+            .registry
+            .get(&self.apps.running[k].id)
+            .map(|a| a.manifest.name.clone())
+            .unwrap_or_default();
         // It and whatever was opened over it go.
         self.leave_overlays();
         self.nav.back_to_app(k);
@@ -304,9 +389,20 @@ impl Shell {
     }
 
     /// A frame from an app.
-    pub(super) fn app_frame(&mut self, generation: u64, frame: slint::SharedPixelBuffer<slint::Rgba8Pixel>) {
+    pub(super) fn app_frame(
+        &mut self,
+        generation: u64,
+        frame: slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+    ) {
         let top = self.apps.running.last().map(|r| r.generation);
-        let Some(r) = self.apps.running.iter_mut().find(|r| r.generation == generation) else { return };
+        let Some(r) = self
+            .apps
+            .running
+            .iter_mut()
+            .find(|r| r.generation == generation)
+        else {
+            return;
+        };
         let image = slint::Image::from_rgba8_premultiplied(frame);
         if r.frame.is_none() {
             log::info!("apps: {} drew its first frame", r.id);
@@ -322,30 +418,44 @@ impl Shell {
 
     /// What an app asks.
     pub(super) fn app_request(&mut self, generation: u64, req: AppRequest) {
-        let Some(r) = self.running(generation) else { return };
+        let Some(r) = self.running(generation) else {
+            return;
+        };
         if r.stopping {
             return;
         }
         let id = r.id.clone();
-        let top = self.apps.running.last().is_some_and(|t| t.generation == generation);
+        let top = self
+            .apps
+            .running
+            .last()
+            .is_some_and(|t| t.generation == generation);
         match req {
             AppRequest::Hello { .. } | AppRequest::Frame { .. } => {}
             AppRequest::Close if top => self.close_top(),
             AppRequest::Close => log::info!("apps: {id} asked to close while not on top; ignored"),
             AppRequest::OpenUri { uri } => self.open_uri(&uri),
             AppRequest::Play(p) if top => self.app_play(generation, p),
-            AppRequest::Play(_) => log::info!("apps: {id} asked to play while not on screen; ignored"),
+            AppRequest::Play(_) => {
+                log::info!("apps: {id} asked to play while not on screen; ignored")
+            }
             AppRequest::Publish { channel } => match self.apps.content.publish(&id, channel) {
                 Ok(true) => self.content_changed(),
                 Ok(false) => {}
                 Err(e) => log::warn!("apps: {id}: channel refused: {e}"),
             },
-            AppRequest::Unpublish { id: channel } => match self.apps.content.unpublish(&id, &channel) {
-                Ok(true) => self.content_changed(),
-                Ok(false) => {}
-                Err(e) => log::warn!("apps: {id}: {e}"),
-            },
-            AppRequest::Notify { text, tone, history } => {
+            AppRequest::Unpublish { id: channel } => {
+                match self.apps.content.unpublish(&id, &channel) {
+                    Ok(true) => self.content_changed(),
+                    Ok(false) => {}
+                    Err(e) => log::warn!("apps: {id}: {e}"),
+                }
+            }
+            AppRequest::Notify {
+                text,
+                tone,
+                history,
+            } => {
                 let tone = match tone {
                     Tone::Success => 0,
                     Tone::Info => 1,
@@ -360,7 +470,10 @@ impl Shell {
             AppRequest::TextInput(t) if top => self.open_text_input(generation, t),
             AppRequest::TextInput(t) => {
                 if let Some(r) = self.running(generation) {
-                    r.send(&AppEvent::TextEntered { id: t.id, text: None });
+                    r.send(&AppEvent::TextEntered {
+                        id: t.id,
+                        text: None,
+                    });
                 }
             }
             AppRequest::System(s) => self.system_request(generation, s),
@@ -369,7 +482,12 @@ impl Shell {
 
     /// The system keyboard, for the app on top.
     fn open_text_input(&mut self, generation: u64, request: TextRequest) {
-        self.keyboard = KeyboardView { app: Some(generation), text: request.initial.clone(), request, ..Default::default() };
+        self.keyboard = KeyboardView {
+            app: Some(generation),
+            text: request.initial.clone(),
+            request,
+            ..Default::default()
+        };
         self.nav.open_keyboard();
     }
 
@@ -377,7 +495,10 @@ impl Shell {
     pub(super) fn text_entered(&mut self, text: Option<String>) {
         let kb = std::mem::take(&mut self.keyboard);
         if let Some(r) = kb.app.and_then(|g| self.running(g)) {
-            r.send(&AppEvent::TextEntered { id: kb.request.id, text });
+            r.send(&AppEvent::TextEntered {
+                id: kb.request.id,
+                text,
+            });
         }
     }
 
@@ -390,7 +511,11 @@ impl Shell {
         self.player.owner = Some((generation, p.url.clone()));
         log::info!(
             "player: the app gave {}, {} chapters",
-            if p.about.is_some() { "an About" } else { "no About" },
+            if p.about.is_some() {
+                "an About"
+            } else {
+                "no About"
+            },
             p.chapters.len()
         );
         // A file URI is escaped (`%20`); the player opens the path as it is.
@@ -398,7 +523,17 @@ impl Shell {
             Some(path) => format!("file://{}", path.display()),
             None => p.url,
         };
-        if !self.start_playback(url, p.headers, p.start_ms, NowPlaying { title: p.title, subtitle: p.subtitle, about: p.about, chapters: p.chapters }) {
+        if !self.start_playback(
+            url,
+            p.headers,
+            p.start_ms,
+            NowPlaying {
+                title: p.title,
+                subtitle: p.subtitle,
+                about: p.about,
+                chapters: p.chapters,
+            },
+        ) {
             self.playback_ended(false, Some("The player service isn't running".into()));
         }
     }
@@ -407,19 +542,38 @@ impl Shell {
     /// says (opened, plays or pauses, every 10 s while it plays): for an
     /// app whose server keeps the viewer's place.
     pub(super) fn playback_progress(&mut self, position_ms: u64, duration_ms: u64, paused: bool) {
-        let Some((generation, url)) = self.player.owner.clone() else { return };
+        let Some((generation, url)) = self.player.owner.clone() else {
+            return;
+        };
         if let Some(r) = self.running(generation) {
-            r.send(&AppEvent::PlaybackProgress(PlaybackProgress { url, position_ms, duration_ms, paused }));
+            r.send(&AppEvent::PlaybackProgress(PlaybackProgress {
+                url,
+                position_ms,
+                duration_ms,
+                paused,
+            }));
         }
     }
 
     /// Playback the app of `owner` asked for ended: tell it where.
     pub(super) fn playback_ended(&mut self, finished: bool, error: Option<String>) {
-        let Some((generation, url)) = self.player.owner.take() else { return };
+        let Some((generation, url)) = self.player.owner.take() else {
+            return;
+        };
         let duration_ms = self.player.info.as_ref().map_or(0, |i| i.duration_ms);
-        let position_ms = if finished { duration_ms } else { self.player.position_ms };
+        let position_ms = if finished {
+            duration_ms
+        } else {
+            self.player.position_ms
+        };
         if let Some(r) = self.running(generation) {
-            r.send(&AppEvent::PlaybackEnded(PlaybackResult { url, position_ms, duration_ms, finished, error }));
+            r.send(&AppEvent::PlaybackEnded(PlaybackResult {
+                url,
+                position_ms,
+                duration_ms,
+                finished,
+                error,
+            }));
         }
     }
 
@@ -429,7 +583,13 @@ impl Shell {
         self.home_rows_changed();
         let order = self.app_order();
         let order: Vec<&str> = order.iter().map(String::as_str).collect();
-        let featured: Vec<_> = self.apps.content.featured(&order).into_iter().map(|(a, i)| (a.to_string(), i.clone())).collect();
+        let featured: Vec<_> = self
+            .apps
+            .content
+            .featured(&order)
+            .into_iter()
+            .map(|(a, i)| (a.to_string(), i.clone()))
+            .collect();
         if featured != self.apps_featured {
             self.apps_featured = featured;
             self.load_featured();
@@ -448,9 +608,13 @@ impl Shell {
         self.apps.rows.clear();
         for (app, channel) in rows {
             let entry = self.apps.registry.get(app);
-            let color = entry.map_or(slint::Color::from_rgb_u8(0x3A, 0x40, 0x4A), |a| data::rgb(a.manifest.color));
+            let color = entry.map_or(slint::Color::from_rgb_u8(0x3A, 0x40, 0x4A), |a| {
+                data::rgb(a.manifest.color)
+            });
             let title = match channel.kind {
-                ChannelKind::ContinueWatching if channel.title.is_empty() => "Continue watching".to_string(),
+                ChannelKind::ContinueWatching if channel.title.is_empty() => {
+                    "Continue watching".to_string()
+                }
                 ChannelKind::UpNext if channel.title.is_empty() => "Up next".to_string(),
                 ChannelKind::Trending if channel.title.is_empty() => "Trending".to_string(),
                 _ => channel.title.clone(),
@@ -459,13 +623,16 @@ impl Shell {
                 .items
                 .iter()
                 .map(|i| {
-                    let picture = i.image.as_ref().and_then(|p| match self.apps.pictures.get(p) {
-                        Some(img) => img.clone(),
-                        None => {
-                            missing.push(p.clone());
-                            None
-                        }
-                    });
+                    let picture = i
+                        .image
+                        .as_ref()
+                        .and_then(|p| match self.apps.pictures.get(p) {
+                            Some(img) => img.clone(),
+                            None => {
+                                missing.push(p.clone());
+                                None
+                            }
+                        });
                     HomeCard {
                         title: i.title.as_str().into(),
                         subtitle: i.subtitle.as_str().into(),
@@ -476,10 +643,16 @@ impl Shell {
                     }
                 })
                 .collect();
-            self.apps.rows.push((app.to_string(), channel.items.iter().map(|i| i.uri.clone()).collect()));
+            self.apps.rows.push((
+                app.to_string(),
+                channel.items.iter().map(|i| i.uri.clone()).collect(),
+            ));
             model.push(HomeRow {
                 title: title.into(),
-                app: entry.map(|a| a.manifest.name.as_str()).unwrap_or(app).into(),
+                app: entry
+                    .map(|a| a.manifest.name.as_str())
+                    .unwrap_or(app)
+                    .into(),
                 cards: ModelRc::new(VecModel::from(cards)),
             });
         }
@@ -495,10 +668,13 @@ impl Shell {
                 .name("cards".into())
                 .spawn(move || {
                     let decoded: Vec<(String, Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>>)> =
-                        missing.into_iter().map(|p| {
-                            let img = card_picture(&p);
-                            (p, img)
-                        }).collect();
+                        missing
+                            .into_iter()
+                            .map(|p| {
+                                let img = card_picture(&p);
+                                (p, img)
+                            })
+                            .collect();
                     on_ui(move |s| {
                         for (p, img) in decoded {
                             s.apps.pictures.insert(p, img.map(slint::Image::from_rgb8));
@@ -513,10 +689,18 @@ impl Shell {
     /// Tell apps what changed for them: whether they are seen, the
     /// preferences, the size to draw at. Called on every sync.
     pub(super) fn sync_apps(&mut self) {
-        let seen = self.apps.running.last().map(|r| (r.generation, self.nav.screen == Screen::App && !self.asleep));
+        let seen = self
+            .apps
+            .running
+            .last()
+            .map(|r| (r.generation, self.nav.screen == Screen::App && !self.asleep));
         if seen != self.apps.visible {
             // The one that was seen, now under another app.
-            if let Some((old, true)) = self.apps.visible.filter(|v| seen.is_none_or(|s| s.0 != v.0)) {
+            if let Some((old, true)) = self
+                .apps
+                .visible
+                .filter(|v| seen.is_none_or(|s| s.0 != v.0))
+            {
                 if let Some(r) = self.running(old) {
                     r.send(&AppEvent::Visible { visible: false });
                 }
@@ -551,7 +735,11 @@ impl Shell {
         self.apps.size = Some(size);
         if !first {
             for r in &self.apps.running {
-                r.send(&AppEvent::Resize { width: size.0, height: size.1, scale: size.2 });
+                r.send(&AppEvent::Resize {
+                    width: size.0,
+                    height: size.1,
+                    scale: size.2,
+                });
             }
         }
     }
@@ -563,7 +751,10 @@ fn card_picture(path: &str) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>
 }
 
 /// The picture at `path` filling `(cw, ch)`, cropped in the middle.
-pub(super) fn fill_picture(path: &str, (cw, ch): (u32, u32)) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>> {
+pub(super) fn fill_picture(
+    path: &str,
+    (cw, ch): (u32, u32),
+) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>> {
     let img = match image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) {
         Ok(r) => match r.decode() {
             Ok(i) => i.into_rgb8(),
@@ -579,8 +770,16 @@ pub(super) fn fill_picture(path: &str, (cw, ch): (u32, u32)) -> Option<slint::Sh
     };
     let (w, h) = img.dimensions();
     let scale = (cw as f64 / w as f64).max(ch as f64 / h as f64);
-    let (tw, th) = (((w as f64 * scale).round() as u32).max(cw), ((h as f64 * scale).round() as u32).max(ch));
+    let (tw, th) = (
+        ((w as f64 * scale).round() as u32).max(cw),
+        ((h as f64 * scale).round() as u32).max(ch),
+    );
     let scaled = image::imageops::thumbnail(&img, tw, th);
-    let cropped = image::imageops::crop_imm(&scaled, (tw - cw) / 2, (th - ch) / 2, cw, ch).to_image();
-    Some(slint::SharedPixelBuffer::clone_from_slice(cropped.as_raw(), cw, ch))
+    let cropped =
+        image::imageops::crop_imm(&scaled, (tw - cw) / 2, (th - ch) / 2, cw, ch).to_image();
+    Some(slint::SharedPixelBuffer::clone_from_slice(
+        cropped.as_raw(),
+        cw,
+        ch,
+    ))
 }

@@ -22,7 +22,11 @@ struct Over {
 impl Over {
     #[inline]
     fn new(c: PremultipliedRgbaColor) -> Self {
-        Self { rb: (c.red as u32) << 16 | c.blue as u32, g: c.green as u32, keep: 255 - c.alpha as u32 }
+        Self {
+            rb: (c.red as u32) << 16 | c.blue as u32,
+            g: c.green as u32,
+            keep: 255 - c.alpha as u32,
+        }
     }
 
     /// `px * keep / 255 + colour` per channel (rounded, saturated): red and
@@ -79,7 +83,9 @@ mod tests {
     /// The blend as written per channel: `under * (255 - alpha) / 255 + colour`.
     fn exact(px: u32, c: PremultipliedRgbaColor) -> u32 {
         let a = 255 - c.alpha as u32;
-        let ch = |shift: u32, add: u8| -> u32 { (((px >> shift) & 0xff) * a / 255 + add as u32).min(255) };
+        let ch = |shift: u32, add: u8| -> u32 {
+            (((px >> shift) & 0xff) * a / 255 + add as u32).min(255)
+        };
         (ch(16, c.red) << 16) | (ch(8, c.green) << 8) | ch(0, c.blue)
     }
 
@@ -101,11 +107,21 @@ mod tests {
             for _ in 0..400 {
                 let r = rand();
                 let pre = |v: u32| ((v & 0xff) * alpha / 255) as u8;
-                let c = PremultipliedRgbaColor { red: pre(r), green: pre(r >> 8), blue: pre(r >> 16), alpha: alpha as u8 };
+                let c = PremultipliedRgbaColor {
+                    red: pre(r),
+                    green: pre(r >> 8),
+                    blue: pre(r >> 16),
+                    alpha: alpha as u8,
+                };
                 let px = rand() & 0x00ff_ffff;
                 let mut one = Xrgb(px);
                 one.blend(c);
-                assert!(close(one.0, exact(px, c)), "blend {px:06x} under {c:?}: {:06x} vs {:06x}", one.0, exact(px, c));
+                assert!(
+                    close(one.0, exact(px, c)),
+                    "blend {px:06x} under {c:?}: {:06x} vs {:06x}",
+                    one.0,
+                    exact(px, c)
+                );
                 let mut run = [Xrgb(px), Xrgb(px ^ 0x00ff_ffff), Xrgb(0), Xrgb(0x00ff_ffff)];
                 Xrgb::blend_slice(&mut run, c);
                 for (p, under) in run.iter().zip([px, px ^ 0x00ff_ffff, 0, 0x00ff_ffff]) {
@@ -115,16 +131,36 @@ mod tests {
         }
         // Extremes: clear changes nothing, opaque replaces, white over white stays white.
         let mut p = Xrgb(0x00ab_cdef);
-        p.blend(PremultipliedRgbaColor { red: 0, green: 0, blue: 0, alpha: 0 });
+        p.blend(PremultipliedRgbaColor {
+            red: 0,
+            green: 0,
+            blue: 0,
+            alpha: 0,
+        });
         assert_eq!(p.0, 0x00ab_cdef);
-        p.blend(PremultipliedRgbaColor { red: 1, green: 2, blue: 3, alpha: 255 });
+        p.blend(PremultipliedRgbaColor {
+            red: 1,
+            green: 2,
+            blue: 3,
+            alpha: 255,
+        });
         assert_eq!(p.0, 0x0001_0203);
         let mut w = Xrgb(0x00ff_ffff);
-        w.blend(PremultipliedRgbaColor { red: 200, green: 200, blue: 200, alpha: 200 });
+        w.blend(PremultipliedRgbaColor {
+            red: 200,
+            green: 200,
+            blue: 200,
+            alpha: 200,
+        });
         assert_eq!(w.0, 0x00ff_ffff);
         // A colour brighter than its alpha (additive) saturates per channel.
         let mut s = Xrgb(0x00ff_80ff);
-        s.blend(PremultipliedRgbaColor { red: 255, green: 255, blue: 0, alpha: 10 });
+        s.blend(PremultipliedRgbaColor {
+            red: 255,
+            green: 255,
+            blue: 0,
+            alpha: 10,
+        });
         assert_eq!(s.0, 0x00ff_fff5);
     }
 }

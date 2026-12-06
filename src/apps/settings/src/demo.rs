@@ -27,12 +27,37 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
             error: None,
         };
         s.apps = vec![
-            AppInfo { default_for: vec!["file".into()], channels: 1, ..app("tvos.files", "Files", AppSource::System, "/usr/share/tvos/apps/files", &["file"]) },
-            AppInfo { running: true, ..app("tvos.settings", "Settings", AppSource::System, "/usr/share/tvos/apps/settings", &["settings"]) },
+            AppInfo {
+                default_for: vec!["file".into()],
+                channels: 1,
+                ..app(
+                    "tvos.files",
+                    "Files",
+                    AppSource::System,
+                    "/usr/share/tvos/apps/files",
+                    &["file"],
+                )
+            },
+            AppInfo {
+                running: true,
+                ..app(
+                    "tvos.settings",
+                    "Settings",
+                    AppSource::System,
+                    "/usr/share/tvos/apps/settings",
+                    &["settings"],
+                )
+            },
             AppInfo {
                 version: "2.3.1".into(),
                 channels: 2,
-                ..app("org.example.movies", "Movies", AppSource::Installed, "/data/apps/movies", &["tmdb://movie", "tmdb://show"])
+                ..app(
+                    "org.example.movies",
+                    "Movies",
+                    AppSource::Installed,
+                    "/data/apps/movies",
+                    &["tmdb://movie", "tmdb://show"],
+                )
             },
             AppInfo {
                 error: Some("id `My App`: lowercase letters, digits, dots and dashes only".into()),
@@ -76,13 +101,21 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
             card: "HDA Intel PCH".into(),
             chip: Some("Intel Kabylake HDMI".into()),
             formats: vec![
-                f("LPCM", 8, &[32000, 44100, 48000, 88200, 96000, 176400, 192000], &[16, 20, 24], None),
+                f(
+                    "LPCM",
+                    8,
+                    &[32000, 44100, 48000, 88200, 96000, 176400, 192000],
+                    &[16, 20, 24],
+                    None,
+                ),
                 f("AC-3", 8, &[32000, 44100, 48000], &[], Some(640)),
                 f("E-AC-3", 8, &[44100, 48000], &[], None),
                 f("Dolby TrueHD", 8, &[48000, 96000, 192000], &[], None),
                 f("DTS-HD", 8, &[48000, 96000, 192000], &[], None),
             ],
-            speakers: ["FL/FR", "LFE", "FC", "RL/RR", "RLC/RRC"].map(String::from).to_vec(),
+            speakers: ["FL/FR", "LFE", "FC", "RL/RR", "RLC/RRC"]
+                .map(String::from)
+                .to_vec(),
             latency_ms: Some(20),
             sample_formats: vec![],
         };
@@ -102,11 +135,25 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
                     pcm_rates: vec![44100, 48000, 88200, 96000],
                     pcm_bits: vec![16, 24],
                     pcm_channels: vec![2, 6, 8],
-                    ..out("hdmi:110c2f00:AVR-X2800H", "AVR-X2800H", OutputKind::Hdmi, &["ac3", "eac3", "truehd", "dtshd-ma"], 8, "hw:0,3")
+                    ..out(
+                        "hdmi:110c2f00:AVR-X2800H",
+                        "AVR-X2800H",
+                        OutputKind::Hdmi,
+                        &["ac3", "eac3", "truehd", "dtshd-ma"],
+                        8,
+                        "hw:0,3",
+                    )
                 },
                 AudioOutput {
                     details: headset,
-                    ..out("usb:046d:0a44:Logitech USB Headset", "Logitech USB Headset", OutputKind::Usb, &[], 2, "hw:1,0")
+                    ..out(
+                        "usb:046d:0a44:Logitech USB Headset",
+                        "Logitech USB Headset",
+                        OutputKind::Usb,
+                        &[],
+                        2,
+                        "hw:1,0",
+                    )
                 },
                 AudioOutput {
                     details: AudioDetails {
@@ -118,7 +165,14 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
                     },
                     codec: Some("AAC".into()),
                     codecs: vec!["LDAC".into(), "aptX".into(), "AAC".into(), "SBC".into()],
-                    ..out("bt:AC:80:0A:00:00:02:WH-1000XM4", "WH-1000XM4", OutputKind::Bluetooth, &[], 2, "bluealsa:DEV=AC:80:0A:00:00:02,PROFILE=a2dp")
+                    ..out(
+                        "bt:AC:80:0A:00:00:02:WH-1000XM4",
+                        "WH-1000XM4",
+                        OutputKind::Bluetooth,
+                        &[],
+                        2,
+                        "bluealsa:DEV=AC:80:0A:00:00:02,PROFILE=a2dp",
+                    )
                 },
             ],
             active: Some("usb:046d:0a44:Logitech USB Headset".into()),
@@ -129,28 +183,87 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         // A paired Xbox controller (connected) and headphones (off),
         // and what a scan found, a keyboard waiting for its code.
         use tvos_ipc::*;
-        let dev = |address: &str, name: &str, kind, paired, connected, rssi, battery, audio| BtDevice {
-            address: address.into(),
-            name: name.into(),
-            kind,
-            paired,
-            connected,
-            busy: false,
-            rssi,
-            battery,
-            audio,
-            profiles: if audio { vec![BtProfile::Audio, BtProfile::Calls, BtProfile::Remote] } else { vec![] },
-        };
+        let dev =
+            |address: &str, name: &str, kind, paired, connected, rssi, battery, audio| BtDevice {
+                address: address.into(),
+                name: name.into(),
+                kind,
+                paired,
+                connected,
+                busy: false,
+                rssi,
+                battery,
+                audio,
+                profiles: if audio {
+                    vec![BtProfile::Audio, BtProfile::Calls, BtProfile::Remote]
+                } else {
+                    vec![]
+                },
+            };
         let status = BtStatus {
-            adapter: Some(BtAdapter { name: "TV OS".into(), address: "8C:F8:C5:12:34:56".into(), powered: true, discovering: true }),
+            adapter: Some(BtAdapter {
+                name: "TV OS".into(),
+                address: "8C:F8:C5:12:34:56".into(),
+                powered: true,
+                discovering: true,
+            }),
             devices: vec![
-                dev("98:7A:14:00:00:01", "Xbox Wireless Controller", BtDeviceKind::Controller, true, true, None, Some(80), false),
-                dev("AC:80:0A:00:00:02", "WH-1000XM4", BtDeviceKind::Headphones, true, false, None, None, true),
-                dev("A0:5A:5E:00:00:03", "DualSense Wireless Controller", BtDeviceKind::Controller, false, false, Some(-52), None, false),
-                dev("F4:73:35:00:00:04", "Keyboard K380", BtDeviceKind::Keyboard, false, false, Some(-60), None, false),
-                dev("10:94:97:00:00:05", "JBL Flip 6", BtDeviceKind::Speaker, false, false, Some(-78), None, true),
+                dev(
+                    "98:7A:14:00:00:01",
+                    "Xbox Wireless Controller",
+                    BtDeviceKind::Controller,
+                    true,
+                    true,
+                    None,
+                    Some(80),
+                    false,
+                ),
+                dev(
+                    "AC:80:0A:00:00:02",
+                    "WH-1000XM4",
+                    BtDeviceKind::Headphones,
+                    true,
+                    false,
+                    None,
+                    None,
+                    true,
+                ),
+                dev(
+                    "A0:5A:5E:00:00:03",
+                    "DualSense Wireless Controller",
+                    BtDeviceKind::Controller,
+                    false,
+                    false,
+                    Some(-52),
+                    None,
+                    false,
+                ),
+                dev(
+                    "F4:73:35:00:00:04",
+                    "Keyboard K380",
+                    BtDeviceKind::Keyboard,
+                    false,
+                    false,
+                    Some(-60),
+                    None,
+                    false,
+                ),
+                dev(
+                    "10:94:97:00:00:05",
+                    "JBL Flip 6",
+                    BtDeviceKind::Speaker,
+                    false,
+                    false,
+                    Some(-78),
+                    None,
+                    true,
+                ),
             ],
-            prompt: Some(BtPrompt { address: "F4:73:35:00:00:04".into(), name: "Keyboard K380".into(), code: "482915".into() }),
+            prompt: Some(BtPrompt {
+                address: "F4:73:35:00:00:04".into(),
+                name: "Keyboard K380".into(),
+                code: "482915".into(),
+            }),
             last_error: None,
         };
         s.update(Update::Bt(Some(status)));
@@ -172,17 +285,36 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         };
         let status = NetStatus {
             interfaces: vec![
-                iface("eth0", LinkKind::Ethernet, "52:54:00:12:34:56", "192.168.1.20"),
+                iface(
+                    "eth0",
+                    LinkKind::Ethernet,
+                    "52:54:00:12:34:56",
+                    "192.168.1.20",
+                ),
                 iface("wlan0", LinkKind::Wifi, "02:00:00:00:00:00", "192.168.1.21"),
             ],
             wifi: Some(WifiStatus {
                 device: "wlan0".into(),
                 enabled: true,
-                state: WifiState::Connected { ssid: "Living Room".into() },
+                state: WifiState::Connected {
+                    ssid: "Living Room".into(),
+                },
                 scanning: false,
                 networks: vec![
-                    WifiNetwork { ssid: "Living Room".into(), security: WifiSecurity::Psk, signal_dbm: -48, known: true, connected: true },
-                    WifiNetwork { ssid: "Neighbour 5G".into(), security: WifiSecurity::Psk, signal_dbm: -83, known: false, connected: false },
+                    WifiNetwork {
+                        ssid: "Living Room".into(),
+                        security: WifiSecurity::Psk,
+                        signal_dbm: -48,
+                        known: true,
+                        connected: true,
+                    },
+                    WifiNetwork {
+                        ssid: "Neighbour 5G".into(),
+                        security: WifiSecurity::Psk,
+                        signal_dbm: -83,
+                        known: false,
+                        connected: false,
+                    },
                 ],
                 last_error: None,
             }),
@@ -191,11 +323,23 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
     } else if step == "input-demo" {
         // What Settings > Remotes & devices lists on a box with a few devices.
         use tvos_input::{Bus, DeviceKind, InputDevice};
-        let dev = |name: &str, kind, bus| InputDevice { name: name.into(), kind, bus };
+        let dev = |name: &str, kind, bus| InputDevice {
+            name: name.into(),
+            kind,
+            bus,
+        };
         let list = vec![
             dev("Logitech K120", DeviceKind::Keyboard, Bus::Usb),
-            dev("Logitech K120 Consumer Control", DeviceKind::Remote, Bus::Usb),
-            dev("Xbox Wireless Controller", DeviceKind::Gamepad, Bus::Bluetooth),
+            dev(
+                "Logitech K120 Consumer Control",
+                DeviceKind::Remote,
+                Bus::Usb,
+            ),
+            dev(
+                "Xbox Wireless Controller",
+                DeviceKind::Gamepad,
+                Bus::Bluetooth,
+            ),
             dev("SMK Bluetooth Remote", DeviceKind::Remote, Bus::Bluetooth),
         ];
         s.input_devices = Some(list);
@@ -241,9 +385,21 @@ fn fake_tv(kind: &str) -> DisplayState {
     let m = Mode::new(1920, 1080, 60.0);
     let film = [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0];
     let mut tv: Vec<Mode> = film.iter().map(|&r| Mode::new(3840, 2160, r)).collect();
-    tv.extend(film.iter().chain(&[100.0, 119.88, 120.0]).map(|&r| Mode::new(1920, 1080, r)));
-    tv.extend([Mode::new(2560, 1440, 60.0), Mode::new(2560, 1440, 120.0), Mode::new(1280, 720, 60.0)]);
-    tv.extend([Mode::new(1280, 720, 50.0), Mode::new(1024, 768, 60.0), Mode::new(640, 480, 60.0)]);
+    tv.extend(
+        film.iter()
+            .chain(&[100.0, 119.88, 120.0])
+            .map(|&r| Mode::new(1920, 1080, r)),
+    );
+    tv.extend([
+        Mode::new(2560, 1440, 60.0),
+        Mode::new(2560, 1440, 120.0),
+        Mode::new(1280, 720, 60.0),
+    ]);
+    tv.extend([
+        Mode::new(1280, 720, 50.0),
+        Mode::new(1024, 768, 60.0),
+        Mode::new(640, 480, 60.0),
+    ]);
     let (gpu_vrr, tv_vrr, hdr, offered) = match kind {
         "tv" => (true, Some((48.0, 120.0)), true, tv),
         "tv-novrr" => (false, Some((48.0, 120.0)), true, tv),
@@ -265,7 +421,8 @@ fn fake_tv(kind: &str) -> DisplayState {
         // The QEMU board's simulated TV, for the full TVs.
         edid: hdr
             .then(|| {
-                let bin = include_bytes!("../../../../external/board/qemu/firmware/edid/tvos-tv.bin");
+                let bin =
+                    include_bytes!("../../../../external/board/qemu/firmware/edid/tvos-tv.bin");
                 tvos_display::edid::parse(bin).ok()
             })
             .flatten(),

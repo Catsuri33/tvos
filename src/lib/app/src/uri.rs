@@ -22,7 +22,9 @@ impl<'a> Uri<'a> {
         let (scheme, rest) = uri.split_once(':')?;
         if scheme.is_empty()
             || !scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+            || !scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
         {
             return None;
         }
@@ -40,7 +42,11 @@ impl<'a> Uri<'a> {
             Some((h, port)) if port.chars().all(|c| c.is_ascii_digit()) => h,
             _ => host,
         };
-        Some(Self { scheme: scheme.to_ascii_lowercase(), host: host.to_ascii_lowercase(), path })
+        Some(Self {
+            scheme: scheme.to_ascii_lowercase(),
+            host: host.to_ascii_lowercase(),
+            path,
+        })
     }
 }
 
@@ -55,14 +61,18 @@ pub struct Pattern {
 
 impl Pattern {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let bad = || format!("`{text}` isn't a URI pattern (scheme, scheme://host or scheme://host/path)");
+        let bad = || {
+            format!("`{text}` isn't a URI pattern (scheme, scheme://host or scheme://host/path)")
+        };
         let (scheme, rest) = match text.split_once("://") {
             Some((s, r)) => (s, Some(r)),
             None => (text, None),
         };
         if scheme.is_empty()
             || !scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+            || !scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
         {
             return Err(bad());
         }
@@ -70,13 +80,26 @@ impl Pattern {
             None => (None, Vec::new()),
             Some(r) => {
                 let (host, path) = r.split_once('/').unwrap_or((r, ""));
-                if host.is_empty() || host.contains(['?', '#', ' ']) || path.contains(['?', '#', ' ', '*']) {
+                if host.is_empty()
+                    || host.contains(['?', '#', ' '])
+                    || path.contains(['?', '#', ' ', '*'])
+                {
                     return Err(bad());
                 }
-                (Some(host.to_ascii_lowercase()), path.split('/').filter(|s| !s.is_empty()).map(String::from).collect())
+                (
+                    Some(host.to_ascii_lowercase()),
+                    path.split('/')
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .collect(),
+                )
             }
         };
-        Ok(Self { scheme: scheme.to_ascii_lowercase(), host, path })
+        Ok(Self {
+            scheme: scheme.to_ascii_lowercase(),
+            host,
+            path,
+        })
     }
 
     /// How specific it is: a longer pattern wins over a shorter one.
@@ -94,7 +117,9 @@ impl Pattern {
             }
         }
         let mut segments = uri.path.split('/').filter(|s| !s.is_empty());
-        self.path.iter().all(|p| segments.next() == Some(p.as_str()))
+        self.path
+            .iter()
+            .all(|p| segments.next() == Some(p.as_str()))
     }
 }
 
@@ -117,7 +142,9 @@ pub fn file_uri(path: &std::path::Path) -> String {
     let mut s = String::from("file://");
     for b in path.as_os_str().as_encoded_bytes() {
         match *b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => s.push(*b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                s.push(*b as char)
+            }
             b => s.push_str(&format!("%{b:02X}")),
         }
     }
@@ -137,7 +164,10 @@ pub fn file_path(uri: &str) -> Option<std::path::PathBuf> {
     let mut i = 0;
     while i < raw.len() {
         if raw[i] == b'%' && i + 2 < raw.len() {
-            if let Some(b) = std::str::from_utf8(&raw[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            if let Some(b) = std::str::from_utf8(&raw[i + 1..i + 3])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
                 bytes.push(b);
                 i += 3;
                 continue;
@@ -164,9 +194,18 @@ mod tests {
         assert!(m("tmdb://movie", "tmdb://movie/1003596"));
         assert!(!m("tmdb://movie", "tmdb://show/1396/1/1"));
         assert!(m("tmdb://show", "tmdb://show/1396/1/1"));
-        assert!(m("TMDB://Show", "tmdb://show/1396"), "scheme and host ignore case");
-        assert!(m("https://youtube.com/watch", "https://youtube.com/watch?v=x"));
-        assert!(!m("https://youtube.com/watch", "https://youtube.com/watchlist"));
+        assert!(
+            m("TMDB://Show", "tmdb://show/1396"),
+            "scheme and host ignore case"
+        );
+        assert!(m(
+            "https://youtube.com/watch",
+            "https://youtube.com/watch?v=x"
+        ));
+        assert!(!m(
+            "https://youtube.com/watch",
+            "https://youtube.com/watchlist"
+        ));
         assert!(m("https://youtube.com", "https://user@YouTube.com:443/x"));
         assert!(!m("https", "http://example.com"));
         assert!(m("file", "file:///run/media/A/film.mkv"));
@@ -177,7 +216,10 @@ mod tests {
     fn specificity_orders_patterns() {
         let s = |p: &str| Pattern::parse(p).unwrap().specificity();
         assert!(s("tmdb://movie/x") > s("tmdb://movie") && s("tmdb://movie") > s("tmdb"));
-        assert_eq!(Pattern::parse("tmdb://Movie/a/").unwrap().to_string(), "tmdb://movie/a");
+        assert_eq!(
+            Pattern::parse("tmdb://Movie/a/").unwrap().to_string(),
+            "tmdb://movie/a"
+        );
     }
 
     #[test]
@@ -193,11 +235,21 @@ mod tests {
     fn file_uris_round_trip() {
         let p = std::path::Path::new("/run/media/MOVIES/Été 2024/a b#1.mkv");
         let u = file_uri(p);
-        assert_eq!(u, "file:///run/media/MOVIES/%C3%89t%C3%A9%202024/a%20b%231.mkv");
+        assert_eq!(
+            u,
+            "file:///run/media/MOVIES/%C3%89t%C3%A9%202024/a%20b%231.mkv"
+        );
         assert_eq!(file_path(&u).unwrap(), p);
-        assert_eq!(file_path("file://localhost/x").unwrap(), std::path::Path::new("/x"));
+        assert_eq!(
+            file_path("file://localhost/x").unwrap(),
+            std::path::Path::new("/x")
+        );
         assert!(file_path("file://nas/x").is_none());
         assert!(file_path("https://x/y").is_none());
-        assert_eq!(file_path("file:///a%2").unwrap(), std::path::Path::new("/a%2"), "a bad escape stays");
+        assert_eq!(
+            file_path("file:///a%2").unwrap(),
+            std::path::Path::new("/a%2"),
+            "a bad escape stays"
+        );
     }
 }

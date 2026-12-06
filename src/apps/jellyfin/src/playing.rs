@@ -19,7 +19,11 @@ pub fn dir(data: &Path) -> PathBuf {
 
 /// The item's details and its poster in `dir` (on a worker thread). The
 /// poster is best effort: without it, About shows the rest.
-pub fn fetch(api: &Api, item: &Item, dir: &Path) -> Result<(Details, Option<PathBuf>), tvos_http::Error> {
+pub fn fetch(
+    api: &Api,
+    item: &Item,
+    dir: &Path,
+) -> Result<(Details, Option<PathBuf>), tvos_http::Error> {
     let details = api.details(&item.id)?;
     let poster = if item.has_poster() {
         let _ = std::fs::create_dir_all(dir);
@@ -35,7 +39,9 @@ pub fn fetch(api: &Api, item: &Item, dir: &Path) -> Result<(Details, Option<Path
         if path.exists() {
             Some(path)
         } else {
-            match api.poster(&item.id, POSTER.0, POSTER.1).and_then(|b| std::fs::write(&path, b).map_err(|e| tvos_http::Error::Network(e.to_string()))) {
+            match api.poster(&item.id, POSTER.0, POSTER.1).and_then(|b| {
+                std::fs::write(&path, b).map_err(|e| tvos_http::Error::Network(e.to_string()))
+            }) {
                 Ok(()) => Some(path),
                 Err(e) => {
                     log::info!("jellyfin: no poster for the player: {e}");
@@ -52,7 +58,13 @@ pub fn fetch(api: &Api, item: &Item, dir: &Path) -> Result<(Details, Option<Path
 /// The About panel's content.
 pub fn about(item: &Item, d: &Details, poster: Option<&Path>) -> PlayAbout {
     let names = |kind: &str, max: usize| -> Option<String> {
-        let v: Vec<&str> = d.people.iter().filter(|p| p.kind == kind && !p.name.is_empty()).map(|p| p.name.as_str()).take(max).collect();
+        let v: Vec<&str> = d
+            .people
+            .iter()
+            .filter(|p| p.kind == kind && !p.name.is_empty())
+            .map(|p| p.name.as_str())
+            .take(max)
+            .collect();
         (!v.is_empty()).then(|| v.join(", "))
     };
     let mut credits = Vec::new();
@@ -64,9 +76,16 @@ pub fn about(item: &Item, d: &Details, poster: Option<&Path>) -> PlayAbout {
     }
     PlayAbout {
         // An episode: its own name, its show's is the player's title.
-        title: if item.kind == Kind::Episode { item.name.clone() } else { String::new() },
+        title: if item.kind == Kind::Episode {
+            item.name.clone()
+        } else {
+            String::new()
+        },
         year: item.production_year,
-        runtime_min: item.runtime_ms().map(|ms| (ms / 60_000) as u32).filter(|m| *m > 0),
+        runtime_min: item
+            .runtime_ms()
+            .map(|ms| (ms / 60_000) as u32)
+            .filter(|m| *m > 0),
         score: d.community_rating.filter(|r| *r > 0.0),
         rating: item.official_rating.clone().filter(|r| !r.is_empty()),
         genres: d.genres.clone(),
@@ -78,7 +97,14 @@ pub fn about(item: &Item, d: &Details, poster: Option<&Path>) -> PlayAbout {
 
 /// The chapters, in order. One chapter alone isn't worth a button.
 pub fn chapters(d: &Details) -> Vec<Chapter> {
-    let mut v: Vec<Chapter> = d.chapters.iter().map(|c| Chapter { title: c.name.trim().to_string(), start_ms: c.start_ms() }).collect();
+    let mut v: Vec<Chapter> = d
+        .chapters
+        .iter()
+        .map(|c| Chapter {
+            title: c.name.trim().to_string(),
+            start_ms: c.start_ms(),
+        })
+        .collect();
     v.sort_by_key(|c| c.start_ms);
     v.dedup_by_key(|c| c.start_ms);
     if v.len() < 2 {
@@ -106,12 +132,29 @@ mod tests {
         .unwrap();
         let a = about(&item, &d, Some(Path::new("/data/p.jpg")));
         assert_eq!(a.title, "", "a film's name is the player's title");
-        assert_eq!((a.year, a.runtime_min, a.score, a.rating.as_deref()), (Some(2008), Some(10), Some(6.8), None));
-        assert_eq!(a.credits, [("Director".to_string(), "Sacha Goedegebure".to_string()), ("Starring".to_string(), "A".to_string())]);
+        assert_eq!(
+            (a.year, a.runtime_min, a.score, a.rating.as_deref()),
+            (Some(2008), Some(10), Some(6.8), None)
+        );
+        assert_eq!(
+            a.credits,
+            [
+                ("Director".to_string(), "Sacha Goedegebure".to_string()),
+                ("Starring".to_string(), "A".to_string())
+            ]
+        );
         assert_eq!(a.poster.as_deref(), Some("/data/p.jpg"));
         let c = chapters(&d);
-        assert_eq!(c.iter().map(|c| (c.title.as_str(), c.start_ms)).collect::<Vec<_>>(), [("Previously on", 0), ("Intro", 15_000)]);
-        let one: Details = serde_json::from_str(r#"{"Chapters":[{"Name":"Chapter 1","StartPositionTicks":0}],"People":null}"#).unwrap();
+        assert_eq!(
+            c.iter()
+                .map(|c| (c.title.as_str(), c.start_ms))
+                .collect::<Vec<_>>(),
+            [("Previously on", 0), ("Intro", 15_000)]
+        );
+        let one: Details = serde_json::from_str(
+            r#"{"Chapters":[{"Name":"Chapter 1","StartPositionTicks":0}],"People":null}"#,
+        )
+        .unwrap();
         assert!(chapters(&one).is_empty(), "one chapter: no button");
     }
 }

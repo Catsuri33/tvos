@@ -23,11 +23,21 @@ pub enum Update {
     /// The remotes, keyboards and controllers the device backend reads.
     InputDevices(Vec<tvos_input::InputDevice>),
     /// A request from the app of run `generation` (decision 0022).
-    App { generation: u64, req: Box<tvos_ipc::app::AppRequest> },
+    App {
+        generation: u64,
+        req: Box<tvos_ipc::app::AppRequest>,
+    },
     /// A frame from an app, copied out of its surface.
-    AppFrame { generation: u64, frame: slint::SharedPixelBuffer<slint::Rgba8Pixel> },
+    AppFrame {
+        generation: u64,
+        frame: slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+    },
     /// An app's process ended: on its own (`ok`) or not (`how`).
-    AppExited { generation: u64, ok: bool, how: String },
+    AppExited {
+        generation: u64,
+        ok: bool,
+        how: String,
+    },
     /// settings.toml changed (another process wrote it).
     SettingsFile,
 }
@@ -42,23 +52,53 @@ pub struct Services {
 
 impl Services {
     pub fn start(sink: Sink) -> Self {
-        spawn_subscription("netd", NetRequest::Subscribe, sink.clone(), |r: NetResponse| match r {
-            NetResponse::Status(s) => Some(Update::Net(Some(s))),
-            _ => None,
-        }, || Some(Update::Net(None)));
-        spawn_subscription("btd", BtRequest::Subscribe, sink.clone(), |r: BtResponse| match r {
-            BtResponse::Status(s) => Some(Update::Bt(Some(s))),
-            _ => None,
-        }, || Some(Update::Bt(None)));
-        spawn_subscription("devd", DevRequest::Subscribe, sink.clone(), |ev: DevEvent| Some(Update::Dev(ev)), || None);
-        spawn_subscription("audiod", AudioRequest::Subscribe, sink.clone(), |r: AudioResponse| match r {
-            AudioResponse::Status(s) => Some(Update::Audio(Some(s))),
-            _ => None,
-        }, || Some(Update::Audio(None)));
-        spawn_subscription("cecd", CecRequest::Subscribe, sink.clone(), |r: CecResponse| match r {
-            CecResponse::Status(s) => Some(Update::Cec(Some(s))),
-            _ => None,
-        }, || Some(Update::Cec(None)));
+        spawn_subscription(
+            "netd",
+            NetRequest::Subscribe,
+            sink.clone(),
+            |r: NetResponse| match r {
+                NetResponse::Status(s) => Some(Update::Net(Some(s))),
+                _ => None,
+            },
+            || Some(Update::Net(None)),
+        );
+        spawn_subscription(
+            "btd",
+            BtRequest::Subscribe,
+            sink.clone(),
+            |r: BtResponse| match r {
+                BtResponse::Status(s) => Some(Update::Bt(Some(s))),
+                _ => None,
+            },
+            || Some(Update::Bt(None)),
+        );
+        spawn_subscription(
+            "devd",
+            DevRequest::Subscribe,
+            sink.clone(),
+            |ev: DevEvent| Some(Update::Dev(ev)),
+            || None,
+        );
+        spawn_subscription(
+            "audiod",
+            AudioRequest::Subscribe,
+            sink.clone(),
+            |r: AudioResponse| match r {
+                AudioResponse::Status(s) => Some(Update::Audio(Some(s))),
+                _ => None,
+            },
+            || Some(Update::Audio(None)),
+        );
+        spawn_subscription(
+            "cecd",
+            CecRequest::Subscribe,
+            sink.clone(),
+            |r: CecResponse| match r {
+                CecResponse::Status(s) => Some(Update::Cec(Some(s))),
+                _ => None,
+            },
+            || Some(Update::Cec(None)),
+        );
         spawn_shell_server(sink.clone());
         watch_settings(sink.clone());
         let (player_tx, player_rx) = mpsc::channel();
@@ -77,16 +117,22 @@ impl Services {
     }
 
     /// Fire-and-forget request; the reply (or error) goes to `done`.
-    pub fn request<Req, Resp>(&self, service: &'static str, req: Req, done: impl FnOnce(Result<Resp, String>) + Send + 'static)
-    where
+    pub fn request<Req, Resp>(
+        &self,
+        service: &'static str,
+        req: Req,
+        done: impl FnOnce(Result<Resp, String>) + Send + 'static,
+    ) where
         Req: serde::Serialize + Send + 'static,
         Resp: serde::de::DeserializeOwned + Send + 'static,
     {
         std::thread::spawn(move || {
             let r = (|| {
                 let mut c = Connection::connect(service).map_err(|e| format!("{service}: {e}"))?;
-                c.set_read_timeout(Some(Duration::from_secs(3))).map_err(|e| e.to_string())?;
-                c.call::<Req, Resp>(&req).map_err(|e| format!("{service}: {e}"))
+                c.set_read_timeout(Some(Duration::from_secs(3)))
+                    .map_err(|e| e.to_string())?;
+                c.call::<Req, Resp>(&req)
+                    .map_err(|e| format!("{service}: {e}"))
             })();
             done(r);
         });
@@ -146,7 +192,10 @@ fn spawn_subscription<Req, Msg>(
 fn watch_settings(sink: Sink) {
     let path = tvos_settings::data_dir().join("settings.toml");
     if let Err(e) = tvos_watch::on_change(&path, move || sink(Update::SettingsFile)) {
-        log::warn!("{}: can't watch ({e}): changes made elsewhere show after a restart", path.display());
+        log::warn!(
+            "{}: can't watch ({e}): changes made elsewhere show after a restart",
+            path.display()
+        );
     }
 }
 
@@ -189,7 +238,8 @@ fn spawn_player(sink: Sink, rx: Receiver<PlayerCommand>) {
             let mut conn: Option<Connection> = None;
             for cmd in rx {
                 if conn.as_mut().is_none_or(|c| c.send(&cmd).is_err()) {
-                    conn = connect_player(&sink).and_then(|mut c| c.send(&cmd).is_ok().then_some(c));
+                    conn =
+                        connect_player(&sink).and_then(|mut c| c.send(&cmd).is_ok().then_some(c));
                     if conn.is_none() {
                         sink(Update::PlayerConnected(false));
                     }

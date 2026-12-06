@@ -122,7 +122,13 @@ fn main() {
         restore: None,
         scroll: 0.0,
         supported_formats: tvos_policy::StoragePolicy::load()
-            .map(|p| p.filesystem.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", "))
+            .map(|p| {
+                p.filesystem
+                    .iter()
+                    .map(|f| f.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
             .unwrap_or_default(),
         progress: progress::Progress::open(app.data_dir()),
         pending: None,
@@ -141,11 +147,17 @@ fn main() {
         // Drives for screenshots: `volume:LABEL=/dir` (mounted there) or
         // `volume:LABEL=!fstype` (a format TV OS doesn't read).
         app.on_script_step(|step| {
-            let Some(spec) = step.strip_prefix("volume:") else { return false };
+            let Some(spec) = step.strip_prefix("volume:") else {
+                return false;
+            };
             let (label, src) = spec.split_once('=').unwrap_or((spec, ""));
             let state = match src.strip_prefix('!') {
                 Some(_) => VolumeState::Unsupported,
-                None => VolumeState::Mounted { path: src.into(), read_only: true, free_bytes: 9_300_000_000 },
+                None => VolumeState::Mounted {
+                    path: src.into(),
+                    read_only: true,
+                    free_bytes: 9_300_000_000,
+                },
             };
             with(|f| {
                 let mut volumes = f.volumes.clone();
@@ -214,7 +226,11 @@ impl Files {
                 }
                 // A failure was already shown by the system player.
             }
-            Event::Visible(_) | Event::PlaybackProgress(_) | Event::TextEntered { .. } | Event::System(_) | Event::Stop => {}
+            Event::Visible(_)
+            | Event::PlaybackProgress(_)
+            | Event::TextEntered { .. }
+            | Event::System(_)
+            | Event::Stop => {}
         }
     }
 
@@ -228,7 +244,10 @@ impl Files {
                         self.row = 0;
                     }
                 }
-                Action::Right | Action::Ok if !self.volumes.is_empty() && (!self.entries.is_empty() || !self.path.is_empty()) => {
+                Action::Right | Action::Ok
+                    if !self.volumes.is_empty()
+                        && (!self.entries.is_empty() || !self.path.is_empty()) =>
+                {
                     self.in_list = true;
                 }
                 Action::Back => self.app.close(),
@@ -263,7 +282,9 @@ impl Files {
         self.row = self.row.min(self.entries.len().saturating_sub(1));
         // An empty sub-folder keeps focus in the listing so Back reaches the
         // parent; an empty drive root (or no drive) hands it to the drives.
-        if self.in_list && (self.volumes.is_empty() || (self.entries.is_empty() && self.path.is_empty())) {
+        if self.in_list
+            && (self.volumes.is_empty() || (self.entries.is_empty() && self.path.is_empty()))
+        {
             self.in_list = false;
         }
     }
@@ -273,7 +294,9 @@ impl Files {
     }
 
     fn open(&mut self, i: usize) {
-        let Some(e) = self.entries.get(i).cloned() else { return };
+        let Some(e) = self.entries.get(i).cloned() else {
+            return;
+        };
         match e.kind {
             fs::Kind::Folder => {
                 self.path.push(e.name);
@@ -282,14 +305,24 @@ impl Files {
                 self.load();
             }
             fs::Kind::Video | fs::Kind::Audio => {
-                let Some(Volume { state: VolumeState::Mounted { path, .. }, .. }) = self.volume().cloned() else { return };
+                let Some(Volume {
+                    state: VolumeState::Mounted { path, .. },
+                    ..
+                }) = self.volume().cloned()
+                else {
+                    return;
+                };
                 let mut file = PathBuf::from(path);
                 file.extend(&self.path);
                 file.push(&e.name);
                 self.play(&file);
             }
-            fs::Kind::Image => self.app.flash("Viewing photos isn't in this build", Tone::Info),
-            fs::Kind::Subtitle | fs::Kind::Other => self.app.flash("TV OS can't open this kind of file", Tone::Info),
+            fs::Kind::Image => self
+                .app
+                .flash("Viewing photos isn't in this build", Tone::Info),
+            fs::Kind::Subtitle | fs::Kind::Other => self
+                .app
+                .flash("TV OS can't open this kind of file", Tone::Info),
         }
     }
 
@@ -297,17 +330,38 @@ impl Files {
     /// where the viewer stopped last time.
     fn play(&mut self, file: &std::path::Path) {
         let uri = tvos_app::uri::file_uri(file);
-        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let title = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(name);
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let title = file
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or(name);
         let drive = self.volume().map(fs::volume_name).unwrap_or_default();
-        let subtitle = match file.parent().and_then(|p| p.file_name()).filter(|_| !self.path.is_empty()) {
+        let subtitle = match file
+            .parent()
+            .and_then(|p| p.file_name())
+            .filter(|_| !self.path.is_empty())
+        {
             Some(folder) => format!("{drive} · {}", folder.to_string_lossy()),
             None => drive,
         };
         let start_ms = self.progress.resume_at(&uri);
-        self.playing =
-            Some(progress::Entry { uri: uri.clone(), title: title.clone(), subtitle: subtitle.clone(), position_ms: start_ms, duration_ms: 0 });
-        self.app.play(PlayRequest { url: uri, title, subtitle, start_ms, ..Default::default() });
+        self.playing = Some(progress::Entry {
+            uri: uri.clone(),
+            title: title.clone(),
+            subtitle: subtitle.clone(),
+            position_ms: start_ms,
+            duration_ms: 0,
+        });
+        self.app.play(PlayRequest {
+            url: uri,
+            title,
+            subtitle,
+            start_ms,
+            ..Default::default()
+        });
     }
 
     /// Show and play the `file://` URI Home asked for, once the drives are
@@ -316,24 +370,38 @@ impl Files {
         if !self.volumes_known && !tvos_app::headless() {
             return;
         }
-        let Some(uri) = self.pending.take() else { return };
+        let Some(uri) = self.pending.take() else {
+            return;
+        };
         let Some(file) = tvos_app::uri::file_path(&uri) else {
             self.app.flash("Files can't open this link", Tone::Warning);
             return;
         };
-        let found = self.volumes.iter().enumerate().find_map(|(i, v)| match &v.state {
-            VolumeState::Mounted { path, .. } => file.strip_prefix(path).ok().map(|rest| (i, rest.to_path_buf())),
-            _ => None,
-        });
+        let found = self
+            .volumes
+            .iter()
+            .enumerate()
+            .find_map(|(i, v)| match &v.state {
+                VolumeState::Mounted { path, .. } => file
+                    .strip_prefix(path)
+                    .ok()
+                    .map(|rest| (i, rest.to_path_buf())),
+                _ => None,
+            });
         let Some((drive, rest)) = found else {
-            self.app.flash("The drive with this video isn't plugged in", Tone::Info);
+            self.app
+                .flash("The drive with this video isn't plugged in", Tone::Info);
             return;
         };
         if !file.is_file() {
-            self.app.flash("This video isn't on the drive any more", Tone::Info);
+            self.app
+                .flash("This video isn't on the drive any more", Tone::Info);
             return;
         }
-        let mut folders: Vec<String> = rest.iter().map(|c| c.to_string_lossy().into_owned()).collect();
+        let mut folders: Vec<String> = rest
+            .iter()
+            .map(|c| c.to_string_lossy().into_owned())
+            .collect();
         let name = folders.pop();
         self.drive = drive;
         self.volume_id = self.volume().map(|v| v.id.clone());
@@ -451,8 +519,14 @@ impl Files {
     fn sync(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let icons = ui.global::<Icons>();
-        let drives: Vec<NavEntry> =
-            self.volumes.iter().map(|v| NavEntry { label: fs::volume_name(v).into(), icon: icons.get_drive() }).collect();
+        let drives: Vec<NavEntry> = self
+            .volumes
+            .iter()
+            .map(|v| NavEntry {
+                label: fs::volume_name(v).into(),
+                icon: icons.get_drive(),
+            })
+            .collect();
         update_model(&self.m_drives, drives);
         ui.set_drive(self.drive as i32);
         ui.set_in_list(self.in_list);
@@ -513,9 +587,17 @@ impl Files {
                     fs::Kind::Video => (icons.get_film(), 2, fs::fmt_size(e.size)),
                     fs::Kind::Audio => (icons.get_music(), 2, fs::fmt_size(e.size)),
                     fs::Kind::Image => (icons.get_photos(), 2, fs::fmt_size(e.size)),
-                    fs::Kind::Subtitle | fs::Kind::Other => (icons.get_file(), 2, fs::fmt_size(e.size)),
+                    fs::Kind::Subtitle | fs::Kind::Other => {
+                        (icons.get_file(), 2, fs::fmt_size(e.size))
+                    }
                 };
-                SettingRow { label: e.name.as_str().into(), value: value.into(), icon, kind, ..Default::default() }
+                SettingRow {
+                    label: e.name.as_str().into(),
+                    value: value.into(),
+                    icon,
+                    kind,
+                    ..Default::default()
+                }
             })
             .collect();
         update_model(&self.m_rows, rows);

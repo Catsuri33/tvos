@@ -20,7 +20,9 @@ use tvos_ipc::CecResponse;
 pub enum What {
     ActiveSource,
     Standby,
-    Volume { up: bool },
+    Volume {
+        up: bool,
+    },
     Mute,
     /// An answer to a message received (no one waits for it).
     Reply(Vec<u8>),
@@ -41,14 +43,19 @@ pub struct Queue {
 impl Queue {
     /// Queue `what`; `waiter` gets the outcome.
     pub fn push(&self, what: What, waiter: Option<Sender<CecResponse>>) {
-        let Ok(mut jobs) = self.jobs.lock() else { return };
+        let Ok(mut jobs) = self.jobs.lock() else {
+            return;
+        };
         if matches!(what, What::Volume { .. }) {
             if let Some(job) = jobs.iter_mut().find(|j| j.what == what) {
                 job.waiters.extend(waiter);
                 return;
             }
         }
-        jobs.push_back(Job { what, waiters: waiter.into_iter().collect() });
+        jobs.push_back(Job {
+            what,
+            waiters: waiter.into_iter().collect(),
+        });
         self.ready.notify_one();
     }
 
@@ -65,7 +72,12 @@ impl Queue {
 
     #[cfg(test)]
     fn queued(&self) -> Vec<(What, usize)> {
-        self.jobs.lock().unwrap().iter().map(|j| (j.what.clone(), j.waiters.len())).collect()
+        self.jobs
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|j| (j.what.clone(), j.waiters.len()))
+            .collect()
     }
 }
 
@@ -81,9 +93,15 @@ pub fn frames(what: &What, me: u8, pa: Option<u16>) -> Result<Vec<Vec<u8>>, Stri
         // Volume goes to the audio system if there is one, else the TV.
         What::Volume { up } => {
             let key = if *up { 0x41 } else { 0x42 };
-            vec![user_control_pressed(me, 5, key), user_control_released(me, 5)]
+            vec![
+                user_control_pressed(me, 5, key),
+                user_control_released(me, 5),
+            ]
         }
-        What::Mute => vec![user_control_pressed(me, 5, 0x43), user_control_released(me, 5)],
+        What::Mute => vec![
+            user_control_pressed(me, 5, 0x43),
+            user_control_released(me, 5),
+        ],
         What::Reply(f) => vec![f.clone()],
     })
 }
@@ -120,7 +138,11 @@ mod tests {
         q.push(What::Volume { up: true }, Some(tx));
         assert_eq!(
             q.queued(),
-            vec![(What::Volume { up: true }, 3), (What::Reply(vec![0x40, 0x90, 0]), 0), (What::Volume { up: false }, 1)]
+            vec![
+                (What::Volume { up: true }, 3),
+                (What::Reply(vec![0x40, 0x90, 0]), 0),
+                (What::Volume { up: false }, 1)
+            ]
         );
         // Mute is a toggle: never merged.
         q.push(What::Mute, None);
@@ -163,6 +185,9 @@ mod tests {
     #[test]
     fn active_source_needs_a_physical_address() {
         assert!(frames(&What::ActiveSource, 4, None).is_err());
-        assert_eq!(frames(&What::ActiveSource, 4, Some(0x1000)).unwrap().len(), 2);
+        assert_eq!(
+            frames(&What::ActiveSource, 4, Some(0x1000)).unwrap().len(),
+            2
+        );
     }
 }

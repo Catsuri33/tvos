@@ -13,7 +13,14 @@ fn render(name: &str, script: &str) -> PathBuf {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let status = Command::new(env!("CARGO_BIN_EXE_tvos-files"))
         .args(["--headless", "--data", &dir.join("data").to_string_lossy()])
-        .args(["--script", &format!("{} {script} shot:{}", format!("volume:MOVIES={}", drive.display()), out.display())])
+        .args([
+            "--script",
+            &format!(
+                "{} {script} shot:{}",
+                format!("volume:MOVIES={}", drive.display()),
+                out.display()
+            ),
+        ])
         .env("TVOS_POLICY_DIR", repo.join("policy"))
         .status()
         .expect("run tvos-files");
@@ -37,5 +44,8 @@ fn a_drive_and_its_listing() {
     assert_eq!(pixel(&p, 10, 10), [0x0B, 0x0D, 0x10], "ground");
     // The drive is current (surface-2 behind it), the second entry
     // focused (white): folders first, then the video.
-    assert_eq!(pixel(&p, 1200, 16 + 54 + 34 + 150 + 96 + 40), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(
+        pixel(&p, 1200, 16 + 54 + 34 + 150 + 96 + 40),
+        [0xFF, 0xFF, 0xFF]
+    );
 }

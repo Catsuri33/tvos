@@ -36,7 +36,13 @@ fn all_devices<'a>(s: &Settings, audio: Option<&'a AudioStatus>) -> Vec<Device<'
         .audio_devices
         .iter()
         .filter(|(id, _)| !out.iter().any(|o| &o.0 == *id))
-        .map(|(id, d)| (id.clone(), d.display_name.clone().unwrap_or_else(|| d.name.clone()), None))
+        .map(|(id, d)| {
+            (
+                id.clone(),
+                d.display_name.clone().unwrap_or_else(|| d.name.clone()),
+                None,
+            )
+        })
         .collect();
     unplugged.sort_by(|a, b| a.1.cmp(&b.1));
     out.extend(unplugged);
@@ -47,7 +53,14 @@ fn all_devices<'a>(s: &Settings, audio: Option<&'a AudioStatus>) -> Vec<Device<'
 /// as audiod makes them); None for other devices.
 pub fn bt_address(id: &str) -> Option<&str> {
     let a = id.strip_prefix("bt:")?.get(..17)?;
-    (a.bytes().enumerate().all(|(i, b)| if i % 3 == 2 { b == b':' } else { b.is_ascii_hexdigit() })).then_some(a)
+    (a.bytes().enumerate().all(|(i, b)| {
+        if i % 3 == 2 {
+            b == b':'
+        } else {
+            b.is_ascii_hexdigit()
+        }
+    }))
+    .then_some(a)
 }
 
 /// A Bluetooth audio device that isn't connected, picked as the audio
@@ -55,13 +68,22 @@ pub fn bt_address(id: &str) -> Option<&str> {
 /// else why not. None for other devices.
 pub fn bt_connectable(s: &Settings, bt: Option<&BtStatus>, id: &str) -> Option<Result<(), String>> {
     let address = bt_address(id)?;
-    Some(if !s.bluetooth_enabled || !bt.and_then(|b| b.adapter.as_ref()).is_some_and(|a| a.powered) {
-        Err("Not connected, and Bluetooth is off.".into())
-    } else if !bt.and_then(|b| b.devices.iter().find(|d| d.address == address)).is_some_and(|d| d.paired) {
-        Err("Not paired any more. Pair it again in Remotes & devices.".into())
-    } else {
-        Ok(())
-    })
+    Some(
+        if !s.bluetooth_enabled
+            || !bt
+                .and_then(|b| b.adapter.as_ref())
+                .is_some_and(|a| a.powered)
+        {
+            Err("Not connected, and Bluetooth is off.".into())
+        } else if !bt
+            .and_then(|b| b.devices.iter().find(|d| d.address == address))
+            .is_some_and(|d| d.paired)
+        {
+            Err("Not paired any more. Pair it again in Remotes & devices.".into())
+        } else {
+            Ok(())
+        },
+    )
 }
 
 #[cfg(test)]
@@ -72,18 +94,42 @@ mod tests {
     #[test]
     fn disabled_devices_are_listed_apart() {
         let mut s = Settings::default();
-        s.audio_devices.insert("analog:jack".into(), AudioDevice { name: "Headphone jack".into(), disabled: true, ..Default::default() });
-        s.audio_devices.insert("usb:1".into(), AudioDevice { name: "Headset".into(), ..Default::default() });
+        s.audio_devices.insert(
+            "analog:jack".into(),
+            AudioDevice {
+                name: "Headphone jack".into(),
+                disabled: true,
+                ..Default::default()
+            },
+        );
+        s.audio_devices.insert(
+            "usb:1".into(),
+            AudioDevice {
+                name: "Headset".into(),
+                ..Default::default()
+            },
+        );
         let names = |l: Vec<super::Device>| l.into_iter().map(|d| d.1).collect::<Vec<_>>();
         assert_eq!(names(device_list(&s, None)), ["Headset"]);
         assert_eq!(names(disabled_list(&s, None)), ["Headphone jack"]);
-        assert!(!toml::to_string(&s.audio_devices["usb:1"]).unwrap().contains("disabled"), "not written while false");
+        assert!(
+            !toml::to_string(&s.audio_devices["usb:1"])
+                .unwrap()
+                .contains("disabled"),
+            "not written while false"
+        );
     }
 
     #[test]
     fn bluetooth_audio_ids() {
-        assert_eq!(bt_address("bt:00:AA:01:01:00:01:TVOS Test Speaker"), Some("00:AA:01:01:00:01"));
-        assert_eq!(bt_address("bt:00:AA:01:01:00:01:JBL#2"), Some("00:AA:01:01:00:01"));
+        assert_eq!(
+            bt_address("bt:00:AA:01:01:00:01:TVOS Test Speaker"),
+            Some("00:AA:01:01:00:01")
+        );
+        assert_eq!(
+            bt_address("bt:00:AA:01:01:00:01:JBL#2"),
+            Some("00:AA:01:01:00:01")
+        );
         assert_eq!(bt_address("usb:1234:5678:QEMU USB Audio"), None);
         assert_eq!(bt_address("bt:short"), None);
     }

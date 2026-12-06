@@ -44,7 +44,9 @@ pub fn output_metadata(eotf: Eotf, m: &Mastering) -> [u8; 32] {
         Eotf::Hlg => 3, // HLG
     };
     b[5] = 0; // static metadata descriptor type 1
-    let mut put = |at: usize, v: f64| b[at..at + 2].copy_from_slice(&(v.round().clamp(0.0, 65535.0) as u16).to_le_bytes());
+    let mut put = |at: usize, v: f64| {
+        b[at..at + 2].copy_from_slice(&(v.round().clamp(0.0, 65535.0) as u16).to_le_bytes())
+    };
     // Chromaticities in units of 0.00002; luminances in nits, black in 0.0001.
     for (i, (x, y)) in m.primaries.iter().enumerate() {
         put(6 + i * 4, x * 50000.0);
@@ -82,14 +84,22 @@ pub struct SdrInHdr {
 
 fn pq_encode(nits: f64) -> f64 {
     let (m1, m2) = (2610.0 / 16384.0, 2523.0 / 4096.0 * 128.0);
-    let (c1, c2, c3) = (3424.0 / 4096.0, 2413.0 / 4096.0 * 32.0, 2392.0 / 4096.0 * 32.0);
+    let (c1, c2, c3) = (
+        3424.0 / 4096.0,
+        2413.0 / 4096.0 * 32.0,
+        2392.0 / 4096.0 * 32.0,
+    );
     let y = (nits / 10000.0).max(0.0).powf(m1);
     ((c1 + c2 * y) / (1.0 + c3 * y)).powf(m2)
 }
 
 fn hlg_encode(scene: f64) -> f64 {
     let (a, b, c) = (0.17883277, 0.28466892, 0.55991073);
-    if scene <= 1.0 / 12.0 { (3.0 * scene.max(0.0)).sqrt() } else { a * (12.0 * scene - b).ln() + c }
+    if scene <= 1.0 / 12.0 {
+        (3.0 * scene.max(0.0)).sqrt()
+    } else {
+        a * (12.0 * scene - b).ln() + c
+    }
 }
 
 /// HLG scene light that encodes to 75% (SDR white, BT.2408).
@@ -119,7 +129,11 @@ impl SdrInHdr {
 
     /// One SDR colour as 10-bit components of the HDR signal.
     pub fn components(&self, r: u8, g: u8, b: u8) -> [u16; 3] {
-        let (r, g, b) = (self.lin[r as usize], self.lin[g as usize], self.lin[b as usize]);
+        let (r, g, b) = (
+            self.lin[r as usize],
+            self.lin[g as usize],
+            self.lin[b as usize],
+        );
         // BT.709 to BT.2020 primaries (BT.2087), in linear light.
         [
             self.encode(0.6274 * r + 0.3293 * g + 0.0433 * b),
@@ -159,7 +173,9 @@ impl SdrInHdr {
                 let un = |c: u8| ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
                 let c = self.components(un(r), un(g), un(b));
                 let u = unpack10(under);
-                let mix = |i: usize| ((c[i] as u32 * a as u32 + u[i] * (255 - a as u32) + 127) / 255) as u16;
+                let mix = |i: usize| {
+                    ((c[i] as u32 * a as u32 + u[i] * (255 - a as u32) + 127) / 255) as u16
+                };
                 pack10(mix(0), mix(1), mix(2))
             }
         }
@@ -187,7 +203,10 @@ mod tests {
         assert_eq!((b[4], b[5]), (2, 0), "ST 2084");
         assert_eq!((u16_at(6), u16_at(8)), (35400, 14600), "red");
         assert_eq!((u16_at(18), u16_at(20)), (15635, 16450), "D65");
-        assert_eq!((u16_at(22), u16_at(24), u16_at(26), u16_at(28)), (1000, 50, 1200, 400));
+        assert_eq!(
+            (u16_at(22), u16_at(24), u16_at(26), u16_at(28)),
+            (1000, 50, 1200, 400)
+        );
         assert_eq!(output_metadata(Eotf::Hlg, &Mastering::default())[4], 3);
     }
 
@@ -196,7 +215,10 @@ mod tests {
         // 203 nits is PQ 58%; HLG puts SDR white at 75%.
         let pq = SdrInHdr::new(Eotf::Pq);
         let [r, g, b] = pq.components(255, 255, 255);
-        assert!((r as i32 - 593).abs() <= 2 && r == g && g == b, "{r} {g} {b}");
+        assert!(
+            (r as i32 - 593).abs() <= 2 && r == g && g == b,
+            "{r} {g} {b}"
+        );
         assert_eq!(pq.components(0, 0, 0), [0, 0, 0]);
         let [r, ..] = SdrInHdr::new(Eotf::Hlg).components(255, 255, 255);
         assert!((r as i32 - 767).abs() <= 2, "{r}");

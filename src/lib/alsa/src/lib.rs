@@ -76,7 +76,12 @@ fn coding_type_label(code: u32) -> Option<&'static str> {
 
 /// Numbers after "[0x..]" in an ELD line: "[0xe0000] 16 20 24".
 fn bracket_list(v: &str) -> Vec<u32> {
-    v.split(']').nth(1).unwrap_or("").split_whitespace().filter_map(|r| r.parse().ok()).collect()
+    v.split(']')
+        .nth(1)
+        .unwrap_or("")
+        .split_whitespace()
+        .filter_map(|r| r.parse().ok())
+        .collect()
 }
 
 fn coding_type_name(code: u32) -> Option<&'static str> {
@@ -108,7 +113,9 @@ pub fn parse_eld(text: &str) -> SinkCaps {
     let mut sads: std::collections::BTreeMap<u32, Sad> = Default::default();
     for line in text.lines() {
         let mut it = line.splitn(2, char::is_whitespace);
-        let (Some(key), Some(value)) = (it.next(), it.next()) else { continue };
+        let (Some(key), Some(value)) = (it.next(), it.next()) else {
+            continue;
+        };
         let value = value.trim();
         match key {
             "monitor_present" => caps.monitor_present = value == "1",
@@ -118,23 +125,44 @@ pub fn parse_eld(text: &str) -> SinkCaps {
             "connection_type" => caps.connection = value.to_string(),
             "aud_synch_delay" => caps.latency_ms = value.parse().ok().filter(|&ms: &u32| ms > 0),
             "speakers" => {
-                caps.speakers = value.split(']').nth(1).unwrap_or("").split_whitespace().map(str::to_string).collect()
+                caps.speakers = value
+                    .split(']')
+                    .nth(1)
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect()
             }
             _ => {
-                let Some(rest) = key.strip_prefix("sad") else { continue };
-                let Some((idx, field)) = rest.split_once('_') else { continue };
-                let Ok(idx) = idx.parse::<u32>() else { continue };
+                let Some(rest) = key.strip_prefix("sad") else {
+                    continue;
+                };
+                let Some((idx, field)) = rest.split_once('_') else {
+                    continue;
+                };
+                let Ok(idx) = idx.parse::<u32>() else {
+                    continue;
+                };
                 let e = sads.entry(idx).or_default();
                 match field {
                     "coding_type" => {
                         e.0 = bracket_hex(value).unwrap_or(0);
-                        e.1 = value.split_once("] ").map(|(_, n)| n.trim().to_string()).unwrap_or_default();
+                        e.1 = value
+                            .split_once("] ")
+                            .map(|(_, n)| n.trim().to_string())
+                            .unwrap_or_default();
                     }
                     "channels" => e.2 = value.parse().unwrap_or(0),
                     "rates" => e.3 = bracket_list(value),
                     "bits" => e.4 = bracket_list(value),
                     // Bits per second.
-                    "max_bitrate" => e.5 = value.parse::<u32>().ok().filter(|&b| b > 0).map(|b| b / 1000),
+                    "max_bitrate" => {
+                        e.5 = value
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|&b| b > 0)
+                            .map(|b| b / 1000)
+                    }
                     _ => {}
                 }
             }
@@ -142,7 +170,9 @@ pub fn parse_eld(text: &str) -> SinkCaps {
     }
     for (coding, label, channels, rates, bits, max_kbps) in sads.into_values() {
         caps.formats.push(FormatCaps {
-            name: coding_type_label(coding).map(str::to_string).unwrap_or(label),
+            name: coding_type_label(coding)
+                .map(str::to_string)
+                .unwrap_or(label),
             channels,
             rates: rates.clone(),
             bits,
@@ -167,16 +197,28 @@ pub fn parse_eld(text: &str) -> SinkCaps {
 
 /// Formats that can be passed through: listed in policy AND advertised.
 pub fn passthrough_formats(policy: &AudioPolicy, caps: &SinkCaps) -> Vec<String> {
-    policy.passthrough.iter().filter(|f| caps.bitstreams.contains(f)).cloned().collect()
+    policy
+        .passthrough
+        .iter()
+        .filter(|f| caps.bitstreams.contains(f))
+        .cloned()
+        .collect()
 }
 
 /// Formats that will be passed through to this device: the ones it can
 /// take, minus those its settings turn off; none unless Surround is Auto.
-pub fn enabled_passthrough(policy: &AudioPolicy, caps: &SinkCaps, dev: &AudioDevice) -> Vec<String> {
+pub fn enabled_passthrough(
+    policy: &AudioPolicy,
+    caps: &SinkCaps,
+    dev: &AudioDevice,
+) -> Vec<String> {
     if dev.surround != SurroundMode::Auto {
         return vec![];
     }
-    passthrough_formats(policy, caps).into_iter().filter(|f| !dev.passthrough_off.contains(f)).collect()
+    passthrough_formats(policy, caps)
+        .into_iter()
+        .filter(|f| !dev.passthrough_off.contains(f))
+        .collect()
 }
 
 /// Most PCM channels this device gets: what it and the policy take, 2 for
@@ -194,14 +236,25 @@ pub fn max_channels(policy: &AudioPolicy, caps: &SinkCaps, dev: &AudioDevice) ->
 
 /// The device's PCM format: its LPCM entry (Bluetooth lists its codec).
 fn pcm_format(caps: &SinkCaps) -> Option<&FormatCaps> {
-    caps.formats.iter().find(|f| f.name == "LPCM").or(caps.formats.first())
+    caps.formats
+        .iter()
+        .find(|f| f.name == "LPCM")
+        .or(caps.formats.first())
 }
 
 /// Sample rates the device can be set to: the ones it takes that the
 /// policy allows (all the policy's when it doesn't say).
 pub fn pcm_rate_choices(policy: &AudioPolicy, caps: &SinkCaps) -> Vec<u32> {
-    let takes = pcm_format(caps).map(|f| f.rates.as_slice()).filter(|r| !r.is_empty()).unwrap_or(&caps.pcm_rates);
-    policy.pcm_rates.iter().copied().filter(|r| takes.is_empty() || takes.contains(r)).collect()
+    let takes = pcm_format(caps)
+        .map(|f| f.rates.as_slice())
+        .filter(|r| !r.is_empty())
+        .unwrap_or(&caps.pcm_rates);
+    policy
+        .pcm_rates
+        .iter()
+        .copied()
+        .filter(|r| takes.is_empty() || takes.contains(r))
+        .collect()
 }
 
 /// Sample sizes the device can be set to: 16, 24 and 32 bits where it
@@ -212,7 +265,10 @@ pub fn pcm_bit_choices(caps: &SinkCaps) -> Vec<u32> {
     if takes.is_empty() {
         return vec![16, 24];
     }
-    [16, 24, 32].into_iter().filter(|b| takes.contains(b)).collect()
+    [16, 24, 32]
+        .into_iter()
+        .filter(|b| takes.contains(b))
+        .collect()
 }
 
 /// Channel counts the device can be set to: stereo, 5.1 and 7.1 as far as
@@ -224,7 +280,8 @@ pub fn pcm_channel_choices(policy: &AudioPolicy, caps: &SinkCaps) -> Vec<u32> {
 
 /// The sample rate the device's settings fix, if it takes it.
 pub fn fixed_rate(policy: &AudioPolicy, caps: &SinkCaps, dev: &AudioDevice) -> Option<u32> {
-    (dev.pcm_rate != 0 && pcm_rate_choices(policy, caps).contains(&dev.pcm_rate)).then_some(dev.pcm_rate)
+    (dev.pcm_rate != 0 && pcm_rate_choices(policy, caps).contains(&dev.pcm_rate))
+        .then_some(dev.pcm_rate)
 }
 
 /// The sample size the device's settings fix, if it takes it.
@@ -253,16 +310,30 @@ pub fn codec_format(codec: &str) -> Option<&'static str> {
 }
 
 /// Decide how to output one audio stream on a device with these settings.
-pub fn decide(policy: &AudioPolicy, caps: &SinkCaps, dev: &AudioDevice, codec: &str, channels: u32, rate: u32) -> AudioPath {
+pub fn decide(
+    policy: &AudioPolicy,
+    caps: &SinkCaps,
+    dev: &AudioDevice,
+    codec: &str,
+    channels: u32,
+    rate: u32,
+) -> AudioPath {
     if let Some(fmt) = codec_format(codec) {
-        if enabled_passthrough(policy, caps, dev).iter().any(|f| f == fmt) {
+        if enabled_passthrough(policy, caps, dev)
+            .iter()
+            .any(|f| f == fmt)
+        {
             return AudioPath::Passthrough;
         }
     }
     let max = max_channels(policy, caps, dev);
-    let rate_ok = policy.pcm_rates.contains(&rate) && (caps.pcm_rates.is_empty() || caps.pcm_rates.contains(&rate));
+    let rate_ok = policy.pcm_rates.contains(&rate)
+        && (caps.pcm_rates.is_empty() || caps.pcm_rates.contains(&rate));
     let rate = fixed_rate(policy, caps, dev).unwrap_or(if rate_ok { rate } else { 48000 });
-    AudioPath::Pcm { channels: channels.clamp(1, max), rate }
+    AudioPath::Pcm {
+        channels: channels.clamp(1, max),
+        rate,
+    }
 }
 
 /// One HDMI audio pin with its ELD.
@@ -277,7 +348,10 @@ impl HdmiPin {
     /// Who the sink is, stable across ports and reboots: EDID manufacturer
     /// and product codes plus its name.
     pub fn device_id(&self) -> String {
-        format!("hdmi:{:04x}{:04x}:{}", self.caps.manufacturer, self.caps.product, self.caps.monitor_name)
+        format!(
+            "hdmi:{:04x}{:04x}:{}",
+            self.caps.manufacturer, self.caps.product, self.caps.monitor_name
+        )
     }
 }
 
@@ -313,7 +387,11 @@ fn card_names(proc_asound: &Path) -> std::collections::HashMap<u32, String> {
 pub fn parse_usb_stream(text: &str) -> Option<SinkCaps> {
     let playback = text.split("\nPlayback:").nth(1)?;
     let playback = playback.split("\nCapture:").next().unwrap_or(playback);
-    let mut caps = SinkCaps { monitor_present: true, connection: "USB".into(), ..Default::default() };
+    let mut caps = SinkCaps {
+        monitor_present: true,
+        connection: "USB".into(),
+        ..Default::default()
+    };
     for line in playback.lines().map(str::trim) {
         if let Some(v) = line.strip_prefix("Format:") {
             let f = v.trim().to_string();
@@ -331,7 +409,11 @@ pub fn parse_usb_stream(text: &str) -> Option<SinkCaps> {
         }
     }
     caps.pcm_rates.sort_unstable();
-    let mut bits: Vec<u32> = caps.sample_formats.iter().filter_map(|f| sample_bits(f)).collect();
+    let mut bits: Vec<u32> = caps
+        .sample_formats
+        .iter()
+        .filter_map(|f| sample_bits(f))
+        .collect();
     bits.sort_unstable();
     bits.dedup();
     caps.formats = vec![FormatCaps {
@@ -346,14 +428,21 @@ pub fn parse_usb_stream(text: &str) -> Option<SinkCaps> {
 
 /// Bits of an ALSA sample format: "S24_3LE" → 24.
 fn sample_bits(format: &str) -> Option<u32> {
-    let digits: String = format.trim_start_matches(['S', 'U']).chars().take_while(|c| c.is_ascii_digit()).collect();
+    let digits: String = format
+        .trim_start_matches(['S', 'U'])
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
     digits.parse().ok()
 }
 
 /// An HD-Audio codec's name and the rates and sample sizes of its first
 /// audio output, from /proc/asound/cardN/codec#M.
 pub fn parse_hda_codec(text: &str) -> (Option<String>, Vec<u32>, Vec<u32>) {
-    let name = text.lines().find_map(|l| l.strip_prefix("Codec:")).map(|n| n.trim().to_string());
+    let name = text
+        .lines()
+        .find_map(|l| l.strip_prefix("Codec:"))
+        .map(|n| n.trim().to_string());
     let mut in_output = false;
     let (mut rates, mut bits) = (Vec::new(), Vec::new());
     for line in text.lines() {
@@ -365,9 +454,21 @@ pub fn parse_hda_codec(text: &str) -> (Option<String>, Vec<u32>, Vec<u32>) {
         } else if in_output {
             let l = line.trim();
             if let Some(v) = l.strip_prefix("rates ") {
-                rates = v.split(':').nth(1).unwrap_or("").split_whitespace().filter_map(|r| r.parse().ok()).collect();
+                rates = v
+                    .split(':')
+                    .nth(1)
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .filter_map(|r| r.parse().ok())
+                    .collect();
             } else if let Some(v) = l.strip_prefix("bits ") {
-                bits = v.split(':').nth(1).unwrap_or("").split_whitespace().filter_map(|r| r.parse().ok()).collect();
+                bits = v
+                    .split(':')
+                    .nth(1)
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .filter_map(|r| r.parse().ok())
+                    .collect();
             }
         }
     }
@@ -378,19 +479,33 @@ pub fn parse_hda_codec(text: &str) -> (Option<String>, Vec<u32>, Vec<u32>) {
 pub fn usb_outputs(proc_asound: &Path) -> Vec<UsbOutput> {
     let names = card_names(proc_asound);
     let mut out = Vec::new();
-    let Ok(cards) = std::fs::read_dir(proc_asound) else { return out };
+    let Ok(cards) = std::fs::read_dir(proc_asound) else {
+        return out;
+    };
     for card in cards.flatten() {
         let name = card.file_name().to_string_lossy().into_owned();
-        let Some(n) = name.strip_prefix("card").and_then(|n| n.parse().ok()) else { continue };
-        let Ok(usb_id) = std::fs::read_to_string(card.path().join("usbid")) else { continue };
-        let Some(mut caps) = std::fs::read_to_string(card.path().join("stream0")).ok().and_then(|t| parse_usb_stream(&t)) else {
+        let Some(n) = name.strip_prefix("card").and_then(|n| n.parse().ok()) else {
+            continue;
+        };
+        let Ok(usb_id) = std::fs::read_to_string(card.path().join("usbid")) else {
+            continue;
+        };
+        let Some(mut caps) = std::fs::read_to_string(card.path().join("stream0"))
+            .ok()
+            .and_then(|t| parse_usb_stream(&t))
+        else {
             continue;
         };
         let name = names.get(&n).cloned().unwrap_or_else(|| "USB audio".into());
         let usb_id = usb_id.trim().to_string();
         caps.card = name.clone();
         caps.chip = Some(format!("USB {usb_id}"));
-        out.push(UsbOutput { card: n, usb_id, name, caps });
+        out.push(UsbOutput {
+            card: n,
+            usb_id,
+            name,
+            caps,
+        });
     }
     out.sort_by_key(|o| o.card);
     out
@@ -417,13 +532,29 @@ impl AnalogOutput {
     /// Every headset in the same jack shares one identity: a jack can't
     /// tell them apart.
     pub fn device_id(&self) -> String {
-        format!("analog:{}:{}", self.card_id, if self.jack.is_empty() { "out" } else { &self.jack })
+        format!(
+            "analog:{}:{}",
+            self.card_id,
+            if self.jack.is_empty() {
+                "out"
+            } else {
+                &self.jack
+            }
+        )
     }
 }
 
 /// Mixer controls that carry analog playback (the HDMI codec on the same
 /// card has none of these).
-const ANALOG_MIXER: &[&str] = &["Master", "Headphone", "Speaker", "Line Out", "Front", "Bass Speaker", "PCM"];
+const ANALOG_MIXER: &[&str] = &[
+    "Master",
+    "Headphone",
+    "Speaker",
+    "Line Out",
+    "Front",
+    "Bass Speaker",
+    "PCM",
+];
 
 fn is_output_jack(name: &str) -> bool {
     name.ends_with(" Jack")
@@ -448,9 +579,16 @@ fn jack_label(jack: &str) -> String {
 
 /// Analog outputs from a card's controls: (name, iface, value of a jack
 /// control). Pure, so it can be tested without hardware.
-pub fn analog_from_controls(card: u32, card_id: &str, controls: &[(String, i32, bool)]) -> Vec<AnalogOutput> {
+pub fn analog_from_controls(
+    card: u32,
+    card_id: &str,
+    controls: &[(String, i32, bool)],
+) -> Vec<AnalogOutput> {
     let has_analog = controls.iter().any(|(n, iface, _)| {
-        *iface == ctl::IFACE_MIXER && ANALOG_MIXER.iter().any(|m| n.starts_with(&format!("{m} Playback")))
+        *iface == ctl::IFACE_MIXER
+            && ANALOG_MIXER
+                .iter()
+                .any(|m| n.starts_with(&format!("{m} Playback")))
     });
     if !has_analog {
         return vec![];
@@ -468,7 +606,13 @@ pub fn analog_from_controls(card: u32, card_id: &str, controls: &[(String, i32, 
         .collect();
     if jacks.is_empty() {
         // No jack sensing (desktop line out, QEMU): one output, always there.
-        return vec![AnalogOutput { card, card_id: card_id.into(), jack: String::new(), name: "Analog output".into(), connected: true }];
+        return vec![AnalogOutput {
+            card,
+            card_id: card_id.into(),
+            jack: String::new(),
+            name: "Analog output".into(),
+            connected: true,
+        }];
     }
     // The codec mutes fixed outputs (speakers) while a jack is in use.
     let plugged = jacks.iter().any(|(_, phantom, on)| !phantom && *on);
@@ -487,17 +631,26 @@ pub fn analog_from_controls(card: u32, card_id: &str, controls: &[(String, i32, 
 /// Analog outputs of every card that isn't USB (HD-Audio laptops, desktops).
 pub fn analog_outputs(proc_asound: &Path) -> Vec<AnalogOutput> {
     let mut out = Vec::new();
-    let Ok(cards) = std::fs::read_dir(proc_asound) else { return out };
+    let Ok(cards) = std::fs::read_dir(proc_asound) else {
+        return out;
+    };
     let mut cards: Vec<(u32, PathBuf)> = cards
         .flatten()
-        .filter_map(|c| Some((c.file_name().to_str()?.strip_prefix("card")?.parse().ok()?, c.path())))
+        .filter_map(|c| {
+            Some((
+                c.file_name().to_str()?.strip_prefix("card")?.parse().ok()?,
+                c.path(),
+            ))
+        })
         .collect();
     cards.sort();
     for (n, path) in cards {
         if path.join("usbid").exists() {
             continue;
         }
-        let card_id = std::fs::read_to_string(path.join("id")).map(|s| s.trim().to_string()).unwrap_or_else(|_| format!("card{n}"));
+        let card_id = std::fs::read_to_string(path.join("id"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| format!("card{n}"));
         let Ok(c) = ctl::Ctl::open(n) else { continue };
         let Ok(elems) = c.list() else { continue };
         let controls: Vec<(String, i32, bool)> = elems
@@ -505,7 +658,11 @@ pub fn analog_outputs(proc_asound: &Path) -> Vec<AnalogOutput> {
             .map(|e| {
                 let on = e.iface == ctl::IFACE_CARD
                     && is_output_jack(&e.name)
-                    && c.read(e.numid, 1).ok().and_then(|v| v.first().copied()).unwrap_or(0) != 0;
+                    && c.read(e.numid, 1)
+                        .ok()
+                        .and_then(|v| v.first().copied())
+                        .unwrap_or(0)
+                        != 0;
                 (e.name.clone(), e.iface, on)
             })
             .collect();
@@ -521,13 +678,23 @@ pub fn unmute_analog(card: u32, percent: u32) -> std::io::Result<Vec<String>> {
     let c = ctl::Ctl::open(card)?;
     let mut set = Vec::new();
     for e in c.list()? {
-        if e.iface != ctl::IFACE_MIXER || !ANALOG_MIXER.iter().any(|m| e.name.starts_with(&format!("{m} Playback"))) {
+        if e.iface != ctl::IFACE_MIXER
+            || !ANALOG_MIXER
+                .iter()
+                .any(|m| e.name.starts_with(&format!("{m} Playback")))
+        {
             continue;
         }
         let info = c.info(e.numid)?;
-        let value = match (info.kind, e.name.ends_with(" Switch"), e.name.ends_with(" Volume")) {
+        let value = match (
+            info.kind,
+            e.name.ends_with(" Switch"),
+            e.name.ends_with(" Volume"),
+        ) {
             (ctl::TYPE_BOOLEAN, true, _) => 1,
-            (ctl::TYPE_INTEGER, _, true) => info.min + (info.max - info.min) * percent.min(100) as i64 / 100,
+            (ctl::TYPE_INTEGER, _, true) => {
+                info.min + (info.max - info.min) * percent.min(100) as i64 / 100
+            }
             _ => continue,
         };
         c.write(e.numid, &vec![value; info.count as usize])?;
@@ -539,13 +706,20 @@ pub fn unmute_analog(card: u32, percent: u32) -> std::io::Result<Vec<String>> {
 /// PCM devices of `card` whose HDMI/DP jack reports a screen, from the
 /// "HDMI/DP,pcm=N Jack" controls, in order.
 pub fn connected_hdmi_pcms(card: u32) -> Vec<u32> {
-    let Ok(c) = ctl::Ctl::open(card) else { return vec![] };
+    let Ok(c) = ctl::Ctl::open(card) else {
+        return vec![];
+    };
     let Ok(elems) = c.list() else { return vec![] };
     let mut out: Vec<u32> = elems
         .iter()
         .filter(|e| e.iface == ctl::IFACE_CARD)
         .filter_map(|e| {
-            let n = e.name.strip_prefix("HDMI/DP,pcm=")?.strip_suffix(" Jack")?.parse().ok()?;
+            let n = e
+                .name
+                .strip_prefix("HDMI/DP,pcm=")?
+                .strip_suffix(" Jack")?
+                .parse()
+                .ok()?;
             let on = c.read(e.numid, 1).ok()?.first().copied()? != 0;
             on.then_some(n)
         })
@@ -561,7 +735,8 @@ type CodecInfo = (Option<String>, Vec<u32>, Vec<u32>);
 /// Codec files are large (every widget of the chip) and only change when
 /// cards come and go, while audiod looks at every jack or ELD change: each
 /// is parsed once per card set (the text of /proc/asound/cards).
-static CODECS: std::sync::Mutex<Option<(String, std::collections::HashMap<PathBuf, CodecInfo>)>> = std::sync::Mutex::new(None);
+static CODECS: std::sync::Mutex<Option<(String, std::collections::HashMap<PathBuf, CodecInfo>)>> =
+    std::sync::Mutex::new(None);
 
 fn codec_info(proc_asound: &Path, path: &Path) -> Option<CodecInfo> {
     let cards = std::fs::read_to_string(proc_asound.join("cards")).unwrap_or_default();
@@ -579,7 +754,11 @@ fn codec_info(proc_asound: &Path, path: &Path) -> Option<CodecInfo> {
 }
 
 fn codec_name(proc_asound: &Path, card: u32, codec: &str) -> Option<String> {
-    codec_info(proc_asound, &proc_asound.join(format!("card{card}/codec#{codec}")))?.0
+    codec_info(
+        proc_asound,
+        &proc_asound.join(format!("card{card}/codec#{codec}")),
+    )?
+    .0
 }
 
 /// What an analog output of `card` takes: stereo, at the rates and sample
@@ -593,17 +772,33 @@ pub fn analog_caps(proc_asound: &Path, card: u32) -> SinkCaps {
         ..Default::default()
     };
     let mut codecs: Vec<PathBuf> = std::fs::read_dir(proc_asound.join(format!("card{card}")))
-        .map(|d| d.flatten().map(|f| f.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("codec#"))).collect())
+        .map(|d| {
+            d.flatten()
+                .map(|f| f.path())
+                .filter(|p| {
+                    p.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("codec#"))
+                })
+                .collect()
+        })
         .unwrap_or_default();
     codecs.sort();
     for path in codecs {
-        let Some((name, rates, bits)) = codec_info(proc_asound, &path) else { continue };
+        let Some((name, rates, bits)) = codec_info(proc_asound, &path) else {
+            continue;
+        };
         if name.as_deref().is_some_and(|n| n.contains("HDMI")) {
             continue;
         }
         caps.chip = name;
         caps.pcm_rates = rates.clone();
-        caps.formats = vec![FormatCaps { name: "LPCM".into(), channels: 2, rates, bits, max_kbps: None }];
+        caps.formats = vec![FormatCaps {
+            name: "LPCM".into(),
+            channels: 2,
+            rates,
+            bits,
+            max_kbps: None,
+        }];
         break;
     }
     caps
@@ -613,11 +808,17 @@ pub fn analog_caps(proc_asound: &Path, card: u32) -> SinkCaps {
 pub fn hdmi_pins(proc_asound: &Path) -> Vec<HdmiPin> {
     let names = card_names(proc_asound);
     let mut pins = Vec::new();
-    let Ok(cards) = std::fs::read_dir(proc_asound) else { return pins };
+    let Ok(cards) = std::fs::read_dir(proc_asound) else {
+        return pins;
+    };
     for card in cards.flatten() {
         let name = card.file_name().to_string_lossy().into_owned();
-        let Some(n) = name.strip_prefix("card").and_then(|n| n.parse().ok()) else { continue };
-        let Ok(files) = std::fs::read_dir(card.path()) else { continue };
+        let Some(n) = name.strip_prefix("card").and_then(|n| n.parse().ok()) else {
+            continue;
+        };
+        let Ok(files) = std::fs::read_dir(card.path()) else {
+            continue;
+        };
         for f in files.flatten() {
             if !f.file_name().to_string_lossy().starts_with("eld#") {
                 continue;
@@ -627,9 +828,20 @@ pub fn hdmi_pins(proc_asound: &Path) -> Vec<HdmiPin> {
                 if caps.monitor_present {
                     caps.card = names.get(&n).cloned().unwrap_or_default();
                     // eld#C.P: pin P of codec C.
-                    let codec = f.file_name().to_string_lossy().trim_start_matches("eld#").split('.').next().unwrap_or("0").to_string();
+                    let codec = f
+                        .file_name()
+                        .to_string_lossy()
+                        .trim_start_matches("eld#")
+                        .split('.')
+                        .next()
+                        .unwrap_or("0")
+                        .to_string();
                     caps.chip = codec_name(proc_asound, n, &codec);
-                    pins.push(HdmiPin { card: n, eld_path: f.path(), caps });
+                    pins.push(HdmiPin {
+                        card: n,
+                        eld_path: f.path(),
+                        caps,
+                    });
                 }
             }
         }
@@ -662,7 +874,10 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
 ";
 
     fn policy() -> AudioPolicy {
-        AudioPolicy::load_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/audio-formats.toml")).unwrap()
+        AudioPolicy::load_from(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/audio-formats.toml"),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -675,8 +890,20 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
         assert_eq!(c.bitstreams, vec!["ac3", "eac3", "truehd"]);
         // Everything it lists, for diagnostics.
         assert_eq!(c.connection, "HDMI");
-        let f: Vec<_> = c.formats.iter().map(|f| (f.name.as_str(), f.channels, f.bits.clone())).collect();
-        assert_eq!(f, vec![("LPCM", 8, vec![16, 20, 24]), ("AC-3", 8, vec![]), ("E-AC-3", 8, vec![]), ("Dolby TrueHD", 8, vec![])]);
+        let f: Vec<_> = c
+            .formats
+            .iter()
+            .map(|f| (f.name.as_str(), f.channels, f.bits.clone()))
+            .collect();
+        assert_eq!(
+            f,
+            vec![
+                ("LPCM", 8, vec![16, 20, 24]),
+                ("AC-3", 8, vec![]),
+                ("E-AC-3", 8, vec![]),
+                ("Dolby TrueHD", 8, vec![])
+            ]
+        );
         assert_eq!(c.formats[3].rates, vec![48000, 96000, 192000]);
     }
 
@@ -694,20 +921,62 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
         let c = parse_eld(ELD);
         let p = policy();
         let auto = AudioDevice::default();
-        assert_eq!(decide(&p, &c, &auto, "truehd", 8, 48000), AudioPath::Passthrough);
+        assert_eq!(
+            decide(&p, &c, &auto, "truehd", 8, 48000),
+            AudioPath::Passthrough
+        );
         // Sink lacks DTS: decode.
-        assert_eq!(decide(&p, &c, &auto, "dts", 6, 48000), AudioPath::Pcm { channels: 6, rate: 48000 });
+        assert_eq!(
+            decide(&p, &c, &auto, "dts", 6, 48000),
+            AudioPath::Pcm {
+                channels: 6,
+                rate: 48000
+            }
+        );
         // TrueHD turned off for this device: decoded, other formats still pass.
-        let no_truehd = AudioDevice { passthrough_off: vec!["truehd".into()], ..Default::default() };
-        assert_eq!(decide(&p, &c, &no_truehd, "truehd", 8, 48000), AudioPath::Pcm { channels: 8, rate: 48000 });
+        let no_truehd = AudioDevice {
+            passthrough_off: vec!["truehd".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            decide(&p, &c, &no_truehd, "truehd", 8, 48000),
+            AudioPath::Pcm {
+                channels: 8,
+                rate: 48000
+            }
+        );
         assert_eq!(enabled_passthrough(&p, &c, &no_truehd), vec!["ac3", "eac3"]);
         // Decode to PCM: multichannel, no bitstream. Stereo: two channels.
-        let pcm = AudioDevice { surround: SurroundMode::Pcm, ..Default::default() };
-        assert_eq!(decide(&p, &c, &pcm, "ac3", 6, 48000), AudioPath::Pcm { channels: 6, rate: 48000 });
-        let stereo = AudioDevice { surround: SurroundMode::Stereo, ..Default::default() };
-        assert_eq!(decide(&p, &c, &stereo, "ac3", 6, 48000), AudioPath::Pcm { channels: 2, rate: 48000 });
+        let pcm = AudioDevice {
+            surround: SurroundMode::Pcm,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide(&p, &c, &pcm, "ac3", 6, 48000),
+            AudioPath::Pcm {
+                channels: 6,
+                rate: 48000
+            }
+        );
+        let stereo = AudioDevice {
+            surround: SurroundMode::Stereo,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide(&p, &c, &stereo, "ac3", 6, 48000),
+            AudioPath::Pcm {
+                channels: 2,
+                rate: 48000
+            }
+        );
         // Unlisted rate resampled to 48k.
-        assert_eq!(decide(&p, &c, &auto, "aac", 2, 32000), AudioPath::Pcm { channels: 2, rate: 48000 });
+        assert_eq!(
+            decide(&p, &c, &auto, "aac", 2, 32000),
+            AudioPath::Pcm {
+                channels: 2,
+                rate: 48000
+            }
+        );
     }
 
     #[test]
@@ -720,16 +989,37 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
         assert_eq!(pcm_bit_choices(&c), vec![16, 24]);
         assert_eq!(pcm_channel_choices(&p, &c), vec![2, 6, 8]);
         // A fixed rate and 5.1, whatever the content.
-        let fixed = AudioDevice { surround: SurroundMode::Pcm, pcm_rate: 96000, pcm_bits: 24, pcm_channels: 6, ..Default::default() };
-        assert_eq!(decide(&p, &c, &fixed, "flac", 8, 44100), AudioPath::Pcm { channels: 6, rate: 96000 });
+        let fixed = AudioDevice {
+            surround: SurroundMode::Pcm,
+            pcm_rate: 96000,
+            pcm_bits: 24,
+            pcm_channels: 6,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide(&p, &c, &fixed, "flac", 8, 44100),
+            AudioPath::Pcm {
+                channels: 6,
+                rate: 96000
+            }
+        );
         assert_eq!(fixed_bits(&c, &fixed), Some(24));
         // Values the device doesn't take count as Auto.
-        let odd = AudioDevice { pcm_rate: 192000, pcm_bits: 32, pcm_channels: 4, ..Default::default() };
+        let odd = AudioDevice {
+            pcm_rate: 192000,
+            pcm_bits: 32,
+            pcm_channels: 4,
+            ..Default::default()
+        };
         assert_eq!(fixed_rate(&p, &c, &odd), None);
         assert_eq!(fixed_bits(&c, &odd), None);
         assert_eq!(max_channels(&p, &c, &odd), 8);
         // Stereo wins over the Channels setting.
-        let stereo = AudioDevice { surround: SurroundMode::Stereo, pcm_channels: 8, ..Default::default() };
+        let stereo = AudioDevice {
+            surround: SurroundMode::Stereo,
+            pcm_channels: 8,
+            ..Default::default()
+        };
         assert_eq!(max_channels(&p, &c, &stereo), 2);
         // A device that says nothing about sample sizes.
         assert_eq!(pcm_bit_choices(&SinkCaps::default()), vec![16, 24]);
@@ -738,7 +1028,11 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
     #[test]
     fn hdmi_sink_identity_comes_from_the_eld() {
         let text = format!("{ELD}manufacture_id\t\t0x4c2d\nproduct_id\t\t0xf71\n");
-        let pin = HdmiPin { card: 0, eld_path: PathBuf::from("eld#0.0"), caps: parse_eld(&text) };
+        let pin = HdmiPin {
+            card: 0,
+            eld_path: PathBuf::from("eld#0.0"),
+            caps: parse_eld(&text),
+        };
         assert_eq!(pin.device_id(), "hdmi:4c2d0f71:AVR-X2800H");
     }
 
@@ -755,7 +1049,10 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
             c("HDMI/DP,pcm=3 Jack", ctl::IFACE_CARD, true),
         ];
         let outs = analog_from_controls(0, "PCH", &controls);
-        let state: Vec<(String, String, bool)> = outs.iter().map(|o| (o.device_id(), o.name.clone(), o.connected)).collect();
+        let state: Vec<(String, String, bool)> = outs
+            .iter()
+            .map(|o| (o.device_id(), o.name.clone(), o.connected))
+            .collect();
         assert_eq!(
             state,
             vec![
@@ -766,17 +1063,30 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
         // Headset plugged in: the speakers are muted by the codec.
         controls[3].2 = true;
         let outs = analog_from_controls(0, "PCH", &controls);
-        assert_eq!(outs.iter().map(|o| o.connected).collect::<Vec<_>>(), vec![true, false]);
+        assert_eq!(
+            outs.iter().map(|o| o.connected).collect::<Vec<_>>(),
+            vec![true, false]
+        );
     }
 
     #[test]
     fn analog_without_jack_sensing_and_hdmi_only_cards() {
         let c = |n: &str, iface, v| (n.to_string(), iface, v);
-        let line = analog_from_controls(1, "Intel", &[c("Master Playback Volume", ctl::IFACE_MIXER, false)]);
+        let line = analog_from_controls(
+            1,
+            "Intel",
+            &[c("Master Playback Volume", ctl::IFACE_MIXER, false)],
+        );
         assert_eq!(line.len(), 1);
-        assert_eq!((line[0].device_id(), line[0].connected), ("analog:Intel:out".to_string(), true));
+        assert_eq!(
+            (line[0].device_id(), line[0].connected),
+            ("analog:Intel:out".to_string(), true)
+        );
         // An HDMI-only card has no analog output.
-        let hdmi = [c("IEC958 Playback Switch", ctl::IFACE_MIXER, false), c("HDMI/DP,pcm=3 Jack", ctl::IFACE_CARD, true)];
+        let hdmi = [
+            c("IEC958 Playback Switch", ctl::IFACE_MIXER, false),
+            c("HDMI/DP,pcm=3 Jack", ctl::IFACE_CARD, true),
+        ];
         assert!(analog_from_controls(0, "HDMI", &hdmi).is_empty());
     }
 
@@ -800,7 +1110,10 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
         assert!(outs[0].caps.bitstreams.is_empty());
         assert_eq!(outs[0].caps.sample_formats, vec!["S24_3LE"]);
         assert_eq!(outs[0].caps.formats[0].bits, vec![24]);
-        assert_eq!((outs[0].caps.card.as_str(), outs[0].caps.chip.as_deref()), ("WD15 Dock", Some("USB 0bda:4014")));
+        assert_eq!(
+            (outs[0].caps.card.as_str(), outs[0].caps.chip.as_deref()),
+            ("WD15 Dock", Some("USB 0bda:4014"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

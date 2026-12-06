@@ -21,15 +21,28 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         }
         // "Use your phone": the code to enter there.
         "code-demo" => {
-            j.open_over(crate::Over::Code(crate::Code { text: "482913".into(), cancelled: Default::default() }));
+            j.open_over(crate::Over::Code(crate::Code {
+                text: "482913".into(),
+                cancelled: Default::default(),
+            }));
         }
         // Signed in: films and shows, some with posters, some watched.
         "library-demo" => {
             j.forget();
             j.session.server = Some(server());
-            j.session.user = Some(User { id: "a1".into(), name: "Ana".into(), token: "demo".into() });
-            let other = Server { url: "https://jellyfin.example.com".into(), name: "Grandma's".into() };
-            j.session.others = vec![Account { server: other, user: None }];
+            j.session.user = Some(User {
+                id: "a1".into(),
+                name: "Ana".into(),
+                token: "demo".into(),
+            });
+            let other = Server {
+                url: "https://jellyfin.example.com".into(),
+                name: "Grandma's".into(),
+            };
+            j.session.others = vec![Account {
+                server: other,
+                user: None,
+            }];
             j.libraries = [Default::default(), library(films()), library(shows())];
             for (n, i) in j.libraries.iter().flat_map(|l| l.items.iter()).enumerate() {
                 if i.has_poster() {
@@ -41,14 +54,21 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
         }
         // What a search for "e" found, films and shows together.
         "search-demo" => {
-            let found: Vec<Item> = films().into_iter().chain(shows()).filter(|i| i.name.contains('e')).take(7).collect();
+            let found: Vec<Item> = films()
+                .into_iter()
+                .chain(shows())
+                .filter(|i| i.name.contains('e'))
+                .take(7)
+                .collect();
             j.query = "e".into();
             j.searches += 1;
             j.libraries[crate::SECTION_SEARCH] = library(found);
         }
         // The page in front (a show or a season) has loaded.
         "page-demo" => {
-            let Some(p) = j.pages.last_mut() else { return true };
+            let Some(p) = j.pages.last_mut() else {
+                return true;
+            };
             p.loading = false;
             p.children = match p.item.kind {
                 crate::api::Kind::Series => seasons(&p.item.id),
@@ -61,15 +81,27 @@ pub fn step(j: &mut Jellyfin, step: &str) -> bool {
 }
 
 fn server() -> Server {
-    Server { url: "http://192.168.1.20:8096".into(), name: "Living room".into() }
+    Server {
+        url: "http://192.168.1.20:8096".into(),
+        name: "Living room".into(),
+    }
 }
 
 fn user(name: &str, has_password: bool) -> PublicUser {
-    PublicUser { name: name.into(), has_password }
+    PublicUser {
+        name: name.into(),
+        has_password,
+    }
 }
 
 fn library(items: Vec<Item>) -> Library {
-    Library { next: Some(items.len()), total: items.len(), items, loading: false, error: None }
+    Library {
+        next: Some(items.len()),
+        total: items.len(),
+        items,
+        loading: false,
+        error: None,
+    }
 }
 
 /// An item as the server would send it.
@@ -81,8 +113,18 @@ const HOUR: u64 = 36_000_000_000;
 
 fn films() -> Vec<Item> {
     let names = [
-        "Arrival", "Blade Runner 2049", "Coco", "Dune", "Everything Everywhere All at Once", "Fargo", "Gravity", "Her",
-        "Inception", "Jaws", "Knives Out", "Lady Bird",
+        "Arrival",
+        "Blade Runner 2049",
+        "Coco",
+        "Dune",
+        "Everything Everywhere All at Once",
+        "Fargo",
+        "Gravity",
+        "Her",
+        "Inception",
+        "Jaws",
+        "Knives Out",
+        "Lady Bird",
     ];
     names
         .iter()
@@ -158,12 +200,22 @@ fn episodes(series: &str) -> Vec<Item> {
 /// A poster: a gradient of its own colour.
 fn poster(n: usize) -> slint::Image {
     let (w, h) = crate::POSTER;
-    let hue = [(0x6B, 0x4F, 0xC8), (0x1E, 0x7A, 0x50), (0xC8, 0x6B, 0x2E), (0x2E, 0x6B, 0xC8), (0xA8, 0x3A, 0x5A)][n % 5];
+    let hue = [
+        (0x6B, 0x4F, 0xC8),
+        (0x1E, 0x7A, 0x50),
+        (0xC8, 0x6B, 0x2E),
+        (0x2E, 0x6B, 0xC8),
+        (0xA8, 0x3A, 0x5A),
+    ][n % 5];
     let mut b = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
     for (i, p) in b.make_mut_slice().iter_mut().enumerate() {
         let y = (i as u32 / w) as f32 / h as f32;
         let k = 1.0 - 0.7 * y;
-        *p = Rgb8Pixel { r: (hue.0 as f32 * k) as u8, g: (hue.1 as f32 * k) as u8, b: (hue.2 as f32 * k) as u8 };
+        *p = Rgb8Pixel {
+            r: (hue.0 as f32 * k) as u8,
+            g: (hue.1 as f32 * k) as u8,
+            b: (hue.2 as f32 * k) as u8,
+        };
     }
     slint::Image::from_rgb8(b)
 }

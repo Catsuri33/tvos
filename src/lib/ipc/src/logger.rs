@@ -49,7 +49,8 @@ pub fn development() -> bool {
     static DEV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *DEV.get_or_init(|| {
         std::env::var("TVOS_DEV").is_ok_and(|v| v == "1")
-            || std::fs::read_to_string("/proc/cmdline").is_ok_and(|c| c.split_whitespace().any(|w| w == "tvos.dev"))
+            || std::fs::read_to_string("/proc/cmdline")
+                .is_ok_and(|c| c.split_whitespace().any(|w| w == "tvos.dev"))
     })
 }
 

@@ -11,7 +11,11 @@ fn render(name: &str, script: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(dir.join(format!("data-{name}")));
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let status = Command::new(env!("CARGO_BIN_EXE_tvos-settings"))
-        .args(["--headless", "--data", &dir.join("app-data").to_string_lossy()])
+        .args([
+            "--headless",
+            "--data",
+            &dir.join("app-data").to_string_lossy(),
+        ])
         .args(["--script", &format!("{script} shot:{}", out.display())])
         .env("TVOS_POLICY_DIR", repo.join("policy"))
         .env("TVOS_DATA_DIR", dir.join(format!("data-{name}")))
@@ -55,7 +59,13 @@ fn focus_stays_on_its_row_when_devices_appear() {
     )
     .unwrap();
     let downs = vec!["down"; 30].join(" ");
-    render("devices", &format!("tv left down down right {downs} event:{} ok down ok", event.display()));
+    render(
+        "devices",
+        &format!(
+            "tv left down down right {downs} event:{} ok down ok",
+            event.display()
+        ),
+    );
     let saved = std::fs::read_to_string(dir.join("data-devices/settings.toml")).unwrap();
     assert!(saved.contains("keyboard_layout = \"french\""), "{saved}");
 }

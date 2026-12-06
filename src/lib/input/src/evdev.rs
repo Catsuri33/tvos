@@ -27,7 +27,12 @@ const KEY_RIGHTCTRL: u16 = 97;
 const KEY_LEFTALT: u16 = 56;
 const KEY_RIGHTALT: u16 = 100;
 const MODIFIER_KEYS: [u16; 6] = [
-    KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTALT, KEY_RIGHTALT,
+    KEY_LEFTSHIFT,
+    KEY_RIGHTSHIFT,
+    KEY_LEFTCTRL,
+    KEY_RIGHTCTRL,
+    KEY_LEFTALT,
+    KEY_RIGHTALT,
 ];
 const KEY_POWER: u16 = 116;
 const BTN_TRIGGER: u16 = 0x120;
@@ -151,7 +156,8 @@ pub fn key_name(code: u16) -> Option<&'static str> {
 /// Resolve policy once at startup. Numeric entries can add any kernel
 /// code and take precedence over a name for the same key.
 fn evdev_actions(map: &Keymap) -> HashMap<u16, Action> {
-    let mut actions: HashMap<_, _> = KEY_NAMES.iter()
+    let mut actions: HashMap<_, _> = KEY_NAMES
+        .iter()
         .filter_map(|&(code, name)| map.lookup(name).map(|action| (code, action)))
         .collect();
     actions.extend(map.keys.iter().filter_map(|(key, &action)| {
@@ -173,7 +179,10 @@ struct RawEvent {
 }
 
 const fn ioc_read(nr: u8, size: usize) -> libc::c_ulong {
-    ((2 as libc::c_ulong) << 30) | ((size as libc::c_ulong) << 16) | ((b'E' as libc::c_ulong) << 8) | nr as libc::c_ulong
+    ((2 as libc::c_ulong) << 30)
+        | ((size as libc::c_ulong) << 16)
+        | ((b'E' as libc::c_ulong) << 8)
+        | nr as libc::c_ulong
 }
 
 fn device_name(f: &File) -> String {
@@ -190,14 +199,39 @@ fn device_name(f: &File) -> String {
 /// EVIOCGID: how the device is attached (`struct input_id`'s bustype).
 fn device_bus(f: &File) -> Bus {
     let mut id = [0u16; 4];
-    let r = unsafe { libc::ioctl(f.as_raw_fd(), ioc_read(0x02, std::mem::size_of_val(&id)), id.as_mut_ptr()) };
-    if r < 0 { Bus::Other } else { Bus::from_bustype(id[0]) }
+    let r = unsafe {
+        libc::ioctl(
+            f.as_raw_fd(),
+            ioc_read(0x02, std::mem::size_of_val(&id)),
+            id.as_mut_ptr(),
+        )
+    };
+    if r < 0 {
+        Bus::Other
+    } else {
+        Bus::from_bustype(id[0])
+    }
 }
 
-fn classify(has: impl Fn(u16) -> bool, has_hat: bool, remote: &HashMap<u16, Action>) -> Option<DeviceKind> {
+fn classify(
+    has: impl Fn(u16) -> bool,
+    has_hat: bool,
+    remote: &HashMap<u16, Action>,
+) -> Option<DeviceKind> {
     if [KEY_Q, KEY_A, KEY_Z, KEY_SPACE].into_iter().all(&has) {
         Some(DeviceKind::Keyboard)
-    } else if has_hat || [BTN_SOUTH, BTN_TRIGGER, BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT].into_iter().any(&has) {
+    } else if has_hat
+        || [
+            BTN_SOUTH,
+            BTN_TRIGGER,
+            BTN_DPAD_UP,
+            BTN_DPAD_DOWN,
+            BTN_DPAD_LEFT,
+            BTN_DPAD_RIGHT,
+        ]
+        .into_iter()
+        .any(&has)
+    {
         Some(DeviceKind::Gamepad)
     } else if remote.keys().any(|&code| code != KEY_POWER && has(code)) {
         Some(DeviceKind::Remote)
@@ -209,7 +243,11 @@ fn classify(has: impl Fn(u16) -> bool, has_hat: bool, remote: &HashMap<u16, Acti
 fn bits<const N: usize>(file: &File, nr: u8) -> std::io::Result<[u8; N]> {
     let mut bits = [0; N];
     let r = unsafe { libc::ioctl(file.as_raw_fd(), ioc_read(nr, N), bits.as_mut_ptr()) };
-    if r < 0 { Err(std::io::Error::last_os_error()) } else { Ok(bits) }
+    if r < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(bits)
+    }
 }
 
 fn has_bit(bits: &[u8], code: u16) -> bool {
@@ -263,15 +301,26 @@ fn resync_keyboard(file: &File, keys: &mut Modifiers, caps_led: bool) {
     // EVIOCGKEY and EVIOCGLED. The lock state is ours on devices without
     // a writable Caps Lock LED.
     let held = bits::<{ KEY_MAX / 8 + 1 }>(file, 0x18).ok();
-    let caps = caps_led.then(|| bits::<1>(file, 0x19).ok()).flatten()
+    let caps = caps_led
+        .then(|| bits::<1>(file, 0x19).ok())
+        .flatten()
         .map(|leds| has_bit(&leds, LED_CAPSL));
     keys.resync(held.as_ref().map(|bits| bits.as_slice()), caps);
 }
 
 fn set_caps_led(mut file: &File, enabled: bool) -> std::io::Result<()> {
     let events = [
-        RawEvent { kind: EV_LED, code: LED_CAPSL, value: i32::from(enabled), ..Default::default() },
-        RawEvent { kind: EV_SYN, code: SYN_REPORT, ..Default::default() },
+        RawEvent {
+            kind: EV_LED,
+            code: LED_CAPSL,
+            value: i32::from(enabled),
+            ..Default::default()
+        },
+        RawEvent {
+            kind: EV_SYN,
+            code: SYN_REPORT,
+            ..Default::default()
+        },
     ];
     let bytes = unsafe {
         std::slice::from_raw_parts(events.as_ptr().cast::<u8>(), std::mem::size_of_val(&events))
@@ -283,7 +332,13 @@ fn set_caps_led(mut file: &File, enabled: bool) -> std::io::Result<()> {
 fn abs_range(f: &File, axis: u16) -> Option<(i32, i32)> {
     // struct input_absinfo: value, minimum, maximum, fuzz, flat, resolution.
     let mut info = [0i32; 6];
-    let r = unsafe { libc::ioctl(f.as_raw_fd(), ioc_read(0x40 + axis as u8, std::mem::size_of_val(&info)), info.as_mut_ptr()) };
+    let r = unsafe {
+        libc::ioctl(
+            f.as_raw_fd(),
+            ioc_read(0x40 + axis as u8, std::mem::size_of_val(&info)),
+            info.as_mut_ptr(),
+        )
+    };
     (r >= 0 && info[2] > info[1]).then_some((info[1], info[2]))
 }
 
@@ -303,10 +358,14 @@ impl Pad {
         let (slot, new) = match code {
             ABS_X | ABS_Y => {
                 let i = (code - ABS_X) as usize;
-                let Some((min, max)) = self.stick[i] else { return vec![] };
+                let Some((min, max)) = self.stick[i] else {
+                    return vec![];
+                };
                 // -1..1 from the centre. Pressed past 60%, released under
                 // 30%: a stick resting near the threshold doesn't chatter.
-                let v = (2.0 * (i64::from(value) - i64::from(min)) as f32 / (i64::from(max) - i64::from(min)) as f32) - 1.0;
+                let v = (2.0 * (i64::from(value) - i64::from(min)) as f32
+                    / (i64::from(max) - i64::from(min)) as f32)
+                    - 1.0;
                 let old = self.dir[i];
                 let new = if v > 0.6 {
                     1
@@ -365,11 +424,17 @@ const RESCAN_POLLING: Duration = Duration::from_secs(2);
 /// inotify on the input directory: a new device is seen at once.
 /// ATTRIB: devtmpfs creates the node, then its mode may change.
 fn dir_watch(dir: &Path) -> Option<tvos_watch::DirWatch> {
-    let mask = tvos_watch::IN_CREATE | tvos_watch::IN_ATTRIB | tvos_watch::IN_DELETE | tvos_watch::IN_MOVED_TO;
+    let mask = tvos_watch::IN_CREATE
+        | tvos_watch::IN_ATTRIB
+        | tvos_watch::IN_DELETE
+        | tvos_watch::IN_MOVED_TO;
     match tvos_watch::DirWatch::new(dir, mask) {
         Ok(w) => Some(w),
         Err(e) => {
-            log::warn!("input: no inotify on {} ({e}); looking for devices every {RESCAN_POLLING:?}", dir.display());
+            log::warn!(
+                "input: no inotify on {} ({e}); looking for devices every {RESCAN_POLLING:?}",
+                dir.display()
+            );
             None
         }
     }
@@ -396,7 +461,11 @@ pub struct EvdevReader {
 
 impl EvdevReader {
     pub fn new(dir: impl AsRef<Path>, keymap: Keymap, gamepad: Keymap) -> Self {
-        let (delay, rate) = keymap.repeat.as_ref().map(|r| (r.delay_ms, r.rate_hz)).unwrap_or((400, 8));
+        let (delay, rate) = keymap
+            .repeat
+            .as_ref()
+            .map(|r| (r.delay_ms, r.rate_hz))
+            .unwrap_or((400, 8));
         Self {
             dir: dir.as_ref().into(),
             keymap: evdev_actions(&keymap),
@@ -425,7 +494,9 @@ impl EvdevReader {
     /// Pick up devices plugged in since the last scan. Cheap; called when
     /// inotify says the directory changed, and every so often anyway.
     fn rescan(&mut self) {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return;
+        };
         use std::os::unix::fs::MetadataExt;
         let ino = |p: &Path| std::fs::metadata(p).map(|m| m.ino()).ok();
         // A node that went away (a mouse unplugged) frees its name: the
@@ -433,13 +504,22 @@ impl EvdevReader {
         self.ignored.retain(|(p, i)| ino(p) == Some(*i));
         for e in entries.flatten() {
             let path = e.path();
-            let is_event = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("event"));
-            if !is_event || self.devices.iter().any(|d| d.path == path) || self.ignored.iter().any(|(p, _)| *p == path) {
+            let is_event = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("event"));
+            if !is_event
+                || self.devices.iter().any(|d| d.path == path)
+                || self.ignored.iter().any(|(p, _)| *p == path)
+            {
                 continue;
             }
             let mut options = std::fs::OpenOptions::new();
             options.read(true).custom_flags_nonblock();
-            let opened = options.write(true).open(&path).map(|file| (file, true))
+            let opened = options
+                .write(true)
+                .open(&path)
+                .map(|file| (file, true))
                 .or_else(|_| options.write(false).open(&path).map(|file| (file, false)));
             let (file, writable) = match opened {
                 Ok(opened) => opened,
@@ -462,17 +542,30 @@ impl EvdevReader {
                     stick: [abs_range(&file, ABS_X), abs_range(&file, ABS_Y)],
                     ..Default::default()
                 });
-                let caps_led = kind == DeviceKind::Keyboard && writable
-                    && bits::<1>(&file, 0x20 + EV_LED as u8).is_ok_and(|leds| has_bit(&leds, LED_CAPSL));
+                let caps_led = kind == DeviceKind::Keyboard
+                    && writable
+                    && bits::<1>(&file, 0x20 + EV_LED as u8)
+                        .is_ok_and(|leds| has_bit(&leds, LED_CAPSL));
                 let keyboard = (kind == DeviceKind::Keyboard).then(|| {
                     let mut keys = Modifiers::default();
                     resync_keyboard(&file, &mut keys, caps_led);
                     keys
                 });
                 self.next_id += 1;
-                let info = InputDevice { name, kind, bus: device_bus(&file) };
+                let info = InputDevice {
+                    name,
+                    kind,
+                    bus: device_bus(&file),
+                };
                 self.devices.push(Device {
-                    id: self.next_id, path, info, file, pad, keyboard, caps_led, dropping: false,
+                    id: self.next_id,
+                    path,
+                    info,
+                    file,
+                    pad,
+                    keyboard,
+                    caps_led,
+                    dropping: false,
                 });
                 self.devices_changed = true;
             } else {
@@ -489,7 +582,11 @@ impl EvdevReader {
         loop {
             let now = Instant::now();
             // Watched: at start, then only on the watch's events.
-            let every = if self.watch.is_some() { None } else { Some(RESCAN_POLLING) };
+            let every = if self.watch.is_some() {
+                None
+            } else {
+                Some(RESCAN_POLLING)
+            };
             let due = match (self.last_scan, every) {
                 (None, _) => true,
                 (Some(t), Some(every)) => now.duration_since(t) > every,
@@ -507,11 +604,19 @@ impl EvdevReader {
             let mut fds: Vec<libc::pollfd> = self
                 .devices
                 .iter()
-                .map(|d| libc::pollfd { fd: d.file.as_raw_fd(), events: libc::POLLIN, revents: 0 })
+                .map(|d| libc::pollfd {
+                    fd: d.file.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                })
                 .collect();
             // The directory watch goes last.
             if let Some(w) = &self.watch {
-                fds.push(libc::pollfd { fd: w.as_raw_fd(), events: libc::POLLIN, revents: 0 });
+                fds.push(libc::pollfd {
+                    fd: w.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                });
             }
             unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
 
@@ -527,11 +632,19 @@ impl EvdevReader {
                 }
                 let mut buf = [RawEvent::default(); 32];
                 let bytes = unsafe {
-                    std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, std::mem::size_of_val(&buf))
+                    std::slice::from_raw_parts_mut(
+                        buf.as_mut_ptr() as *mut u8,
+                        std::mem::size_of_val(&buf),
+                    )
                 };
                 match (&self.devices[i].file).read(bytes) {
                     Ok(0) => dead.push(i),
-                    Ok(n) => self.feed(i, &buf[..n / std::mem::size_of::<RawEvent>()], Instant::now(), &mut out),
+                    Ok(n) => self.feed(
+                        i,
+                        &buf[..n / std::mem::size_of::<RawEvent>()],
+                        Instant::now(),
+                        &mut out,
+                    ),
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                     Err(_) => dead.push(i),
                 }
@@ -544,7 +657,11 @@ impl EvdevReader {
                 self.last_scan = Some(Instant::now());
             }
             if let Some(action) = self.repeater.poll(Instant::now()) {
-                out.push(InputEvent { action: Some(action), repeat: true, ..Default::default() });
+                out.push(InputEvent {
+                    action: Some(action),
+                    repeat: true,
+                    ..Default::default()
+                });
             }
             // An empty batch when only the devices changed: the caller
             // picks them up with `take_devices_changed`.
@@ -582,7 +699,10 @@ impl EvdevReader {
             }
             let source = (id, ev.kind, ev.code);
             let keys = match ev.kind {
-                EV_ABS => dev.pad.as_mut().map_or_else(Vec::new, |pad| pad.axis(ev.code, ev.value)),
+                EV_ABS => dev
+                    .pad
+                    .as_mut()
+                    .map_or_else(Vec::new, |pad| pad.axis(ev.code, ev.value)),
                 EV_KEY if matches!(ev.value, 0 | 1) => vec![(ev.code, ev.value)],
                 _ => continue, // kernel autorepeat is ignored
             };
@@ -595,7 +715,10 @@ impl EvdevReader {
                     if modifiers.key(code, value == 1) {
                         if code == KEY_CAPSLOCK && value == 1 && dev.caps_led {
                             if let Err(e) = set_caps_led(&dev.file, modifiers.caps_lock) {
-                                log::debug!("input: cannot set Caps Lock LED on {}: {e}", dev.path.display());
+                                log::debug!(
+                                    "input: cannot set Caps Lock LED on {}: {e}",
+                                    dev.path.display()
+                                );
                                 dev.caps_led = false;
                             }
                         }
@@ -605,11 +728,19 @@ impl EvdevReader {
                 } else {
                     None
                 };
-                let action = dev.pad.as_ref().and_then(|_| self.gamepad.get(&code))
-                    .or_else(|| self.keymap.get(&code)).copied();
+                let action = dev
+                    .pad
+                    .as_ref()
+                    .and_then(|_| self.gamepad.get(&code))
+                    .or_else(|| self.keymap.get(&code))
+                    .copied();
                 if value != 1 {
                     if value == 0 && matches!(action, Some(Action::Ok | Action::Home)) {
-                        out.push(InputEvent { action, release: true, ..Default::default() });
+                        out.push(InputEvent {
+                            action,
+                            release: true,
+                            ..Default::default()
+                        });
                     }
                     continue;
                 }
@@ -622,7 +753,8 @@ impl EvdevReader {
                         action,
                         keyboard,
                         erase: keyboard.is_some_and(|key| key.name == "KEY_BACKSPACE"),
-                        submit: keyboard.is_some_and(|key| matches!(key.name, "KEY_ENTER" | "KEY_KPENTER")),
+                        submit: keyboard
+                            .is_some_and(|key| matches!(key.name, "KEY_ENTER" | "KEY_KPENTER")),
                         ..Default::default()
                     });
                 }
@@ -663,14 +795,20 @@ mod tests {
 
     #[test]
     fn stick_and_hat_become_dpad_presses() {
-        let mut pad = Pad { stick: [Some((-32768, 32767)), Some((-32768, 32767))], ..Default::default() };
+        let mut pad = Pad {
+            stick: [Some((-32768, 32767)), Some((-32768, 32767))],
+            ..Default::default()
+        };
         // Stick pushed right past 60%, wobbling, then back to the centre.
         assert_eq!(pad.axis(ABS_X, 25000), vec![(BTN_DPAD_RIGHT, 1)]);
         assert_eq!(pad.axis(ABS_X, 15000), vec![]); // between 30% and 60%: held
         assert_eq!(pad.axis(ABS_X, 2000), vec![(BTN_DPAD_RIGHT, 0)]);
         // Straight from right to left releases right first.
         pad.axis(ABS_X, 30000);
-        assert_eq!(pad.axis(ABS_X, -30000), vec![(BTN_DPAD_RIGHT, 0), (BTN_DPAD_LEFT, 1)]);
+        assert_eq!(
+            pad.axis(ABS_X, -30000),
+            vec![(BTN_DPAD_RIGHT, 0), (BTN_DPAD_LEFT, 1)]
+        );
         // Hat: -1 is up.
         assert_eq!(pad.axis(ABS_HAT0Y, -1), vec![(BTN_DPAD_UP, 1)]);
         assert_eq!(pad.axis(ABS_HAT0Y, 0), vec![(BTN_DPAD_UP, 0)]);
@@ -680,20 +818,46 @@ mod tests {
 
     fn reader_with_two_keyboards() -> EvdevReader {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/keymaps/evdev.toml");
-        let mut r = EvdevReader::new("/nonexistent", Keymap::load_from(&path).unwrap(), Keymap::load_from(&path.with_file_name("gamepad.toml")).unwrap());
+        let mut r = EvdevReader::new(
+            "/nonexistent",
+            Keymap::load_from(&path).unwrap(),
+            Keymap::load_from(&path.with_file_name("gamepad.toml")).unwrap(),
+        );
         for id in [1, 2] {
             let file = File::open("/dev/null").unwrap();
-            r.devices.push(Device { id, path: format!("/dev/input/event{id}").into(), info: InputDevice { name: format!("Keyboard {id}"), kind: DeviceKind::Keyboard, bus: Bus::Usb }, file, pad: None, keyboard: Some(Modifiers::default()), caps_led: false, dropping: false });
+            r.devices.push(Device {
+                id,
+                path: format!("/dev/input/event{id}").into(),
+                info: InputDevice {
+                    name: format!("Keyboard {id}"),
+                    kind: DeviceKind::Keyboard,
+                    bus: Bus::Usb,
+                },
+                file,
+                pad: None,
+                keyboard: Some(Modifiers::default()),
+                caps_led: false,
+                dropping: false,
+            });
         }
         r
     }
 
     fn key(code: u16, value: i32) -> RawEvent {
-        RawEvent { kind: EV_KEY, code, value, ..Default::default() }
+        RawEvent {
+            kind: EV_KEY,
+            code,
+            value,
+            ..Default::default()
+        }
     }
 
     fn syn(code: u16) -> RawEvent {
-        RawEvent { kind: EV_SYN, code, ..Default::default() }
+        RawEvent {
+            kind: EV_SYN,
+            code,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -702,14 +866,20 @@ mod tests {
         let mut out = vec![];
         r.feed(0, &[key(103, 1), syn(SYN_REPORT)], Instant::now(), &mut out);
         assert_eq!(out[0].action, Some(tvos_ipc::Action::Up));
-        assert!(r.repeater.timeout(Instant::now()).is_some(), "Up repeats while held");
+        assert!(
+            r.repeater.timeout(Instant::now()).is_some(),
+            "Up repeats while held"
+        );
         // Another device going away changes nothing.
         r.remove(1);
         assert!(r.repeater.timeout(Instant::now()).is_some());
         // The keyboard holding Up is unplugged: no release will ever come.
         r.remove(0);
         assert_eq!(r.repeater.timeout(Instant::now()), None);
-        assert_eq!(r.repeater.poll(Instant::now() + Duration::from_secs(5)), None);
+        assert_eq!(
+            r.repeater.poll(Instant::now() + Duration::from_secs(5)),
+            None
+        );
     }
 
     #[test]
@@ -718,11 +888,25 @@ mod tests {
         let mut out = vec![];
         r.feed(0, &[key(103, 1), syn(SYN_REPORT)], Instant::now(), &mut out);
         // The release was among the events the kernel dropped.
-        r.feed(0, &[syn(SYN_DROPPED), key(103, 1), syn(SYN_REPORT)], Instant::now(), &mut out);
-        assert_eq!(r.repeater.timeout(Instant::now()), None, "nothing repeats after SYN_DROPPED");
+        r.feed(
+            0,
+            &[syn(SYN_DROPPED), key(103, 1), syn(SYN_REPORT)],
+            Instant::now(),
+            &mut out,
+        );
+        assert_eq!(
+            r.repeater.timeout(Instant::now()),
+            None,
+            "nothing repeats after SYN_DROPPED"
+        );
         assert_eq!(out.len(), 1, "the rest of the dropped packet is ignored");
         // Keys count again after the SYN_REPORT.
-        r.feed(0, &[key(103, 0), key(103, 1), syn(SYN_REPORT)], Instant::now(), &mut out);
+        r.feed(
+            0,
+            &[key(103, 0), key(103, 1), syn(SYN_REPORT)],
+            Instant::now(),
+            &mut out,
+        );
         assert_eq!(out.len(), 2);
         assert!(r.repeater.timeout(Instant::now()).is_some());
     }
@@ -730,13 +914,34 @@ mod tests {
     #[test]
     fn ok_reports_its_release_other_keys_dont() {
         let mut r = reader_with_two_keyboards();
-        let ok = *r.keymap.iter().find(|(_, a)| **a == tvos_ipc::Action::Ok).expect("OK mapped").0;
+        let ok = *r
+            .keymap
+            .iter()
+            .find(|(_, a)| **a == tvos_ipc::Action::Ok)
+            .expect("OK mapped")
+            .0;
         let mut out = vec![];
-        r.feed(0, &[key(ok, 1), syn(SYN_REPORT), key(ok, 0), syn(SYN_REPORT)], Instant::now(), &mut out);
+        r.feed(
+            0,
+            &[key(ok, 1), syn(SYN_REPORT), key(ok, 0), syn(SYN_REPORT)],
+            Instant::now(),
+            &mut out,
+        );
         let events: Vec<_> = out.iter().map(|e| (e.action, e.release)).collect();
-        assert_eq!(events, [(Some(tvos_ipc::Action::Ok), false), (Some(tvos_ipc::Action::Ok), true)]);
+        assert_eq!(
+            events,
+            [
+                (Some(tvos_ipc::Action::Ok), false),
+                (Some(tvos_ipc::Action::Ok), true)
+            ]
+        );
         out.clear();
-        r.feed(0, &[key(103, 1), syn(SYN_REPORT), key(103, 0), syn(SYN_REPORT)], Instant::now(), &mut out);
+        r.feed(
+            0,
+            &[key(103, 1), syn(SYN_REPORT), key(103, 0), syn(SYN_REPORT)],
+            Instant::now(),
+            &mut out,
+        );
         assert_eq!(out.len(), 1, "Up: its press only");
     }
 
@@ -744,20 +949,37 @@ mod tests {
     fn home_reports_its_release() {
         let mut r = reader_with_two_keyboards();
         let mut out = vec![];
-        r.feed(0, &[key(102, 1), syn(SYN_REPORT), key(102, 0), syn(SYN_REPORT)], Instant::now(), &mut out); // KEY_HOME
+        r.feed(
+            0,
+            &[key(102, 1), syn(SYN_REPORT), key(102, 0), syn(SYN_REPORT)],
+            Instant::now(),
+            &mut out,
+        ); // KEY_HOME
         let events: Vec<_> = out.iter().map(|e| (e.action, e.release)).collect();
-        assert_eq!(events, [(Some(tvos_ipc::Action::Home), false), (Some(tvos_ipc::Action::Home), true)]);
+        assert_eq!(
+            events,
+            [
+                (Some(tvos_ipc::Action::Home), false),
+                (Some(tvos_ipc::Action::Home), true)
+            ]
+        );
     }
 
     #[test]
     fn classifies_event_nodes_by_their_controls() {
         let r = reader_with_two_keyboards();
         let kind = |keys: &[u16], hat| classify(|code| keys.contains(&code), hat, &r.keymap);
-        assert_eq!(kind(&[KEY_Q, KEY_A, KEY_Z, KEY_SPACE, 103, 28], false), Some(DeviceKind::Keyboard));
+        assert_eq!(
+            kind(&[KEY_Q, KEY_A, KEY_Z, KEY_SPACE, 103, 28], false),
+            Some(DeviceKind::Keyboard)
+        );
         assert_eq!(kind(&[103, 0x160], false), Some(DeviceKind::Remote)); // KEY_OK, no Enter
         assert_eq!(kind(&[0x161], false), Some(DeviceKind::Remote)); // KEY_SELECT
         assert_eq!(kind(&[115], false), Some(DeviceKind::Remote)); // separate volume node
-        assert_eq!(kind(&[BTN_SOUTH, 103, 28], false), Some(DeviceKind::Gamepad));
+        assert_eq!(
+            kind(&[BTN_SOUTH, 103, 28], false),
+            Some(DeviceKind::Gamepad)
+        );
         assert_eq!(kind(&[BTN_DPAD_RIGHT], false), Some(DeviceKind::Gamepad));
         assert_eq!(kind(&[], true), Some(DeviceKind::Gamepad));
         assert_eq!(kind(&[KEY_POWER], false), None);
@@ -766,19 +988,29 @@ mod tests {
 
     #[test]
     fn numeric_policy_codes_work_without_a_built_in_key_name() {
-        let map = Keymap::parse(Path::new("remote.toml"), r#"
+        let map = Keymap::parse(
+            Path::new("remote.toml"),
+            r#"
 [keys]
 "398" = "menu"
-"#).unwrap();
+"#,
+        )
+        .unwrap();
         let mut reader = EvdevReader::new("/nonexistent", map.clone(), map);
         let mut devices = reader_with_two_keyboards().devices;
         devices[0].keyboard = None;
         reader.devices = devices;
         assert_eq!(key_name(398), None); // KEY_RED is outside our name table
-        assert_eq!(classify(|code| code == 398, false, &reader.keymap), Some(DeviceKind::Remote));
+        assert_eq!(
+            classify(|code| code == 398, false, &reader.keymap),
+            Some(DeviceKind::Remote)
+        );
         let mut out = vec![];
         reader.feed(0, &[key(398, 1)], Instant::now(), &mut out);
-        assert_eq!(out.first().and_then(|event| event.action), Some(tvos_ipc::Action::Menu));
+        assert_eq!(
+            out.first().and_then(|event| event.action),
+            Some(tvos_ipc::Action::Menu)
+        );
     }
 
     #[test]
@@ -788,13 +1020,32 @@ mod tests {
         let now = Instant::now();
         r.feed(0, &[key(103, 1)], now, &mut out);
         r.feed(1, &[key(103, 0)], now, &mut out);
-        assert_eq!(r.repeater.poll(now + Duration::from_secs(1)), Some(tvos_ipc::Action::Up));
+        assert_eq!(
+            r.repeater.poll(now + Duration::from_secs(1)),
+            Some(tvos_ipc::Action::Up)
+        );
 
-        r.devices[1].pad = Some(Pad { stick: [None, Some((-100, 100))], ..Default::default() });
+        r.devices[1].pad = Some(Pad {
+            stick: [None, Some((-100, 100))],
+            ..Default::default()
+        });
         r.devices[1].keyboard = None;
-        let axis = |code, value| RawEvent { kind: EV_ABS, code, value, ..Default::default() };
-        r.feed(1, &[axis(ABS_HAT0Y, -1), axis(ABS_Y, -100), axis(ABS_HAT0Y, 0)], now, &mut out);
-        assert_eq!(r.repeater.poll(now + Duration::from_secs(1)), Some(tvos_ipc::Action::Up));
+        let axis = |code, value| RawEvent {
+            kind: EV_ABS,
+            code,
+            value,
+            ..Default::default()
+        };
+        r.feed(
+            1,
+            &[axis(ABS_HAT0Y, -1), axis(ABS_Y, -100), axis(ABS_HAT0Y, 0)],
+            now,
+            &mut out,
+        );
+        assert_eq!(
+            r.repeater.poll(now + Duration::from_secs(1)),
+            Some(tvos_ipc::Action::Up)
+        );
         r.feed(1, &[axis(ABS_Y, 0)], now, &mut out);
         assert_eq!(r.repeater.timeout(now), None);
     }
@@ -804,11 +1055,37 @@ mod tests {
         let mut r = reader_with_two_keyboards();
         let now = Instant::now();
         let mut out = vec![];
-        r.feed(0, &[key(KEY_LEFTSHIFT, 1), key(KEY_RIGHTSHIFT, 1), key(KEY_LEFTSHIFT, 0)], now, &mut out);
-        r.feed(1, &[key(KEY_A, 1), syn(SYN_DROPPED), syn(SYN_REPORT)], now, &mut out);
-        r.feed(0, &[key(KEY_A, 1), syn(SYN_DROPPED), syn(SYN_REPORT), key(KEY_A, 1)], now, &mut out);
+        r.feed(
+            0,
+            &[
+                key(KEY_LEFTSHIFT, 1),
+                key(KEY_RIGHTSHIFT, 1),
+                key(KEY_LEFTSHIFT, 0),
+            ],
+            now,
+            &mut out,
+        );
+        r.feed(
+            1,
+            &[key(KEY_A, 1), syn(SYN_DROPPED), syn(SYN_REPORT)],
+            now,
+            &mut out,
+        );
+        r.feed(
+            0,
+            &[
+                key(KEY_A, 1),
+                syn(SYN_DROPPED),
+                syn(SYN_REPORT),
+                key(KEY_A, 1),
+            ],
+            now,
+            &mut out,
+        );
         assert_eq!(
-            out.iter().map(|ev| ev.keyboard.unwrap().shift).collect::<Vec<_>>(),
+            out.iter()
+                .map(|ev| ev.keyboard.unwrap().shift)
+                .collect::<Vec<_>>(),
             [false, true, false],
         );
     }
@@ -818,7 +1095,17 @@ mod tests {
         let mut r = reader_with_two_keyboards();
         let now = Instant::now();
         let mut out = vec![];
-        r.feed(0, &[key(KEY_CAPSLOCK, 1), syn(SYN_DROPPED), syn(SYN_REPORT), key(KEY_A, 1)], now, &mut out);
+        r.feed(
+            0,
+            &[
+                key(KEY_CAPSLOCK, 1),
+                syn(SYN_DROPPED),
+                syn(SYN_REPORT),
+                key(KEY_A, 1),
+            ],
+            now,
+            &mut out,
+        );
         assert!(out[0].keyboard.unwrap().caps_lock);
     }
 
@@ -861,17 +1148,25 @@ mod tests {
         assert_eq!(out.len(), 4);
         assert!(out.iter().all(|ev| ev.action == Some(tvos_ipc::Action::Ok)));
         assert!(out[0].submit);
-        assert!(out[1..].iter().all(|ev| ev.keyboard.is_none() && !ev.submit));
+        assert!(out[1..]
+            .iter()
+            .all(|ev| ev.keyboard.is_none() && !ev.submit));
     }
 
     #[test]
     fn the_device_list_is_reported_when_it_changes() {
         let mut r = reader_with_two_keyboards();
         let names = |list: Vec<InputDevice>| list.into_iter().map(|d| d.name).collect::<Vec<_>>();
-        assert_eq!(r.take_devices_changed().map(names), Some(vec!["Keyboard 1".to_string(), "Keyboard 2".to_string()]));
+        assert_eq!(
+            r.take_devices_changed().map(names),
+            Some(vec!["Keyboard 1".to_string(), "Keyboard 2".to_string()])
+        );
         assert_eq!(r.take_devices_changed(), None, "reported once");
         r.remove(0);
-        assert_eq!(r.take_devices_changed().map(names), Some(vec!["Keyboard 2".to_string()]));
+        assert_eq!(
+            r.take_devices_changed().map(names),
+            Some(vec!["Keyboard 2".to_string()])
+        );
     }
 
     #[test]
@@ -894,7 +1189,12 @@ mod tests {
 
     fn assert_known_keys<'a>(keys: impl Iterator<Item = &'a String>) {
         for key in keys {
-            assert!(KEY_NAMES.iter().any(|(_, name)| name.eq_ignore_ascii_case(key)), "unknown key {key}");
+            assert!(
+                KEY_NAMES
+                    .iter()
+                    .any(|(_, name)| name.eq_ignore_ascii_case(key)),
+                "unknown key {key}"
+            );
         }
     }
 }

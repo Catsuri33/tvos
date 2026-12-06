@@ -25,7 +25,17 @@ const NO_UEVENTS: Duration = Duration::from_secs(2);
 /// The cards present now (their numbers, from `/dev/snd/controlCN`).
 fn cards() -> Vec<u32> {
     let mut v: Vec<u32> = std::fs::read_dir("/dev/snd")
-        .map(|d| d.flatten().filter_map(|e| e.file_name().to_str()?.strip_prefix("controlC")?.parse().ok()).collect())
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| {
+                    e.file_name()
+                        .to_str()?
+                        .strip_prefix("controlC")?
+                        .parse()
+                        .ok()
+                })
+                .collect()
+        })
         .unwrap_or_default();
     v.sort();
     v
@@ -33,7 +43,9 @@ fn cards() -> Vec<u32> {
 
 /// Wake `wake` on every change above, forever (in its own thread).
 pub fn spawn(wake: Wake) {
-    let spawned = std::thread::Builder::new().name("audio events".into()).spawn(move || run(&wake));
+    let spawned = std::thread::Builder::new()
+        .name("audio events".into())
+        .spawn(move || run(&wake));
     if let Err(e) = spawned {
         log::error!("can't follow sound cards: {e}; outputs won't update");
     }
@@ -71,12 +83,26 @@ fn run(wake: &Wake) {
         }
 
         let order: Vec<u32> = ctls.keys().copied().collect();
-        let mut fds: Vec<libc::pollfd> =
-            order.iter().map(|c| libc::pollfd { fd: ctls[c].as_raw_fd(), events: libc::POLLIN, revents: 0 }).collect();
+        let mut fds: Vec<libc::pollfd> = order
+            .iter()
+            .map(|c| libc::pollfd {
+                fd: ctls[c].as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            })
+            .collect();
         if let Some(u) = &uevents {
-            fds.push(libc::pollfd { fd: u.as_raw_fd(), events: libc::POLLIN, revents: 0 });
+            fds.push(libc::pollfd {
+                fd: u.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
         }
-        let timeout = if uevents.is_some() { -1 } else { NO_UEVENTS.as_millis() as i32 };
+        let timeout = if uevents.is_some() {
+            -1
+        } else {
+            NO_UEVENTS.as_millis() as i32
+        };
         let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
         if n < 0 {
             if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {

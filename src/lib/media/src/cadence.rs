@@ -18,7 +18,8 @@ impl Cadence {
         let ratio = display_hz / content_fps;
         // Find a cycle length (in frames) after which the pattern repeats.
         let mut cycle = 1;
-        while cycle < 1001 && ((ratio * cycle as f64) - (ratio * cycle as f64).round()).abs() > 1e-6 {
+        while cycle < 1001 && ((ratio * cycle as f64) - (ratio * cycle as f64).round()).abs() > 1e-6
+        {
             cycle += 1;
         }
         let mut pattern = Vec::with_capacity(cycle.min(16));

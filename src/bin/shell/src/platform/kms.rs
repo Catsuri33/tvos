@@ -29,13 +29,19 @@ enum Event {
 
 struct Proxy(Sender<Event>);
 
-
 impl EventLoopProxy for Proxy {
     fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
-        self.0.send(Event::Quit).map_err(|_| slint::EventLoopError::EventLoopTerminated)
+        self.0
+            .send(Event::Quit)
+            .map_err(|_| slint::EventLoopError::EventLoopTerminated)
     }
-    fn invoke_from_event_loop(&self, f: Box<dyn FnOnce() + Send>) -> Result<(), slint::EventLoopError> {
-        self.0.send(Event::Invoke(f)).map_err(|_| slint::EventLoopError::EventLoopTerminated)
+    fn invoke_from_event_loop(
+        &self,
+        f: Box<dyn FnOnce() + Send>,
+    ) -> Result<(), slint::EventLoopError> {
+        self.0
+            .send(Event::Invoke(f))
+            .map_err(|_| slint::EventLoopError::EventLoopTerminated)
     }
 }
 
@@ -76,9 +82,14 @@ impl Platform for Kms {
     }
 
     fn run_event_loop(&self) -> Result<(), slint::PlatformError> {
-        let rx = self.rx.borrow_mut().take().ok_or("event loop already ran")?;
+        let rx = self
+            .rx
+            .borrow_mut()
+            .take()
+            .ok_or("event loop already ran")?;
         let mut first_frame = true;
-        let (mut frames, mut render_total, mut present_total, mut worst) = (0u32, Duration::ZERO, Duration::ZERO, Duration::ZERO);
+        let (mut frames, mut render_total, mut present_total, mut worst) =
+            (0u32, Duration::ZERO, Duration::ZERO, Duration::ZERO);
         loop {
             slint::platform::update_timers_and_animations();
 
@@ -103,7 +114,10 @@ impl Platform for Kms {
                         v.fresh = false;
                     }
                     let region = renderer.render(&mut v.overlay, width);
-                    let rects: Vec<(i32, i32, u32, u32)> = region.iter().map(|(p, s)| (p.x, p.y, s.width, s.height)).collect();
+                    let rects: Vec<(i32, i32, u32, u32)> = region
+                        .iter()
+                        .map(|(p, s)| (p.x, p.y, s.width, s.height))
+                        .collect();
                     v.ui_rendered(&rects);
                 });
                 // The frame due when the next refresh starts (from the last
@@ -112,7 +126,9 @@ impl Platform for Kms {
                     let d = self.display.borrow();
                     d.next_vblank()
                         .map(|t| t.saturating_duration_since(Instant::now()))
-                        .unwrap_or_else(|| Duration::from_secs_f64(0.5 / d.info.mode.refresh.max(1.0)))
+                        .unwrap_or_else(|| {
+                            Duration::from_secs_f64(0.5 / d.info.mode.refresh.max(1.0))
+                        })
                 };
                 let new = v.tick(lead);
                 if v.planes() && (new || (ui && v.on_plane())) {
@@ -131,7 +147,11 @@ impl Platform for Kms {
                     }
                 } else if new || ui {
                     // Straight into the scanout buffer, one pass.
-                    if let Err(e) = self.display.borrow_mut().present_frame(|px, stride| v.compose(px, stride)) {
+                    if let Err(e) = self
+                        .display
+                        .borrow_mut()
+                        .present_frame(|px, stride| v.compose(px, stride))
+                    {
                         log::error!("present failed: {e}");
                     }
                 }
@@ -149,9 +169,13 @@ impl Platform for Kms {
                     let mut shadow = self.shadow.borrow_mut();
                     let region = renderer.render(&mut shadow, width);
                     let rendered = t.elapsed();
-                    let damage: Vec<(i32, i32, u32, u32)> =
-                        region.iter().map(|(p, s)| (p.x, p.y, s.width, s.height)).collect();
-                    let px: &[u32] = unsafe { std::slice::from_raw_parts(shadow.as_ptr() as *const u32, shadow.len()) };
+                    let damage: Vec<(i32, i32, u32, u32)> = region
+                        .iter()
+                        .map(|(p, s)| (p.x, p.y, s.width, s.height))
+                        .collect();
+                    let px: &[u32] = unsafe {
+                        std::slice::from_raw_parts(shadow.as_ptr() as *const u32, shadow.len())
+                    };
                     if let Err(e) = disp.present_shadow(px, width, &damage) {
                         log::error!("present failed: {e}");
                     }
@@ -176,10 +200,15 @@ impl Platform for Kms {
                             present_total / frames,
                             worst
                         );
-                        (frames, render_total, present_total, worst) = (0, Duration::ZERO, Duration::ZERO, Duration::ZERO);
+                        (frames, render_total, present_total, worst) =
+                            (0, Duration::ZERO, Duration::ZERO, Duration::ZERO);
                     }
                     if first_frame {
-                        log::info!("first frame on screen after {:?} (rendered in {:?})", self.start.elapsed(), t.elapsed());
+                        log::info!(
+                            "first frame on screen after {:?} (rendered in {:?})",
+                            self.start.elapsed(),
+                            t.elapsed()
+                        );
                         first_frame = false;
                     }
                 });
@@ -220,7 +249,9 @@ impl Platform for Kms {
                                 KeyboardLayout::French => 1,
                                 KeyboardLayout::German => 2,
                             };
-                            if let Some(layout) = self.layouts[index].as_ref().or(self.layouts[0].as_ref()) {
+                            if let Some(layout) =
+                                self.layouts[index].as_ref().or(self.layouts[0].as_ref())
+                            {
                                 i.translate_keyboard(layout, &self.shortcuts);
                             }
                             s.input(i);
@@ -263,7 +294,9 @@ impl Host for KmsHost {
             hdr_pq: edid.is_some_and(|e| e.hdr.pq),
             hdr_hlg: edid.is_some_and(|e| e.hdr.hlg),
             // HDMI VRRmax 0 means "up to the mode's refresh".
-            tv_vrr: edid.and_then(|e| e.vrr).map(|v| (v.min_hz, v.max_hz.unwrap_or(d.ui_mode.refresh))),
+            tv_vrr: edid
+                .and_then(|e| e.vrr)
+                .map(|v| (v.min_hz, v.max_hz.unwrap_or(d.ui_mode.refresh))),
             vrr_capable: d.info.vrr_capable,
             edid: d.info.edid.clone(),
             driver: d.info.driver.clone(),
@@ -302,11 +335,21 @@ impl Host for KmsHost {
     }
 
     fn set_vrr(&self, on: bool) -> Result<(), String> {
-        self.display.borrow_mut().set_vrr(on).map_err(|e| e.to_string())
+        self.display
+            .borrow_mut()
+            .set_vrr(on)
+            .map_err(|e| e.to_string())
     }
 
-    fn set_hdr(&self, signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>) -> Result<(), String> {
-        let r = self.display.borrow_mut().set_hdr(signal).map_err(|e| e.to_string());
+    fn set_hdr(
+        &self,
+        signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+    ) -> Result<(), String> {
+        let r = self
+            .display
+            .borrow_mut()
+            .set_hdr(signal)
+            .map_err(|e| e.to_string());
         // New buffers, black: everything is drawn again.
         self.redraw_all.set(true);
         if let Some(v) = self.video.borrow_mut().as_mut() {
@@ -348,11 +391,18 @@ impl Host for KmsHost {
             old.close(&mut self.display.borrow_mut());
             *self.spare.borrow_mut() = Some(old.into_spare());
         }
-        let layer = path.and_then(|p| match VideoLayer::open(std::path::Path::new(p), size, hdr, &mut self.spare.borrow_mut()) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                log::error!("video: can't show {p}: {e}");
-                None
+        let layer = path.and_then(|p| {
+            match VideoLayer::open(
+                std::path::Path::new(p),
+                size,
+                hdr,
+                &mut self.spare.borrow_mut(),
+            ) {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    log::error!("video: can't show {p}: {e}");
+                    None
+                }
             }
         });
         let stopped = layer.is_none() && had;
@@ -368,7 +418,11 @@ impl Host for KmsHost {
     }
 
     fn set_ui_mode(&self, mode: Mode) -> Result<(), String> {
-        let r = self.display.borrow_mut().set_ui_mode(mode).map_err(|e| e.to_string());
+        let r = self
+            .display
+            .borrow_mut()
+            .set_ui_mode(mode)
+            .map_err(|e| e.to_string());
         self.window.request_redraw();
         r
     }
@@ -379,7 +433,9 @@ impl Host for KmsHost {
 /// it sits centred, with black bars (see app.slint).
 fn fit_window(window: &MinimalSoftwareWindow, (w, h): (u32, u32)) {
     let scale = (w as f32 / 1920.0).min(h as f32 / 1080.0);
-    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+    window.dispatch_event(WindowEvent::ScaleFactorChanged {
+        scale_factor: scale,
+    });
     window.set_size(PhysicalSize::new(w, h));
     window.request_redraw();
 }
@@ -391,7 +447,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The user's resolution and refresh rate, saved only once they confirmed
     // the TV shows them.
     let settings = tvos_settings::Store::open().get().clone();
-    let display = KmsDisplay::open(&card, &policy, settings.ui_resolution, settings.ui_refresh_hz)?;
+    let display = KmsDisplay::open(
+        &card,
+        &policy,
+        settings.ui_resolution,
+        settings.ui_refresh_hz,
+    )?;
     let (w, h) = display.size();
     let display = Rc::new(RefCell::new(display));
 
@@ -434,23 +495,41 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Input thread: evdev -> actions.
     let input_tx = tx.clone();
-    std::thread::Builder::new().name("input".into()).spawn(move || {
-        let mut reader = EvdevReader::new("/dev/input", keymap, gamepad);
-        loop {
-            let events = reader.next_events();
-            let devices = reader.take_devices_changed().map(Event::Devices);
-            for ev in devices.into_iter().chain(events.into_iter().map(Event::Input)) {
-                if input_tx.send(ev).is_err() {
-                    return;
+    std::thread::Builder::new()
+        .name("input".into())
+        .spawn(move || {
+            let mut reader = EvdevReader::new("/dev/input", keymap, gamepad);
+            loop {
+                let events = reader.next_events();
+                let devices = reader.take_devices_changed().map(Event::Devices);
+                for ev in devices
+                    .into_iter()
+                    .chain(events.into_iter().map(Event::Input))
+                {
+                    if input_tx.send(ev).is_err() {
+                        return;
+                    }
                 }
             }
-        }
-    })?;
+        })?;
 
     let ui = AppWindow::new()?;
     ui.show()?;
-    let host = Rc::new(KmsHost { display, video, redraw_all, planes_refused, blanked, window: window.clone(), spare: RefCell::new(None) });
-    crate::start(&ui, services::Services::start(crate::service_sink()), host, Some(Duration::from_millis(1200)));
+    let host = Rc::new(KmsHost {
+        display,
+        video,
+        redraw_all,
+        planes_refused,
+        blanked,
+        window: window.clone(),
+        spare: RefCell::new(None),
+    });
+    crate::start(
+        &ui,
+        services::Services::start(crate::service_sink()),
+        host,
+        Some(Duration::from_millis(1200)),
+    );
     let r = ui.run();
     crate::with_shell(|s| s.flush_settings());
     r?;

@@ -45,7 +45,11 @@ pub(super) enum ChoiceValue {
     KeyboardLayout(KeyboardLayout),
     /// The UI mode: the settings to save (None = Auto) and the TV's mode
     /// they give.
-    UiMode { size: Option<(u32, u32)>, hz: Option<f64>, mode: Mode },
+    UiMode {
+        size: Option<(u32, u32)>,
+        hz: Option<f64>,
+        mode: Mode,
+    },
     WifiConnect,
     WifiDisconnect,
     WifiForget,
@@ -91,7 +95,11 @@ pub(super) fn choice_rows(page: &ChoicePage, descriptions: bool) -> Vec<ChoiceRo
 
 pub(super) const CHOICE_VIEWPORT: f32 = 1080.0 - 184.0;
 pub(super) fn choice_row_height(o: &ChoiceOption) -> f32 {
-    if o.description.is_empty() && o.unavailable.is_none() { 72.0 } else { 96.0 }
+    if o.description.is_empty() && o.unavailable.is_none() {
+        72.0
+    } else {
+        96.0
+    }
 }
 
 pub(super) const SCREEN_SAVER_STEPS: [u32; 5] = [0, 5, 10, 30, 60];
@@ -108,13 +116,21 @@ impl Settings {
     /// Why a frame-rate matching option can't work with this TV and GPU.
     pub(super) fn frame_rate_unavailable(&self, m: FrameRateMatching) -> Option<String> {
         let d = self.display();
-        tvos_display::caps::frame_rate_unavailable(d.as_ref().map(|d| d.caps()).as_ref(), self.display_policy.as_ref(), m)
+        tvos_display::caps::frame_rate_unavailable(
+            d.as_ref().map(|d| d.caps()).as_ref(),
+            self.display_policy.as_ref(),
+            m,
+        )
     }
 
     /// The matching setting as it applies here (`caps::effective_frame_rate_matching`).
     pub(super) fn effective_frame_rate_matching(&self) -> FrameRateMatching {
         let m = self.store.get().match_frame_rate;
-        if self.frame_rate_unavailable(m).is_some() { FrameRateMatching::Off } else { m }
+        if self.frame_rate_unavailable(m).is_some() {
+            FrameRateMatching::Off
+        } else {
+            m
+        }
     }
 
     /// HDR as it applies here: Auto on a TV without HDR is Off.
@@ -139,10 +155,17 @@ impl Settings {
     /// largest first. The refresh rate setting is kept where the TV offers
     /// it at the new resolution, else it goes back to Auto.
     pub(super) fn resolution_options(&self) -> Vec<ChoiceOption> {
-        let Some(d) = self.display() else { return vec![] };
+        let Some(d) = self.display() else {
+            return vec![];
+        };
         let hz = self.store.get().ui_refresh_hz;
         let at = |size: (u32, u32)| -> Option<(Option<f64>, Mode)> {
-            let kept = hz.and_then(|hz| tvos_display::modes::find_refresh(&tvos_display::modes::rates_at(&d.offered, size), hz));
+            let kept = hz.and_then(|hz| {
+                tvos_display::modes::find_refresh(
+                    &tvos_display::modes::rates_at(&d.offered, size),
+                    hz,
+                )
+            });
             match kept {
                 Some(m) => Some((hz, m)),
                 None => Some((None, Self::auto_at(&d, size)?)),
@@ -154,7 +177,11 @@ impl Settings {
                 label: format!("Auto · {}", d.auto_mode.size_label()),
                 description: "Picked from what your TV offers, by display-modes.toml.".into(),
                 unavailable: None,
-                value: ChoiceValue::UiMode { size: None, hz, mode },
+                value: ChoiceValue::UiMode {
+                    size: None,
+                    hz,
+                    mode,
+                },
             });
         }
         for size in tvos_display::modes::resolutions(&d.offered) {
@@ -177,7 +204,11 @@ impl Settings {
                 label: mode.size_label(),
                 description,
                 unavailable: None,
-                value: ChoiceValue::UiMode { size: Some(size), hz, mode },
+                value: ChoiceValue::UiMode {
+                    size: Some(size),
+                    hz,
+                    mode,
+                },
             });
         }
         v
@@ -186,7 +217,9 @@ impl Settings {
     /// Refresh rate options: Auto, then every rate the TV offers at the
     /// UI's resolution, fastest first.
     pub(super) fn refresh_options(&self) -> Vec<ChoiceOption> {
-        let Some(d) = self.display() else { return vec![] };
+        let Some(d) = self.display() else {
+            return vec![];
+        };
         let size = d.ui_mode.size();
         let saved_size = self.store.get().ui_resolution;
         let mut v = Vec::new();
@@ -195,16 +228,31 @@ impl Settings {
                 label: format!("Auto · {}", auto.rate_label()),
                 description: "Picked from what your TV offers, by display-modes.toml.".into(),
                 unavailable: None,
-                value: ChoiceValue::UiMode { size: saved_size, hz: None, mode: auto },
+                value: ChoiceValue::UiMode {
+                    size: saved_size,
+                    hz: None,
+                    mode: auto,
+                },
             });
         }
-        for mode in tvos_display::modes::rates_at(&d.offered, size).into_iter().rev() {
-            let description = if mode.refresh < 40.0 { "Menus animate less smoothly at this rate." } else { "" };
+        for mode in tvos_display::modes::rates_at(&d.offered, size)
+            .into_iter()
+            .rev()
+        {
+            let description = if mode.refresh < 40.0 {
+                "Menus animate less smoothly at this rate."
+            } else {
+                ""
+            };
             v.push(ChoiceOption {
                 label: mode.rate_label(),
                 description: description.into(),
                 unavailable: None,
-                value: ChoiceValue::UiMode { size: saved_size, hz: Some(mode.refresh), mode },
+                value: ChoiceValue::UiMode {
+                    size: saved_size,
+                    hz: Some(mode.refresh),
+                    mode,
+                },
             });
         }
         v
@@ -216,17 +264,30 @@ impl Settings {
             return self.wifi_choice_page(ssid);
         }
         let s = self.store.get();
-        let at = self.display().map(|d| d.ui_mode.rate_label()).unwrap_or_else(|| "the Refresh rate setting".into());
-        let opt = |label: &str, description: String, unavailable: Option<String>, value: ChoiceValue| ChoiceOption {
+        let at = self
+            .display()
+            .map(|d| d.ui_mode.rate_label())
+            .unwrap_or_else(|| "the Refresh rate setting".into());
+        let opt = |label: &str,
+                   description: String,
+                   unavailable: Option<String>,
+                   value: ChoiceValue| ChoiceOption {
             label: label.into(),
             description,
             unavailable,
             value,
         };
         // The open device page's output, for its PCM choices.
-        let pcm = self.audio_page.as_ref().and_then(|id| self.audio.as_ref()?.outputs.iter().find(|o| &o.id == id));
+        let pcm = self
+            .audio_page
+            .as_ref()
+            .and_then(|id| self.audio.as_ref()?.outputs.iter().find(|o| &o.id == id));
         // Listed once: the options and the current one both need it.
-        let audio_list = if kind == ChoiceKind::AudioOutput { self.audio_device_list() } else { vec![] };
+        let audio_list = if kind == ChoiceKind::AudioOutput {
+            self.audio_device_list()
+        } else {
+            vec![]
+        };
         let (title, intro, options) = match kind {
             ChoiceKind::Hdr => (
                 "HDR",
@@ -419,20 +480,39 @@ impl Settings {
         let current_value = match kind {
             ChoiceKind::Hdr => Some(ChoiceValue::Hdr(self.effective_hdr())),
             ChoiceKind::ToneMapping => Some(ChoiceValue::ToneMapping(s.tone_mapping)),
-            ChoiceKind::FrameRate => Some(ChoiceValue::FrameRate(self.effective_frame_rate_matching())),
-            ChoiceKind::Surround => self.audio_page.as_ref().map(|id| ChoiceValue::Surround(s.audio_device(id).surround)),
-            ChoiceKind::AudioDelay => self.audio_page.as_ref().map(|id| ChoiceValue::AudioDelay(s.audio_device(id).delay_ms)),
-            ChoiceKind::PcmRate => self.audio_page.as_ref().zip(pcm).map(|(id, o)| ChoiceValue::PcmRate(pcm_effective(s.audio_device(id).pcm_rate, &o.pcm_rates))),
-            ChoiceKind::PcmBits => self.audio_page.as_ref().zip(pcm).map(|(id, o)| ChoiceValue::PcmBits(pcm_effective(s.audio_device(id).pcm_bits, &o.pcm_bits))),
-            ChoiceKind::PcmChannels => {
-                self.audio_page.as_ref().zip(pcm).map(|(id, o)| ChoiceValue::PcmChannels(pcm_effective(s.audio_device(id).pcm_channels, &o.pcm_channels)))
+            ChoiceKind::FrameRate => {
+                Some(ChoiceValue::FrameRate(self.effective_frame_rate_matching()))
             }
+            ChoiceKind::Surround => self
+                .audio_page
+                .as_ref()
+                .map(|id| ChoiceValue::Surround(s.audio_device(id).surround)),
+            ChoiceKind::AudioDelay => self
+                .audio_page
+                .as_ref()
+                .map(|id| ChoiceValue::AudioDelay(s.audio_device(id).delay_ms)),
+            ChoiceKind::PcmRate => self.audio_page.as_ref().zip(pcm).map(|(id, o)| {
+                ChoiceValue::PcmRate(pcm_effective(s.audio_device(id).pcm_rate, &o.pcm_rates))
+            }),
+            ChoiceKind::PcmBits => self.audio_page.as_ref().zip(pcm).map(|(id, o)| {
+                ChoiceValue::PcmBits(pcm_effective(s.audio_device(id).pcm_bits, &o.pcm_bits))
+            }),
+            ChoiceKind::PcmChannels => self.audio_page.as_ref().zip(pcm).map(|(id, o)| {
+                ChoiceValue::PcmChannels(pcm_effective(
+                    s.audio_device(id).pcm_channels,
+                    &o.pcm_channels,
+                ))
+            }),
             ChoiceKind::Codec => self.audio_page.as_ref().zip(pcm).map(|(id, o)| {
                 let saved = s.audio_device(id).codec;
-                ChoiceValue::Codec(saved.and_then(|c| o.codecs.iter().position(|x| x.eq_ignore_ascii_case(&c))))
+                ChoiceValue::Codec(
+                    saved.and_then(|c| o.codecs.iter().position(|x| x.eq_ignore_ascii_case(&c))),
+                )
             }),
             ChoiceKind::AudioOutput => Some(ChoiceValue::AudioOutput(
-                s.audio_output.as_ref().and_then(|p| audio_list.iter().position(|d| &d.0 == p)),
+                s.audio_output
+                    .as_ref()
+                    .and_then(|p| audio_list.iter().position(|d| &d.0 == p)),
             )),
             ChoiceKind::ScreenSaver => Some(ChoiceValue::ScreenSaver(s.screen_saver_minutes)),
             ChoiceKind::PowerButton => Some(ChoiceValue::PowerButton(s.power_button)),
@@ -443,29 +523,58 @@ impl Settings {
             // Auto (first) unless a setting is saved; then the option giving
             // the mode on screen.
             ChoiceKind::Resolution | ChoiceKind::RefreshRate => {
-                let saved = if kind == ChoiceKind::Resolution { s.ui_resolution.is_some() } else { s.ui_refresh_hz.is_some() };
+                let saved = if kind == ChoiceKind::Resolution {
+                    s.ui_resolution.is_some()
+                } else {
+                    s.ui_refresh_hz.is_some()
+                };
                 let ui = self.display().map(|d| d.ui_mode);
                 let same = |o: &ChoiceOption| match o.value {
-                    ChoiceValue::UiMode { mode, .. } if kind == ChoiceKind::Resolution => Some(mode.size()) == ui.map(|u| u.size()),
+                    ChoiceValue::UiMode { mode, .. } if kind == ChoiceKind::Resolution => {
+                        Some(mode.size()) == ui.map(|u| u.size())
+                    }
                     ChoiceValue::UiMode { mode, .. } => Some(mode) == ui,
                     _ => false,
                 };
-                if saved { options.iter().skip(1).position(same).map(|i| i + 1).unwrap_or(0) } else { 0 }
+                if saved {
+                    options
+                        .iter()
+                        .skip(1)
+                        .position(same)
+                        .map(|i| i + 1)
+                        .unwrap_or(0)
+                } else {
+                    0
+                }
             }
-            _ => options.iter().position(|o| Some(o.value) == current_value).unwrap_or(0),
+            _ => options
+                .iter()
+                .position(|o| Some(o.value) == current_value)
+                .unwrap_or(0),
         };
-        ChoicePage { title: title.into(), intro: intro.into(), options, current }
+        ChoicePage {
+            title: title.into(),
+            intro: intro.into(),
+            options,
+            current,
+        }
     }
 
     pub(super) fn open_choice(&mut self, kind: ChoiceKind) {
         let page = self.choice_page(kind.clone());
         self.choice = Some(kind);
         // Action lists (Wi-Fi) have no current option: focus the first.
-        self.nav.open_choice(if page.current == usize::MAX { 0 } else { page.current });
+        self.nav.open_choice(if page.current == usize::MAX {
+            0
+        } else {
+            page.current
+        });
     }
 
     pub(super) fn choose(&mut self, i: usize) {
-        let Some(kind) = self.choice.clone() else { return };
+        let Some(kind) = self.choice.clone() else {
+            return;
+        };
         // The network's SSID.
         let target = match &kind {
             ChoiceKind::Wifi(s) => s.clone(),
@@ -488,7 +597,14 @@ impl Settings {
             ChoiceValue::Codec(i) => {
                 let name = i.and_then(|i| {
                     let id = self.audio_page.as_ref()?;
-                    self.audio.as_ref()?.outputs.iter().find(|o| &o.id == id)?.codecs.get(i).cloned()
+                    self.audio
+                        .as_ref()?
+                        .outputs
+                        .iter()
+                        .find(|o| &o.id == id)?
+                        .codecs
+                        .get(i)
+                        .cloned()
                 });
                 self.update_audio_device(move |d| d.codec = name.clone())
             }
@@ -503,7 +619,10 @@ impl Settings {
                 Ok(())
             }
             ChoiceValue::WifiConnect => {
-                self.net_request(NetRequest::WifiConnect { ssid: target.clone(), passphrase: None });
+                self.net_request(NetRequest::WifiConnect {
+                    ssid: target.clone(),
+                    passphrase: None,
+                });
                 self.flash(format!("Connecting to {target}…"), 1);
                 Ok(())
             }
@@ -512,7 +631,9 @@ impl Settings {
                 Ok(())
             }
             ChoiceValue::WifiForget => {
-                self.net_request(NetRequest::WifiForget { ssid: target.clone() });
+                self.net_request(NetRequest::WifiForget {
+                    ssid: target.clone(),
+                });
                 self.flash(format!("{target} forgotten"), 1);
                 Ok(())
             }
@@ -526,6 +647,9 @@ impl Settings {
     /// switches and asks the viewer to keep it (decision 0022), and saves
     /// it if kept.
     pub(super) fn pick_mode(&mut self, size: Option<(u32, u32)>, hz: Option<f64>) {
-        self.app.system(SystemRequest::SetUiMode { resolution: size, refresh_hz: hz });
+        self.app.system(SystemRequest::SetUiMode {
+            resolution: size,
+            refresh_hz: hz,
+        });
     }
 }

@@ -54,7 +54,9 @@ pub fn echo_all(cmdline: &str) -> bool {
 /// `<service> <level>: message`; info and below stay in the log files.
 /// Anything else (third-party daemons, a panic message) is shown.
 pub fn important(line: &str) -> bool {
-    let Some((_, rest)) = line.split_once(' ') else { return true };
+    let Some((_, rest)) = line.split_once(' ') else {
+        return true;
+    };
     !(rest.starts_with("info: ") || rest.starts_with("debug: ") || rest.starts_with("trace: "))
 }
 
@@ -87,7 +89,14 @@ impl Console {
     }
 
     fn new(out: Out, all: bool) -> Self {
-        Self { all, state: Mutex::new(State { out, dropped: 0, mid_line: false }) }
+        Self {
+            all,
+            state: Mutex::new(State {
+                out,
+                dropped: 0,
+                mid_line: false,
+            }),
+        }
     }
 
     /// Echo one line of a service's output (without its `\n`).
@@ -95,7 +104,9 @@ impl Console {
         if !self.all && !important(line) {
             return;
         }
-        let Ok(mut st) = self.state.lock() else { return };
+        let Ok(mut st) = self.state.lock() else {
+            return;
+        };
         let st = &mut *st;
         match &mut st.out {
             Out::None => {}
@@ -108,7 +119,10 @@ impl Console {
                     buf.push('\n');
                 }
                 if st.dropped > 0 {
-                    buf.push_str(&format!("[console: {} lines dropped, see /run/log]\n", st.dropped));
+                    buf.push_str(&format!(
+                        "[console: {} lines dropped, see /run/log]\n",
+                        st.dropped
+                    ));
                 }
                 let note = buf.len();
                 buf.push_str(line);
@@ -174,7 +188,10 @@ mod tests {
     #[test]
     fn a_full_console_drops_lines_instead_of_blocking() {
         let mut fds = [0; 2];
-        assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) }, 0);
+        assert_eq!(
+            unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) },
+            0
+        );
         let (mut r, w) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
         let c = Console::new(Out::Tty(w), false);
         // Far more than a pipe holds: returns at once, the rest is dropped.

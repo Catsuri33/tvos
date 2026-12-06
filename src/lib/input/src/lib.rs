@@ -92,7 +92,9 @@ impl InputEvent {
     /// Apply the chosen keyboard layout. Dedicated buttons already carry
     /// an action; the unshifted letter gives the shortcut on other keys.
     pub fn translate_keyboard(&mut self, layout: &TextMap, shortcuts: &Keymap) {
-        let Some(key) = self.keyboard.take() else { return };
+        let Some(key) = self.keyboard.take() else {
+            return;
+        };
         if key.ctrl && !key.alt_gr {
             return;
         }
@@ -131,25 +133,70 @@ mod tests {
         let de = TextMap::load_from(&dir.join("text-de.toml")).unwrap();
         let translate = |layout: &TextMap, name, shift, alt_gr, caps_lock| {
             let mut event = InputEvent {
-                keyboard: Some(KeyboardKey { name, shift, alt_gr, ctrl: false, caps_lock }),
+                keyboard: Some(KeyboardKey {
+                    name,
+                    shift,
+                    alt_gr,
+                    ctrl: false,
+                    caps_lock,
+                }),
                 ..Default::default()
             };
             event.translate_keyboard(layout, &shortcuts);
             (event.text, event.action)
         };
-        assert_eq!(translate(&us, "KEY_102ND", false, false, false), (Some('<'), None));
-        assert_eq!(translate(&us, "KEY_M", false, false, false), (Some('m'), Some(Action::Menu)));
-        assert_eq!(translate(&fr, "KEY_M", false, false, false), (Some(','), None));
-        assert_eq!(translate(&fr, "KEY_SEMICOLON", true, false, false), (Some('M'), Some(Action::Menu)));
-        assert_eq!(translate(&fr, "KEY_Q", false, false, true), (Some('A'), None));
-        assert_eq!(translate(&fr, "KEY_2", false, false, false), (Some('é'), None));
-        assert_eq!(translate(&fr, "KEY_2", false, false, true), (Some('É'), None));
-        assert_eq!(translate(&fr, "KEY_2", true, false, true), (Some('2'), None));
-        assert_eq!(translate(&fr, "KEY_2", true, false, false), (Some('2'), None));
-        assert_eq!(translate(&fr, "KEY_0", false, true, false), (Some('@'), None));
-        assert_eq!(translate(&fr, "KEY_0", true, true, false), (Some('°'), None));
-        assert_eq!(translate(&de, "KEY_Y", true, false, true), (Some('z'), None));
-        assert_eq!(translate(&de, "KEY_Q", false, true, false), (Some('@'), None));
+        assert_eq!(
+            translate(&us, "KEY_102ND", false, false, false),
+            (Some('<'), None)
+        );
+        assert_eq!(
+            translate(&us, "KEY_M", false, false, false),
+            (Some('m'), Some(Action::Menu))
+        );
+        assert_eq!(
+            translate(&fr, "KEY_M", false, false, false),
+            (Some(','), None)
+        );
+        assert_eq!(
+            translate(&fr, "KEY_SEMICOLON", true, false, false),
+            (Some('M'), Some(Action::Menu))
+        );
+        assert_eq!(
+            translate(&fr, "KEY_Q", false, false, true),
+            (Some('A'), None)
+        );
+        assert_eq!(
+            translate(&fr, "KEY_2", false, false, false),
+            (Some('é'), None)
+        );
+        assert_eq!(
+            translate(&fr, "KEY_2", false, false, true),
+            (Some('É'), None)
+        );
+        assert_eq!(
+            translate(&fr, "KEY_2", true, false, true),
+            (Some('2'), None)
+        );
+        assert_eq!(
+            translate(&fr, "KEY_2", true, false, false),
+            (Some('2'), None)
+        );
+        assert_eq!(
+            translate(&fr, "KEY_0", false, true, false),
+            (Some('@'), None)
+        );
+        assert_eq!(
+            translate(&fr, "KEY_0", true, true, false),
+            (Some('°'), None)
+        );
+        assert_eq!(
+            translate(&de, "KEY_Y", true, false, true),
+            (Some('z'), None)
+        );
+        assert_eq!(
+            translate(&de, "KEY_Q", false, true, false),
+            (Some('@'), None)
+        );
     }
     #[test]
     fn ctrl_blocks_text_and_shortcuts_and_alt_gr_takes_priority() {
@@ -158,7 +205,13 @@ mod tests {
         let shortcuts = Keymap::load_from(&dir.join("keyboard.toml")).unwrap();
         let translate = |name, alt_gr| {
             let mut ev = InputEvent {
-                keyboard: Some(KeyboardKey { name, shift: false, alt_gr, ctrl: true, caps_lock: false }),
+                keyboard: Some(KeyboardKey {
+                    name,
+                    shift: false,
+                    alt_gr,
+                    ctrl: true,
+                    caps_lock: false,
+                }),
                 ..Default::default()
             };
             ev.translate_keyboard(&fr, &shortcuts);
@@ -167,5 +220,4 @@ mod tests {
         assert_eq!(translate("KEY_H", false), (None, None));
         assert_eq!(translate("KEY_E", true), (Some('€'), None));
     }
-
 }

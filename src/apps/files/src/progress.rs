@@ -45,7 +45,10 @@ impl Progress {
 
     /// Where to start `uri` again (0: from the beginning).
     pub fn resume_at(&self, uri: &str) -> u64 {
-        self.entries.iter().find(|e| e.uri == uri).map_or(0, |e| e.position_ms)
+        self.entries
+            .iter()
+            .find(|e| e.uri == uri)
+            .map_or(0, |e| e.position_ms)
     }
 
     /// Playback of `entry` stopped at its position: keep it (first), or
@@ -55,7 +58,8 @@ impl Progress {
         let before = self.entries.clone();
         self.entries.retain(|e| e.uri != entry.uri);
         let near_end = entry.duration_ms > 0
-            && (entry.position_ms + END_MS >= entry.duration_ms || entry.position_ms * 20 >= entry.duration_ms * 19);
+            && (entry.position_ms + END_MS >= entry.duration_ms
+                || entry.position_ms * 20 >= entry.duration_ms * 19);
         if !finished && !near_end && entry.position_ms >= MIN_KEPT_MS {
             self.entries.insert(0, entry);
             self.entries.truncate(KEPT);
@@ -65,7 +69,8 @@ impl Progress {
         }
         let text = serde_json::to_string_pretty(&self.entries).unwrap_or_default();
         let tmp = self.path.with_extension("json.tmp");
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &self.path)) {
+        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &self.path))
+        {
             log::warn!("{}: {e}", self.path.display());
         }
         true
@@ -86,7 +91,8 @@ impl Progress {
                     title: e.title.clone(),
                     subtitle: e.subtitle.clone(),
                     uri: e.uri.clone(),
-                    progress: (e.duration_ms > 0).then(|| (e.position_ms as f32 / e.duration_ms as f32).clamp(0.0, 1.0)),
+                    progress: (e.duration_ms > 0)
+                        .then(|| (e.position_ms as f32 / e.duration_ms as f32).clamp(0.0, 1.0)),
                     ..Default::default()
                 })
                 .collect(),
@@ -99,7 +105,13 @@ mod tests {
     use super::*;
 
     fn entry(uri: &str, pos: u64) -> Entry {
-        Entry { uri: uri.into(), title: "T".into(), subtitle: String::new(), position_ms: pos, duration_ms: 3_600_000 }
+        Entry {
+            uri: uri.into(),
+            title: "T".into(),
+            subtitle: String::new(),
+            position_ms: pos,
+            duration_ms: 3_600_000,
+        }
     }
 
     #[test]
@@ -108,10 +120,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut p = Progress::open(&dir);
-        assert!(!p.stopped(entry("file:///a", 10_000), false), "barely started");
+        assert!(
+            !p.stopped(entry("file:///a", 10_000), false),
+            "barely started"
+        );
         assert!(p.stopped(entry("file:///a", 600_000), false));
         assert!(p.stopped(entry("file:///b", 60_000), false));
-        assert_eq!(p.entries.iter().map(|e| e.uri.as_str()).collect::<Vec<_>>(), ["file:///b", "file:///a"]);
+        assert_eq!(
+            p.entries.iter().map(|e| e.uri.as_str()).collect::<Vec<_>>(),
+            ["file:///b", "file:///a"]
+        );
         assert_eq!(p.resume_at("file:///a"), 600_000);
         // Kept on disk.
         assert_eq!(Progress::open(&dir).entries, p.entries);

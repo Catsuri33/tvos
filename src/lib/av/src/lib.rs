@@ -103,21 +103,53 @@ struct RawPlaneFrame {
 }
 
 extern "C" {
-    fn tav_video_plane(t: *mut tav, hold: c_int, pf: *mut RawPlaneFrame, why: *mut c_char, len: c_int) -> c_int;
-    fn tav_plane_surfaces(t: *mut tav, list: *mut *const RawSurface, generation: *mut u64) -> c_int;
+    fn tav_video_plane(
+        t: *mut tav,
+        hold: c_int,
+        pf: *mut RawPlaneFrame,
+        why: *mut c_char,
+        len: c_int,
+    ) -> c_int;
+    fn tav_plane_surfaces(t: *mut tav, list: *mut *const RawSurface, generation: *mut u64)
+        -> c_int;
     fn tav_plane_release(t: *mut tav);
     fn tav_subtitle_sig(t: *mut tav) -> i64;
-    fn tav_subtitle_draw(t: *mut tav, dst: *mut u8, stride: c_int, y0: *mut c_int, y1: *mut c_int) -> c_int;
+    fn tav_subtitle_draw(
+        t: *mut tav,
+        dst: *mut u8,
+        stride: c_int,
+        y0: *mut c_int,
+        y1: *mut c_int,
+    ) -> c_int;
     fn tav_plane_release_one(t: *mut tav, hold: c_int);
     fn tav_plane_blocker(t: *mut tav, why: *mut c_char, len: c_int) -> c_int;
-    fn tav_open_ex(url: *const c_char, io: *const RawIo, opts: *const RawOpenOpts, err: *mut c_char, len: c_int) -> *mut tav;
+    fn tav_open_ex(
+        url: *const c_char,
+        io: *const RawIo,
+        opts: *const RawOpenOpts,
+        err: *mut c_char,
+        len: c_int,
+    ) -> *mut tav;
     fn tav_close(t: *mut tav);
     fn tav_info(t: *mut tav, i: *mut RawInfo);
     fn tav_set_video_output(t: *mut tav, w: c_int, h: c_int) -> c_int;
     fn tav_set_tone_mapping(t: *mut tav, profile: c_int);
     fn tav_set_hdr_output(t: *mut tav, transfer: c_int);
-    fn tav_set_passthrough(t: *mut tav, mode: *const c_char, rate: *mut c_int, channels: *mut c_int) -> c_int;
-    fn tav_pcm_open_iec(card: c_int, device: c_int, ctl: c_int, rate: c_int, ch: c_int, err: *mut c_char, len: c_int) -> *mut tav;
+    fn tav_set_passthrough(
+        t: *mut tav,
+        mode: *const c_char,
+        rate: *mut c_int,
+        channels: *mut c_int,
+    ) -> c_int;
+    fn tav_pcm_open_iec(
+        card: c_int,
+        device: c_int,
+        ctl: c_int,
+        rate: c_int,
+        ch: c_int,
+        err: *mut c_char,
+        len: c_int,
+    ) -> *mut tav;
     fn tav_set_audio_output(t: *mut tav, rate: c_int, channels: c_int, bits: c_int) -> c_int;
     fn tav_next(t: *mut tav, pts_us: *mut i64) -> c_int;
     fn tav_video(t: *mut tav, dst: *mut u8, stride: c_int) -> c_int;
@@ -151,7 +183,14 @@ extern "C" {
     fn tav_remove_subtitle(t: *mut tav, id: c_int) -> c_int;
     fn tav_set_subtitle_font(t: *mut tav, path: *const c_char);
     fn tav_strerror(e: c_int, buf: *mut c_char, len: c_int);
-    fn tav_pcm_open(dev: *const c_char, rate: c_int, ch: c_int, bits: c_int, err: *mut c_char, len: c_int) -> *mut tav;
+    fn tav_pcm_open(
+        dev: *const c_char,
+        rate: c_int,
+        ch: c_int,
+        bits: c_int,
+        err: *mut c_char,
+        len: c_int,
+    ) -> *mut tav;
     fn tav_pcm_write(p: *mut tav, data: *const u8, frames: c_int) -> c_int;
     fn tav_pcm_delay_us(p: *mut tav) -> i64;
     fn tav_pcm_drop(p: *mut tav);
@@ -160,7 +199,9 @@ extern "C" {
 }
 
 fn cstr(b: &[c_char]) -> String {
-    unsafe { CStr::from_ptr(b.as_ptr()) }.to_string_lossy().into_owned()
+    unsafe { CStr::from_ptr(b.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn av_error(e: c_int) -> String {
@@ -340,7 +381,13 @@ pub struct OpenOptions {
 
 impl Default for OpenOptions {
     fn default() -> Self {
-        Self { hwaccel: false, format: None, frame_rate: None, video: true, audio: true }
+        Self {
+            hwaccel: false,
+            format: None,
+            frame_rate: None,
+            video: true,
+            audio: true,
+        }
     }
 }
 
@@ -410,7 +457,9 @@ extern "C" fn source_seek(opaque: *mut c_void, pos: i64, whence: c_int) -> i64 {
     let to = match whence {
         SEEK_SIZE => return size.unwrap_or(-1),
         libc_seek::SET => Some(pos),
-        libc_seek::CUR => i64::try_from(s.position()).ok().and_then(|p| p.checked_add(pos)),
+        libc_seek::CUR => i64::try_from(s.position())
+            .ok()
+            .and_then(|p| p.checked_add(pos)),
         libc_seek::END => size.and_then(|n| n.checked_add(pos)),
         _ => None,
     };
@@ -436,12 +485,24 @@ impl Media {
     /// Open `url` (a path or anything FFmpeg opens). With `hwaccel`, video
     /// decodes on the GPU (VA-API) when it can.
     pub fn open(url: &str, hwaccel: bool) -> Result<Self, String> {
-        Self::open_with(url, &OpenOptions { hwaccel, ..Default::default() })
+        Self::open_with(
+            url,
+            &OpenOptions {
+                hwaccel,
+                ..Default::default()
+            },
+        )
     }
 
     /// Open a title that isn't a file: its bytes come from `source`.
     pub fn open_source(source: Box<dyn Source>, hwaccel: bool) -> Result<Self, String> {
-        Self::open_source_with(source, &OpenOptions { hwaccel, ..Default::default() })
+        Self::open_source_with(
+            source,
+            &OpenOptions {
+                hwaccel,
+                ..Default::default()
+            },
+        )
     }
 
     pub fn open_with(url: &str, o: &OpenOptions) -> Result<Self, String> {
@@ -452,12 +513,25 @@ impl Media {
     pub fn open_source_with(source: Box<dyn Source>, o: &OpenOptions) -> Result<Self, String> {
         // Boxed twice: C keeps a plain pointer to the inner box.
         let mut source = Box::new(source);
-        let io = RawIo { opaque: &mut *source as *mut Box<dyn Source> as *mut c_void, read: source_read, seek: source_seek };
+        let io = RawIo {
+            opaque: &mut *source as *mut Box<dyn Source> as *mut c_void,
+            read: source_read,
+            seek: source_seek,
+        };
         Self::open_raw(std::ptr::null(), &io, o, Some(source))
     }
 
-    fn open_raw(url: *const c_char, io: *const RawIo, o: &OpenOptions, source: Option<Box<Box<dyn Source>>>) -> Result<Self, String> {
-        let format = o.format.as_deref().map(|f| CString::new(f).map_err(|e| e.to_string())).transpose()?;
+    fn open_raw(
+        url: *const c_char,
+        io: *const RawIo,
+        o: &OpenOptions,
+        source: Option<Box<Box<dyn Source>>>,
+    ) -> Result<Self, String> {
+        let format = o
+            .format
+            .as_deref()
+            .map(|f| CString::new(f).map_err(|e| e.to_string()))
+            .transpose()?;
         let raw = RawOpenOpts {
             hwaccel: o.hwaccel as c_int,
             format: format.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
@@ -470,9 +544,17 @@ impl Media {
         let t = unsafe { tav_open_ex(url, io, &raw, err.as_mut_ptr(), err.len() as c_int) };
         if t.is_null() {
             // The source says better than FFmpeg why it failed.
-            return Err(source.as_ref().and_then(|s| s.error()).unwrap_or_else(|| cstr(&err)));
+            return Err(source
+                .as_ref()
+                .and_then(|s| s.error())
+                .unwrap_or_else(|| cstr(&err)));
         }
-        Ok(Self { t, channels: 0, sample_bytes: 2, source })
+        Ok(Self {
+            t,
+            channels: 0,
+            sample_bytes: 2,
+            source,
+        })
     }
 
     /// Why its source can't be read, if it has one and it can't.
@@ -487,7 +569,11 @@ impl Media {
         Info {
             duration_us: (r.duration_us > 0).then_some(r.duration_us),
             video: (r.width > 0).then_some((r.width as u32, r.height as u32)),
-            fps: if r.fps_num > 0 && r.fps_den > 0 { (r.fps_num as u32, r.fps_den as u32) } else { (0, 1) },
+            fps: if r.fps_num > 0 && r.fps_den > 0 {
+                (r.fps_num as u32, r.fps_den as u32)
+            } else {
+                (0, 1)
+            },
             transfer: match r.transfer {
                 1 => Transfer::Pq,
                 2 => Transfer::Hlg,
@@ -496,21 +582,28 @@ impl Media {
             hw: r.hw != 0,
             video_codec: cstr(&r.video_codec),
             audio: (r.audio_channels > 0).then(|| {
-                (cstr(&r.audio_codec), r.audio_channels as u32, r.audio_rate as u32, opt(cstr(&r.audio_lang)))
+                (
+                    cstr(&r.audio_codec),
+                    r.audio_channels as u32,
+                    r.audio_rate as u32,
+                    opt(cstr(&r.audio_lang)),
+                )
             }),
             title: opt(cstr(&r.title)),
-            mastering: (r.mastering_max > 0.0 || r.max_cll > 0 || r.mastering_xy[0] > 0.0).then(|| Mastering {
-                primaries: [
-                    (r.mastering_xy[0], r.mastering_xy[1]),
-                    (r.mastering_xy[2], r.mastering_xy[3]),
-                    (r.mastering_xy[4], r.mastering_xy[5]),
-                ],
-                white: (r.mastering_xy[6], r.mastering_xy[7]),
-                max_nits: r.mastering_max,
-                min_nits: r.mastering_min,
-                max_cll: r.max_cll.max(0) as u32,
-                max_fall: r.max_fall.max(0) as u32,
-            }),
+            mastering: (r.mastering_max > 0.0 || r.max_cll > 0 || r.mastering_xy[0] > 0.0).then(
+                || Mastering {
+                    primaries: [
+                        (r.mastering_xy[0], r.mastering_xy[1]),
+                        (r.mastering_xy[2], r.mastering_xy[3]),
+                        (r.mastering_xy[4], r.mastering_xy[5]),
+                    ],
+                    white: (r.mastering_xy[6], r.mastering_xy[7]),
+                    max_nits: r.mastering_max,
+                    min_nits: r.mastering_min,
+                    max_cll: r.max_cll.max(0) as u32,
+                    max_fall: r.max_fall.max(0) as u32,
+                },
+            ),
             details: Details {
                 container: cstr(&r.container),
                 video_profile: cstr(&r.video_profile),
@@ -544,9 +637,18 @@ impl Media {
     /// gives as S16_LE frames: returns their (rate, channels). `None`:
     /// decode again (then call `set_audio_output`).
     pub fn set_passthrough(&mut self, mode: Option<&str>) -> Result<Option<(u32, u32)>, String> {
-        let m = mode.map(|m| CString::new(m).map_err(|e| e.to_string())).transpose()?;
+        let m = mode
+            .map(|m| CString::new(m).map_err(|e| e.to_string()))
+            .transpose()?;
         let (mut rate, mut ch) = (0, 0);
-        let r = unsafe { tav_set_passthrough(self.t, m.as_ref().map_or(std::ptr::null(), |m| m.as_ptr()), &mut rate, &mut ch) };
+        let r = unsafe {
+            tav_set_passthrough(
+                self.t,
+                m.as_ref().map_or(std::ptr::null(), |m| m.as_ptr()),
+                &mut rate,
+                &mut ch,
+            )
+        };
         if r < 0 {
             return Err(av_error(r));
         }
@@ -582,7 +684,9 @@ impl Media {
     /// Samples of `bits` 16 come as S16, 24 and 32 as S32 (little
     /// endian, interleaved). Returns the channel count used (2, 6 or 8).
     pub fn set_audio_output(&mut self, rate: u32, channels: u32, bits: u32) -> Result<u32, String> {
-        let r = unsafe { tav_set_audio_output(self.t, rate as c_int, channels as c_int, bits as c_int) };
+        let r = unsafe {
+            tav_set_audio_output(self.t, rate as c_int, channels as c_int, bits as c_int)
+        };
         if r < 0 {
             return Err(av_error(r));
         }
@@ -608,7 +712,11 @@ impl Media {
     /// Convert the last video frame into `dst` (BGRX, `stride` bytes a row).
     pub fn video(&mut self, dst: &mut [u8], stride: usize) -> Result<(), String> {
         let r = unsafe { tav_video(self.t, dst.as_mut_ptr(), stride as c_int) };
-        if r < 0 { Err("can't convert the video frame".into()) } else { Ok(()) }
+        if r < 0 {
+            Err("can't convert the video frame".into())
+        } else {
+            Ok(())
+        }
     }
 
     /// The last video frame for a display plane, kept alive in `hold`
@@ -618,12 +726,25 @@ impl Media {
     pub fn video_plane(&mut self, hold: usize) -> Result<Result<PlaneFrame, String>, String> {
         let mut pf = RawPlaneFrame::default();
         let mut why = [0 as c_char; 128];
-        let r = unsafe { tav_video_plane(self.t, hold as c_int, &mut pf, why.as_mut_ptr(), why.len() as c_int) };
+        let r = unsafe {
+            tav_video_plane(
+                self.t,
+                hold as c_int,
+                &mut pf,
+                why.as_mut_ptr(),
+                why.len() as c_int,
+            )
+        };
         match r {
             1 => Ok(Ok(PlaneFrame {
                 surface: pf.surface as usize,
                 src: pf.src.map(|v| v.max(0) as u32),
-                dst: (pf.dst[0], pf.dst[1], pf.dst[2].max(0) as u32, pf.dst[3].max(0) as u32),
+                dst: (
+                    pf.dst[0],
+                    pf.dst[1],
+                    pf.dst[2].max(0) as u32,
+                    pf.dst[3].max(0) as u32,
+                ),
                 encoding: match pf.encoding {
                     2 => YcbcrEncoding::Bt2020,
                     1 => YcbcrEncoding::Bt709,
@@ -631,7 +752,9 @@ impl Media {
                 },
                 full_range: pf.full_range != 0,
             })),
-            0 => Ok(Err(unsafe { CStr::from_ptr(why.as_ptr()) }.to_string_lossy().into_owned())),
+            0 => Ok(Err(unsafe { CStr::from_ptr(why.as_ptr()) }
+                .to_string_lossy()
+                .into_owned())),
             e => Err(av_error(e)),
         }
     }
@@ -642,7 +765,11 @@ impl Media {
         let mut p: *const RawSurface = std::ptr::null();
         let mut gen = 0u64;
         let n = unsafe { tav_plane_surfaces(self.t, &mut p, &mut gen) };
-        let raw = if n > 0 && !p.is_null() { unsafe { std::slice::from_raw_parts(p, n as usize) } } else { &[] };
+        let raw = if n > 0 && !p.is_null() {
+            unsafe { std::slice::from_raw_parts(p, n as usize) }
+        } else {
+            &[]
+        };
         let list = raw
             .iter()
             .map(|s| Surface {
@@ -675,7 +802,9 @@ impl Media {
     /// drawn, if any.
     pub fn draw_subtitles(&mut self, dst: &mut [u8], stride: usize) -> Option<(u32, u32)> {
         let (mut y0, mut y1) = (0, 0);
-        let r = unsafe { tav_subtitle_draw(self.t, dst.as_mut_ptr(), stride as c_int, &mut y0, &mut y1) };
+        let r = unsafe {
+            tav_subtitle_draw(self.t, dst.as_mut_ptr(), stride as c_int, &mut y0, &mut y1)
+        };
         (r > 0 && y1 > y0).then_some((y0 as u32, y1 as u32))
     }
 
@@ -690,7 +819,11 @@ impl Media {
     pub fn plane_blocker(&mut self) -> Option<String> {
         let mut why = [0 as c_char; 128];
         let r = unsafe { tav_plane_blocker(self.t, why.as_mut_ptr(), why.len() as c_int) };
-        (r != 0).then(|| unsafe { CStr::from_ptr(why.as_ptr()) }.to_string_lossy().into_owned())
+        (r != 0).then(|| {
+            unsafe { CStr::from_ptr(why.as_ptr()) }
+                .to_string_lossy()
+                .into_owned()
+        })
     }
 
     /// The last audio frame, interleaved, in the format set_audio_output
@@ -701,7 +834,11 @@ impl Media {
         if n < 0 {
             return Err(av_error(n));
         }
-        Ok(unsafe { std::slice::from_raw_parts(p, n as usize * self.channels * self.sample_bytes) })
+        Ok(
+            unsafe {
+                std::slice::from_raw_parts(p, n as usize * self.channels * self.sample_bytes)
+            },
+        )
     }
 
     /// Has an audio stream (set_audio_output was accepted).
@@ -736,7 +873,10 @@ impl Media {
     pub fn selected(&self) -> (Option<usize>, Option<usize>) {
         let (mut a, mut s) = (-1, -1);
         unsafe { tav_selected(self.t, &mut a, &mut s) };
-        ((a >= 0).then_some(a as usize), (s >= 0).then_some(s as usize))
+        (
+            (a >= 0).then_some(a as usize),
+            (s >= 0).then_some(s as usize),
+        )
     }
 
     /// Switch the audio track (same output format). Seek afterwards: the
@@ -761,11 +901,29 @@ impl Media {
 
     /// A text subtitle file (SRT, ASS, WebVTT) as one more track; returns
     /// its id.
-    pub fn add_subtitle_file(&mut self, path: &str, language: Option<&str>, title: Option<&str>) -> Result<usize, String> {
+    pub fn add_subtitle_file(
+        &mut self,
+        path: &str,
+        language: Option<&str>,
+        title: Option<&str>,
+    ) -> Result<usize, String> {
         let c = |s: &str| CString::new(s).map_err(|e| e.to_string());
-        let (p, l, t) = (c(path)?, c(language.unwrap_or(""))?, c(title.unwrap_or(""))?);
+        let (p, l, t) = (
+            c(path)?,
+            c(language.unwrap_or(""))?,
+            c(title.unwrap_or(""))?,
+        );
         let mut err = [0 as c_char; 256];
-        let r = unsafe { tav_add_subtitle_file(self.t, p.as_ptr(), l.as_ptr(), t.as_ptr(), err.as_mut_ptr(), err.len() as c_int) };
+        let r = unsafe {
+            tav_add_subtitle_file(
+                self.t,
+                p.as_ptr(),
+                l.as_ptr(),
+                t.as_ptr(),
+                err.as_mut_ptr(),
+                err.len() as c_int,
+            )
+        };
         if r < 0 {
             return Err(cstr(&err));
         }
@@ -775,14 +933,22 @@ impl Media {
     /// A text subtitle source (SRT, ASS, WebVTT) as one more track, read
     /// whole from `url` or from `source`: returns its id. Every event is
     /// moved by `offset_us`.
-    pub fn add_subtitle(&mut self, s: SubtitleOptions<'_>, from: Option<Box<dyn Source>>) -> Result<usize, String> {
+    pub fn add_subtitle(
+        &mut self,
+        s: SubtitleOptions<'_>,
+        from: Option<Box<dyn Source>>,
+    ) -> Result<usize, String> {
         let c = |v: &str| CString::new(v).map_err(|e| e.to_string());
         let url = c(s.url)?;
         let format = s.format.map(c).transpose()?;
         let (lang, title) = (c(s.language.unwrap_or(""))?, c(s.title.unwrap_or(""))?);
         // Only used during the call.
         let mut from = from.map(Box::new);
-        let io = from.as_mut().map(|b| RawIo { opaque: &mut **b as *mut Box<dyn Source> as *mut c_void, read: source_read, seek: source_seek });
+        let io = from.as_mut().map(|b| RawIo {
+            opaque: &mut **b as *mut Box<dyn Source> as *mut c_void,
+            read: source_read,
+            seek: source_seek,
+        });
         let mut err = [0 as c_char; 256];
         let r = unsafe {
             tav_add_subtitle(
@@ -800,7 +966,10 @@ impl Media {
             )
         };
         if r < 0 {
-            return Err(from.as_ref().and_then(|b| b.error()).unwrap_or_else(|| cstr(&err)));
+            return Err(from
+                .as_ref()
+                .and_then(|b| b.error())
+                .unwrap_or_else(|| cstr(&err)));
         }
         Ok(r as usize)
     }
@@ -809,7 +978,11 @@ impl Media {
     /// showing, it goes off.
     pub fn remove_subtitle(&mut self, id: usize) -> Result<(), String> {
         let r = unsafe { tav_remove_subtitle(self.t, id as c_int) };
-        if r < 0 { Err(av_error(r)) } else { Ok(()) }
+        if r < 0 {
+            Err(av_error(r))
+        } else {
+            Ok(())
+        }
     }
 
     /// The font for text subtitles (their files may carry their own).
@@ -821,7 +994,11 @@ impl Media {
 
     pub fn seek(&mut self, us: i64) -> Result<(), String> {
         let r = unsafe { tav_seek(self.t, us) };
-        if r < 0 { Err(av_error(r)) } else { Ok(()) }
+        if r < 0 {
+            Err(av_error(r))
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -833,7 +1010,11 @@ impl Drop for Media {
 
 /// Bytes of one sample of `bits` (24 travels in 32).
 pub fn sample_bytes(bits: u32) -> usize {
-    if bits > 16 { 4 } else { 2 }
+    if bits > 16 {
+        4
+    } else {
+        2
+    }
 }
 
 /// An ALSA playback device.
@@ -850,18 +1031,34 @@ impl Pcm {
         let d = CString::new(dev).map_err(|e| e.to_string())?;
         let mut err = [0 as c_char; 256];
         let p = unsafe {
-            tav_pcm_open(d.as_ptr(), rate as c_int, channels as c_int, bits as c_int, err.as_mut_ptr(), err.len() as c_int)
+            tav_pcm_open(
+                d.as_ptr(),
+                rate as c_int,
+                channels as c_int,
+                bits as c_int,
+                err.as_mut_ptr(),
+                err.len() as c_int,
+            )
         };
         if p.is_null() {
             return Err(cstr(&err));
         }
-        Ok(Self { p, frame_bytes: channels as usize * sample_bytes(bits) })
+        Ok(Self {
+            p,
+            frame_bytes: channels as usize * sample_bytes(bits),
+        })
     }
 
     /// An HDMI or S/PDIF output (`hw:card,device`) for passthrough: marked
     /// non-audio (its IEC958 control `ctl_index`) while open, taking the
     /// bursts of `Media::set_passthrough` bit for bit.
-    pub fn open_iec(card: u32, device: u32, ctl_index: u32, rate: u32, channels: u32) -> Result<Self, String> {
+    pub fn open_iec(
+        card: u32,
+        device: u32,
+        ctl_index: u32,
+        rate: u32,
+        channels: u32,
+    ) -> Result<Self, String> {
         let mut err = [0 as c_char; 256];
         let p = unsafe {
             tav_pcm_open_iec(
@@ -877,7 +1074,10 @@ impl Pcm {
         if p.is_null() {
             return Err(cstr(&err));
         }
-        Ok(Self { p, frame_bytes: channels as usize * 2 })
+        Ok(Self {
+            p,
+            frame_bytes: channels as usize * 2,
+        })
     }
 
     /// Write interleaved samples (as from Media::audio); blocks while the
@@ -885,7 +1085,11 @@ impl Pcm {
     pub fn write(&mut self, samples: &[u8]) -> Result<(), String> {
         let frames = samples.len() / self.frame_bytes;
         let r = unsafe { tav_pcm_write(self.p, samples.as_ptr(), frames as c_int) };
-        if r < 0 { Err(format!("ALSA write failed ({r})")) } else { Ok(()) }
+        if r < 0 {
+            Err(format!("ALSA write failed ({r})"))
+        } else {
+            Ok(())
+        }
     }
 
     /// How long until what was written last is heard.
@@ -925,7 +1129,11 @@ mod tests {
         for i in inputs {
             cmd.args(["-f", "lavfi", "-i", i]);
         }
-        let ok = cmd.args(codecs).arg(&path).status().is_ok_and(|s| s.success());
+        let ok = cmd
+            .args(codecs)
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success());
         if !ok {
             eprintln!("no ffmpeg CLI: skipped");
         }
@@ -938,7 +1146,10 @@ mod tests {
         // so every frame and sample comes back.
         let Some(path) = clip(
             "av.mkv",
-            &["testsrc2=size=1280x720:rate=24000/1001:duration=2", "sine=frequency=440:sample_rate=48000:duration=2"],
+            &[
+                "testsrc2=size=1280x720:rate=24000/1001:duration=2",
+                "sine=frequency=440:sample_rate=48000:duration=2",
+            ],
             &["-c:v", "ffv1", "-c:a", "pcm_s16le", "-ac", "2"],
         ) else {
             return;
@@ -979,7 +1190,12 @@ mod tests {
         let Some(path) = clip(
             "s24.mkv",
             &["aevalsrc=0.5*sin(2*PI*440*t):s=96000:d=1"],
-            &["-af", "pan=5.1|FL=c0|FR=0*c0|FC=0*c0|LFE=0*c0|BL=0*c0|BR=0*c0", "-c:a", "pcm_s24le"],
+            &[
+                "-af",
+                "pan=5.1|FL=c0|FR=0*c0|FC=0*c0|LFE=0*c0|BL=0*c0|BR=0*c0",
+                "-c:a",
+                "pcm_s24le",
+            ],
         ) else {
             return;
         };
@@ -992,7 +1208,9 @@ mod tests {
                     let a = m.audio().unwrap();
                     assert_eq!(a.len() % (6 * 4), 0);
                     for frame in a.chunks(24) {
-                        let s = |c: usize| i32::from_le_bytes(frame[c * 4..c * 4 + 4].try_into().unwrap());
+                        let s = |c: usize| {
+                            i32::from_le_bytes(frame[c * 4..c * 4 + 4].try_into().unwrap())
+                        };
                         // Only front left carries the tone.
                         assert!((1..6).all(|c| s(c) == 0), "silent channels");
                         fine |= s(0) & 0xff00 != 0;
@@ -1026,8 +1244,14 @@ mod tests {
 
     #[test]
     fn tone_curves() {
-        let c = |p: ToneMapping, nits: f64, peak: f64| unsafe { tone_curve(p as c_int, nits, peak) };
-        for p in [ToneMapping::Natural, ToneMapping::Bright, ToneMapping::Filmic, ToneMapping::Reference] {
+        let c =
+            |p: ToneMapping, nits: f64, peak: f64| unsafe { tone_curve(p as c_int, nits, peak) };
+        for p in [
+            ToneMapping::Natural,
+            ToneMapping::Bright,
+            ToneMapping::Filmic,
+            ToneMapping::Reference,
+        ] {
             // Black stays black, the content's peak reaches the screen's
             // white, and brighter is never darker.
             assert_eq!(c(p, 0.0, 1000.0), 0.0);
@@ -1078,13 +1302,21 @@ mod tests {
             m.seek(0).unwrap();
             grey(&mut m)
         };
-        let (natural, reference, filmic) = (level(ToneMapping::Natural), level(ToneMapping::Reference), level(ToneMapping::Filmic));
+        let (natural, reference, filmic) = (
+            level(ToneMapping::Natural),
+            level(ToneMapping::Reference),
+            level(ToneMapping::Filmic),
+        );
         // Reference: diffuse white is the screen's white. Natural rolls it
         // off a little, Filmic more.
         assert!(reference >= 250, "{reference}");
         assert!((190..250).contains(&natural), "{natural}");
         assert!(filmic < natural, "{filmic} < {natural}");
-        assert!(m.info().details.tone_map.starts_with("Filmic · PQ"), "{}", m.info().details.tone_map);
+        assert!(
+            m.info().details.tone_map.starts_with("Filmic · PQ"),
+            "{}",
+            m.info().details.tone_map
+        );
 
         // A screen in the TV's own PQ signal: the frame as it is, 10-bit.
         // Grey at PQ 0.58: code 593 of 1023 in each channel.
@@ -1096,11 +1328,20 @@ mod tests {
         m.video(&mut frame, 320 * 4).unwrap();
         let px = u32::from_le_bytes(frame[(90 * 320 + 160) * 4..][..4].try_into().unwrap());
         let (r, g, b) = ((px >> 20) & 1023, (px >> 10) & 1023, px & 1023);
-        assert!((588..=598).contains(&r) && r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2, "{r} {g} {b}");
+        assert!(
+            (588..=598).contains(&r) && r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2,
+            "{r} {g} {b}"
+        );
         assert_eq!(m.info().details.tone_map, "", "not tone-mapped");
 
         // The same picture tagged SDR is shown as coded, not tone-mapped.
-        let Some(sdr) = clip("sdr.mkv", &["color=c=0x949494:size=320x180:rate=25:duration=0.2"], &["-c:v", "ffv1"]) else { return };
+        let Some(sdr) = clip(
+            "sdr.mkv",
+            &["color=c=0x949494:size=320x180:rate=25:duration=0.2"],
+            &["-c:v", "ffv1"],
+        ) else {
+            return;
+        };
         let mut m = Media::open(sdr.to_str().unwrap(), false).unwrap();
         assert!((146..=150).contains(&grey(&mut m)));
         assert_eq!(m.info().details.tone_map, "");
@@ -1124,7 +1365,11 @@ mod tests {
                 return;
             };
             let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
-            assert_eq!(m.set_passthrough(Some(mode)).unwrap(), Some((rate, ch)), "{mode}");
+            assert_eq!(
+                m.set_passthrough(Some(mode)).unwrap(),
+                Some((rate, ch)),
+                "{mode}"
+            );
             let (mut frames, mut bursts) = (0usize, 0);
             let mut times = Vec::new();
             loop {
@@ -1159,7 +1404,12 @@ mod tests {
             eprintln!("{mode}: first bursts at {:?}", &times[..3]);
             for w in times.windows(2) {
                 let expect = w[0].0 + (w[0].1 as i64 * 1_000_000 / rate as i64);
-                assert!((w[1].0 - expect).abs() <= 1_000, "{mode}: {:?} then {:?}, expected {expect}", w[0], w[1]);
+                assert!(
+                    (w[1].0 - expect).abs() <= 1_000,
+                    "{mode}: {:?} then {:?}, expected {expect}",
+                    w[0],
+                    w[1]
+                );
             }
             // The bursts take the clip's time at the IEC rate.
             let secs = frames as f64 / rate as f64;
@@ -1168,14 +1418,22 @@ mod tests {
             assert_eq!(m.set_passthrough(None).unwrap(), None);
         }
         // A mode that doesn't suit the track is refused.
-        let Some(path) = clip("pt-aac.mkv", &["sine=duration=1"], &["-c:a", "aac"]) else { return };
+        let Some(path) = clip("pt-aac.mkv", &["sine=duration=1"], &["-c:a", "aac"]) else {
+            return;
+        };
         let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
         assert!(m.set_passthrough(Some("ac3")).is_err());
     }
 
     #[test]
     fn letterboxes_a_4_3_picture() {
-        let Some(path) = clip("4x3.mkv", &["testsrc2=size=640x480:rate=25:duration=1"], &["-c:v", "ffv1"]) else { return };
+        let Some(path) = clip(
+            "4x3.mkv",
+            &["testsrc2=size=640x480:rate=25:duration=1"],
+            &["-c:v", "ffv1"],
+        ) else {
+            return;
+        };
         let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
         m.set_video_output(1920, 1080);
         let mut frame = vec![0u8; 1920 * 1080 * 4];
@@ -1191,7 +1449,10 @@ mod tests {
         assert_ne!(px(960, 300), [0, 0, 0]);
     }
 
-    const FONT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/Inter-Variable.ttf");
+    const FONT: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../assets/fonts/Inter-Variable.ttf"
+    );
 
     /// An SRT file: "HELLO THERE" from 0.5 s to 2.5 s.
     fn srt(name: &str) -> std::path::PathBuf {
@@ -1216,7 +1477,10 @@ mod tests {
             }
         }
         m.video(&mut frame, w * 4).unwrap();
-        frame[w * 4 * (h * 2 / 3)..].chunks(4).filter(|p| p[0] > 200 && p[1] > 200 && p[2] > 200).count()
+        frame[w * 4 * (h * 2 / 3)..]
+            .chunks(4)
+            .filter(|p| p[0] > 200 && p[1] > 200 && p[2] > 200)
+            .count()
     }
 
     /// Subtitles as a layer of their own (frames on a display plane): laid
@@ -1224,13 +1488,19 @@ mod tests {
     /// pixels, only on their rows, gone after their end.
     #[test]
     fn subtitles_as_a_layer() {
-        let Some(path) = clip("layer.mkv", &["color=black:size=320x240:rate=25:duration=3"], &["-c:v", "ffv1"]) else {
+        let Some(path) = clip(
+            "layer.mkv",
+            &["color=black:size=320x240:rate=25:duration=3"],
+            &["-c:v", "ffv1"],
+        ) else {
             return;
         };
         let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
         m.set_subtitle_font(FONT);
         let sub = srt("layer.srt");
-        let id = m.add_subtitle_file(sub.to_str().unwrap(), None, None).unwrap();
+        let id = m
+            .add_subtitle_file(sub.to_str().unwrap(), None, None)
+            .unwrap();
         m.select_subtitle(Some(id)).unwrap();
         let (w, h) = (640usize, 360usize);
         m.set_video_output(w as u32, h as u32);
@@ -1252,17 +1522,38 @@ mod tests {
                 _ => {}
             }
         }
-        assert!(sigs.iter().filter(|(p, _)| *p < 500_000 || *p >= 2_500_000).all(|(_, s)| *s == 0), "none outside 0.5-2.5 s");
-        let shown: std::collections::BTreeSet<i64> = sigs.iter().filter(|(p, _)| (600_000..2_400_000).contains(p)).map(|(_, s)| *s).collect();
-        assert_eq!(shown.len(), 1, "the same while the text doesn't change: {shown:?}");
+        assert!(
+            sigs.iter()
+                .filter(|(p, _)| *p < 500_000 || *p >= 2_500_000)
+                .all(|(_, s)| *s == 0),
+            "none outside 0.5-2.5 s"
+        );
+        let shown: std::collections::BTreeSet<i64> = sigs
+            .iter()
+            .filter(|(p, _)| (600_000..2_400_000).contains(p))
+            .map(|(_, s)| *s)
+            .collect();
+        assert_eq!(
+            shown.len(),
+            1,
+            "the same while the text doesn't change: {shown:?}"
+        );
         let (y0, y1) = rows.expect("drawn");
-        assert!(y0 > h as u32 / 2 && y1 <= h as u32, "near the bottom: {y0}..{y1}");
+        assert!(
+            y0 > h as u32 / 2 && y1 <= h as u32,
+            "near the bottom: {y0}..{y1}"
+        );
         let px: Vec<&[u8]> = layer.chunks(4).collect();
-        assert!(px[..y0 as usize * w].iter().all(|p| p == &[0, 0, 0, 0]), "clear above");
+        assert!(
+            px[..y0 as usize * w].iter().all(|p| p == &[0, 0, 0, 0]),
+            "clear above"
+        );
         let opaque = px.iter().filter(|p| p[3] == 255).count();
         assert!(opaque > 50, "text drawn ({opaque} px)");
         // Premultiplied: no colour brighter than its alpha.
-        assert!(px.iter().all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
+        assert!(px
+            .iter()
+            .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
     }
 
     #[test]
@@ -1270,7 +1561,11 @@ mod tests {
         let sub = srt("in.srt");
         let Some(path) = clip(
             "tracks.mkv",
-            &["color=black:size=320x240:rate=25:duration=3", "sine=frequency=440:duration=3", "sine=frequency=880:duration=3"],
+            &[
+                "color=black:size=320x240:rate=25:duration=3",
+                "sine=frequency=440:duration=3",
+                "sine=frequency=880:duration=3",
+            ],
             &[
                 "-i",
                 sub.to_str().unwrap(),
@@ -1301,8 +1596,18 @@ mod tests {
         let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
         m.set_subtitle_font(FONT);
         let tracks = m.tracks();
-        let langs: Vec<(bool, Option<&str>)> = tracks.iter().map(|t| (t.audio, t.language.as_deref())).collect();
-        assert_eq!(langs, vec![(true, Some("eng")), (true, Some("fra")), (false, Some("eng"))]);
+        let langs: Vec<(bool, Option<&str>)> = tracks
+            .iter()
+            .map(|t| (t.audio, t.language.as_deref()))
+            .collect();
+        assert_eq!(
+            langs,
+            vec![
+                (true, Some("eng")),
+                (true, Some("fra")),
+                (false, Some("eng"))
+            ]
+        );
         assert!(!tracks[2].bitmap && !tracks[2].external);
         let (a, s) = m.selected();
         assert_eq!((a, s), (Some(tracks[0].id), None));
@@ -1328,7 +1633,9 @@ mod tests {
         assert_eq!(text_pixels(&mut m, 1_000_000), 0);
 
         // A file next to the video.
-        let id = m.add_subtitle_file(srt("Movie.fr.srt").to_str().unwrap(), Some("fra"), None).unwrap();
+        let id = m
+            .add_subtitle_file(srt("Movie.fr.srt").to_str().unwrap(), Some("fra"), None)
+            .unwrap();
         let file = m.tracks().into_iter().find(|t| t.id == id).unwrap();
         assert!(file.external && file.language.as_deref() == Some("fra"));
         m.select_subtitle(Some(id)).unwrap();
@@ -1337,12 +1644,24 @@ mod tests {
 
     #[test]
     fn subtitle_sources_come_and_go_with_an_offset() {
-        let Some(path) = clip("subsrc.mkv", &["testsrc2=size=640x360:rate=25:duration=4"], &[]) else { return };
+        let Some(path) = clip(
+            "subsrc.mkv",
+            &["testsrc2=size=640x360:rate=25:duration=4"],
+            &[],
+        ) else {
+            return;
+        };
         let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
         let file = srt("moved.srt");
         let url = file.to_str().unwrap();
         // The cue is at 0.5 s; moved 1 s later it shows at 1.8 s, not 1 s.
-        let opts = SubtitleOptions { url, offset_us: 1_000_000, language: Some("fra"), forced: true, ..Default::default() };
+        let opts = SubtitleOptions {
+            url,
+            offset_us: 1_000_000,
+            language: Some("fra"),
+            forced: true,
+            ..Default::default()
+        };
         let id = m.add_subtitle(opts, None).unwrap();
         let t = m.tracks().into_iter().find(|t| t.id == id).unwrap();
         assert!(t.external && t.forced && t.language.as_deref() == Some("fra"));
@@ -1368,8 +1687,15 @@ mod tests {
                 None
             }
         }
-        let bytes = Bytes(std::io::Cursor::new(b"1\n00:00:01,000 --> 00:00:02,000\nFROM A SERVER\n\n".to_vec()));
-        let b = SubtitleOptions { url: "https://x/sub.srt", format: Some("srt"), title: Some("Remote"), ..Default::default() };
+        let bytes = Bytes(std::io::Cursor::new(
+            b"1\n00:00:01,000 --> 00:00:02,000\nFROM A SERVER\n\n".to_vec(),
+        ));
+        let b = SubtitleOptions {
+            url: "https://x/sub.srt",
+            format: Some("srt"),
+            title: Some("Remote"),
+            ..Default::default()
+        };
         let id2 = m.add_subtitle(b, Some(Box::new(bytes))).unwrap();
         assert_ne!(id, id2);
         // Taking the one shown away: it goes off, the other stays listed, and
@@ -1377,20 +1703,49 @@ mod tests {
         m.remove_subtitle(id).unwrap();
         assert_eq!(m.selected().1, None);
         assert!(m.tracks().iter().all(|t| t.id != id));
-        assert!(m.tracks().iter().any(|t| t.id == id2 && t.title.as_deref() == Some("Remote")));
+        assert!(m
+            .tracks()
+            .iter()
+            .any(|t| t.id == id2 && t.title.as_deref() == Some("Remote")));
         assert!(m.remove_subtitle(id).is_err() && m.select_subtitle(Some(id)).is_err());
-        assert_eq!(m.add_subtitle(SubtitleOptions { url, ..Default::default() }, None).unwrap(), id2 + 1);
+        assert_eq!(
+            m.add_subtitle(
+                SubtitleOptions {
+                    url,
+                    ..Default::default()
+                },
+                None
+            )
+            .unwrap(),
+            id2 + 1
+        );
     }
 
     #[test]
     fn raw_streams_open_with_a_format_and_a_frame_rate() {
         // Video and sound as separate raw streams, no container.
-        let Some(v) = clip("raw.hevc", &["testsrc2=size=320x240:rate=25:duration=2"], &["-c:v", "libx265", "-f", "hevc"]) else { return };
-        let Some(a) = clip("raw.ac3", &["sine=duration=2"], &["-f", "ac3"]) else { return };
-        let video = OpenOptions { format: Some("hevc".into()), frame_rate: Some((25, 1)), audio: false, ..Default::default() };
+        let Some(v) = clip(
+            "raw.hevc",
+            &["testsrc2=size=320x240:rate=25:duration=2"],
+            &["-c:v", "libx265", "-f", "hevc"],
+        ) else {
+            return;
+        };
+        let Some(a) = clip("raw.ac3", &["sine=duration=2"], &["-f", "ac3"]) else {
+            return;
+        };
+        let video = OpenOptions {
+            format: Some("hevc".into()),
+            frame_rate: Some((25, 1)),
+            audio: false,
+            ..Default::default()
+        };
         let mut m = Media::open_with(v.to_str().unwrap(), &video).unwrap();
         let i = m.info();
-        assert_eq!((i.video, i.fps, i.audio.is_none()), (Some((320, 240)), (25, 1), true));
+        assert_eq!(
+            (i.video, i.fps, i.audio.is_none()),
+            (Some((320, 240)), (25, 1), true)
+        );
         m.set_video_output(320, 240);
         let mut last = None;
         let mut n = 0;
@@ -1399,26 +1754,54 @@ mod tests {
             n += 1;
         }
         assert_eq!(n, 50);
-        assert!(last.is_some_and(|p| (1_900_000..=2_000_000).contains(&p)), "{last:?}");
+        assert!(
+            last.is_some_and(|p| (1_900_000..=2_000_000).contains(&p)),
+            "{last:?}"
+        );
         // No timestamps to seek by: it starts over, and the caller drops the
         // frames before its target.
         m.seek(1_000_000).unwrap();
         assert_eq!(m.next_frame(), Ok(Frame::Video(Some(0))));
-        let audio = OpenOptions { format: Some("ac3".into()), video: false, ..Default::default() };
+        let audio = OpenOptions {
+            format: Some("ac3".into()),
+            video: false,
+            ..Default::default()
+        };
         let m = Media::open_with(a.to_str().unwrap(), &audio).unwrap();
         let i = m.info();
-        assert_eq!((i.video, i.audio.map(|a| a.0)), (None, Some("ac3".to_string())));
-        assert!(Media::open_with(a.to_str().unwrap(), &OpenOptions { format: Some("nope".into()), ..Default::default() }).is_err());
+        assert_eq!(
+            (i.video, i.audio.map(|a| a.0)),
+            (None, Some("ac3".to_string()))
+        );
+        assert!(Media::open_with(
+            a.to_str().unwrap(),
+            &OpenOptions {
+                format: Some("nope".into()),
+                ..Default::default()
+            }
+        )
+        .is_err());
     }
 
     #[test]
     fn seeks_in_a_file() {
-        let Some(path) = clip("seek.mkv", &["testsrc2=size=320x240:rate=25:duration=6"], &["-g", "25"]) else { return };
+        let Some(path) = clip(
+            "seek.mkv",
+            &["testsrc2=size=320x240:rate=25:duration=6"],
+            &["-g", "25"],
+        ) else {
+            return;
+        };
         let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
         let i = m.info();
-        assert!(i.duration_us.is_some_and(|d| (5_900_000..=6_100_000).contains(&d)));
+        assert!(i
+            .duration_us
+            .is_some_and(|d| (5_900_000..=6_100_000).contains(&d)));
         assert!(i.details.container.contains("Matroska"), "{:?}", i.details);
-        assert_eq!((i.details.bit_depth, i.details.pixel_format.as_str()), (8, "yuv420p"));
+        assert_eq!(
+            (i.details.bit_depth, i.details.pixel_format.as_str()),
+            (8, "yuv420p")
+        );
         assert!(i.details.decode_threads >= 1);
         m.seek(4_000_000).unwrap();
         let first = loop {
@@ -1453,8 +1836,22 @@ mod tests {
         // are from the start, seeks go back to the file's own.
         let Some(path) = clip(
             "start.ts",
-            &["testsrc2=size=320x240:rate=25:duration=6", "sine=frequency=440:sample_rate=48000:duration=6"],
-            &["-c:v", "mpeg2video", "-g", "25", "-c:a", "mp2", "-output_ts_offset", "10", "-f", "mpegts"],
+            &[
+                "testsrc2=size=320x240:rate=25:duration=6",
+                "sine=frequency=440:sample_rate=48000:duration=6",
+            ],
+            &[
+                "-c:v",
+                "mpeg2video",
+                "-g",
+                "25",
+                "-c:a",
+                "mp2",
+                "-output_ts_offset",
+                "10",
+                "-f",
+                "mpegts",
+            ],
         ) else {
             return;
         };
@@ -1476,7 +1873,10 @@ mod tests {
             }
         }
         let (v, a) = (video.unwrap(), audio.unwrap());
-        assert!((0..=100_000).contains(&v) && (0..=100_000).contains(&a), "first video at {v}, audio at {a}");
+        assert!(
+            (0..=100_000).contains(&v) && (0..=100_000).contains(&a),
+            "first video at {v}, audio at {a}"
+        );
         // Near the end: lands on the keyframe before (one a second).
         let to = d - 500_000;
         m.seek(to).unwrap();
@@ -1489,7 +1889,10 @@ mod tests {
                 }
             }
         };
-        assert!((to - 1_100_000..=to).contains(&first), "seek to {to}: {first}");
+        assert!(
+            (to - 1_100_000..=to).contains(&first),
+            "seek to {to}: {first}"
+        );
         let (p, _) = frame_at(&mut m, to, 20_000);
         assert!((p - to).abs() <= 20_000, "{p}");
     }
@@ -1500,7 +1903,10 @@ mod tests {
         // is otherwise fine: they are skipped and counted, the rest plays.
         let Some(path) = clip(
             "corrupt.mkv",
-            &["testsrc2=size=320x240:rate=25:duration=4", "sine=frequency=440:sample_rate=48000:duration=4"],
+            &[
+                "testsrc2=size=320x240:rate=25:duration=4",
+                "sine=frequency=440:sample_rate=48000:duration=4",
+            ],
             &[
                 "-c:v",
                 "mjpeg",
@@ -1544,7 +1950,9 @@ mod tests {
         let Some(path) = clip(
             "bframes.mkv",
             &["testsrc2=size=320x240:rate=25:duration=4"],
-            &["-c:v", "libx264", "-g", "50", "-bf", "3", "-preset", "veryfast"],
+            &[
+                "-c:v", "libx264", "-g", "50", "-bf", "3", "-preset", "veryfast",
+            ],
         ) else {
             return;
         };
@@ -1579,9 +1987,13 @@ mod gpu {
     fn subtitle_frame() {
         let env = |k: &str| std::env::var(k).unwrap();
         let mut m = super::Media::open(&env("TAV_CLIP"), true).unwrap();
-        m.set_subtitle_font(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/fonts/Inter-Variable.ttf"));
+        m.set_subtitle_font(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/fonts/Inter-Variable.ttf"
+        ));
         println!("{:#?}", m.tracks());
-        m.select_subtitle(Some(env("TAV_SUB").parse().unwrap())).unwrap();
+        m.select_subtitle(Some(env("TAV_SUB").parse().unwrap()))
+            .unwrap();
         let at = (env("TAV_AT").parse::<f64>().unwrap() * 1e6) as i64;
         let (w, h) = (1920usize, 1080usize);
         m.set_video_output(w as u32, h as u32);
@@ -1623,7 +2035,10 @@ mod gpu {
             }
         }
         println!("{:#?}", m.info());
-        println!("to {w}x{h} BGRX: {:.1} ms a frame", convert.as_secs_f64() * 1000.0 / videos as f64);
+        println!(
+            "to {w}x{h} BGRX: {:.1} ms a frame",
+            convert.as_secs_f64() * 1000.0 / videos as f64
+        );
     }
 
     /// A GPU-decoded frame goes to a display plane as the decoder's own
@@ -1636,7 +2051,16 @@ mod gpu {
         let Some(path) = clip(
             "uhd.mkv",
             &["testsrc2=size=3840x1608:rate=24:duration=1"],
-            &["-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-x265-params", "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc", "-preset", "ultrafast"],
+            &[
+                "-pix_fmt",
+                "yuv420p10le",
+                "-c:v",
+                "libx265",
+                "-x265-params",
+                "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+                "-preset",
+                "ultrafast",
+            ],
         ) else {
             return;
         };
@@ -1668,22 +2092,39 @@ mod gpu {
             }
         }
         let pf = first.expect("a video frame");
-        assert_eq!(m.info().details.tone_map, "", "on the plane as it is: not tone-mapped any more");
+        assert_eq!(
+            m.info().details.tone_map,
+            "",
+            "on the plane as it is: not tone-mapped any more"
+        );
         assert_eq!(pf.src, [0, 0, 3840, 1608]);
         assert_eq!(pf.dst, (0, 138, 1920, 804), "2.39:1 letterboxed in 1080p");
         assert_eq!((pf.encoding, pf.full_range), (YcbcrEncoding::Bt2020, false));
         let (surfaces, gen) = m.plane_surfaces();
         let s = surfaces[pf.surface];
-        assert_eq!(s.fourcc, u32::from_le_bytes(*b"P010"), "10-bit stays 10-bit");
-        assert!(s.size.0 >= 3840 && s.size.1 >= 1608 && s.planes == 2, "{s:?}");
-        assert!(unsafe { libc::fcntl(s.fd, libc::F_GETFD) } >= 0, "the DMA-BUF fd is open");
+        assert_eq!(
+            s.fourcc,
+            u32::from_le_bytes(*b"P010"),
+            "10-bit stays 10-bit"
+        );
+        assert!(
+            s.size.0 >= 3840 && s.size.1 >= 1608 && s.planes == 2,
+            "{s:?}"
+        );
+        assert!(
+            unsafe { libc::fcntl(s.fd, libc::F_GETFD) } >= 0,
+            "the DMA-BUF fd is open"
+        );
         println!("surface {s:?}, modifier {:#x}", s.modifier);
         // An SDR screen: HDR is tone-mapped by the GPU into a surface of its
         // own (NV12, BT.709), where the driver can (Intel's iHD); else the
         // CPU does it.
         m.set_hdr_output(Transfer::Sdr);
         m.set_tone_mapping(ToneMapping::Filmic);
-        assert!(m.plane_blocker().is_some_and(|why| why.contains("Filmic")), "only Natural on the GPU");
+        assert!(
+            m.plane_blocker().is_some_and(|why| why.contains("Filmic")),
+            "only Natural on the GPU"
+        );
         m.set_tone_mapping(ToneMapping::Natural);
         match m.video_plane(1).unwrap() {
             Ok(pf) => {
@@ -1694,7 +2135,10 @@ mod gpu {
                 assert_ne!(gen, gen_sdr, "a pool of its own");
                 assert_eq!(surfaces[pf.surface].fourcc, u32::from_le_bytes(*b"NV12"));
                 let tm = m.info().details.tone_map;
-                assert!(tm.starts_with("Natural") && tm.ends_with("on the GPU"), "{tm}");
+                assert!(
+                    tm.starts_with("Natural") && tm.ends_with("on the GPU"),
+                    "{tm}"
+                );
             }
             Err(why) => eprintln!("HDR for SDR not on a plane ({why})"),
         }

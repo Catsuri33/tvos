@@ -90,7 +90,9 @@ impl Registry {
     }
 
     fn spawn(&mut self, index: i32, name: &str, flags: u32) {
-        let Some(kind) = self.wanted(name) else { return };
+        let Some(kind) = self.wanted(name) else {
+            return;
+        };
         let (tx, rx) = channel();
         let (n, shared) = (name.to_string(), self.shared.clone());
         log::info!("{name}: managed ({kind:?})");
@@ -151,8 +153,14 @@ const RTMGRP_LINK: u32 = 1;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Msg {
-    New { index: i32, name: String, flags: u32 },
-    Del { index: i32 },
+    New {
+        index: i32,
+        name: String,
+        flags: u32,
+    },
+    Del {
+        index: i32,
+    },
     /// The end of a dump.
     Done,
     /// The request failed (errno).
@@ -176,7 +184,9 @@ pub fn parse(buf: &[u8]) -> Vec<Msg> {
     let mut out = Vec::new();
     let mut i = 0;
     while i + NLMSG_HDR <= buf.len() {
-        let Some(len) = u32_at(buf, i).map(|l| l as usize) else { break };
+        let Some(len) = u32_at(buf, i).map(|l| l as usize) else {
+            break;
+        };
         if len < NLMSG_HDR || i + len > buf.len() {
             break;
         }
@@ -232,7 +242,13 @@ impl Drop for Netlink {
 
 impl Netlink {
     fn open() -> std::io::Result<Self> {
-        let fd = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, libc::NETLINK_ROUTE) };
+        let fd = unsafe {
+            libc::socket(
+                libc::AF_NETLINK,
+                libc::SOCK_RAW | libc::SOCK_CLOEXEC,
+                libc::NETLINK_ROUTE,
+            )
+        };
         if fd < 0 {
             return Err(std::io::Error::last_os_error());
         }
@@ -240,12 +256,25 @@ impl Netlink {
         // Room for a burst of events (a hub of adapters plugged at once).
         let size: libc::c_int = 1 << 18;
         unsafe {
-            libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVBUF, &size as *const _ as *const _, std::mem::size_of::<libc::c_int>() as u32)
+            libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_RCVBUF,
+                &size as *const _ as *const _,
+                std::mem::size_of::<libc::c_int>() as u32,
+            )
         };
         let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
         addr.nl_family = libc::AF_NETLINK as u16;
         addr.nl_groups = RTMGRP_LINK;
-        if unsafe { libc::bind(fd, &addr as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_nl>() as u32) } < 0 {
+        if unsafe {
+            libc::bind(
+                fd,
+                &addr as *const _ as *const libc::sockaddr,
+                std::mem::size_of::<libc::sockaddr_nl>() as u32,
+            )
+        } < 0
+        {
             return Err(std::io::Error::last_os_error());
         }
         Ok(s)
@@ -334,7 +363,12 @@ fn follow() -> std::io::Result<()> {
                 Msg::Error(e) => return Err(std::io::Error::from_raw_os_error(e)),
                 Msg::Done => {
                     if let Some(seen) = listing.take() {
-                        let stale: Vec<i32> = r.present.keys().filter(|i| !seen.contains(i)).copied().collect();
+                        let stale: Vec<i32> = r
+                            .present
+                            .keys()
+                            .filter(|i| !seen.contains(i))
+                            .copied()
+                            .collect();
                         for i in stale {
                             r.del_link(i);
                         }
@@ -390,7 +424,11 @@ mod tests {
         assert_eq!(
             parse(&buf),
             vec![
-                Msg::New { index: 3, name: "eth1".into(), flags: IFF_UP | IFF_LOWER_UP },
+                Msg::New {
+                    index: 3,
+                    name: "eth1".into(),
+                    flags: IFF_UP | IFF_LOWER_UP
+                },
                 Msg::Del { index: 4 },
                 Msg::Done
             ]
@@ -418,7 +456,12 @@ mod tests {
             let n = nl.recv(&mut buf).unwrap();
             all.extend(parse(&buf[..n]));
         }
-        assert!(all.iter().any(|m| matches!(m, Msg::New { name, flags, .. } if name == "lo" && flags & IFF_UP != 0)), "{all:?}");
+        assert!(
+            all.iter().any(
+                |m| matches!(m, Msg::New { name, flags, .. } if name == "lo" && flags & IFF_UP != 0)
+            ),
+            "{all:?}"
+        );
     }
 
     #[test]

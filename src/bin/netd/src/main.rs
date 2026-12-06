@@ -78,7 +78,12 @@ impl State {
     }
 
     fn set_iface(&mut self, iface: Interface) {
-        match self.status.interfaces.iter_mut().find(|i| i.name == iface.name) {
+        match self
+            .status
+            .interfaces
+            .iter_mut()
+            .find(|i| i.name == iface.name)
+        {
             Some(i) if *i == iface => return,
             Some(i) => *i = iface,
             None => {
@@ -105,12 +110,15 @@ impl State {
     }
 
     fn notify(&mut self) {
-        self.publisher.publish(&NetResponse::Status(self.status.clone()));
+        self.publisher
+            .publish(&NetResponse::Status(self.status.clone()));
     }
 }
 
 fn sysfs(iface: &str, file: &str) -> Option<String> {
-    std::fs::read_to_string(format!("/sys/class/net/{iface}/{file}")).ok().map(|s| s.trim().to_string())
+    std::fs::read_to_string(format!("/sys/class/net/{iface}/{file}"))
+        .ok()
+        .map(|s| s.trim().to_string())
 }
 
 fn link_kind(iface: &str) -> Option<LinkKind> {
@@ -186,7 +194,9 @@ impl Ctl {
         let sin = libc::sockaddr_in {
             sin_family: libc::AF_INET as libc::sa_family_t,
             sin_port: 0,
-            sin_addr: libc::in_addr { s_addr: u32::from(ip).to_be() },
+            sin_addr: libc::in_addr {
+                s_addr: u32::from(ip).to_be(),
+            },
             sin_zero: [0; 8],
         };
         unsafe { std::mem::transmute::<libc::sockaddr_in, libc::sockaddr>(sin) }
@@ -211,7 +221,13 @@ impl Ctl {
         self.ioctl(libc::SIOCSIFNETMASK, &mut r as *mut _ as *mut _)
     }
 
-    fn default_route(&self, req: libc::c_ulong, name: &str, gw: Ipv4Addr, metric: u16) -> std::io::Result<()> {
+    fn default_route(
+        &self,
+        req: libc::c_ulong,
+        name: &str,
+        gw: Ipv4Addr,
+        metric: u16,
+    ) -> std::io::Result<()> {
         let mut rt: libc::rtentry = unsafe { std::mem::zeroed() };
         rt.rt_dst = Self::sockaddr(Ipv4Addr::UNSPECIFIED);
         rt.rt_genmask = Self::sockaddr(Ipv4Addr::UNSPECIFIED);
@@ -262,18 +278,42 @@ fn udp_on(iface: &str, port: u16) -> std::io::Result<UdpSocket> {
     let sock = unsafe { UdpSocket::from_raw_fd(fd) };
     let one: libc::c_int = 1;
     let name = std::ffi::CString::new(iface).unwrap();
-    let opt = |level, name, val: *const libc::c_void, len| unsafe { libc::setsockopt(fd, level, name, val, len) };
+    let opt = |level, name, val: *const libc::c_void, len| unsafe {
+        libc::setsockopt(fd, level, name, val, len)
+    };
     let int = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-    if opt(libc::SOL_SOCKET, libc::SO_REUSEADDR, &one as *const _ as *const _, int) < 0
-        || opt(libc::SOL_SOCKET, libc::SO_BROADCAST, &one as *const _ as *const _, int) < 0
-        || opt(libc::SOL_SOCKET, libc::SO_BINDTODEVICE, name.as_ptr() as *const _, name.as_bytes_with_nul().len() as libc::socklen_t) < 0
+    if opt(
+        libc::SOL_SOCKET,
+        libc::SO_REUSEADDR,
+        &one as *const _ as *const _,
+        int,
+    ) < 0
+        || opt(
+            libc::SOL_SOCKET,
+            libc::SO_BROADCAST,
+            &one as *const _ as *const _,
+            int,
+        ) < 0
+        || opt(
+            libc::SOL_SOCKET,
+            libc::SO_BINDTODEVICE,
+            name.as_ptr() as *const _,
+            name.as_bytes_with_nul().len() as libc::socklen_t,
+        ) < 0
     {
         return Err(std::io::Error::last_os_error());
     }
     let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
     addr.sin_family = libc::AF_INET as u16;
     addr.sin_port = port.to_be();
-    if unsafe { libc::bind(fd, &addr as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_in>() as u32) } < 0 {
+    if unsafe {
+        libc::bind(
+            fd,
+            &addr as *const _ as *const libc::sockaddr,
+            std::mem::size_of::<libc::sockaddr_in>() as u32,
+        )
+    } < 0
+    {
         return Err(std::io::Error::last_os_error());
     }
     Ok(sock)
@@ -281,7 +321,15 @@ fn udp_on(iface: &str, port: u16) -> std::io::Result<UdpSocket> {
 
 /// Send `msg` to `dest` and wait for the reply to `xid` of kind `want`
 /// (or a NAK), sending again up to `tries` times (2, 4, 8, 8 s apart).
-fn exchange(sock: &UdpSocket, msg: &[u8], dest: Ipv4Addr, tries: u32, xid: u32, mac: [u8; 6], want: u8) -> Option<dhcp::Reply> {
+fn exchange(
+    sock: &UdpSocket,
+    msg: &[u8],
+    dest: Ipv4Addr,
+    tries: u32,
+    xid: u32,
+    mac: [u8; 6],
+    want: u8,
+) -> Option<dhcp::Reply> {
     let dest = SocketAddrV4::new(dest, 67);
     for attempt in 0..tries {
         let _ = sock.send_to(msg, dest);
@@ -289,7 +337,9 @@ fn exchange(sock: &UdpSocket, msg: &[u8], dest: Ipv4Addr, tries: u32, xid: u32, 
         let mut buf = [0u8; 1500];
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
             let _ = sock.set_read_timeout(Some(left.max(Duration::from_millis(10))));
-            let Ok((n, _)) = sock.recv_from(&mut buf) else { break };
+            let Ok((n, _)) = sock.recv_from(&mut buf) else {
+                break;
+            };
             if let Some(r) = dhcp::parse(&buf[..n], mac) {
                 if r.xid == xid && (r.kind == want || r.kind == dhcp::NAK) {
                     return Some(r);
@@ -309,7 +359,10 @@ fn new_xid(mac: [u8; 6]) -> u32 {
 }
 
 fn hostname() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string()
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .unwrap_or_default()
+        .trim()
+        .to_string()
 }
 
 /// INIT: DISCOVER, then REQUEST the offered address (broadcast).
@@ -317,8 +370,16 @@ fn acquire(iface: &str, mac: [u8; 6]) -> Result<dhcp::Lease, String> {
     let sock = dhcp_socket(iface).map_err(|e| format!("socket: {e}"))?;
     let xid = new_xid(mac);
     let host = hostname();
-    let offer = exchange(&sock, &dhcp::discover(xid, mac, &host), Ipv4Addr::BROADCAST, 4, xid, mac, dhcp::OFFER)
-        .ok_or("no DHCP offer")?;
+    let offer = exchange(
+        &sock,
+        &dhcp::discover(xid, mac, &host),
+        Ipv4Addr::BROADCAST,
+        4,
+        xid,
+        mac,
+        dhcp::OFFER,
+    )
+    .ok_or("no DHCP offer")?;
     let server = offer.server.ok_or("offer without server id")?;
     let ack = exchange(
         &sock,
@@ -347,12 +408,26 @@ enum Renewal {
 
 /// RENEWING (unicast to the lease's server) or REBINDING (broadcast).
 fn renew(iface: &str, mac: [u8; 6], lease: &dhcp::Lease, phase: dhcp::Phase) -> Renewal {
-    let Ok(sock) = dhcp_socket(iface) else { return Renewal::NoAnswer };
+    let Ok(sock) = dhcp_socket(iface) else {
+        return Renewal::NoAnswer;
+    };
     let xid = new_xid(mac);
-    let dest = if phase == dhcp::Phase::Renewing { lease.server } else { Ipv4Addr::BROADCAST };
+    let dest = if phase == dhcp::Phase::Renewing {
+        lease.server
+    } else {
+        Ipv4Addr::BROADCAST
+    };
     // Two sends (2 s, then 4 s): RFC 2131's retransmission is the next
     // attempt, scheduled by `Lease::retry_in`.
-    match exchange(&sock, &dhcp::request_renew(xid, mac, lease.address, &hostname()), dest, 2, xid, mac, dhcp::ACK) {
+    match exchange(
+        &sock,
+        &dhcp::request_renew(xid, mac, lease.address, &hostname()),
+        dest,
+        2,
+        xid,
+        mac,
+        dhcp::ACK,
+    ) {
         Some(r) if r.kind == dhcp::NAK => Renewal::Refused,
         // An ACK for another address isn't an extension of this lease.
         Some(r) if r.yiaddr != lease.address && !r.yiaddr.is_unspecified() => Renewal::Refused,
@@ -367,17 +442,29 @@ fn renew(iface: &str, mac: [u8; 6], lease: &dhcp::Lease, phase: dhcp::Phase) -> 
 fn write_resolv(dns: &[Ipv4Addr]) {
     let text: String = dns.iter().map(|d| format!("nameserver {d}\n")).collect();
     let tmp = "/run/resolv.conf.tmp";
-    if std::fs::write(tmp, text).and_then(|_| std::fs::rename(tmp, "/run/resolv.conf")).is_err() {
+    if std::fs::write(tmp, text)
+        .and_then(|_| std::fs::rename(tmp, "/run/resolv.conf"))
+        .is_err()
+    {
         log::warn!("cannot write /run/resolv.conf");
     }
 }
 
-fn iface_status(name: &str, kind: LinkKind, state: LinkState, lease: Option<&dhcp::Lease>) -> Interface {
+fn iface_status(
+    name: &str,
+    kind: LinkKind,
+    state: LinkState,
+    lease: Option<&dhcp::Lease>,
+) -> Interface {
     let mac = mac_of(name);
     Interface {
         name: name.into(),
         kind,
-        mac: mac.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":"),
+        mac: mac
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .join(":"),
         state,
         ipv4: lease.map(|l| Ipv4Config {
             address: l.address.to_string(),
@@ -423,7 +510,10 @@ impl Link<'_> {
 
     fn set(&self, state: LinkState) {
         let lease = self.lease.as_ref().map(|(l, _)| l);
-        self.shared.lock().unwrap().set_iface(iface_status(&self.name, self.kind, state, lease));
+        self.shared
+            .lock()
+            .unwrap()
+            .set_iface(iface_status(&self.name, self.kind, state, lease));
     }
 
     fn drop_lease(&mut self, why: &str) {
@@ -432,8 +522,13 @@ impl Link<'_> {
             if let Some(gw) = l.router {
                 self.ctl.del_default_route(&self.name, gw, self.metric());
             }
-            let _ = self.ctl.set_addr(&self.name, Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED);
-            self.shared.lock().unwrap().set_dns(&self.name, self.kind, vec![]);
+            let _ = self
+                .ctl
+                .set_addr(&self.name, Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED);
+            self.shared
+                .lock()
+                .unwrap()
+                .set_dns(&self.name, self.kind, vec![]);
         }
     }
 
@@ -442,7 +537,9 @@ impl Link<'_> {
     fn apply(&mut self, new: dhcp::Lease) {
         let old = self.lease.take().map(|(l, _)| l);
         let metric = self.metric();
-        let addr_changed = old.as_ref().is_none_or(|o| o.address != new.address || o.netmask != new.netmask);
+        let addr_changed = old
+            .as_ref()
+            .is_none_or(|o| o.address != new.address || o.netmask != new.netmask);
         let route_changed = addr_changed || old.as_ref().is_some_and(|o| o.router != new.router);
         if let Some(o) = &old {
             if route_changed {
@@ -451,7 +548,9 @@ impl Link<'_> {
                 }
             }
             if addr_changed {
-                let _ = self.ctl.set_addr(&self.name, Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED);
+                let _ = self
+                    .ctl
+                    .set_addr(&self.name, Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED);
             }
         }
         if addr_changed {
@@ -467,7 +566,10 @@ impl Link<'_> {
             }
         }
         if old.as_ref().is_none_or(|o| o.dns != new.dns) {
-            self.shared.lock().unwrap().set_dns(&self.name, self.kind, new.dns.clone());
+            self.shared
+                .lock()
+                .unwrap()
+                .set_dns(&self.name, self.kind, new.dns.clone());
         }
         if old.as_ref().is_none_or(|o| !o.same_config(&new)) {
             log::info!(
@@ -475,7 +577,9 @@ impl Link<'_> {
                 self.name,
                 new.address,
                 new.prefix_len(),
-                new.router.map(|r| r.to_string()).unwrap_or_else(|| "-".into()),
+                new.router
+                    .map(|r| r.to_string())
+                    .unwrap_or_else(|| "-".into()),
                 new.lease_secs,
                 new.server
             );
@@ -494,7 +598,10 @@ impl Link<'_> {
                 // Wi-Fi polls iwd every second: a link that went down since
                 // already dropped the old network's lease (one held now is
                 // from the new network).
-                if self.last_down.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+                if self
+                    .last_down
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+                {
                     return After::Continue;
                 }
                 if self.lease.is_some() {
@@ -593,7 +700,11 @@ impl Link<'_> {
                         log::warn!(
                             "{}: no answer {} the lease; next try in {} s",
                             self.name,
-                            if phase == dhcp::Phase::Renewing { "renewing" } else { "rebinding" },
+                            if phase == dhcp::Phase::Renewing {
+                                "renewing"
+                            } else {
+                                "rebinding"
+                            },
                             wait.as_secs()
                         );
                         self.next = Instant::now() + wait;
@@ -607,7 +718,13 @@ impl Link<'_> {
 
 /// Manage one interface until it goes away (`flags`: its flags when it
 /// was found).
-pub fn manage_link(name: String, kind: LinkKind, flags: u32, rx: Receiver<links::Event>, shared: Shared) {
+pub fn manage_link(
+    name: String,
+    kind: LinkKind,
+    flags: u32,
+    rx: Receiver<links::Event>,
+    shared: Shared,
+) {
     let ctl = match Ctl::new() {
         Ok(c) => c,
         Err(e) => return log::error!("{name}: {e}"),
@@ -628,7 +745,11 @@ pub fn manage_link(name: String, kind: LinkKind, flags: u32, rx: Receiver<links:
         last_down: None,
         next: Instant::now(),
     };
-    link.set(if link.up { LinkState::Configuring } else { LinkState::NoCarrier });
+    link.set(if link.up {
+        LinkState::Configuring
+    } else {
+        LinkState::NoCarrier
+    });
     loop {
         let ev = if link.up {
             match rx.recv_timeout(link.next.saturating_duration_since(Instant::now())) {
@@ -675,13 +796,16 @@ fn observe(shared: Shared) {
                     .flatten()
                     .map(|g| Ipv4Addr::from(u32::from_be(g)).to_string())
             });
-            let ipv4 = addrs.iter().find(|(n, _, _)| *n == name).map(|(_, a, p)| Ipv4Config {
-                address: a.to_string(),
-                prefix_len: *p,
-                gateway: gw,
-                dns: dns.clone(),
-                lease_secs: 0,
-            });
+            let ipv4 = addrs
+                .iter()
+                .find(|(n, _, _)| *n == name)
+                .map(|(_, a, p)| Ipv4Config {
+                    address: a.to_string(),
+                    prefix_len: *p,
+                    gateway: gw,
+                    dns: dns.clone(),
+                    lease_secs: 0,
+                });
             let state = match (carrier(&name), &ipv4) {
                 (_, Some(_)) => LinkState::Connected,
                 (true, None) => LinkState::Configuring,
@@ -707,7 +831,9 @@ fn ipv4_addrs() -> Vec<(String, Ipv4Addr, u8)> {
         if !ifa.ifa_addr.is_null() && unsafe { (*ifa.ifa_addr).sa_family } as i32 == libc::AF_INET {
             let a = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in) };
             let m = unsafe { &*(ifa.ifa_netmask as *const libc::sockaddr_in) };
-            let name = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }.to_string_lossy().into_owned();
+            let name = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }
+                .to_string_lossy()
+                .into_owned();
             out.push((
                 name,
                 Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr)),
@@ -724,7 +850,9 @@ fn main() {
     tvos_ipc::logger::init("netd");
     // QEMU smoke test only: run a WPA2 access point with a DHCP server.
     if let Some(i) = std::env::args().position(|a| a == "--testbed-ap") {
-        let iface = std::env::args().nth(i + 1).unwrap_or_else(|| "wlan1".into());
+        let iface = std::env::args()
+            .nth(i + 1)
+            .unwrap_or_else(|| "wlan1".into());
         testbed::run(&iface);
     }
     let manage = std::env::args().any(|a| a == "--manage");
@@ -781,7 +909,8 @@ fn main() {
                 }
                 NetRequest::Subscribe => {
                     let st = shared.lock().unwrap();
-                    st.publisher.subscribe(&c, &NetResponse::Status(st.status.clone()));
+                    st.publisher
+                        .subscribe(&c, &NetResponse::Status(st.status.clone()));
                 }
             }
         }

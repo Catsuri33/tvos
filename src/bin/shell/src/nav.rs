@@ -96,7 +96,10 @@ pub enum DialogKind {
     /// An app tile's options, after OK was held on it (decision 0023):
     /// on Home (`from_home`: Move, Remove from Home, Cancel) or in All apps
     /// (Add to Home or Remove from Home, Cancel; `on_home` says which).
-    AppOptions { from_home: bool, on_home: bool },
+    AppOptions {
+        from_home: bool,
+        on_home: bool,
+    },
 }
 
 /// What was picked in an app tile's options.
@@ -168,7 +171,10 @@ pub enum Effect {
     /// Open a URI with the app that handles it.
     OpenUri(&'static str),
     /// OK on card `card` of Home's content row `row`.
-    OpenCard { row: usize, card: usize },
+    OpenCard {
+        row: usize,
+        card: usize,
+    },
     /// Home: every app is left (and stopped).
     WentHome,
     /// OK on the Audio output tile: open its list of devices.
@@ -326,7 +332,11 @@ impl Nav {
 
     /// How many apps are on the stack (on screen or under it).
     pub fn apps_open(&self) -> usize {
-        self.back_stack.iter().chain(std::iter::once(&self.screen)).filter(|s| **s == Screen::App).count()
+        self.back_stack
+            .iter()
+            .chain(std::iter::once(&self.screen))
+            .filter(|s| **s == Screen::App)
+            .count()
     }
 
     /// Back to the `n`th app on the stack (0: the first opened), dropping
@@ -405,7 +415,11 @@ impl Nav {
         self.dialog = None;
         let moving = std::mem::take(&mut self.home_moving);
         self.open_quick();
-        vec![if moving { Effect::MoveDone(false) } else { Effect::Moved }]
+        vec![if moving {
+            Effect::MoveDone(false)
+        } else {
+            Effect::Moved
+        }]
     }
 
     /// Open the audio output list in quick settings, focus on `focus`.
@@ -414,14 +428,20 @@ impl Nav {
     }
 
     pub fn open_power_dialog(&mut self) {
-        self.dialog = Some(Dialog { kind: DialogKind::Power, focus: POWER_SLEEP });
+        self.dialog = Some(Dialog {
+            kind: DialogKind::Power,
+            focus: POWER_SLEEP,
+        });
     }
 
     /// Keep focus valid after list sizes change (e.g. a network disappears).
     pub fn clamp(&mut self, c: &Counts) {
         let clamp = |i: &mut usize, len: usize| *i = (*i).min(len.saturating_sub(1));
         // A button that went (the title changed): back to the progress bar.
-        if self.player_button.is_some_and(|b| !c.player_buttons.contains(&b)) {
+        if self
+            .player_button
+            .is_some_and(|b| !c.player_buttons.contains(&b))
+        {
             self.player_button = None;
             self.close_player_panel();
         }
@@ -438,7 +458,10 @@ impl Nav {
             }
         } else {
             let row = self.home_card.0.min(rows - 1);
-            self.home_card = (row, self.home_card.1.min(c.home_rows[row].saturating_sub(1)));
+            self.home_card = (
+                row,
+                self.home_card.1.min(c.home_rows[row].saturating_sub(1)),
+            );
         }
     }
 
@@ -450,7 +473,11 @@ impl Nav {
                 // apps are left too.
                 let playing = self.screen == Screen::Player;
                 self.go_home();
-                return if playing { vec![Effect::StopPlayback, Effect::WentHome] } else { vec![Effect::WentHome] };
+                return if playing {
+                    vec![Effect::StopPlayback, Effect::WentHome]
+                } else {
+                    vec![Effect::WentHome]
+                };
             }
             Action::VolumeUp => return vec![Effect::Volume(1)],
             Action::VolumeDown => return vec![Effect::Volume(-1)],
@@ -497,7 +524,12 @@ impl Nav {
             Action::Down => keyboard::Dir::Down,
             Action::Left => keyboard::Dir::Left,
             Action::Right => keyboard::Dir::Right,
-            Action::Ok => return vec![Effect::KeyPress(self.keyboard_focus.0, self.keyboard_focus.1)],
+            Action::Ok => {
+                return vec![Effect::KeyPress(
+                    self.keyboard_focus.0,
+                    self.keyboard_focus.1,
+                )]
+            }
             Action::Back => {
                 self.go_back();
                 return vec![Effect::KeyboardCancel];
@@ -517,8 +549,12 @@ impl Nav {
         let len = match d.kind {
             DialogKind::Power => POWER_COUNT,
             DialogKind::ConfirmMode => 2,
-            DialogKind::AppOptions { from_home: true, .. } => 3,
-            DialogKind::AppOptions { from_home: false, .. } => 2,
+            DialogKind::AppOptions {
+                from_home: true, ..
+            } => 3,
+            DialogKind::AppOptions {
+                from_home: false, ..
+            } => 2,
         };
         match action {
             Action::Up | Action::Down => {
@@ -545,7 +581,13 @@ impl Nav {
             }
             Action::Ok if matches!(d.kind, DialogKind::AppOptions { .. }) => {
                 self.dialog = None;
-                let from_home = matches!(d.kind, DialogKind::AppOptions { from_home: true, .. });
+                let from_home = matches!(
+                    d.kind,
+                    DialogKind::AppOptions {
+                        from_home: true,
+                        ..
+                    }
+                );
                 match (from_home, d.focus) {
                     (true, 0) => {
                         self.home_moving = true;
@@ -575,7 +617,8 @@ impl Nav {
                     let d = if action == Action::Up { -1 } else { 1 };
                     // Unavailable devices (not connected) are skipped.
                     let mut i = f as i64 + d as i64;
-                    while i >= 0 && (i as usize) < c.quick_audio.len() && !c.quick_audio[i as usize] {
+                    while i >= 0 && (i as usize) < c.quick_audio.len() && !c.quick_audio[i as usize]
+                    {
                         i += d as i64;
                     }
                     if i >= 0 && (i as usize) < c.quick_audio.len() {
@@ -650,9 +693,17 @@ impl Nav {
             _ => {}
         }
         let next = match action {
-            Action::Left if q == QS_AUDIO || (QS_POWER_OFF + 1..=QS_SETTINGS).contains(&q) => Some(q - 1),
-            Action::Right if q == QS_NETWORK || (QS_POWER_OFF..QS_SETTINGS).contains(&q) => Some(q + 1),
-            Action::Up if q >= QS_POWER_OFF => Some(if q == QS_SETTINGS { QS_AUDIO } else { QS_NETWORK }),
+            Action::Left if q == QS_AUDIO || (QS_POWER_OFF + 1..=QS_SETTINGS).contains(&q) => {
+                Some(q - 1)
+            }
+            Action::Right if q == QS_NETWORK || (QS_POWER_OFF..QS_SETTINGS).contains(&q) => {
+                Some(q + 1)
+            }
+            Action::Up if q >= QS_POWER_OFF => Some(if q == QS_SETTINGS {
+                QS_AUDIO
+            } else {
+                QS_NETWORK
+            }),
             Action::Down if q == QS_NETWORK => Some(QS_POWER_OFF),
             Action::Down if q == QS_AUDIO => Some(QS_SETTINGS),
             _ => None,
@@ -740,7 +791,8 @@ impl Nav {
                 match step(self.home_card.0, c.home_rows.len(), d) {
                     Some(r) => {
                         // The same column, as far as the row goes.
-                        self.home_card = (r, self.home_card.1.min(c.home_rows[r].saturating_sub(1)));
+                        self.home_card =
+                            (r, self.home_card.1.min(c.home_rows[r].saturating_sub(1)));
                         moved
                     }
                     None => vec![],
@@ -757,8 +809,15 @@ impl Nav {
                     None => vec![],
                 }
             }
-            (Rows, Action::Ok) if c.home_rows.get(self.home_card.0).is_some_and(|&n| self.home_card.1 < n) => {
-                vec![Effect::OpenCard { row: self.home_card.0, card: self.home_card.1 }]
+            (Rows, Action::Ok)
+                if c.home_rows
+                    .get(self.home_card.0)
+                    .is_some_and(|&n| self.home_card.1 < n) =>
+            {
+                vec![Effect::OpenCard {
+                    row: self.home_card.0,
+                    card: self.home_card.1,
+                }]
             }
             (Apps, Action::Ok) => {
                 if self.home_app + 1 == c.home_apps {
@@ -817,11 +876,15 @@ impl Nav {
             }
             Action::Ok if i < c.all_apps => return vec![Effect::LaunchApp(i)],
             Action::Left if !i.is_multiple_of(ALL_APPS_COLUMNS) => Some(i - 1),
-            Action::Right if i % ALL_APPS_COLUMNS < ALL_APPS_COLUMNS - 1 && i + 1 < c.all_apps => Some(i + 1),
+            Action::Right if i % ALL_APPS_COLUMNS < ALL_APPS_COLUMNS - 1 && i + 1 < c.all_apps => {
+                Some(i + 1)
+            }
             Action::Up => i.checked_sub(ALL_APPS_COLUMNS),
             Action::Down if i + ALL_APPS_COLUMNS < c.all_apps => Some(i + ALL_APPS_COLUMNS),
             // Partial last row: land on its last tile.
-            Action::Down if (i / ALL_APPS_COLUMNS + 1) * ALL_APPS_COLUMNS < c.all_apps => Some(c.all_apps - 1),
+            Action::Down if (i / ALL_APPS_COLUMNS + 1) * ALL_APPS_COLUMNS < c.all_apps => {
+                Some(c.all_apps - 1)
+            }
             _ => None,
         };
         match next {
@@ -856,7 +919,9 @@ impl Nav {
                     vec![Effect::PlayerControls]
                 }
                 Action::Down => vec![Effect::PlayerControls],
-                Action::Info if c.player_buttons.contains(&PlayerButton::Info) => vec![Effect::PlayerPanel(PlayerButton::Info)],
+                Action::Info if c.player_buttons.contains(&PlayerButton::Info) => {
+                    vec![Effect::PlayerPanel(PlayerButton::Info)]
+                }
                 Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => {
                     vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
                 }
@@ -869,15 +934,19 @@ impl Nav {
         };
         if !self.player_panel {
             return match action {
-                Action::Left | Action::Right => match neighbour(b, if action == Action::Left { -1 } else { 1 }) {
-                    Some(n) => {
-                        self.player_button = Some(n);
-                        vec![Effect::Moved]
+                Action::Left | Action::Right => {
+                    match neighbour(b, if action == Action::Left { -1 } else { 1 }) {
+                        Some(n) => {
+                            self.player_button = Some(n);
+                            vec![Effect::Moved]
+                        }
+                        None => vec![],
                     }
-                    None => vec![],
-                },
+                }
                 Action::Ok => vec![Effect::PlayerPanel(b)],
-                Action::Info if c.player_buttons.contains(&PlayerButton::Info) => vec![Effect::PlayerPanel(PlayerButton::Info)],
+                Action::Info if c.player_buttons.contains(&PlayerButton::Info) => {
+                    vec![Effect::PlayerPanel(PlayerButton::Info)]
+                }
                 Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => {
                     vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
                 }
@@ -889,20 +958,32 @@ impl Nav {
                 _ => vec![],
             };
         }
-        let rows = if b.is_list() { c.player_rows } else { PLAYER_INFO_MAX_SCROLL + 1 };
+        let rows = if b.is_list() {
+            c.player_rows
+        } else {
+            PLAYER_INFO_MAX_SCROLL + 1
+        };
         match action {
-            Action::Up | Action::Down => match step(self.player_row, rows, if action == Action::Up { -1 } else { 1 }) {
+            Action::Up | Action::Down => match step(
+                self.player_row,
+                rows,
+                if action == Action::Up { -1 } else { 1 },
+            ) {
                 Some(i) => {
                     self.player_row = i;
                     vec![Effect::Moved]
                 }
                 None => vec![],
             },
-            Action::Ok if b.is_list() && self.player_row < c.player_rows => vec![Effect::PlayerPick(b, self.player_row)],
-            Action::Left | Action::Right => match neighbour(b, if action == Action::Left { -1 } else { 1 }) {
-                Some(n) => vec![Effect::PlayerPanel(n)],
-                None => vec![],
-            },
+            Action::Ok if b.is_list() && self.player_row < c.player_rows => {
+                vec![Effect::PlayerPick(b, self.player_row)]
+            }
+            Action::Left | Action::Right => {
+                match neighbour(b, if action == Action::Left { -1 } else { 1 }) {
+                    Some(n) => vec![Effect::PlayerPanel(n)],
+                    None => vec![],
+                }
+            }
             // The key that opened it closes it too.
             Action::Back | Action::Menu => {
                 self.close_player_panel();
@@ -916,8 +997,12 @@ impl Nav {
                 self.close_player_panel();
                 vec![Effect::Moved]
             }
-            Action::Info if c.player_buttons.contains(&PlayerButton::Info) => vec![Effect::PlayerPanel(PlayerButton::Info)],
-            Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => vec![Effect::PlayerPanel(PlayerButton::Subtitles)],
+            Action::Info if c.player_buttons.contains(&PlayerButton::Info) => {
+                vec![Effect::PlayerPanel(PlayerButton::Info)]
+            }
+            Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => {
+                vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
+            }
             Action::Stop => vec![Effect::StopPlayback],
             _ => vec![],
         }
@@ -935,7 +1020,13 @@ mod tests {
             home_rows: vec![3, 1],
             quick_audio: vec![true, true, false, true],
             notifications: 3,
-            player_buttons: vec![PlayerButton::About, PlayerButton::Subtitles, PlayerButton::Audio, PlayerButton::Chapters, PlayerButton::Info],
+            player_buttons: vec![
+                PlayerButton::About,
+                PlayerButton::Subtitles,
+                PlayerButton::Audio,
+                PlayerButton::Chapters,
+                PlayerButton::Info,
+            ],
             player_rows: 4,
             keyboard: keyboard::rows(keyboard::Page::Letters, false),
         }
@@ -1004,19 +1095,28 @@ mod tests {
         n.handle(Action::Up, &c);
         n.handle(Action::Up, &c);
         assert_eq!(n.all_apps, 1);
-        assert!(n.handle(Action::Up, &c).is_empty(), "nothing above the top row");
+        assert!(
+            n.handle(Action::Up, &c).is_empty(),
+            "nothing above the top row"
+        );
     }
 
     #[test]
     fn quick_settings_layout() {
-        let c = Counts { notifications: 0, ..counts() };
+        let c = Counts {
+            notifications: 0,
+            ..counts()
+        };
         let mut n = booted();
         n.handle(Action::Menu, &c);
         assert!(n.quick_open);
         n.handle(Action::Right, &c);
         assert_eq!(n.quick, QS_AUDIO);
         n.handle(Action::Down, &c);
-        assert_eq!(n.quick, QS_SETTINGS, "Settings sits under Audio output, on the right");
+        assert_eq!(
+            n.quick, QS_SETTINGS,
+            "Settings sits under Audio output, on the right"
+        );
         assert!(n.handle(Action::Right, &c).is_empty());
         n.handle(Action::Left, &c);
         assert_eq!(n.quick, QS_SLEEP);
@@ -1052,7 +1152,10 @@ mod tests {
         assert_eq!(n.handle(Action::Ok, &c), vec![Effect::ClearNotifications]);
         assert_eq!((n.quick_notif, n.quick), (None, QS_NETWORK));
         // Without notifications, Down goes straight to the buttons.
-        let empty = Counts { notifications: 0, ..counts() };
+        let empty = Counts {
+            notifications: 0,
+            ..counts()
+        };
         n.handle(Action::Down, &empty);
         assert_eq!((n.quick_notif, n.quick), (None, QS_POWER_OFF));
     }
@@ -1109,15 +1212,24 @@ mod tests {
         n.handle(Action::Right, &c);
         assert_eq!(n.player_button, Some(PlayerButton::Audio));
         // OK opens its panel (the shell focuses the track in use).
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::PlayerPanel(PlayerButton::Audio)]);
+        assert_eq!(
+            n.handle(Action::Ok, &c),
+            vec![Effect::PlayerPanel(PlayerButton::Audio)]
+        );
         n.open_player_panel(PlayerButton::Audio, 1);
         n.handle(Action::Down, &c);
         n.handle(Action::Down, &c);
         assert!(n.handle(Action::Down, &c).is_empty(), "last row");
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::PlayerPick(PlayerButton::Audio, 3)]);
+        assert_eq!(
+            n.handle(Action::Ok, &c),
+            vec![Effect::PlayerPick(PlayerButton::Audio, 3)]
+        );
         assert!(n.player_panel, "stays open on a pick");
         // Left and Right: the next button's panel.
-        assert_eq!(n.handle(Action::Right, &c), vec![Effect::PlayerPanel(PlayerButton::Chapters)]);
+        assert_eq!(
+            n.handle(Action::Right, &c),
+            vec![Effect::PlayerPanel(PlayerButton::Chapters)]
+        );
         // Back closes the panel, then leaves the buttons; then stops.
         n.handle(Action::Back, &c);
         assert!(!n.player_panel);
@@ -1132,7 +1244,10 @@ mod tests {
         let c = counts();
         let mut n = booted();
         n.open_player();
-        assert_eq!(n.handle(Action::Info, &c), vec![Effect::PlayerPanel(PlayerButton::Info)]);
+        assert_eq!(
+            n.handle(Action::Info, &c),
+            vec![Effect::PlayerPanel(PlayerButton::Info)]
+        );
         n.open_player_panel(PlayerButton::Info, 0);
         // Info scrolls, never picks; the Info key closes it.
         n.handle(Action::Down, &c);
@@ -1140,20 +1255,31 @@ mod tests {
         assert!(n.handle(Action::Ok, &c).is_empty());
         n.handle(Action::Info, &c);
         assert!(!n.player_panel);
-        assert_eq!(n.handle(Action::Tracks, &c), vec![Effect::PlayerPanel(PlayerButton::Subtitles)]);
+        assert_eq!(
+            n.handle(Action::Tracks, &c),
+            vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
+        );
     }
 
     #[test]
     fn player_buttons_the_title_lacks_are_skipped_and_dropped() {
         let mut c = counts();
-        c.player_buttons = vec![PlayerButton::Subtitles, PlayerButton::Audio, PlayerButton::Info];
+        c.player_buttons = vec![
+            PlayerButton::Subtitles,
+            PlayerButton::Audio,
+            PlayerButton::Info,
+        ];
         let mut n = booted();
         n.open_player();
         n.handle(Action::Up, &c);
         assert_eq!(n.player_button, Some(PlayerButton::Subtitles), "no About");
         n.handle(Action::Right, &c);
         n.handle(Action::Right, &c);
-        assert_eq!(n.player_button, Some(PlayerButton::Info), "no Chapters between");
+        assert_eq!(
+            n.player_button,
+            Some(PlayerButton::Info),
+            "no Chapters between"
+        );
         // Focus on a button that goes: back to the progress bar.
         n.open_player_panel(PlayerButton::Chapters, 2);
         n.clamp(&c);
@@ -1165,7 +1291,10 @@ mod tests {
         let c = counts();
         let mut n = booted();
         n.open_player();
-        assert_eq!(n.handle(Action::Home, &c), vec![Effect::StopPlayback, Effect::WentHome]);
+        assert_eq!(
+            n.handle(Action::Home, &c),
+            vec![Effect::StopPlayback, Effect::WentHome]
+        );
         assert_eq!(n.screen, Screen::Home);
         // Elsewhere, Home only goes home.
         n.open_app();
@@ -1178,7 +1307,10 @@ mod tests {
         let mut n = booted();
         n.open_app();
         assert_eq!(n.handle(Action::Power, &c), vec![Effect::PowerButton]);
-        assert!(n.dialog.is_none(), "the shell opens the menu only if set to");
+        assert!(
+            n.dialog.is_none(),
+            "the shell opens the menu only if set to"
+        );
     }
 
     #[test]
@@ -1243,13 +1375,30 @@ mod tests {
     fn confirm_refresh_rate_dialog() {
         let c = counts();
         let mut n = booted();
-        n.dialog = Some(Dialog { kind: DialogKind::ConfirmMode, focus: CONFIRM_REVERT });
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::ConfirmMode(false)], "OK on the default goes back");
-        n.dialog = Some(Dialog { kind: DialogKind::ConfirmMode, focus: CONFIRM_REVERT });
+        n.dialog = Some(Dialog {
+            kind: DialogKind::ConfirmMode,
+            focus: CONFIRM_REVERT,
+        });
+        assert_eq!(
+            n.handle(Action::Ok, &c),
+            vec![Effect::ConfirmMode(false)],
+            "OK on the default goes back"
+        );
+        n.dialog = Some(Dialog {
+            kind: DialogKind::ConfirmMode,
+            focus: CONFIRM_REVERT,
+        });
         n.handle(Action::Up, &c);
         assert_eq!(n.handle(Action::Ok, &c), vec![Effect::ConfirmMode(true)]);
-        n.dialog = Some(Dialog { kind: DialogKind::ConfirmMode, focus: CONFIRM_KEEP });
-        assert_eq!(n.handle(Action::Back, &c), vec![Effect::ConfirmMode(false)], "Back never keeps");
+        n.dialog = Some(Dialog {
+            kind: DialogKind::ConfirmMode,
+            focus: CONFIRM_KEEP,
+        });
+        assert_eq!(
+            n.handle(Action::Back, &c),
+            vec![Effect::ConfirmMode(false)],
+            "Back never keeps"
+        );
     }
 
     #[test]
@@ -1259,7 +1408,11 @@ mod tests {
         n.open_app();
         n.open_keyboard();
         assert_eq!(n.screen, Screen::Keyboard);
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::KeyPress(1, 0)], "starts on 'q'");
+        assert_eq!(
+            n.handle(Action::Ok, &c),
+            vec![Effect::KeyPress(1, 0)],
+            "starts on 'q'"
+        );
         n.handle(Action::Right, &c);
         n.handle(Action::Down, &c);
         assert_eq!(n.keyboard_focus, (2, 1), "'w' down is 's'");
@@ -1272,9 +1425,20 @@ mod tests {
         let c = counts();
         let mut n = booted();
         n.open_app();
-        assert_eq!(n.handle(Action::Back, &c), vec![Effect::AppAction(Action::Back)], "Back is the app's to decide");
-        assert_eq!(n.handle(Action::Info, &c), vec![Effect::AppAction(Action::Info)]);
-        assert_eq!(n.handle(Action::VolumeUp, &c), vec![Effect::Volume(1)], "volume stays the system's");
+        assert_eq!(
+            n.handle(Action::Back, &c),
+            vec![Effect::AppAction(Action::Back)],
+            "Back is the app's to decide"
+        );
+        assert_eq!(
+            n.handle(Action::Info, &c),
+            vec![Effect::AppAction(Action::Info)]
+        );
+        assert_eq!(
+            n.handle(Action::VolumeUp, &c),
+            vec![Effect::Volume(1)],
+            "volume stays the system's"
+        );
         // An app opens another (a link); the player plays over the second.
         n.open_app();
         n.open_player();
@@ -1307,17 +1471,30 @@ mod tests {
         n.handle(Action::Down, &c);
         assert_eq!(n.home_card, (1, 0), "the next row holds one card");
         assert!(n.handle(Action::Down, &c).is_empty());
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::OpenCard { row: 1, card: 0 }]);
+        assert_eq!(
+            n.handle(Action::Ok, &c),
+            vec![Effect::OpenCard { row: 1, card: 0 }]
+        );
         n.handle(Action::Up, &c);
         n.handle(Action::Up, &c);
         assert_eq!(n.home_zone, HomeZone::Apps);
         // The rows go away (their app unpublished them): focus to the apps.
         n.home_zone = HomeZone::Rows;
-        n.clamp(&Counts { home_rows: vec![], ..counts() });
+        n.clamp(&Counts {
+            home_rows: vec![],
+            ..counts()
+        });
         assert_eq!(n.home_zone, HomeZone::Apps);
-        let none = Counts { home_rows: vec![], ..counts() };
+        let none = Counts {
+            home_rows: vec![],
+            ..counts()
+        };
         n.handle(Action::Down, &none);
-        assert_eq!(n.home_zone, HomeZone::Apps, "no rows: nothing below the apps");
+        assert_eq!(
+            n.home_zone,
+            HomeZone::Apps,
+            "no rows: nothing below the apps"
+        );
     }
 
     #[test]
@@ -1326,29 +1503,68 @@ mod tests {
         let mut n = booted();
         assert_eq!(n.handle(Action::Ok, &c), vec![Effect::LaunchHome(0)]);
         // OK held on the first tile (the shell opens the options).
-        n.dialog = Some(Dialog { kind: DialogKind::AppOptions { from_home: true, on_home: true }, focus: 0 });
+        n.dialog = Some(Dialog {
+            kind: DialogKind::AppOptions {
+                from_home: true,
+                on_home: true,
+            },
+            focus: 0,
+        });
         n.handle(Action::Down, &c);
         n.handle(Action::Down, &c);
         assert!(n.handle(Action::Down, &c).is_empty(), "three options");
-        n.dialog = Some(Dialog { kind: DialogKind::AppOptions { from_home: true, on_home: true }, focus: 0 });
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::AppOption(AppChoice::Move)]);
+        n.dialog = Some(Dialog {
+            kind: DialogKind::AppOptions {
+                from_home: true,
+                on_home: true,
+            },
+            focus: 0,
+        });
+        assert_eq!(
+            n.handle(Action::Ok, &c),
+            vec![Effect::AppOption(AppChoice::Move)]
+        );
         assert!(n.home_moving);
         assert!(n.handle(Action::Left, &c).is_empty(), "already first");
         assert_eq!(n.handle(Action::Right, &c), vec![Effect::MoveApp(1)]);
         assert_eq!(n.home_app, 1, "focus moves with it");
-        assert!(n.handle(Action::Up, &c).is_empty(), "nothing else while moving");
-        assert!(!n.quick_open && n.handle(Action::Menu, &c).is_empty(), "not even Quick settings");
+        assert!(
+            n.handle(Action::Up, &c).is_empty(),
+            "nothing else while moving"
+        );
+        assert!(
+            !n.quick_open && n.handle(Action::Menu, &c).is_empty(),
+            "not even Quick settings"
+        );
         n.home_app = 6;
-        assert!(n.handle(Action::Right, &c).is_empty(), "never past All apps");
+        assert!(
+            n.handle(Action::Right, &c).is_empty(),
+            "never past All apps"
+        );
         assert_eq!(n.handle(Action::Back, &c), vec![Effect::MoveDone(false)]);
         assert!(!n.home_moving);
         // Remove from Home, from the options.
-        n.dialog = Some(Dialog { kind: DialogKind::AppOptions { from_home: true, on_home: true }, focus: 1 });
-        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::AppOption(AppChoice::ToggleHome)]);
+        n.dialog = Some(Dialog {
+            kind: DialogKind::AppOptions {
+                from_home: true,
+                on_home: true,
+            },
+            focus: 1,
+        });
+        assert_eq!(
+            n.handle(Action::Ok, &c),
+            vec![Effect::AppOption(AppChoice::ToggleHome)]
+        );
         // In All apps: Add or Remove, then Cancel.
         n.open_all_apps();
         assert_eq!(n.handle(Action::Ok, &c), vec![Effect::LaunchApp(0)]);
-        n.dialog = Some(Dialog { kind: DialogKind::AppOptions { from_home: false, on_home: false }, focus: 1 });
+        n.dialog = Some(Dialog {
+            kind: DialogKind::AppOptions {
+                from_home: false,
+                on_home: false,
+            },
+            focus: 1,
+        });
         assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Moved], "Cancel");
         // Home while moving: moving ends.
         n.go_home();

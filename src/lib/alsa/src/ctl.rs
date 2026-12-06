@@ -58,7 +58,12 @@ fn i64_at(b: &[u8], off: usize) -> i64 {
 
 impl Ctl {
     pub fn open(card: u32) -> io::Result<Self> {
-        Ok(Self { file: OpenOptions::new().read(true).write(true).open(format!("/dev/snd/controlC{card}"))? })
+        Ok(Self {
+            file: OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(format!("/dev/snd/controlC{card}"))?,
+        })
     }
 
     /// The card's controls, to be told when any of them changes (a jack
@@ -66,7 +71,10 @@ impl Ctl {
     /// `drain_events`.
     pub fn events(card: u32) -> io::Result<Self> {
         use std::os::unix::fs::OpenOptionsExt;
-        let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(format!("/dev/snd/controlC{card}"))?;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(format!("/dev/snd/controlC{card}"))?;
         let c = Self { file };
         let mut on: libc::c_int = 1;
         if unsafe { libc::ioctl(c.file.as_raw_fd(), IOCTL_SUBSCRIBE_EVENTS, &mut on) } < 0 {
@@ -80,7 +88,8 @@ impl Ctl {
         let mut buf = [0u8; EVENT_SIZE * 32];
         let mut n = 0;
         loop {
-            let r = unsafe { libc::read(self.file.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+            let r =
+                unsafe { libc::read(self.file.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
             if r <= 0 {
                 return n;
             }
@@ -90,7 +99,11 @@ impl Ctl {
 
     fn ioctl(&self, req: libc::c_ulong, buf: &mut [u8]) -> io::Result<()> {
         let r = unsafe { libc::ioctl(self.file.as_raw_fd(), req, buf.as_mut_ptr()) };
-        if r < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+        if r < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
     }
 
     /// Every control of the card.
@@ -122,7 +135,12 @@ impl Ctl {
         let mut b = [0u8; INFO_SIZE];
         b[0..4].copy_from_slice(&numid.to_ne_bytes());
         self.ioctl(IOCTL_ELEM_INFO, &mut b)?;
-        Ok(Info { kind: u32_at(&b, 64) as i32, count: u32_at(&b, 72), min: i64_at(&b, 80), max: i64_at(&b, 88) })
+        Ok(Info {
+            kind: u32_at(&b, 64) as i32,
+            count: u32_at(&b, 72),
+            min: i64_at(&b, 80),
+            max: i64_at(&b, 88),
+        })
     }
 
     /// The values of a boolean or integer control.
@@ -130,7 +148,9 @@ impl Ctl {
         let mut b = vec![0u8; VALUE_SIZE];
         b[0..4].copy_from_slice(&numid.to_ne_bytes());
         self.ioctl(IOCTL_ELEM_READ, &mut b)?;
-        Ok((0..count.min(128) as usize).map(|i| i64_at(&b, VALUE_DATA + 8 * i)).collect())
+        Ok((0..count.min(128) as usize)
+            .map(|i| i64_at(&b, VALUE_DATA + 8 * i))
+            .collect())
     }
 
     pub fn write(&self, numid: u32, values: &[i64]) -> io::Result<()> {
@@ -153,8 +173,15 @@ mod tests {
         let c = super::Ctl::open(0).unwrap();
         for e in c.list().unwrap() {
             let i = c.info(e.numid).unwrap();
-            let v = if i.kind <= super::TYPE_INTEGER { c.read(e.numid, i.count).unwrap() } else { vec![] };
-            println!("{:3} iface {} {:40} type {} count {} range {}..{} = {:?}", e.numid, e.iface, e.name, i.kind, i.count, i.min, i.max, v);
+            let v = if i.kind <= super::TYPE_INTEGER {
+                c.read(e.numid, i.count).unwrap()
+            } else {
+                vec![]
+            };
+            println!(
+                "{:3} iface {} {:40} type {} count {} range {}..{} = {:?}",
+                e.numid, e.iface, e.name, i.kind, i.count, i.min, i.max, v
+            );
         }
         let outs = crate::analog_outputs(std::path::Path::new("/proc/asound"));
         println!("{outs:#?}");

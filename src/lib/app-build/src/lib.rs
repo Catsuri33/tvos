@@ -28,12 +28,15 @@ pub fn design_system_dir() -> PathBuf {
 /// design system as `@tvos`, the style its components expect.
 pub fn config() -> slint_build::CompilerConfiguration {
     let libs = HashMap::from([("tvos".to_string(), design_system_dir())]);
-    slint_build::CompilerConfiguration::new().with_style("fluent".into()).with_library_paths(libs)
+    slint_build::CompilerConfiguration::new()
+        .with_style("fluent".into())
+        .with_library_paths(libs)
 }
 
 /// Compile `path` (relative to the crate) for `slint::include_modules!()`.
 /// Panics with the compiler's message if it doesn't compile.
 pub fn compile(path: &str) {
-    slint_build::compile_with_config(path, config()).unwrap_or_else(|e| panic!("compiling {path}: {e}"));
+    slint_build::compile_with_config(path, config())
+        .unwrap_or_else(|e| panic!("compiling {path}: {e}"));
     println!("cargo:rerun-if-changed={}", design_system_dir().display());
 }

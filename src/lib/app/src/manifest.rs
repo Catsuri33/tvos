@@ -75,10 +75,16 @@ pub fn parse(dir: &Path, text: &str) -> Result<Manifest, String> {
     let raw: Raw = toml::from_str(text).map_err(|e| e.message().to_string())?;
     if raw.id.is_empty()
         || raw.id.len() > 64
-        || !raw.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
+        || !raw
+            .id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
         || raw.id.starts_with(['.', '-'])
     {
-        return Err(format!("id `{}`: lowercase letters, digits, dots and dashes only", raw.id));
+        return Err(format!(
+            "id `{}`: lowercase letters, digits, dots and dashes only",
+            raw.id
+        ));
     }
     if raw.name.trim().is_empty() {
         return Err("name is empty".into());
@@ -93,8 +99,14 @@ pub fn parse(dir: &Path, text: &str) -> Result<Manifest, String> {
     // /usr/bin); anything with a slash is a path in the app's folder.
     let exec = if raw.exec.contains('/') {
         let p = Path::new(&raw.exec);
-        if p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-            return Err(format!("exec `{}`: a path inside the app's folder", raw.exec));
+        if p.is_absolute()
+            || p.components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(format!(
+                "exec `{}`: a path inside the app's folder",
+                raw.exec
+            ));
         }
         dir.join(p)
     } else if raw.exec.is_empty() {
@@ -109,8 +121,14 @@ pub fn parse(dir: &Path, text: &str) -> Result<Manifest, String> {
         Some(f) => Some(dir.join(f)),
         None => None,
     };
-    let handles = raw.handles.iter().map(|h| Pattern::parse(h)).collect::<Result<Vec<_>, _>>()?;
-    let mono = raw.mono.unwrap_or_else(|| raw.name.chars().take(2).collect());
+    let handles = raw
+        .handles
+        .iter()
+        .map(|h| Pattern::parse(h))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mono = raw
+        .mono
+        .unwrap_or_else(|| raw.name.chars().take(2).collect());
     Ok(Manifest {
         id: raw.id,
         name: raw.name,
@@ -152,22 +170,39 @@ handles = ["file"]
 
     #[test]
     fn an_installed_app_runs_from_its_folder() {
-        let text = FILES.replace("exec = \"tvos-files\"", "exec = \"bin/player\"").replace("tvos.files", "org.example.player");
+        let text = FILES
+            .replace("exec = \"tvos-files\"", "exec = \"bin/player\"")
+            .replace("tvos.files", "org.example.player");
         let m = parse(Path::new("/data/apps/player"), &text).unwrap();
         assert_eq!(m.exec, Path::new("/data/apps/player/bin/player"));
         for bad in ["/usr/bin/sh", "../other/bin", "bin/../../x"] {
             let text = FILES.replace("tvos-files", bad);
-            assert!(parse(Path::new("/data/apps/player"), &text).is_err(), "{bad}");
+            assert!(
+                parse(Path::new("/data/apps/player"), &text).is_err(),
+                "{bad}"
+            );
         }
     }
 
     #[test]
     fn refuses_what_it_cant_use() {
         let dir = Path::new("/a");
-        assert!(parse(dir, &FILES.replace("tvos.files", "Tvos Files")).is_err(), "id");
-        assert!(parse(dir, &FILES.replace("#1E7A50", "green")).is_err(), "colour");
-        assert!(parse(dir, &FILES.replace("[\"file\"]", "[\"\"]")).is_err(), "pattern");
-        assert!(parse(dir, &format!("{FILES}\nunknown = 1")).is_err(), "unknown key");
+        assert!(
+            parse(dir, &FILES.replace("tvos.files", "Tvos Files")).is_err(),
+            "id"
+        );
+        assert!(
+            parse(dir, &FILES.replace("#1E7A50", "green")).is_err(),
+            "colour"
+        );
+        assert!(
+            parse(dir, &FILES.replace("[\"file\"]", "[\"\"]")).is_err(),
+            "pattern"
+        );
+        assert!(
+            parse(dir, &format!("{FILES}\nunknown = 1")).is_err(),
+            "unknown key"
+        );
         let m = parse(dir, &FILES.replace("mono = \"Fi\"\n", "")).unwrap();
         assert_eq!(m.mono, "Fi", "the name's first letters");
     }

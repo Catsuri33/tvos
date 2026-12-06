@@ -27,7 +27,11 @@ pub struct Settings {
 
 impl From<&tvos_settings::Settings> for Settings {
     fn from(s: &tvos_settings::Settings) -> Self {
-        Self { match_frame_rate: s.match_frame_rate, hdr: s.hdr, tone_mapping: s.tone_mapping }
+        Self {
+            match_frame_rate: s.match_frame_rate,
+            hdr: s.hdr,
+            tone_mapping: s.tone_mapping,
+        }
     }
 }
 
@@ -36,12 +40,21 @@ fn mode(m: WireMode) -> Mode {
 }
 
 fn wire(m: Mode) -> WireMode {
-    WireMode { width: m.width, height: m.height, refresh: m.refresh }
+    WireMode {
+        width: m.width,
+        height: m.height,
+        refresh: m.refresh,
+    }
 }
 
 /// The plan for `info` on a display that can do `caps` (None: no display
 /// owned, as in a desktop window: nothing to switch).
-pub fn plan(info: &MediaInfo, caps: Option<&DisplayCaps>, policy: Option<&DisplayPolicy>, settings: Settings) -> DisplayPlan {
+pub fn plan(
+    info: &MediaInfo,
+    caps: Option<&DisplayCaps>,
+    policy: Option<&DisplayPolicy>,
+    settings: Settings,
+) -> DisplayPlan {
     let mut plan = DisplayPlan {
         linger_secs: policy.map_or(LINGER_SECS, |p| p.refresh_matching.linger_secs),
         ..Default::default()
@@ -56,7 +69,13 @@ pub fn plan(info: &MediaInfo, caps: Option<&DisplayCaps>, policy: Option<&Displa
 }
 
 /// The mode for this video's frame rate, or VRR, or staying put.
-fn rate(plan: &mut DisplayPlan, info: &MediaInfo, caps: Option<&DisplayCaps>, policy: Option<&DisplayPolicy>, s: Settings) {
+fn rate(
+    plan: &mut DisplayPlan,
+    info: &MediaInfo,
+    caps: Option<&DisplayCaps>,
+    policy: Option<&DisplayPolicy>,
+    s: Settings,
+) {
     let fps = info.frame_rate();
     let (Some(policy), Some(caps)) = (policy, caps) else {
         log::info!("playback: {fps:.3} fps content; no display owned, no mode switch");
@@ -70,15 +89,23 @@ fn rate(plan: &mut DisplayPlan, info: &MediaInfo, caps: Option<&DisplayCaps>, po
         PlaybackOutput::Vrr { refresh, repeat } => plan.vrr = Some(VrrPlan { refresh, repeat }),
         PlaybackOutput::Stay => {
             let why = match (s.match_frame_rate, caps.tv_vrr, caps.gpu_vrr) {
-                (FrameRateMatching::SeamlessOnly, false, _) => " (seamless: the TV declares no VRR range)",
-                (FrameRateMatching::SeamlessOnly, true, false) => " (seamless: the GPU driver can't do VRR on this output)",
+                (FrameRateMatching::SeamlessOnly, false, _) => {
+                    " (seamless: the TV declares no VRR range)"
+                }
+                (FrameRateMatching::SeamlessOnly, true, false) => {
+                    " (seamless: the GPU driver can't do VRR on this output)"
+                }
                 _ => "",
             };
             plan.rate_note = match s.match_frame_rate {
                 FrameRateMatching::Off => "None (setting Off)".into(),
                 _ => "None".into(),
             };
-            log::info!("playback: staying at {} for {fps:.3} fps content (setting: {}){why}", current.label(), s.match_frame_rate.label());
+            log::info!(
+                "playback: staying at {} for {fps:.3} fps content (setting: {}){why}",
+                current.label(),
+                s.match_frame_rate.label()
+            );
         }
     }
 }
@@ -100,14 +127,20 @@ fn hdr(plan: &mut DisplayPlan, info: &MediaInfo, caps: Option<&DisplayCaps>, s: 
         return sdr("HDR is Off".into());
     }
     // Without a display of ours there is no signal to choose.
-    let (Some(caps), Some(takes)) = (caps, takes) else { return };
+    let (Some(caps), Some(takes)) = (caps, takes) else {
+        return;
+    };
     if let Some(why) = &caps.hdr_unavailable {
         return sdr(why.clone());
     }
     if !takes {
         return sdr(format!("the TV doesn't accept {name}"));
     }
-    plan.hdr = Some(HdrPlan { signal, name: name.into(), mastering: info.mastering.unwrap_or_default() });
+    plan.hdr = Some(HdrPlan {
+        signal,
+        name: name.into(),
+        mastering: info.mastering.unwrap_or_default(),
+    });
 }
 
 #[cfg(test)]
@@ -117,11 +150,18 @@ mod tests {
     use tvos_ipc::HdrMastering;
 
     fn policy() -> DisplayPolicy {
-        DisplayPolicy::load_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/display-modes.toml")).unwrap()
+        DisplayPolicy::load_from(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/display-modes.toml"),
+        )
+        .unwrap()
     }
 
     fn wm(w: u32, h: u32, hz: f64) -> WireMode {
-        WireMode { width: w, height: h, refresh: hz }
+        WireMode {
+            width: w,
+            height: h,
+            refresh: hz,
+        }
     }
 
     fn caps() -> DisplayCaps {
@@ -142,7 +182,11 @@ mod tests {
     }
 
     fn settings() -> Settings {
-        Settings { match_frame_rate: FrameRateMatching::Always, hdr: HdrMode::Auto, tone_mapping: ToneMapping::Natural }
+        Settings {
+            match_frame_rate: FrameRateMatching::Always,
+            hdr: HdrMode::Auto,
+            tone_mapping: ToneMapping::Natural,
+        }
     }
 
     fn info(fps: (u32, u32), range: DynamicRange) -> MediaInfo {
@@ -164,7 +208,12 @@ mod tests {
 
     #[test]
     fn film_switches_to_its_exact_rate() {
-        let p = plan(&info((24000, 1001), DynamicRange::Sdr), Some(&caps()), Some(&policy()), settings());
+        let p = plan(
+            &info((24000, 1001), DynamicRange::Sdr),
+            Some(&caps()),
+            Some(&policy()),
+            settings(),
+        );
         assert_eq!(p.mode, Some(wm(1920, 1080, 23.976)));
         assert_eq!(p.hdr, None);
         assert_eq!(p.linger_secs, policy().refresh_matching.linger_secs);
@@ -172,10 +221,26 @@ mod tests {
 
     #[test]
     fn off_or_matching_stays_and_says_so() {
-        let off = Settings { match_frame_rate: FrameRateMatching::Off, ..settings() };
-        let p = plan(&info((24, 1), DynamicRange::Sdr), Some(&caps()), Some(&policy()), off);
-        assert_eq!((p.mode, p.vrr, p.rate_note.as_str()), (None, None, "None (setting Off)"));
-        let p = plan(&info((60, 1), DynamicRange::Sdr), Some(&caps()), Some(&policy()), settings());
+        let off = Settings {
+            match_frame_rate: FrameRateMatching::Off,
+            ..settings()
+        };
+        let p = plan(
+            &info((24, 1), DynamicRange::Sdr),
+            Some(&caps()),
+            Some(&policy()),
+            off,
+        );
+        assert_eq!(
+            (p.mode, p.vrr, p.rate_note.as_str()),
+            (None, None, "None (setting Off)")
+        );
+        let p = plan(
+            &info((60, 1), DynamicRange::Sdr),
+            Some(&caps()),
+            Some(&policy()),
+            settings(),
+        );
         assert_eq!((p.mode, p.rate_note.as_str()), (None, "None"));
     }
 
@@ -183,37 +248,70 @@ mod tests {
     fn seamless_asks_for_vrr_not_a_mode() {
         let mut c = caps();
         c.vrr = Some((48.0, 120.0));
-        let s = Settings { match_frame_rate: FrameRateMatching::SeamlessOnly, ..settings() };
-        let p = plan(&info((24, 1), DynamicRange::Sdr), Some(&c), Some(&policy()), s);
+        let s = Settings {
+            match_frame_rate: FrameRateMatching::SeamlessOnly,
+            ..settings()
+        };
+        let p = plan(
+            &info((24, 1), DynamicRange::Sdr),
+            Some(&c),
+            Some(&policy()),
+            s,
+        );
         assert_eq!(p.mode, None);
-        assert_eq!(p.vrr, Some(VrrPlan { refresh: 48.0, repeat: 2 }));
+        assert_eq!(
+            p.vrr,
+            Some(VrrPlan {
+                refresh: 48.0,
+                repeat: 2
+            })
+        );
     }
 
     #[test]
     fn no_display_no_switch() {
-        let p = plan(&info((24, 1), DynamicRange::Hdr10), None, Some(&policy()), settings());
+        let p = plan(
+            &info((24, 1), DynamicRange::Hdr10),
+            None,
+            Some(&policy()),
+            settings(),
+        );
         assert_eq!((p.mode, p.vrr, p.hdr), (None, None, None));
         assert_eq!(p.rate_note, "None");
         // Sound only: nothing at all.
         let mut i = info((0, 1), DynamicRange::Sdr);
         i.width = 0;
-        assert_eq!(plan(&i, Some(&caps()), Some(&policy()), settings()).rate_note, "");
+        assert_eq!(
+            plan(&i, Some(&caps()), Some(&policy()), settings()).rate_note,
+            ""
+        );
     }
 
     #[test]
     fn hdr_follows_the_video_when_the_tv_takes_it() {
         let mut i = info((24, 1), DynamicRange::Hdr10);
-        i.mastering = Some(HdrMastering { max_nits: 1000.0, ..Default::default() });
+        i.mastering = Some(HdrMastering {
+            max_nits: 1000.0,
+            ..Default::default()
+        });
         let p = plan(&i, Some(&caps()), Some(&policy()), settings());
         let h = p.hdr.unwrap();
-        assert_eq!((h.signal, h.name.as_str(), h.mastering.max_nits), (DynamicRange::Hdr10, "HDR10", 1000.0));
+        assert_eq!(
+            (h.signal, h.name.as_str(), h.mastering.max_nits),
+            (DynamicRange::Hdr10, "HDR10", 1000.0)
+        );
         assert_eq!(p.signal_note, "");
     }
 
     #[test]
     fn hdr_falls_back_to_sdr_and_says_why() {
-        let note = |c: &DisplayCaps, s: Settings, range| plan(&info((24, 1), range), Some(c), Some(&policy()), s).signal_note;
-        let off = Settings { hdr: HdrMode::Off, ..settings() };
+        let note = |c: &DisplayCaps, s: Settings, range| {
+            plan(&info((24, 1), range), Some(c), Some(&policy()), s).signal_note
+        };
+        let off = Settings {
+            hdr: HdrMode::Off,
+            ..settings()
+        };
         assert!(note(&caps(), off, DynamicRange::Hdr10).ends_with("HDR is Off"));
         // The TV takes HDR10 but not HLG.
         assert!(note(&caps(), settings(), DynamicRange::Hlg).ends_with("the TV doesn't accept HLG"));

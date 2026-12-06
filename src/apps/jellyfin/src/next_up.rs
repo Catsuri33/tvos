@@ -8,9 +8,9 @@
 //! signing out takes it off Home.
 
 use crate::api::{Api, Item};
-use tvos_http::Error;
 use std::path::{Path, PathBuf};
 use tvos_app::{Channel, ChannelKind, ContentItem};
+use tvos_http::Error;
 
 /// The channel's id, unique within the app.
 pub const CHANNEL: &str = "next-up";
@@ -28,7 +28,9 @@ pub fn uri(id: &str) -> String {
 
 /// The item a `jellyfin://item/<id>` URI names.
 pub fn item_of(uri: &str) -> Option<&str> {
-    uri.strip_prefix(ITEM_URI).map(|id| id.trim_end_matches('/')).filter(|id| !id.is_empty() && !id.contains('/'))
+    uri.strip_prefix(ITEM_URI)
+        .map(|id| id.trim_end_matches('/'))
+        .filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
 /// Where the cards' stills are kept: Home reads them while Jellyfin isn't
@@ -73,7 +75,9 @@ pub fn fetch(api: &Api, dir: &Path) -> Result<Vec<(Item, Option<PathBuf>)>, Erro
 
 /// Delete the stills of episodes that aren't in `kept`.
 fn forget_others(dir: &Path, kept: &[(Item, Option<PathBuf>)]) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in rd.filter_map(|e| e.ok()) {
         let p = e.path();
         if !kept.iter().any(|(_, s)| s.as_deref() == Some(p.as_path())) {
@@ -106,7 +110,11 @@ pub fn channel(items: &[(Item, Option<PathBuf>)]) -> Channel {
             .iter()
             .map(|(i, still)| ContentItem {
                 id: i.id.clone(),
-                title: if i.series_name.is_empty() { i.name.clone() } else { i.series_name.clone() },
+                title: if i.series_name.is_empty() {
+                    i.name.clone()
+                } else {
+                    i.series_name.clone()
+                },
                 subtitle: episode_line(i),
                 uri: uri(&i.id),
                 image: still.as_ref().map(|p| p.to_string_lossy().into_owned()),
@@ -134,9 +142,10 @@ mod tests {
     #[test]
     fn the_row_names_the_show_and_opens_the_episode() {
         let id = "0123456789abcdef0123456789abcdef";
-        let items = vec![
-            (episode(id, "Severance", 2, 4, "Woe's Hollow"), Some(PathBuf::from("/data/app-data/tvos.jellyfin/next-up/x.jpg"))),
-        ];
+        let items = vec![(
+            episode(id, "Severance", 2, 4, "Woe's Hollow"),
+            Some(PathBuf::from("/data/app-data/tvos.jellyfin/next-up/x.jpg")),
+        )];
         let c = channel(&items);
         assert_eq!((c.id.as_str(), c.kind), (CHANNEL, ChannelKind::UpNext));
         let card = &c.items[0];
@@ -144,7 +153,10 @@ mod tests {
         assert_eq!(card.subtitle, "S2 · E4 · Woe's Hollow");
         assert_eq!(card.uri, format!("jellyfin://item/{id}"));
         assert_eq!(card.progress, Some(0.25), "left a quarter of the way in");
-        assert_eq!(card.image.as_deref(), Some("/data/app-data/tvos.jellyfin/next-up/x.jpg"));
+        assert_eq!(
+            card.image.as_deref(),
+            Some("/data/app-data/tvos.jellyfin/next-up/x.jpg")
+        );
         assert_eq!(item_of(&card.uri), Some(id));
     }
 

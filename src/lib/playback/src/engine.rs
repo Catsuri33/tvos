@@ -37,7 +37,10 @@ use std::time::Duration;
 use tvos_av::{Frame, Media, Pcm, Transfer};
 use tvos_http::stream::{Cancel, Stream};
 use tvos_ipc::*;
-use tvos_media::video::{mono_ns, ClockPoint, Encoding, Kind, PlaneFrame as RingPlaneFrame, Ring, SubtitleLayer, Surface as RingSurface};
+use tvos_media::video::{
+    mono_ns, ClockPoint, Encoding, Kind, PlaneFrame as RingPlaneFrame, Ring, SubtitleLayer,
+    Surface as RingSurface,
+};
 
 /// Video frames buffered ahead, in memory: frames at the screen's size.
 const RING_BUDGET_BYTES: usize = 160 << 20;
@@ -193,10 +196,16 @@ struct SentVolume {
 /// not ours, full level), except one the shell sent for this output and
 /// hasn't saved yet. The sent one is forgotten once the file agrees, the
 /// output changes, or after SENT_VOLUME_US.
-fn volume_now(saved: Option<u32>, output: Option<&str>, sent: &mut Option<SentVolume>, now: std::time::Instant) -> Option<u32> {
+fn volume_now(
+    saved: Option<u32>,
+    output: Option<&str>,
+    sent: &mut Option<SentVolume>,
+    now: std::time::Instant,
+) -> Option<u32> {
     if let Some(v) = sent {
         let stale = now.saturating_duration_since(v.at) > Duration::from_micros(SENT_VOLUME_US);
-        if saved.is_none() || saved == Some(v.percent) || output != Some(v.output.as_str()) || stale {
+        if saved.is_none() || saved == Some(v.percent) || output != Some(v.output.as_str()) || stale
+        {
             *sent = None;
         } else {
             return Some(v.percent);
@@ -227,7 +236,12 @@ impl Shared {
             _ => 1.0,
         };
         if self.gain.swap(g.to_bits(), Ordering::Relaxed) != g.to_bits() {
-            log::info!("sound: volume {}", percent.map(|p| format!("{p}%")).unwrap_or_else(|| "full (not ours)".into()));
+            log::info!(
+                "sound: volume {}",
+                percent
+                    .map(|p| format!("{p}%"))
+                    .unwrap_or_else(|| "full (not ours)".into())
+            );
         }
     }
 
@@ -258,7 +272,12 @@ impl Shared {
     /// under the clock's lock, which a pause takes to stop it, so a clock
     /// set for sound written just before a pause can't start it again.
     /// `sound`: the sound thread drives it from now on.
-    fn run_clock_if(&self, gen: Option<u64>, sound: bool, make: impl FnOnce(&ClockPoint) -> ClockPoint) -> bool {
+    fn run_clock_if(
+        &self,
+        gen: Option<u64>,
+        sound: bool,
+        make: impl FnOnce(&ClockPoint) -> ClockPoint,
+    ) -> bool {
         let mut clock = self.clock.lock().unwrap();
         if !self.playing.load(Ordering::Acquire)
             || gen.is_some_and(|g| self.generation.load(Ordering::Acquire) != g)
@@ -278,7 +297,11 @@ impl Shared {
     fn run_system_clock(&self, gen: Option<u64>) -> bool {
         self.run_clock_if(gen, false, |c| {
             let now = mono_ns();
-            ClockPoint { media_ns: c.at(now), mono_ns: now, rate: 1 }
+            ClockPoint {
+                media_ns: c.at(now),
+                mono_ns: now,
+                rate: 1,
+            }
         })
     }
 
@@ -287,7 +310,10 @@ impl Shared {
     /// sound takes over.
     fn play_without_sound(&self, gen: u64) {
         if self.clock.lock().unwrap().rate == 0 && self.run_system_clock(Some(gen)) {
-            log::info!("sound: none yet at {} ms, the system clock runs", self.now_us() / 1000);
+            log::info!(
+                "sound: none yet at {} ms, the system clock runs",
+                self.now_us() / 1000
+            );
         }
     }
 
@@ -316,12 +342,22 @@ struct Merger {
 
 impl Merger {
     fn new() -> Self {
-        Self { fmt: AudioFormat::default(), pts: 0, data: Vec::new() }
+        Self {
+            fmt: AudioFormat::default(),
+            pts: 0,
+            data: Vec::new(),
+        }
     }
 
     /// Add `samples` (at `pts`, in format `f`); `out` gets each chunk
     /// completed.
-    fn push(&mut self, pts: i64, samples: &[u8], f: AudioFormat, mut out: impl FnMut(i64, Vec<u8>)) {
+    fn push(
+        &mut self,
+        pts: i64,
+        samples: &[u8],
+        f: AudioFormat,
+        mut out: impl FnMut(i64, Vec<u8>),
+    ) {
         if !self.data.is_empty() {
             if f != self.fmt {
                 self.data.clear(); // another format: a seek follows, nothing of it plays
@@ -372,7 +408,14 @@ fn queue_audio(sh: &Shared, gen: u64, pts: i64, data: Vec<u8>, f: &AudioFormat) 
 /// A new frame ring of `kind` for the screen `out` (so no frame made for
 /// the old one is shown), keeping the generation and clock; the shell is
 /// told to show it. False if it can't be made.
-fn make_ring(sh: &Shared, media: &mut Pipeline, kind: Kind, out: OutSize, gen: u64, frame_us: i64) -> bool {
+fn make_ring(
+    sh: &Shared,
+    media: &mut Pipeline,
+    kind: Kind,
+    out: OutSize,
+    gen: u64,
+    frame_us: i64,
+) -> bool {
     let (w, h, signal, _) = out;
     let slots = match kind {
         Kind::Planes => PLANE_SLOTS,
@@ -405,7 +448,11 @@ fn make_ring(sh: &Shared, media: &mut Pipeline, kind: Kind, out: OutSize, gen: u
                 DynamicRange::Hlg => Transfer::Hlg,
             });
             log::info!("video: {w}x{h}, {slots} frames ahead, {signal:?} signal, {kind:?}");
-            (sh.send)(PlayerEvent::Video { path: path.to_string_lossy().into(), width: w, height: h });
+            (sh.send)(PlayerEvent::Video {
+                path: path.to_string_lossy().into(),
+                width: w,
+                height: h,
+            });
             true
         }
         Err(e) => {
@@ -420,7 +467,11 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
     let mut preroll_us = i64::MIN;
     let mut gen = sh.generation.load(Ordering::Relaxed);
     let fps = media.info().fps;
-    let frame_us = if fps.0 > 0 { fps.1 as i64 * 1_000_000 / fps.0 as i64 } else { 40_000 };
+    let frame_us = if fps.0 > 0 {
+        fps.1 as i64 * 1_000_000 / fps.0 as i64
+    } else {
+        40_000
+    };
     let mut stats = (0u64, 0u64); // video frames, audio chunks
     let mut merger = Merger::new();
     let mut errors_logged = 0u64;
@@ -480,7 +531,9 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                     Ok(()) => log::info!("tracks: {r:?}"),
                     Err(e) => {
                         log::warn!("tracks: {r:?} failed: {e}");
-                        (sh.send)(PlayerEvent::Notice { message: format!("Can't switch tracks: {e}") });
+                        (sh.send)(PlayerEvent::Notice {
+                            message: format!("Can't switch tracks: {e}"),
+                        });
                     }
                 }
             }
@@ -491,7 +544,12 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 match choose_audio(&mut media, out.as_ref(), sh.pcm_rates.as_deref()) {
                     Ok(f) => {
                         if f != sh.fmt() {
-                            log::info!("sound: now {} Hz, {} channels, {}", f.rate, f.channels, f.label());
+                            log::info!(
+                                "sound: now {} Hz, {} channels, {}",
+                                f.rate,
+                                f.channels,
+                                f.label()
+                            );
                         }
                         *sh.audio_format.lock().unwrap() = f;
                     }
@@ -501,7 +559,9 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
             // A list that changed (and the track shown with it) is told
             // whole.
             if let Some(tracks) = media.take_subtitles() {
-                (sh.send)(PlayerEvent::Subtitles { tracks: tracks.iter().map(to_track).collect() });
+                (sh.send)(PlayerEvent::Subtitles {
+                    tracks: tracks.iter().map(to_track).collect(),
+                });
             }
             let (audio, subtitle) = media.selected();
             (sh.send)(PlayerEvent::Tracks { audio, subtitle });
@@ -512,7 +572,9 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
         if let Some(to) = seek {
             if let Err(e) = media.seek(to) {
                 log::warn!("seek to {} ms failed: {e}", to / 1000);
-                (sh.send)(PlayerEvent::Notice { message: format!("Can't seek here: {e}") });
+                (sh.send)(PlayerEvent::Notice {
+                    message: format!("Can't seek here: {e}"),
+                });
             }
             gen = match sh.ring.lock().unwrap().as_ref() {
                 Some(r) => r.flush(),
@@ -532,8 +594,13 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
             sh.last_video_pts.store(to, Ordering::Relaxed);
             // The clock holds at the new position until sound moves it;
             // without a sound device, it runs from there.
-            let rate = (sh.playing.load(Ordering::Relaxed) && !sh.pcm_open.load(Ordering::Relaxed)) as i64;
-            sh.set_clock(ClockPoint { media_ns: to * 1000, mono_ns: mono_ns(), rate });
+            let rate =
+                (sh.playing.load(Ordering::Relaxed) && !sh.pcm_open.load(Ordering::Relaxed)) as i64;
+            sh.set_clock(ClockPoint {
+                media_ns: to * 1000,
+                mono_ns: mono_ns(),
+                rate,
+            });
             let mut pending = sh.seek_to.lock().unwrap();
             // A newer request made meanwhile is handled next time round.
             if *pending == Some(to) {
@@ -572,7 +639,10 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 // Already late while playing: converting it would only make
                 // the next ones later and starve the sound (the same thread
                 // reads it). Skip it; the shell shows the next one in time.
-                if sh.playing.load(Ordering::Relaxed) && !sh.seeking() && pts + frame_us < sh.now_us() {
+                if sh.playing.load(Ordering::Relaxed)
+                    && !sh.seeking()
+                    && pts + frame_us < sh.now_us()
+                {
                     let n = sh.frames_skipped.fetch_add(1, Ordering::Relaxed) + 1;
                     if n == 1 || n.is_multiple_of(100) {
                         log::warn!("video: {n} late frames skipped (conversion can't keep up)");
@@ -589,14 +659,28 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 // A display plane when the shell takes one and nothing about
                 // this frame needs the CPU; else pixels. The ring follows.
                 if let Some(out) = out_size {
-                    let blocker = if !out.3 { None } else { export_failed.clone().or_else(|| media.plane_blocker()) };
-                    let want_kind = if out.3 && blocker.is_none() { Kind::Planes } else { Kind::Pixels };
-                    *sh.plane.lock().unwrap() = (want_kind == Kind::Planes, blocker.clone().unwrap_or_default());
+                    let blocker = if !out.3 {
+                        None
+                    } else {
+                        export_failed.clone().or_else(|| media.plane_blocker())
+                    };
+                    let want_kind = if out.3 && blocker.is_none() {
+                        Kind::Planes
+                    } else {
+                        Kind::Pixels
+                    };
+                    *sh.plane.lock().unwrap() = (
+                        want_kind == Kind::Planes,
+                        blocker.clone().unwrap_or_default(),
+                    );
                     if want_kind != kind {
-                        log::info!("video: {}", match &blocker {
-                            None => "frames go on a display plane".to_string(),
-                            Some(why) => format!("frames converted by the CPU: {why}"),
-                        });
+                        log::info!(
+                            "video: {}",
+                            match &blocker {
+                                None => "frames go on a display plane".to_string(),
+                                Some(why) => format!("frames converted by the CPU: {why}"),
+                            }
+                        );
                         if kind == Kind::Planes {
                             stale_bank = Some(bank);
                         }
@@ -609,7 +693,9 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                         (subs, sub_rows) = (None, vec![(0, 0); 16]);
                     }
                 }
-                let Some(ring) = sh.ring.lock().unwrap().clone() else { continue };
+                let Some(ring) = sh.ring.lock().unwrap().clone() else {
+                    continue;
+                };
                 // Wait for a free slot: the shell frees them as it shows frames.
                 let slot = loop {
                     if let Some(i) = ring.acquire() {
@@ -618,7 +704,12 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                     // A seek, a new ring, or new output settings (another ring
                     // to make): this frame won't go into this one.
                     if sh.interrupted()
-                        || sh.ring.lock().unwrap().as_ref().is_none_or(|r| !Arc::ptr_eq(r, &ring))
+                        || sh
+                            .ring
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .is_none_or(|r| !Arc::ptr_eq(r, &ring))
                         || *sh.out_size.lock().unwrap() != out_size
                     {
                         break None;
@@ -673,7 +764,9 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                                         let stride = ring.stride();
                                         let (y0, y1) = sub_rows[b as usize];
                                         buf[y0 as usize * stride..y1 as usize * stride].fill(0);
-                                        let layer = media.draw_subtitles(buf, stride).map(|rows| SubtitleLayer { buffer: b, rows });
+                                        let layer = media
+                                            .draw_subtitles(buf, stride)
+                                            .map(|rows| SubtitleLayer { buffer: b, rows });
                                         sub_rows[b as usize] = layer.map_or((0, 0), |l| l.rows);
                                         subs = Some((sig, layer));
                                         layer
@@ -750,7 +843,8 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                             continue;
                         }
                     } else {
-                        let skip = ((preroll_us - pts) * f.rate as i64 / 1_000_000) as usize * f.frame_bytes();
+                        let skip = ((preroll_us - pts) * f.rate as i64 / 1_000_000) as usize
+                            * f.frame_bytes();
                         if skip >= samples.len() {
                             continue;
                         }
@@ -768,7 +862,11 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                     queue_audio(&sh, gen, p, d, &merger.fmt);
                     stats.1 += 1;
                 }
-                log::info!("decoded to the end: {} video frames, {} audio chunks", stats.0, stats.1);
+                log::info!(
+                    "decoded to the end: {} video frames, {} audio chunks",
+                    stats.0,
+                    stats.1
+                );
                 sh.eof.store(true, Ordering::Relaxed);
                 sh.audio_cv.notify_all();
             }
@@ -778,7 +876,9 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 // skipped in tav.c).
                 if !(sh.closed)() {
                     log::error!("decode error: {e}");
-                    (sh.send)(PlayerEvent::Error { message: format!("Can't play this: {e}") });
+                    (sh.send)(PlayerEvent::Error {
+                        message: format!("Can't play this: {e}"),
+                    });
                 }
                 sh.eof.store(true, Ordering::Relaxed);
                 sh.stop.store(true, Ordering::Relaxed);
@@ -792,7 +892,10 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
 /// picture gets to the screen, how the sound leaves.
 pub fn summary(s: &PlaybackStats) -> String {
     let t = s.position_ms / 1000;
-    let mut parts = vec![format!("at {}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60), format!("clock {}", s.clock)];
+    let mut parts = vec![
+        format!("at {}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60),
+        format!("clock {}", s.clock),
+    ];
     if let Some(v) = &s.video {
         parts.push(format!(
             "{} {} {}x{} {:.3} fps, {}",
@@ -801,16 +904,29 @@ pub fn summary(s: &PlaybackStats) -> String {
             v.width,
             v.height,
             v.frame_rate,
-            if v.gpu { "GPU decode" } else { "software decode" }
+            if v.gpu {
+                "GPU decode"
+            } else {
+                "software decode"
+            }
         ));
         parts.push(if v.plane {
             format!("{} on a display plane", v.frame_format)
         } else if v.plane_note.is_empty() {
-            format!("{} converted by the CPU to {}x{}", v.frame_format, v.output_width, v.output_height)
+            format!(
+                "{} converted by the CPU to {}x{}",
+                v.frame_format, v.output_width, v.output_height
+            )
         } else {
-            format!("{} converted by the CPU to {}x{} ({})", v.frame_format, v.output_width, v.output_height, v.plane_note)
+            format!(
+                "{} converted by the CPU to {}x{} ({})",
+                v.frame_format, v.output_width, v.output_height, v.plane_note
+            )
         });
-        parts.push(format!("{} decoded, {} queued, {} skipped late", v.frames_decoded, v.frames_queued, v.frames_skipped));
+        parts.push(format!(
+            "{} decoded, {} queued, {} skipped late",
+            v.frames_decoded, v.frames_queued, v.frames_skipped
+        ));
         if !v.tone_mapping.is_empty() {
             parts.push(format!("tone mapping {}", v.tone_mapping));
         }
@@ -846,7 +962,9 @@ fn take_back(written: &mut VecDeque<Chunk>, delay_us: i64, f: &AudioFormat) -> V
     let mut back = VecDeque::new();
     let mut left = (delay_us.max(0) * f.rate as i64 / 1_000_000) as usize * f.frame_bytes();
     while left > 0 {
-        let Some((g, pts, mut data)) = written.pop_back() else { break };
+        let Some((g, pts, mut data)) = written.pop_back() else {
+            break;
+        };
         if data.len() <= left || f.passthrough.is_some() {
             left = left.saturating_sub(data.len());
             back.push_front((g, pts, data));
@@ -885,7 +1003,9 @@ fn audio_loop(sh: Arc<Shared>) {
         // format (passthrough or not, chosen again when either changes).
         let f = sh.fmt();
         let want = sh.sink.lock().unwrap().clone().map(|s| (s, f));
-        if pcm.as_ref().map(|p| (&p.0, &p.1)) != want.as_ref().map(|w| (&w.0, &w.1)) && failed != want {
+        if pcm.as_ref().map(|p| (&p.0, &p.1)) != want.as_ref().map(|w| (&w.0, &w.1))
+            && failed != want
+        {
             pcm = None;
             sh.audio_clock.store(false, Ordering::Relaxed);
             written.clear();
@@ -906,7 +1026,9 @@ fn audio_loop(sh: Arc<Shared>) {
                     }
                     Err(e) => {
                         log::warn!("sound: can't open {}: {e}", s.pcm);
-                        (sh.send)(PlayerEvent::Notice { message: format!("No sound: {e}") });
+                        (sh.send)(PlayerEvent::Notice {
+                            message: format!("No sound: {e}"),
+                        });
                         failed = want.clone();
                     }
                 }
@@ -954,7 +1076,11 @@ fn audio_loop(sh: Arc<Shared>) {
                 // Nothing is in the device yet and this sound is ahead of
                 // the clock: writing it now would jump over the picture
                 // before it. (The lip-sync delay alone holds nothing.)
-                let first = q.chunks.front().filter(|c| c.0 == gen && written.is_empty() && sh.has_video).map(|c| c.1);
+                let first = q
+                    .chunks
+                    .front()
+                    .filter(|c| c.0 == gen && written.is_empty() && sh.has_video)
+                    .map(|c| c.1);
                 if let (Some(pts), Some((sink, _, _))) = (first, &pcm) {
                     let due = pts + sink.delay_ms as i64 * 1000;
                     let ahead = if held { due } else { due.min(pts) } - sh.now_us();
@@ -973,7 +1099,8 @@ fn audio_loop(sh: Arc<Shared>) {
                         Some(c)
                     }
                     None => {
-                        if sh.eof.load(Ordering::Relaxed) && !sh.audio_done.load(Ordering::Relaxed) {
+                        if sh.eof.load(Ordering::Relaxed) && !sh.audio_done.load(Ordering::Relaxed)
+                        {
                             drop(q);
                             if let Some((_, _, p)) = &mut pcm {
                                 p.drain();
@@ -993,7 +1120,9 @@ fn audio_loop(sh: Arc<Shared>) {
                 (c, false)
             }
         };
-        let Some((cgen, pts, mut samples)) = chunk else { continue };
+        let Some((cgen, pts, mut samples)) = chunk else {
+            continue;
+        };
         if cgen != gen {
             continue;
         }
@@ -1017,7 +1146,11 @@ fn audio_loop(sh: Arc<Shared>) {
         let heard = end - delay + sink.delay_ms as i64 * 1000;
         // Not after a pause or while a seek is pending (this chunk is from
         // the old position): checked under the clock's lock.
-        sh.run_clock_if(Some(gen), true, |_| ClockPoint { media_ns: heard * 1000, mono_ns: mono_ns(), rate: 1 });
+        sh.run_clock_if(Some(gen), true, |_| ClockPoint {
+            media_ns: heard * 1000,
+            mono_ns: mono_ns(),
+            rate: 1,
+        });
         written.push_back((cgen, pts, samples));
         written_us += dur;
         while written.len() > 1 && written_us - f.us(written[0].2.len()) >= WRITTEN_KEEP_US {
@@ -1039,7 +1172,10 @@ fn subtitle_font() -> Option<String> {
 /// the title: "Sous-titres français forcés").
 fn is_forced(t: &tvos_av::Track) -> bool {
     let title = t.title.as_deref().unwrap_or("").to_lowercase();
-    t.forced || ["forced", "forcé", "forzad", "erzwungen", "forçad"].iter().any(|w| title.contains(w))
+    t.forced
+        || ["forced", "forcé", "forzad", "erzwungen", "forçad"]
+            .iter()
+            .any(|w| title.contains(w))
 }
 
 fn to_track(t: &tvos_av::Track) -> Track {
@@ -1056,7 +1192,6 @@ fn to_track(t: &tvos_av::Track) -> Track {
     }
 }
 
-
 /// The rate to open the output at: the content's if the policy allows it
 /// and the device takes it, else 48 kHz, else the device's highest. A
 /// Bluetooth stream runs at the one rate agreed when it connected; HDMI,
@@ -1067,7 +1202,11 @@ pub fn output_rate(content: u32, policy_rates: Option<&[u32]>, device_rates: &[u
         _ => 48000,
     };
     if !device_rates.is_empty() && !device_rates.contains(&rate) {
-        rate = if device_rates.contains(&48000) { 48000 } else { device_rates.iter().copied().max().unwrap_or(48000) };
+        rate = if device_rates.contains(&48000) {
+            48000
+        } else {
+            device_rates.iter().copied().max().unwrap_or(48000)
+        };
     }
     rate
 }
@@ -1103,12 +1242,27 @@ fn passthrough_label(mode: &str) -> &'static str {
 /// through if the output takes it, else PCM with as many channels as it
 /// takes (Stereo setting: 2), at the content's rate if audio-formats.toml
 /// allows it, unless its PCM settings fix the rate or the sample size.
-fn choose_audio(media: &mut Pipeline, out: Option<&ActiveOutput>, pcm_rates: Option<&[u32]>) -> Result<AudioFormat, String> {
+fn choose_audio(
+    media: &mut Pipeline,
+    out: Option<&ActiveOutput>,
+    pcm_rates: Option<&[u32]>,
+) -> Result<AudioFormat, String> {
     let i = media.info();
-    let Some((codec, ch, src_rate, _)) = &i.audio else { return Ok(AudioFormat::default()) };
-    if let Some(mode) = out.and_then(|o| passthrough_mode(codec, &i.details.audio_profile, &o.passthrough)) {
+    let Some((codec, ch, src_rate, _)) = &i.audio else {
+        return Ok(AudioFormat::default());
+    };
+    if let Some(mode) =
+        out.and_then(|o| passthrough_mode(codec, &i.details.audio_profile, &o.passthrough))
+    {
         match media.set_passthrough(Some(mode)) {
-            Ok(Some((rate, channels))) => return Ok(AudioFormat { rate, channels, bits: 16, passthrough: Some(mode) }),
+            Ok(Some((rate, channels))) => {
+                return Ok(AudioFormat {
+                    rate,
+                    channels,
+                    bits: 16,
+                    passthrough: Some(mode),
+                })
+            }
             Ok(None) => {}
             Err(e) => log::warn!("sound: can't pass {mode} through, decoding it: {e}"),
         }
@@ -1116,15 +1270,27 @@ fn choose_audio(media: &mut Pipeline, out: Option<&ActiveOutput>, pcm_rates: Opt
     media.set_passthrough(None)?;
     let max_ch = out.map(|s| s.max_channels).unwrap_or(2);
     let rate = match out {
-        Some(ActiveOutput { fixed_rate: Some(r), .. }) => *r,
-        s => output_rate(*src_rate, pcm_rates, s.map(|s| s.rates.as_slice()).unwrap_or(&[])),
+        Some(ActiveOutput {
+            fixed_rate: Some(r),
+            ..
+        }) => *r,
+        s => output_rate(
+            *src_rate,
+            pcm_rates,
+            s.map(|s| s.rates.as_slice()).unwrap_or(&[]),
+        ),
     };
     let bits = match out {
         Some(s) => output_bits(s.fixed_bits, &i.details.audio_sample_format, &s.bits),
         None => 16,
     };
     let used = media.set_audio_output(rate, (*ch).min(max_ch), bits)?;
-    Ok(AudioFormat { rate, channels: used, bits, passthrough: None })
+    Ok(AudioFormat {
+        rate,
+        channels: used,
+        bits,
+        passthrough: None,
+    })
 }
 
 /// Card and device of an ALSA "hw:C,D" name.
@@ -1138,7 +1304,15 @@ fn hw_device(pcm: &str) -> Option<(u32, u32)> {
 fn iec958_index(card: u32, device: u32) -> u32 {
     std::fs::read_to_string(format!("/proc/asound/card{card}/pcm{device}p/info"))
         .ok()
-        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("id: ")?.trim().strip_prefix("HDMI ")?.parse().ok()))
+        .and_then(|t| {
+            t.lines().find_map(|l| {
+                l.strip_prefix("id: ")?
+                    .trim()
+                    .strip_prefix("HDMI ")?
+                    .parse()
+                    .ok()
+            })
+        })
         .unwrap_or(0)
 }
 
@@ -1146,7 +1320,8 @@ fn iec958_index(card: u32, device: u32) -> u32 {
 /// output marked non-audio, PCM through plughw: (it converts if it must).
 fn open_pcm(s: &Sink, f: &AudioFormat) -> Result<(Pcm, String), String> {
     if f.passthrough.is_some() {
-        let (card, device) = hw_device(&s.pcm).ok_or_else(|| format!("{} can't take a bitstream", s.pcm))?;
+        let (card, device) =
+            hw_device(&s.pcm).ok_or_else(|| format!("{} can't take a bitstream", s.pcm))?;
         let ctl = iec958_index(card, device);
         let p = Pcm::open_iec(card, device, ctl, f.rate, f.channels)?;
         return Ok((p, format!("{} (IEC958 #{ctl}, non-audio)", s.pcm)));
@@ -1167,7 +1342,10 @@ fn tone_mapping(t: tvos_settings::ToneMapping) -> tvos_av::ToneMapping {
 
 fn tone_mapping_from(v: u8) -> tvos_av::ToneMapping {
     use tvos_av::ToneMapping as T;
-    [T::Natural, T::Bright, T::Filmic, T::Reference].into_iter().find(|t| *t as u8 == v).unwrap_or(T::Natural)
+    [T::Natural, T::Bright, T::Filmic, T::Reference]
+        .into_iter()
+        .find(|t| *t as u8 == v)
+        .unwrap_or(T::Natural)
 }
 
 /// The sample size to send: the device's Bit depth setting, else (Auto)
@@ -1209,9 +1387,21 @@ struct ActiveOutput {
 impl ActiveOutput {
     /// Its volume now, from the settings file (fresher than audiod's
     /// report); None: full level.
-    fn volume(&self, settings: &tvos_settings::Settings, policy: Option<&tvos_policy::VolumePolicy>) -> Option<u32> {
+    fn volume(
+        &self,
+        settings: &tvos_settings::Settings,
+        policy: Option<&tvos_policy::VolumePolicy>,
+    ) -> Option<u32> {
         let v = policy?;
-        self.software_volume.then(|| v.percent(settings.audio_devices.get(&self.id).and_then(|d| d.volume_percent), self.kind))
+        self.software_volume.then(|| {
+            v.percent(
+                settings
+                    .audio_devices
+                    .get(&self.id)
+                    .and_then(|d| d.volume_percent),
+                self.kind,
+            )
+        })
     }
 }
 
@@ -1229,10 +1419,14 @@ pub fn scale(samples: &mut [u8], bits: u32, channels: usize, from: f32, to: f32)
         for x in fr.chunks_exact_mut(width) {
             if width == 2 {
                 let v = i16::from_le_bytes([x[0], x[1]]) as f64 * g;
-                x.copy_from_slice(&(v.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16).to_le_bytes());
+                x.copy_from_slice(
+                    &(v.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16).to_le_bytes(),
+                );
             } else {
                 let v = i32::from_le_bytes([x[0], x[1], x[2], x[3]]) as f64 * g;
-                x.copy_from_slice(&(v.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32).to_le_bytes());
+                x.copy_from_slice(
+                    &(v.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32).to_le_bytes(),
+                );
             }
         }
     }
@@ -1247,18 +1441,22 @@ static AUDIOD_NEW: AtomicBool = AtomicBool::new(false);
 /// Follow audiod's status (subscribed: it says when outputs or their
 /// settings change), forever, in its own thread.
 fn follow_audiod() {
-    let spawned = std::thread::Builder::new().name("audiod".into()).spawn(|| loop {
-        let Ok(mut c) = Connection::connect_wait("audiod", None) else { continue };
-        if c.send(&AudioRequest::Subscribe).is_ok() {
-            while let Ok(Some(AudioResponse::Status(s))) = c.recv::<AudioResponse>() {
-                *AUDIOD.lock().unwrap() = Some(active_of(s));
-                AUDIOD_NEW.store(true, Ordering::Release);
+    let spawned = std::thread::Builder::new()
+        .name("audiod".into())
+        .spawn(|| loop {
+            let Ok(mut c) = Connection::connect_wait("audiod", None) else {
+                continue;
+            };
+            if c.send(&AudioRequest::Subscribe).is_ok() {
+                while let Ok(Some(AudioResponse::Status(s))) = c.recv::<AudioResponse>() {
+                    *AUDIOD.lock().unwrap() = Some(active_of(s));
+                    AUDIOD_NEW.store(true, Ordering::Release);
+                }
             }
-        }
-        // Gone: what it said is kept (as when it was asked and didn't
-        // answer) until it is back.
-        log::warn!("sound: lost audiod; waiting for it");
-    });
+            // Gone: what it said is kept (as when it was asked and didn't
+            // answer) until it is back.
+            log::warn!("sound: lost audiod; waiting for it");
+        });
     if let Err(e) = spawned {
         log::error!("sound: can't follow audiod: {e}");
     }
@@ -1272,7 +1470,10 @@ fn active_sink() -> Result<Option<ActiveOutput>, String> {
     }
     let mut c = Connection::connect("audiod").map_err(|e| e.to_string())?;
     c.set_read_timeout(Some(Duration::from_secs(1))).ok();
-    match c.call::<_, AudioResponse>(&AudioRequest::Status).map_err(|e| e.to_string())? {
+    match c
+        .call::<_, AudioResponse>(&AudioRequest::Status)
+        .map_err(|e| e.to_string())?
+    {
         AudioResponse::Status(s) => Ok(active_of(s)),
         _ => Ok(None),
     }
@@ -1280,22 +1481,32 @@ fn active_sink() -> Result<Option<ActiveOutput>, String> {
 
 /// What the player needs of audiod's active output.
 fn active_of(s: AudioStatus) -> Option<ActiveOutput> {
-    s.active.and_then(|id| s.outputs.into_iter().find(|o| o.id == id)).and_then(|o| {
-        let f = &o.details.formats;
-        let rates = f.iter().find(|f| f.name == "LPCM").or(f.first()).map(|f| f.rates.clone()).unwrap_or_default();
-        Some(ActiveOutput {
-            sink: Sink { pcm: o.pcm?, delay_ms: o.delay_ms },
-            max_channels: o.max_pcm_channels,
-            rates,
-            bits: o.pcm_bits,
-            fixed_rate: o.pcm_rate,
-            fixed_bits: o.pcm_sample_bits,
-            passthrough: o.passthrough,
-            software_volume: o.volume_percent.is_some(),
-            id: o.id,
-            kind: o.kind,
+    s.active
+        .and_then(|id| s.outputs.into_iter().find(|o| o.id == id))
+        .and_then(|o| {
+            let f = &o.details.formats;
+            let rates = f
+                .iter()
+                .find(|f| f.name == "LPCM")
+                .or(f.first())
+                .map(|f| f.rates.clone())
+                .unwrap_or_default();
+            Some(ActiveOutput {
+                sink: Sink {
+                    pcm: o.pcm?,
+                    delay_ms: o.delay_ms,
+                },
+                max_channels: o.max_pcm_channels,
+                rates,
+                bits: o.pcm_bits,
+                fixed_rate: o.pcm_rate,
+                fixed_bits: o.pcm_sample_bits,
+                passthrough: o.passthrough,
+                software_volume: o.volume_percent.is_some(),
+                id: o.id,
+                kind: o.kind,
+            })
         })
-    })
 }
 
 // --------------------------------------------------------------- session --
@@ -1352,7 +1563,13 @@ impl Session {
             PlayerInput::Container { headers, .. } => {
                 let media = if remote {
                     let stream = Stream::open(uri, headers.clone(), closed.clone())?;
-                    Media::open_source(Box::new(Remote { stream, error: None }), true)?
+                    Media::open_source(
+                        Box::new(Remote {
+                            stream,
+                            error: None,
+                        }),
+                        true,
+                    )?
                 } else {
                     Media::open(path, true)?
                 };
@@ -1374,7 +1591,13 @@ impl Session {
             .unwrap_or_default();
         let forced = tracks
             .iter()
-            .find(|t| !t.audio && is_forced(t) && t.language.as_deref().is_some_and(|l| tvos_media::lang::same(l, &audio_lang)))
+            .find(|t| {
+                !t.audio
+                    && is_forced(t)
+                    && t.language
+                        .as_deref()
+                        .is_some_and(|l| tvos_media::lang::same(l, &audio_lang))
+            })
             .map(|t| t.id);
         // A custom input's own choice wins.
         let forced = media.default_subtitle().or(forced);
@@ -1403,18 +1626,29 @@ impl Session {
         };
         let audio_format = choose_audio(&mut media, sink.as_ref(), pcm_rates.as_deref())?;
         if audio_format.channels > 0 && sink.is_none() {
-            send(PlayerEvent::Notice { message: "No audio output: playing without sound".into() });
+            send(PlayerEvent::Notice {
+                message: "No audio output: playing without sound".into(),
+            });
         }
         let i = media.info();
         let duration_us = i.duration_us;
         let title = i
             .title
             .clone()
-            .or_else(|| std::path::Path::new(path).file_stem().filter(|_| !remote).map(|s| s.to_string_lossy().into_owned()))
+            .or_else(|| {
+                std::path::Path::new(path)
+                    .file_stem()
+                    .filter(|_| !remote)
+                    .map(|s| s.to_string_lossy().into_owned())
+            })
             .unwrap_or_else(|| "Untitled".into());
         let (fps_num, fps_den) = i.fps;
         let decoder = if i.video.is_some() {
-            format!("{} ({})", i.video_codec, if i.hw { "GPU" } else { "software" })
+            format!(
+                "{} ({})",
+                i.video_codec,
+                if i.hw { "GPU" } else { "software" }
+            )
         } else {
             String::new()
         };
@@ -1444,18 +1678,29 @@ impl Session {
             decoder,
         };
         let settings = tvos_settings::Reader::new().get().clone();
-        let volume = sink.as_ref().and_then(|o| o.volume(&settings, volume_policy.as_ref()));
+        let volume = sink
+            .as_ref()
+            .and_then(|o| o.volume(&settings, volume_policy.as_ref()));
         let gain = match (volume, &volume_policy) {
             (Some(p), Some(v)) => v.gain(p),
             _ => 1.0,
         };
-        log::info!("sound: volume {}", volume.map(|p| format!("{p}%")).unwrap_or_else(|| "full (not ours)".into()));
+        log::info!(
+            "sound: volume {}",
+            volume
+                .map(|p| format!("{p}%"))
+                .unwrap_or_else(|| "full (not ours)".into())
+        );
         let sh = Arc::new(Shared {
             send,
             closed,
             ring: Mutex::new(None),
             out_size: Mutex::new(None),
-            clock: Mutex::new(ClockPoint { media_ns: 0, mono_ns: mono_ns(), rate: 0 }),
+            clock: Mutex::new(ClockPoint {
+                media_ns: 0,
+                mono_ns: mono_ns(),
+                rate: 0,
+            }),
             playing: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             seek_to: Mutex::new(None),
@@ -1464,7 +1709,10 @@ impl Session {
             audio_done: AtomicBool::new(false),
             audio_clock: AtomicBool::new(false),
             last_video_pts: AtomicI64::new(0),
-            audio: Mutex::new(AudioQueue { chunks: VecDeque::new(), queued_us: 0 }),
+            audio: Mutex::new(AudioQueue {
+                chunks: VecDeque::new(),
+                queued_us: 0,
+            }),
             audio_cv: Condvar::new(),
             sink: Mutex::new(sink.as_ref().map(|s| s.sink.clone())),
             audio_format: Mutex::new(audio_format),
@@ -1485,13 +1733,30 @@ impl Session {
         let mut threads = Vec::new();
         {
             let sh = sh.clone();
-            threads.push(std::thread::Builder::new().name("decode".into()).spawn(move || decode_loop(sh, media)).unwrap());
+            threads.push(
+                std::thread::Builder::new()
+                    .name("decode".into())
+                    .spawn(move || decode_loop(sh, media))
+                    .unwrap(),
+            );
         }
         if audio_format.channels > 0 {
             let sh = sh.clone();
-            threads.push(std::thread::Builder::new().name("sound".into()).spawn(move || audio_loop(sh)).unwrap());
+            threads.push(
+                std::thread::Builder::new()
+                    .name("sound".into())
+                    .spawn(move || audio_loop(sh))
+                    .unwrap(),
+            );
         }
-        Ok(Self { sh, threads, info, duration_us, ended: false, selected })
+        Ok(Self {
+            sh,
+            threads,
+            info,
+            duration_us,
+            ended: false,
+            selected,
+        })
     }
 
     fn position_ms(&self) -> u64 {
@@ -1514,7 +1779,9 @@ impl Session {
         if self.ended {
             return;
         }
-        let sound = self.sh.fmt().channels > 0 && self.sh.sink.lock().unwrap().is_some() && self.sh.pcm_open.load(Ordering::Relaxed);
+        let sound = self.sh.fmt().channels > 0
+            && self.sh.sink.lock().unwrap().is_some()
+            && self.sh.pcm_open.load(Ordering::Relaxed);
         if !sound {
             // (A seek pending sets it again, from its target.)
             self.sh.run_system_clock(None);
@@ -1529,7 +1796,11 @@ impl Session {
         self.sh.playing.store(false, Ordering::Release);
         self.sh.audio_clock.store(false, Ordering::Relaxed);
         let now = mono_ns();
-        let c = ClockPoint { media_ns: clock.at(now), mono_ns: now, rate: 0 };
+        let c = ClockPoint {
+            media_ns: clock.at(now),
+            mono_ns: now,
+            rate: 0,
+        };
         self.sh.publish_clock(&mut clock, c);
     }
 
@@ -1550,16 +1821,29 @@ impl Session {
         self.sh.audio_clock.store(false, Ordering::Relaxed);
         *self.sh.seek_to.lock().unwrap() = Some(to);
         let rate = self.sh.playing.load(Ordering::Relaxed) as i64;
-        self.sh.set_clock(ClockPoint { media_ns: to * 1000, mono_ns: mono_ns(), rate: if self.sh.fmt().channels > 0 { 0 } else { rate } });
+        self.sh.set_clock(ClockPoint {
+            media_ns: to * 1000,
+            mono_ns: mono_ns(),
+            rate: if self.sh.fmt().channels > 0 { 0 } else { rate },
+        });
     }
 
     /// What the information panel shows from the player's side.
     fn stats(&self) -> PlaybackStats {
-        let Some(i) = self.sh.details.lock().unwrap().clone() else { return PlaybackStats::default() };
+        let Some(i) = self.sh.details.lock().unwrap().clone() else {
+            return PlaybackStats::default();
+        };
         let d = &i.details;
         let kbps = |b: Option<u64>| b.map(|b| (b / 1000) as u32);
         let out = *self.sh.out_size.lock().unwrap();
-        let queued = self.sh.ring.lock().unwrap().as_ref().map(|r| r.queued() as u32).unwrap_or(0);
+        let queued = self
+            .sh
+            .ring
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|r| r.queued() as u32)
+            .unwrap_or(0);
         let sink = self.sh.sink.lock().unwrap().clone();
         // One lock, released at once: the decode thread takes it per frame.
         let plane = self.sh.plane.lock().unwrap().clone();
@@ -1581,9 +1865,17 @@ impl Session {
                 bitrate_kbps: kbps(d.video_bitrate),
                 gpu: i.hw,
                 gpu_driver: d.hw_driver.clone(),
-                kernel_driver: if i.hw { gpu_kernel_driver() } else { String::new() },
+                kernel_driver: if i.hw {
+                    gpu_kernel_driver()
+                } else {
+                    String::new()
+                },
                 threads: d.decode_threads,
-                frame_format: if d.frame_format == "vaapi" { d.frame_sw_format.clone() } else { d.frame_format.clone() },
+                frame_format: if d.frame_format == "vaapi" {
+                    d.frame_sw_format.clone()
+                } else {
+                    d.frame_format.clone()
+                },
                 output_width: out.map(|o| o.0).unwrap_or(0),
                 output_height: out.map(|o| o.1).unwrap_or(0),
                 frames_decoded: d.frames_decoded,
@@ -1593,21 +1885,25 @@ impl Session {
                 plane: plane.0,
                 plane_note: plane.1,
             }),
-            audio: i.audio.as_ref().map(|(codec, channels, rate, _)| AudioStats {
-                codec: codec.clone(),
-                profile: d.audio_profile.clone(),
-                channels: *channels,
-                layout: d.audio_layout.clone(),
-                sample_rate: *rate,
-                bitrate_kbps: kbps(d.audio_bitrate),
-                output_channels: self.sh.fmt().channels,
-                output_rate: self.sh.fmt().rate,
-                output_format: self.sh.fmt().label(),
-                device: sink.as_ref().map(|s| s.pcm.clone()),
-                device_delay_ms: (self.sh.pcm_delay_us.load(Ordering::Relaxed).max(0) / 1000) as u32,
-                lipsync_ms: sink.as_ref().map(|s| s.delay_ms).unwrap_or(0),
-                queued_ms: (self.sh.audio.lock().unwrap().queued_us.max(0) / 1000) as u32,
-            }),
+            audio: i
+                .audio
+                .as_ref()
+                .map(|(codec, channels, rate, _)| AudioStats {
+                    codec: codec.clone(),
+                    profile: d.audio_profile.clone(),
+                    channels: *channels,
+                    layout: d.audio_layout.clone(),
+                    sample_rate: *rate,
+                    bitrate_kbps: kbps(d.audio_bitrate),
+                    output_channels: self.sh.fmt().channels,
+                    output_rate: self.sh.fmt().rate,
+                    output_format: self.sh.fmt().label(),
+                    device: sink.as_ref().map(|s| s.pcm.clone()),
+                    device_delay_ms: (self.sh.pcm_delay_us.load(Ordering::Relaxed).max(0) / 1000)
+                        as u32,
+                    lipsync_ms: sink.as_ref().map(|s| s.delay_ms).unwrap_or(0),
+                    queued_ms: (self.sh.audio.lock().unwrap().queued_us.max(0) / 1000) as u32,
+                }),
             audio_tracks: d.audio_tracks,
             subtitle_tracks: d.subtitle_tracks,
             clock: if sound { "sound" } else { "system" }.into(),
@@ -1617,11 +1913,17 @@ impl Session {
 
     /// Ended: everything decoded, heard and shown.
     fn check_ended(&mut self) -> bool {
-        if self.ended || !self.sh.eof.load(Ordering::Relaxed) || !self.sh.playing.load(Ordering::Relaxed) {
+        if self.ended
+            || !self.sh.eof.load(Ordering::Relaxed)
+            || !self.sh.playing.load(Ordering::Relaxed)
+        {
             return false;
         }
-        let audio_ok = self.sh.fmt().channels == 0 || self.sh.audio_done.load(Ordering::Relaxed) || self.sh.sink.lock().unwrap().is_none();
-        let video_ok = !self.sh.has_video || self.sh.now_us() >= self.sh.last_video_pts.load(Ordering::Relaxed);
+        let audio_ok = self.sh.fmt().channels == 0
+            || self.sh.audio_done.load(Ordering::Relaxed)
+            || self.sh.sink.lock().unwrap().is_none();
+        let video_ok = !self.sh.has_video
+            || self.sh.now_us() >= self.sh.last_video_pts.load(Ordering::Relaxed);
         if audio_ok && video_ok {
             self.ended = true;
             self.pause();
@@ -1649,10 +1951,12 @@ fn gpu_kernel_driver() -> String {
         .unwrap_or_default()
 }
 
-
 #[cfg(test)]
 mod tests {
-    use super::{hw_device, output_bits, output_rate, passthrough_mode, scale, summary, take_back, volume_now, AudioFormat, Merger, SentVolume, Session, Sink};
+    use super::{
+        hw_device, output_bits, output_rate, passthrough_mode, scale, summary, take_back,
+        volume_now, AudioFormat, Merger, SentVolume, Session, Sink,
+    };
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
@@ -1677,7 +1981,12 @@ mod tests {
             plane_note: "subtitles are drawn into the picture".into(),
             ..Default::default()
         };
-        let s = PlaybackStats { position_ms: 3_725_000, clock: "sound".into(), video: Some(v), ..Default::default() };
+        let s = PlaybackStats {
+            position_ms: 3_725_000,
+            clock: "sound".into(),
+            video: Some(v),
+            ..Default::default()
+        };
         assert_eq!(
             summary(&s),
             "at 1:02:05 · clock sound · hevc Main 10 3840x2160 23.976 fps, GPU decode · p010le converted by the CPU to 3840x2160 (subtitles are drawn into the picture) · 240 decoded, 3 queued, 0 skipped late"
@@ -1689,19 +1998,33 @@ mod tests {
         // Stereo S16 at full scale, from 1.0 down to 0.5 over 4 frames.
         let mut s: Vec<u8> = [16000i16; 8].iter().flat_map(|v| v.to_le_bytes()).collect();
         scale(&mut s, 16, 2, 1.0, 0.5);
-        let v: Vec<i16> = s.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        let v: Vec<i16> = s
+            .chunks(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
         assert_eq!(v, [14000, 14000, 12000, 12000, 10000, 10000, 8000, 8000]);
         // S32, steady gain; full level leaves samples untouched.
-        let mut s: Vec<u8> = [-1_000_000i32, 1_000_000].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut s: Vec<u8> = [-1_000_000i32, 1_000_000]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
         scale(&mut s, 24, 1, 0.25, 0.25);
-        let v: Vec<i32> = s.chunks(4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let v: Vec<i32> = s
+            .chunks(4)
+            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
         assert_eq!(v, [-250_000, 250_000]);
         let mut s = vec![1u8, 2, 3, 4];
         scale(&mut s, 16, 2, 1.0, 1.0);
         assert_eq!(s, [1, 2, 3, 4]);
     }
 
-    const PCM: AudioFormat = AudioFormat { rate: 48000, channels: 2, bits: 16, passthrough: None };
+    const PCM: AudioFormat = AudioFormat {
+        rate: 48000,
+        channels: 2,
+        bits: 16,
+        passthrough: None,
+    };
 
     #[test]
     fn small_audio_frames_are_queued_in_chunks() {
@@ -1711,7 +2034,9 @@ mod tests {
         let mut out = Vec::new();
         let piece = vec![1u8; 40 * 4];
         for i in 0..100i64 {
-            m.push(i * 40 * 1_000_000 / 48000, &piece, PCM, |p, d| out.push((p, d.len())));
+            m.push(i * 40 * 1_000_000 / 48000, &piece, PCM, |p, d| {
+                out.push((p, d.len()))
+            });
         }
         // 24 pieces (960 samples) make the first 20 ms.
         assert_eq!(out.len(), 4);
@@ -1727,7 +2052,12 @@ mod tests {
         m.push(500_000, &piece, PCM, |p, d| out.push((p, d.len())));
         assert_eq!(out, [(0, 160)]);
         m.clear();
-        let iec = AudioFormat { rate: 48000, channels: 2, bits: 16, passthrough: Some("ac3") };
+        let iec = AudioFormat {
+            rate: 48000,
+            channels: 2,
+            bits: 16,
+            passthrough: Some("ac3"),
+        };
         let burst = vec![0u8; 1536 * 4]; // 32 ms
         let mut out = Vec::new();
         m.push(1_000_000, &burst, iec, |p, d| out.push((p, d.len())));
@@ -1751,9 +2081,15 @@ mod tests {
         assert_eq!(back, [(15_000, 240 * 4), (20_000, 480 * 4)]);
         assert_eq!(written.back().map(|c| c.2.len()), Some(240 * 4));
         // A burst is never cut: the one the cut falls in comes back whole.
-        let iec = AudioFormat { passthrough: Some("ac3"), ..PCM };
+        let iec = AudioFormat {
+            passthrough: Some("ac3"),
+            ..PCM
+        };
         let mut written: VecDeque<_> = [chunk(0), chunk(10_000), chunk(20_000)].into();
-        let back: Vec<i64> = take_back(&mut written, 15_000, &iec).iter().map(|c| c.1).collect();
+        let back: Vec<i64> = take_back(&mut written, 15_000, &iec)
+            .iter()
+            .map(|c| c.1)
+            .collect();
         assert_eq!(back, [10_000, 20_000]);
         // More than was kept: all of it.
         let mut written: VecDeque<_> = [chunk(0)].into();
@@ -1764,26 +2100,62 @@ mod tests {
     #[test]
     fn a_sent_volume_wins_until_it_is_saved() {
         let t0 = Instant::now();
-        let mut sent = Some(SentVolume { output: "hdmi".into(), percent: 40, at: t0 });
+        let mut sent = Some(SentVolume {
+            output: "hdmi".into(),
+            percent: 40,
+            at: t0,
+        });
         // The file still has the old level: the sent one plays.
-        assert_eq!(volume_now(Some(50), Some("hdmi"), &mut sent, t0 + Duration::from_millis(500)), Some(40));
+        assert_eq!(
+            volume_now(
+                Some(50),
+                Some("hdmi"),
+                &mut sent,
+                t0 + Duration::from_millis(500)
+            ),
+            Some(40)
+        );
         // Saved: the file's from now on.
-        assert_eq!(volume_now(Some(40), Some("hdmi"), &mut sent, t0 + Duration::from_millis(900)), Some(40));
+        assert_eq!(
+            volume_now(
+                Some(40),
+                Some("hdmi"),
+                &mut sent,
+                t0 + Duration::from_millis(900)
+            ),
+            Some(40)
+        );
         assert!(sent.is_none());
         assert_eq!(volume_now(Some(55), Some("hdmi"), &mut sent, t0), Some(55));
         // Another output, not ours any more, or never saved: the file's.
-        for (saved, out, at) in [(Some(50), Some("usb"), 0), (None, Some("hdmi"), 0), (Some(50), Some("hdmi"), 6000)] {
-            let mut sent = Some(SentVolume { output: "hdmi".into(), percent: 40, at: t0 });
-            assert_eq!(volume_now(saved, out, &mut sent, t0 + Duration::from_millis(at)), saved);
+        for (saved, out, at) in [
+            (Some(50), Some("usb"), 0),
+            (None, Some("hdmi"), 0),
+            (Some(50), Some("hdmi"), 6000),
+        ] {
+            let mut sent = Some(SentVolume {
+                output: "hdmi".into(),
+                percent: 40,
+                at: t0,
+            });
+            assert_eq!(
+                volume_now(saved, out, &mut sent, t0 + Duration::from_millis(at)),
+                saved
+            );
             assert!(sent.is_none());
         }
     }
 
     #[test]
     fn passthrough_follows_what_the_output_takes() {
-        let all: Vec<String> = ["ac3", "eac3", "dts", "dtshd-ma", "truehd"].map(String::from).to_vec();
+        let all: Vec<String> = ["ac3", "eac3", "dts", "dtshd-ma", "truehd"]
+            .map(String::from)
+            .to_vec();
         assert_eq!(passthrough_mode("truehd", "", &all), Some("truehd"));
-        assert_eq!(passthrough_mode("dts", "DTS-HD MA + DTS:X", &all), Some("dtshd-ma"));
+        assert_eq!(
+            passthrough_mode("dts", "DTS-HD MA + DTS:X", &all),
+            Some("dtshd-ma")
+        );
         assert_eq!(passthrough_mode("dts", "DTS", &all), Some("dts"));
         // DTS-HD turned off for the device: its core still passes.
         let core: Vec<String> = vec!["dts".into()];
@@ -1792,7 +2164,10 @@ mod tests {
         assert_eq!(passthrough_mode("eac3", "", &core), None);
         assert_eq!(passthrough_mode("aac", "LC", &all), None);
         assert_eq!(hw_device("hw:0,3"), Some((0, 3)));
-        assert_eq!(hw_device("bluealsa:DEV=00:11:22:33:44:55,PROFILE=a2dp"), None);
+        assert_eq!(
+            hw_device("bluealsa:DEV=00:11:22:33:44:55,PROFILE=a2dp"),
+            None
+        );
     }
 
     #[test]
@@ -1814,7 +2189,10 @@ mod tests {
     fn rate_follows_content_policy_and_device() {
         let policy = [44100, 48000, 96000];
         // HDMI receiver taking everything: the content's rate.
-        assert_eq!(output_rate(44100, Some(&policy), &[32000, 44100, 48000, 96000]), 44100);
+        assert_eq!(
+            output_rate(44100, Some(&policy), &[32000, 44100, 48000, 96000]),
+            44100
+        );
         // Not allowed by the policy: 48 kHz.
         assert_eq!(output_rate(22050, Some(&policy), &[]), 48000);
         // A Bluetooth stream agreed at 48 kHz: 44.1 kHz content is resampled.
@@ -1830,11 +2208,22 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         let mut cmd = std::process::Command::new("ffmpeg");
-        if !cmd.args(["-v", "error", "-y"]).args(args).arg(&path).status().is_ok_and(|s| s.success()) {
+        if !cmd
+            .args(["-v", "error", "-y"])
+            .args(args)
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
             eprintln!("no ffmpeg CLI: skipped");
             return None;
         }
-        let s = Session::open(&tvos_ipc::PlayerInput::container(path.to_string_lossy(), vec![]), Arc::new(|| false), Arc::new(|_| {})).unwrap();
+        let s = Session::open(
+            &tvos_ipc::PlayerInput::container(path.to_string_lossy(), vec![]),
+            Arc::new(|| false),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
         let _ = std::fs::remove_file(&path);
         Some(start(s))
     }
@@ -1843,9 +2232,14 @@ mod tests {
     /// does, and play.
     fn start(mut s: Session) -> (Session, Showing) {
         let sh = s.sh.clone();
-        *sh.sink.lock().unwrap() = Some(Sink { pcm: "null".into(), delay_ms: 0 });
+        *sh.sink.lock().unwrap() = Some(Sink {
+            pcm: "null".into(),
+            delay_ms: 0,
+        });
         *sh.out_size.lock().unwrap() = Some((320, 240, DynamicRange::Sdr, false));
-        assert!(wait(|| sh.pcm_open.load(Ordering::Relaxed) && sh.ring.lock().unwrap().is_some()));
+        assert!(wait(
+            || sh.pcm_open.load(Ordering::Relaxed) && sh.ring.lock().unwrap().is_some()
+        ));
         // The ring and the sound queue fill before Play.
         std::thread::sleep(Duration::from_millis(300));
         let shown = Arc::new(AtomicU64::new(0));
@@ -1891,8 +2285,20 @@ mod tests {
     }
 
     const LATE: [&str; 14] = [
-        "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24:duration=5", "-itsoffset", "1.5",
-        "-f", "lavfi", "-i", "sine=duration=3", "-map", "0", "-map", "1",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x240:rate=24:duration=5",
+        "-itsoffset",
+        "1.5",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=duration=3",
+        "-map",
+        "0",
+        "-map",
+        "1",
     ];
 
     #[test]
@@ -1902,14 +2308,26 @@ mod tests {
         for (name, offset, frames) in [("late.mkv", "1.5", 36), ("soon.mkv", "0.3", 7)] {
             let mut args = LATE;
             args[5] = offset;
-            let Some((s, showing)) = play_clip(name, &args) else { return };
+            let Some((s, showing)) = play_clip(name, &args) else {
+                return;
+            };
             let start = Instant::now();
-            assert!(wait(|| s.sh.audio_clock.load(Ordering::Relaxed)), "{name}: at {} ms, sound never started", s.position_ms());
+            assert!(
+                wait(|| s.sh.audio_clock.load(Ordering::Relaxed)),
+                "{name}: at {} ms, sound never started",
+                s.position_ms()
+            );
             let offset_ms = (offset.parse::<f64>().unwrap() * 1000.0) as u128;
             let at = start.elapsed().as_millis();
-            assert!((offset_ms - 80..offset_ms + 1000).contains(&at), "{name}: sound after {at} ms");
+            assert!(
+                (offset_ms - 80..offset_ms + 1000).contains(&at),
+                "{name}: sound after {at} ms"
+            );
             let shown = showing.shown.load(Ordering::Relaxed);
-            assert!(shown + 3 >= frames, "{name}: {shown} frames shown before the sound");
+            assert!(
+                shown + 3 >= frames,
+                "{name}: {shown} frames shown before the sound"
+            );
             showing.stop(s);
         }
     }
@@ -1920,9 +2338,15 @@ mod tests {
         args[5] = "0";
         // Sound ends at 3 s: from 3.2 s the ring fills, from 4.8 s it doesn't.
         for at in [3200, 4800] {
-            let Some((mut s, showing)) = play_clip("short.mkv", &args) else { return };
+            let Some((mut s, showing)) = play_clip("short.mkv", &args) else {
+                return;
+            };
             s.seek(at);
-            assert!(wait(|| s.check_ended()), "from {at} ms: stuck at {} ms", s.position_ms());
+            assert!(
+                wait(|| s.check_ended()),
+                "from {at} ms: stuck at {} ms",
+                s.position_ms()
+            );
             assert!(s.position_ms() >= 4900, "ended at {} ms", s.position_ms());
             showing.stop(s);
         }
@@ -1930,7 +2354,9 @@ mod tests {
 
     #[test]
     fn late_sound_survives_a_pause_before_it() {
-        let Some((mut s, showing)) = play_clip("paused.mkv", &LATE) else { return };
+        let Some((mut s, showing)) = play_clip("paused.mkv", &LATE) else {
+            return;
+        };
         assert!(wait(|| s.position_ms() > 300));
         s.pause();
         let p = s.position_ms();
@@ -1951,19 +2377,58 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let make = |name: &str, args: &[&str]| -> Option<String> {
             let path = dir.join(name);
-            let ok = std::process::Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).arg(&path).status().is_ok_and(|s| s.success());
+            let ok = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-y"])
+                .args(args)
+                .arg(&path)
+                .status()
+                .is_ok_and(|s| s.success());
             ok.then(|| path.to_string_lossy().into_owned())
         };
-        let Some(v) = make("v.hevc", &["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=6", "-c:v", "libx265", "-f", "hevc"]) else { return };
-        let Some(a1) = make("1.ac3", &["-f", "lavfi", "-i", "sine=duration=6", "-f", "ac3"]) else { return };
-        let Some(a2) = make("2.ac3", &["-f", "lavfi", "-i", "sine=frequency=880:duration=6", "-f", "ac3"]) else { return };
+        let Some(v) = make(
+            "v.hevc",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x240:rate=25:duration=6",
+                "-c:v",
+                "libx265",
+                "-f",
+                "hevc",
+            ],
+        ) else {
+            return;
+        };
+        let Some(a1) = make(
+            "1.ac3",
+            &["-f", "lavfi", "-i", "sine=duration=6", "-f", "ac3"],
+        ) else {
+            return;
+        };
+        let Some(a2) = make(
+            "2.ac3",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=880:duration=6",
+                "-f",
+                "ac3",
+            ],
+        ) else {
+            return;
+        };
         let srt = |name: &str| {
             let p = dir.join(name);
             std::fs::write(&p, "1\n00:00:01,000 --> 00:00:02,000\nTEXT\n\n").unwrap();
             p.to_string_lossy().into_owned()
         };
         let sub = |uri: String, lang: &str, audio: Vec<usize>| SubtitleSpec {
-            source: SourceSpec { format: Some("srt".into()), ..SourceSpec::new(uri) },
+            source: SourceSpec {
+                format: Some("srt".into()),
+                ..SourceSpec::new(uri)
+            },
             language: Some(lang.into()),
             title: None,
             default: false,
@@ -1972,7 +2437,10 @@ mod tests {
             audio,
         };
         let aud = |uri: String, lang: &str| AudioSpec {
-            source: SourceSpec { format: Some("ac3".into()), ..SourceSpec::new(uri) },
+            source: SourceSpec {
+                format: Some("ac3".into()),
+                ..SourceSpec::new(uri)
+            },
             language: Some(lang.into()),
             title: None,
             default: false,
@@ -1980,25 +2448,46 @@ mod tests {
         let input = CustomInput {
             title: None,
             duration_ms: Some(6000),
-            video: Some(SourceSpec { format: Some("hevc".into()), frame_rate: Some((25, 1)), ..SourceSpec::new(v) }),
+            video: Some(SourceSpec {
+                format: Some("hevc".into()),
+                frame_rate: Some((25, 1)),
+                ..SourceSpec::new(v)
+            }),
             audio: vec![aud(a1, "eng"), aud(a2, "fra")],
             subtitles: vec![sub(srt("en.srt"), "eng", vec![0])],
         };
         let events = Arc::new(std::sync::Mutex::new(Vec::<tvos_ipc::PlayerEvent>::new()));
         let log = events.clone();
-        let s = Session::open(&tvos_ipc::PlayerInput::Custom(input), Arc::new(|| false), Arc::new(move |e| log.lock().unwrap().push(e))).unwrap();
+        let s = Session::open(
+            &tvos_ipc::PlayerInput::Custom(input),
+            Arc::new(|| false),
+            Arc::new(move |e| log.lock().unwrap().push(e)),
+        )
+        .unwrap();
         assert_eq!(s.info.audio_tracks.len(), 2);
-        assert_eq!(s.info.subtitle_tracks.iter().map(|t| t.language.clone().unwrap()).collect::<Vec<_>>(), ["eng"]);
+        assert_eq!(
+            s.info
+                .subtitle_tracks
+                .iter()
+                .map(|t| t.language.clone().unwrap())
+                .collect::<Vec<_>>(),
+            ["eng"]
+        );
         let (mut s, showing) = start(s);
         let sh = s.sh.clone();
-        assert!(wait(|| sh.audio_clock.load(Ordering::Relaxed)), "the sound never started");
+        assert!(
+            wait(|| sh.audio_clock.load(Ordering::Relaxed)),
+            "the sound never started"
+        );
         let subtitles = || -> Vec<Vec<String>> {
             events
                 .lock()
                 .unwrap()
                 .iter()
                 .filter_map(|e| match e {
-                    tvos_ipc::PlayerEvent::Subtitles { tracks } => Some(tracks.iter().map(|t| t.language.clone().unwrap()).collect()),
+                    tvos_ipc::PlayerEvent::Subtitles { tracks } => {
+                        Some(tracks.iter().map(|t| t.language.clone().unwrap()).collect())
+                    }
                     _ => None,
                 })
                 .collect()
@@ -2006,16 +2495,35 @@ mod tests {
         assert!(subtitles().is_empty());
         // The list changes while it plays: told, and the picture didn't seek.
         let generation = sh.generation.load(Ordering::Acquire);
-        sh.track_req.lock().unwrap().push(super::TrackReq::Subtitles(vec![sub(srt("en.srt"), "eng", vec![0]), sub(srt("it.srt"), "ita", vec![0])]));
-        assert!(wait(|| !subtitles().is_empty()), "the new list was never told");
+        sh.track_req
+            .lock()
+            .unwrap()
+            .push(super::TrackReq::Subtitles(vec![
+                sub(srt("en.srt"), "eng", vec![0]),
+                sub(srt("it.srt"), "ita", vec![0]),
+            ]));
+        assert!(
+            wait(|| !subtitles().is_empty()),
+            "the new list was never told"
+        );
         assert_eq!(subtitles()[0], ["eng", "ita"]);
-        assert_eq!(sh.generation.load(Ordering::Acquire), generation, "a subtitle change must not seek");
+        assert_eq!(
+            sh.generation.load(Ordering::Acquire),
+            generation,
+            "a subtitle change must not seek"
+        );
         assert!(s.position_ms() < 5000 && sh.audio_clock.load(Ordering::Relaxed));
         // Another sound: it has its own list (none), and plays from here.
         s.select(super::TrackReq::Audio(1));
-        assert!(wait(|| subtitles().len() == 2), "another sound, another list");
+        assert!(
+            wait(|| subtitles().len() == 2),
+            "another sound, another list"
+        );
         assert!(subtitles()[1].is_empty());
-        assert!(wait(|| sh.audio_clock.load(Ordering::Relaxed)), "the other sound never started");
+        assert!(
+            wait(|| sh.audio_clock.load(Ordering::Relaxed)),
+            "the other sound never started"
+        );
         showing.stop(s);
     }
 }

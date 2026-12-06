@@ -107,31 +107,51 @@ pub(super) fn tone_mapping_description(t: ToneMapping) -> &'static str {
 /// A PCM setting as it applies to a device: the saved value if the device
 /// takes it, else Auto (0).
 pub(super) fn pcm_effective(saved: u32, choices: &[u32]) -> u32 {
-    if choices.contains(&saved) { saved } else { 0 }
+    if choices.contains(&saved) {
+        saved
+    } else {
+        0
+    }
 }
 
 pub(super) fn pcm_rate_label(r: u32) -> String {
-    if r == 0 { "Auto".into() } else { tvos_settings::labels::rate(r) }
+    if r == 0 {
+        "Auto".into()
+    } else {
+        tvos_settings::labels::rate(r)
+    }
 }
 
 pub(super) fn pcm_bits_label(b: u32) -> String {
-    if b == 0 { "Auto".into() } else { format!("{b}-bit") }
+    if b == 0 {
+        "Auto".into()
+    } else {
+        format!("{b}-bit")
+    }
 }
 
 pub(super) fn pcm_channels_label(c: u32) -> String {
-    if c == 0 { "Auto".into() } else { tvos_settings::labels::channels(c) }
+    if c == 0 {
+        "Auto".into()
+    } else {
+        tvos_settings::labels::channels(c)
+    }
 }
 
 pub(super) fn pcm_rate_description(r: u32) -> String {
     match r {
         0 => "The content's own rate where the device takes it, else 48 kHz.".into(),
-        r => format!("Everything is resampled to {}.", tvos_settings::labels::rate(r)),
+        r => format!(
+            "Everything is resampled to {}.",
+            tvos_settings::labels::rate(r)
+        ),
     }
 }
 
 pub(super) fn pcm_bits_description(b: u32) -> String {
     match b {
-        0 => "24-bit for high-resolution and decoded surround sound, 16-bit for 16-bit content.".into(),
+        0 => "24-bit for high-resolution and decoded surround sound, 16-bit for 16-bit content."
+            .into(),
         16 => "Finer sound is dithered down to 16 bits.".into(),
         b => format!("Sent with {b} bits. 16-bit content is padded, without loss."),
     }
@@ -176,8 +196,18 @@ pub(super) struct Rows {
 
 impl Rows {
     /// A row OK acts on (`kind::NAV` unless changed).
-    pub(super) fn push(&mut self, id: RowId, label: &str, value: impl Into<String>) -> &mut SettingRow {
-        self.rows.push(SettingRow { label: label.into(), value: value.into().into(), kind: kind::NAV, ..Default::default() });
+    pub(super) fn push(
+        &mut self,
+        id: RowId,
+        label: &str,
+        value: impl Into<String>,
+    ) -> &mut SettingRow {
+        self.rows.push(SettingRow {
+            label: label.into(),
+            value: value.into().into(),
+            kind: kind::NAV,
+            ..Default::default()
+        });
         self.ids.push(id);
         self.rows.last_mut().unwrap()
     }
@@ -201,7 +231,9 @@ impl Settings {
         let mut rows = Rows::default();
         let Some(d) = self.bt_device(address).filter(|d| d.paired) else {
             let r = rows.info("Not paired", "");
-            r.description = "This device was forgotten. To use it again, pair it from Pair a new device.".into();
+            r.description =
+                "This device was forgotten. To use it again, pair it from Pair a new device."
+                    .into();
             return rows.finish();
         };
         let state = if d.busy {
@@ -216,7 +248,11 @@ impl Settings {
         };
         let r = rows.info("Status", state);
         r.header = "DEVICE".into();
-        r.tone = if d.connected { tone::SUCCESS } else { tone::NORMAL };
+        r.tone = if d.connected {
+            tone::SUCCESS
+        } else {
+            tone::NORMAL
+        };
         r.description = format!("{} · {}", bt_kind_label(d.kind), d.address).into();
 
         let auto = !self.store.get().bt_auto_connect_off.contains(&d.address);
@@ -225,7 +261,9 @@ impl Settings {
         r.on = auto;
         r.header = "CONNECTION".into();
         r.description = match (auto, d.audio) {
-            (true, true) => "Connects by itself when it's on and in range. Sound moves to it when it does.",
+            (true, true) => {
+                "Connects by itself when it's on and in range. Sound moves to it when it does."
+            }
             (true, false) => "Connects by itself when it's on and in range.",
             (false, _) => "Connects only when you choose Connect here.",
         }
@@ -240,22 +278,43 @@ impl Settings {
             }
             .into();
         } else {
-            let r = rows.push(RowId::BtConnect, "Connect", if d.busy { "Connecting…" } else { "" });
+            let r = rows.push(
+                RowId::BtConnect,
+                "Connect",
+                if d.busy { "Connecting…" } else { "" },
+            );
             r.kind = kind::ACTION;
             r.description = "Switch the device on first.".into();
         }
         // What it may use (decision 0021): only the profiles it offers.
-        let off = self.store.get().bt_profiles_off.get(&d.address).cloned().unwrap_or_default();
+        let off = self
+            .store
+            .get()
+            .bt_profiles_off
+            .get(&d.address)
+            .cloned()
+            .unwrap_or_default();
         for (i, p) in d.profiles.iter().enumerate() {
             let (label, what) = match p {
                 BtProfile::Audio => ("Audio", "Plays the box's sound."),
-                BtProfile::Calls => ("Calls & microphone", "Its microphone, for calls (HFP/HSP). Nothing on the box uses it yet."),
-                BtProfile::Remote => ("Remote control", "Its play, pause and track buttons (AVRCP)."),
+                BtProfile::Calls => (
+                    "Calls & microphone",
+                    "Its microphone, for calls (HFP/HSP). Nothing on the box uses it yet.",
+                ),
+                BtProfile::Remote => (
+                    "Remote control",
+                    "Its play, pause and track buttons (AVRCP).",
+                ),
             };
             let r = rows.push(RowId::BtProfile(*p), label, "");
             r.kind = kind::SWITCH;
             r.on = !off.iter().any(|x| x == p.as_str());
-            r.description = if r.on { what.to_string() } else { format!("Off: disconnected whenever it connects. {what}") }.into();
+            r.description = if r.on {
+                what.to_string()
+            } else {
+                format!("Off: disconnected whenever it connects. {what}")
+            }
+            .into();
             if i == 0 {
                 r.header = "PROFILES".into();
             }
@@ -264,13 +323,16 @@ impl Settings {
         r.header = "PAIRING".into();
         r.kind = kind::ACTION;
         r.tone = tone::DANGER;
-        r.description = "Removes the pairing. To use it again, pair it again from Pair a new device.".into();
+        r.description =
+            "Removes the pairing. To use it again, pair it again from Pair a new device.".into();
         rows.finish()
     }
 
     /// The code a keyboard being paired asks for, while it does.
     fn bt_prompt_row(&self, rows: &mut Rows, ui: &SettingsWindow) {
-        let Some(p) = self.bt.as_ref().and_then(|b| b.prompt.as_ref()) else { return };
+        let Some(p) = self.bt.as_ref().and_then(|b| b.prompt.as_ref()) else {
+            return;
+        };
         let r = rows.info(&format!("Type {} on {}", p.code, p.name), "");
         r.header = "PAIRING".into();
         r.tone = tone::SUCCESS;
@@ -283,15 +345,25 @@ impl Settings {
     pub(super) fn bt_pair_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
         let adapter = self.bt.as_ref().and_then(|b| b.adapter.as_ref());
-        let Some(adapter) = adapter.filter(|a| a.powered && self.store.get().bluetooth_enabled) else {
+        let Some(adapter) = adapter.filter(|a| a.powered && self.store.get().bluetooth_enabled)
+        else {
             let r = rows.info("Bluetooth is off", "");
             r.description = "Turn Bluetooth on in Remotes & devices to pair a device.".into();
             return rows.finish();
         };
         self.bt_prompt_row(&mut rows, ui);
         let mut found = 0;
-        for d in self.bt.iter().flat_map(|b| &b.devices).filter(|d| !d.paired) {
-            let r = rows.push(RowId::BtPair(d.address.clone()), &d.name, if d.busy { "Pairing…" } else { "" });
+        for d in self
+            .bt
+            .iter()
+            .flat_map(|b| &b.devices)
+            .filter(|d| !d.paired)
+        {
+            let r = rows.push(
+                RowId::BtPair(d.address.clone()),
+                &d.name,
+                if d.busy { "Pairing…" } else { "" },
+            );
             r.icon = bt_device_icon(d, ui);
             r.description = match d.rssi {
                 Some(dbm) => format!("{} · {}", bt_kind_label(d.kind), signal_label(dbm)),
@@ -303,13 +375,26 @@ impl Settings {
             }
             found += 1;
         }
-        let r = rows.push(RowId::BtScan, "Search for devices", if adapter.discovering { "Searching…" } else { "" });
+        let r = rows.push(
+            RowId::BtScan,
+            "Search for devices",
+            if adapter.discovering {
+                "Searching…"
+            } else {
+                ""
+            },
+        );
         r.kind = kind::ACTION;
         r.icon = icon("search", ui);
         r.description = "Put the device in pairing mode first: on an Xbox controller, hold the pair button until the logo flashes fast; \
              on a PlayStation controller, hold Create (or Share) and PS; headphones: see their manual."
             .into();
-        r.header = if found == 0 { "DEVICES FOUND" } else { "NOT IN THE LIST?" }.into();
+        r.header = if found == 0 {
+            "DEVICES FOUND"
+        } else {
+            "NOT IN THE LIST?"
+        }
+        .into();
         rows.finish()
     }
 
@@ -341,7 +426,11 @@ impl Settings {
         r.on = want;
         r.header = "BLUETOOTH".into();
         r.icon = icon("bluetooth", ui);
-        let connected = bt.devices.iter().filter(|d| d.paired && d.connected).count();
+        let connected = bt
+            .devices
+            .iter()
+            .filter(|d| d.paired && d.connected)
+            .count();
         r.description = match (want, adapter.powered) {
             (true, false) => "Turning on…".to_string(),
             (false, true) => "Turning off…".into(),
@@ -370,7 +459,11 @@ impl Settings {
                 _ => state.to_string(),
             };
             let r = rows.push(RowId::BtDevice(d.address.clone()), &d.name, value);
-            r.tone = if d.connected { tone::SUCCESS } else { tone::NORMAL };
+            r.tone = if d.connected {
+                tone::SUCCESS
+            } else {
+                tone::NORMAL
+            };
             r.icon = bt_device_icon(d, ui);
             r.description = bt_kind_label(d.kind).into();
             if paired == 0 {
@@ -392,7 +485,9 @@ impl Settings {
     }
 
     pub(super) fn activate_row(&mut self, row: usize) {
-        let Some(id) = self.rows.get(row).cloned() else { return };
+        let Some(id) = self.rows.get(row).cloned() else {
+            return;
+        };
         let res = match id {
             RowId::Info => Ok(()),
             RowId::Choice(kind) => {
@@ -405,7 +500,9 @@ impl Settings {
                 Ok(())
             }
             RowId::DevicePassthrough(fmt) => {
-                let Some(id) = self.audio_page.clone() else { return };
+                let Some(id) = self.audio_page.clone() else {
+                    return;
+                };
                 if self.store.get().audio_device(&id).surround != SurroundMode::Auto {
                     self.flash("Passthrough needs Surround sound set to Auto", 1);
                     Ok(())
@@ -420,7 +517,9 @@ impl Settings {
                 }
             }
             RowId::DeviceEnabled => {
-                let Some(id) = self.audio_page.clone() else { return };
+                let Some(id) = self.audio_page.clone() else {
+                    return;
+                };
                 let disable = !self.store.get().audio_device_disabled(&id);
                 let reported = self.audio_reported_name(&id);
                 let name = self.store.get().audio_name(&id, &reported);
@@ -448,7 +547,9 @@ impl Settings {
                 Ok(())
             }
             RowId::DeviceRename => {
-                let Some(id) = self.audio_page.clone() else { return };
+                let Some(id) = self.audio_page.clone() else {
+                    return;
+                };
                 let reported = self.audio_reported_name(&id);
                 let given = self.store.get().audio_device(&id).display_name;
                 let request = TextRequest {
@@ -464,7 +565,9 @@ impl Settings {
                 Ok(())
             }
             RowId::DeviceForget => {
-                let Some(id) = self.audio_page.take() else { return };
+                let Some(id) = self.audio_page.take() else {
+                    return;
+                };
                 let name = self.store.get().audio_name(&id, "");
                 let r = self.store.update(move |s| {
                     s.audio_devices.remove(&id);
@@ -478,7 +581,9 @@ impl Settings {
             }
             // btd applies it at its next poll (within a second).
             RowId::BtAutoConnect => {
-                let Some(address) = self.bt_page_device() else { return };
+                let Some(address) = self.bt_page_device() else {
+                    return;
+                };
                 self.store.update(move |s| {
                     let off = &mut s.bt_auto_connect_off;
                     match off.iter().position(|a| *a == address) {
@@ -490,7 +595,9 @@ impl Settings {
                 })
             }
             RowId::BtProfile(p) => {
-                let Some(address) = self.bt_page_device() else { return };
+                let Some(address) = self.bt_page_device() else {
+                    return;
+                };
                 self.store.update(move |s| {
                     let off = s.bt_profiles_off.entry(address.clone()).or_default();
                     match off.iter().position(|x| x == p.as_str()) {
@@ -505,30 +612,48 @@ impl Settings {
                 })
             }
             RowId::BtConnect => {
-                let Some(address) = self.bt_page_device() else { return };
+                let Some(address) = self.bt_page_device() else {
+                    return;
+                };
                 self.bt_request(BtRequest::Connect { address });
                 Ok(())
             }
             RowId::BtDisconnect => {
-                let Some(address) = self.bt_page_device() else { return };
+                let Some(address) = self.bt_page_device() else {
+                    return;
+                };
                 self.bt_request(BtRequest::Disconnect { address });
                 Ok(())
             }
             RowId::BtForget => {
-                let Some(address) = self.bt_page_device() else { return };
+                let Some(address) = self.bt_page_device() else {
+                    return;
+                };
                 self.bt_page = None;
-                let name = self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address.clone());
-                self.bt_request(BtRequest::Forget { address: address.clone() });
+                let name = self
+                    .bt_device(&address)
+                    .map(|d| d.name.clone())
+                    .unwrap_or(address.clone());
+                self.bt_request(BtRequest::Forget {
+                    address: address.clone(),
+                });
                 self.nav.close_sub_page();
                 self.flash(format!("{name} forgotten"), 1);
-                self.store.update(move |s| s.bt_auto_connect_off.retain(|a| *a != address))
+                self.store
+                    .update(move |s| s.bt_auto_connect_off.retain(|a| *a != address))
             }
-            RowId::ReduceMotion => self.store.update(move |s| s.reduce_motion = !s.reduce_motion),
+            RowId::ReduceMotion => self
+                .store
+                .update(move |s| s.reduce_motion = !s.reduce_motion),
             // netd applies it at its next poll (within a second).
             RowId::WifiEnabled => self.store.update(move |s| s.wifi_enabled = !s.wifi_enabled),
             // btd applies it at its next poll (within a second).
-            RowId::BtEnabled => self.store.update(move |s| s.bluetooth_enabled = !s.bluetooth_enabled),
-            RowId::TakeOverInput => self.store.update(move |s| s.cec_take_over_input = !s.cec_take_over_input),
+            RowId::BtEnabled => self
+                .store
+                .update(move |s| s.bluetooth_enabled = !s.bluetooth_enabled),
+            RowId::TakeOverInput => self
+                .store
+                .update(move |s| s.cec_take_over_input = !s.cec_take_over_input),
             RowId::WifiNetwork(ssid) => {
                 self.wifi_pick(&ssid);
                 Ok(())
@@ -548,7 +673,10 @@ impl Settings {
                 Ok(())
             }
             RowId::BtPair(address) => {
-                let name = self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address.clone());
+                let name = self
+                    .bt_device(&address)
+                    .map(|d| d.name.clone())
+                    .unwrap_or(address.clone());
                 self.bt_request(BtRequest::Pair { address });
                 self.flash(format!("Pairing with {name}…"), 1);
                 Ok(())
@@ -569,17 +697,23 @@ impl Settings {
                 Ok(())
             }
             RowId::RestartService(name) => {
-                self.init_request(InitRequest::Restart { service: name.clone() });
+                self.init_request(InitRequest::Restart {
+                    service: name.clone(),
+                });
                 self.flash(format!("Restarting {name}"), 1);
                 Ok(())
             }
             // The shell's power menu, on that choice: the viewer confirms.
             RowId::Restart => {
-                self.app.system(SystemRequest::PowerMenu { focus: tvos_app::PowerAction::Restart });
+                self.app.system(SystemRequest::PowerMenu {
+                    focus: tvos_app::PowerAction::Restart,
+                });
                 Ok(())
             }
             RowId::Poweroff => {
-                self.app.system(SystemRequest::PowerMenu { focus: tvos_app::PowerAction::PowerOff });
+                self.app.system(SystemRequest::PowerMenu {
+                    focus: tvos_app::PowerAction::PowerOff,
+                });
                 Ok(())
             }
             RowId::App(_) => Ok(()),
@@ -605,7 +739,14 @@ impl Settings {
             let mut d = vec![
                 ("IP address", format!("{}/{}", c.address, c.prefix_len)),
                 ("Router", c.gateway.clone().unwrap_or_else(|| "None".into())),
-                ("DNS", if c.dns.is_empty() { "None".into() } else { c.dns.join(", ") }),
+                (
+                    "DNS",
+                    if c.dns.is_empty() {
+                        "None".into()
+                    } else {
+                        c.dns.join(", ")
+                    },
+                ),
                 ("MAC address", iface.mac.clone()),
             ];
             if c.lease_secs > 0 {
@@ -615,7 +756,11 @@ impl Settings {
                 rows.info(label, value);
             }
         };
-        let ethernet: Vec<&Interface> = net.interfaces.iter().filter(|i| i.kind == LinkKind::Ethernet).collect();
+        let ethernet: Vec<&Interface> = net
+            .interfaces
+            .iter()
+            .filter(|i| i.kind == LinkKind::Ethernet)
+            .collect();
         let wifi_iface = net.interfaces.iter().find(|i| i.kind == LinkKind::Wifi);
         let up = |i: &&Interface| i.state == LinkState::Connected;
 
@@ -643,7 +788,9 @@ impl Settings {
                     (false, true, _) => "Turning off…".into(),
                     (false, false, _) => "Off. Saved networks are kept.".into(),
                     (true, true, WifiState::Connected { ssid }) => format!("Connected to {ssid}"),
-                    (true, true, WifiState::Connecting { ssid }) if !ssid.is_empty() => format!("Connecting to {ssid}…"),
+                    (true, true, WifiState::Connecting { ssid }) if !ssid.is_empty() => {
+                        format!("Connecting to {ssid}…")
+                    }
                     (true, true, WifiState::Connecting { .. }) => "Connecting…".into(),
                     (true, true, _) => "Not connected".into(),
                 }
@@ -657,20 +804,34 @@ impl Settings {
                                 Wi-Fi stays connected and takes over if the cable is unplugged."
                                 .into();
                         }
-                        let signal = w.networks.iter().find(|n| n.connected).map(|n| signal_label(n.signal_dbm)).unwrap_or("");
-                        let r = rows.info("Network", if signal.is_empty() { ssid.clone() } else { format!("{ssid} · {signal}") });
+                        let signal = w
+                            .networks
+                            .iter()
+                            .find(|n| n.connected)
+                            .map(|n| signal_label(n.signal_dbm))
+                            .unwrap_or("");
+                        let r = rows.info(
+                            "Network",
+                            if signal.is_empty() {
+                                ssid.clone()
+                            } else {
+                                format!("{ssid} · {signal}")
+                            },
+                        );
                         r.header = "CONNECTION".into();
                         if let Some(i) = wifi_iface {
                             if i.state == LinkState::Configuring {
                                 rows.info("IP address", "Getting an address…");
                             } else if i.state == LinkState::Failed {
-                                rows.info("IP address", "No DHCP server answered").tone = tone::WARNING;
+                                rows.info("IP address", "No DHCP server answered").tone =
+                                    tone::WARNING;
                             }
                             details(&mut rows, i);
                         }
                     }
                     for (n, net) in w.networks.iter().enumerate() {
-                        let connecting = matches!(&w.state, WifiState::Connecting { ssid } if *ssid == net.ssid);
+                        let connecting =
+                            matches!(&w.state, WifiState::Connecting { ssid } if *ssid == net.ssid);
                         let value = if net.connected {
                             "Connected"
                         } else if connecting {
@@ -682,19 +843,28 @@ impl Settings {
                         };
                         let r = rows.push(RowId::WifiNetwork(net.ssid.clone()), &net.ssid, value);
                         r.icon = icon("wifi", ui);
-                        r.tone = if net.connected { tone::SUCCESS } else { tone::NORMAL };
+                        r.tone = if net.connected {
+                            tone::SUCCESS
+                        } else {
+                            tone::NORMAL
+                        };
                         let security = match net.security {
                             WifiSecurity::Open => "Open network (no password)",
                             WifiSecurity::Psk => "Password protected",
                             WifiSecurity::Enterprise => "Enterprise (802.1X), not supported yet",
                             WifiSecurity::Wep => "WEP, not supported",
                         };
-                        r.description = format!("{security} · {}", signal_label(net.signal_dbm)).into();
+                        r.description =
+                            format!("{security} · {}", signal_label(net.signal_dbm)).into();
                         if n == 0 {
                             r.header = "NETWORKS".into();
                         }
                     }
-                    let r = rows.push(RowId::WifiScan, "Search for networks", if w.scanning { "Searching…" } else { "" });
+                    let r = rows.push(
+                        RowId::WifiScan,
+                        "Search for networks",
+                        if w.scanning { "Searching…" } else { "" },
+                    );
                     r.kind = kind::ACTION;
                     r.icon = icon("search", ui);
                     if w.networks.is_empty() {
@@ -709,7 +879,14 @@ impl Settings {
         for (n, iface) in ethernet.iter().enumerate() {
             let (status, t) = match iface.state {
                 LinkState::Connected => (
-                    format!("Connected · {}", iface.ipv4.as_ref().map(|c| c.address.as_str()).unwrap_or("")),
+                    format!(
+                        "Connected · {}",
+                        iface
+                            .ipv4
+                            .as_ref()
+                            .map(|c| c.address.as_str())
+                            .unwrap_or("")
+                    ),
                     tone::SUCCESS,
                 ),
                 LinkState::Configuring => ("Getting an address…".into(), tone::NORMAL),
@@ -717,7 +894,11 @@ impl Settings {
                 LinkState::Disabled => ("Off".into(), tone::NORMAL),
                 LinkState::Failed => ("No DHCP server answered".into(), tone::WARNING),
             };
-            let name = if ethernet.len() > 1 { format!("Ethernet {}", n + 1) } else { "Ethernet".into() };
+            let name = if ethernet.len() > 1 {
+                format!("Ethernet {}", n + 1)
+            } else {
+                "Ethernet".into()
+            };
             let r = rows.info(&name, status);
             r.kind = kind::CARD;
             r.tone = t;
@@ -743,7 +924,8 @@ impl Settings {
         };
         let r = rows.push(RowId::Resolution, "Resolution", value);
         r.header = "PICTURE".into();
-        r.description = "What the box and its menus run at, from the resolutions your TV offers.".into();
+        r.description =
+            "What the box and its menus run at, from the resolutions your TV offers.".into();
 
         let value = match (&disp, s.ui_refresh_hz) {
             (Some(d), None) => format!("Auto · {}", d.ui_mode.rate_label()),
@@ -764,10 +946,18 @@ impl Settings {
         }
         .into();
         let tone = self.store.get().tone_mapping;
-        rows.push(RowId::Choice(ChoiceKind::ToneMapping), "Tone mapping", tone.label()).description = tone_mapping_description(tone).into();
+        rows.push(
+            RowId::Choice(ChoiceKind::ToneMapping),
+            "Tone mapping",
+            tone.label(),
+        )
+        .description = tone_mapping_description(tone).into();
 
         let matching = self.effective_frame_rate_matching();
-        let at = disp.as_ref().map(|d| d.ui_mode.rate_label()).unwrap_or_else(|| "the refresh rate above".into());
+        let at = disp
+            .as_ref()
+            .map(|d| d.ui_mode.rate_label())
+            .unwrap_or_else(|| "the refresh rate above".into());
         rows.push(RowId::Choice(ChoiceKind::FrameRate), "Match content frame rate", matching.label()).description =
             match matching {
                 FrameRateMatching::Always => {
@@ -789,19 +979,38 @@ impl Settings {
             };
             let vrr = match (d.tv_vrr, d.vrr_capable) {
                 (Some((lo, hi)), true) => format!(" · VRR {lo:.0}–{hi:.0} Hz"),
-                (Some((lo, hi)), false) => format!(" · VRR {lo:.0}–{hi:.0} Hz (not usable with this GPU)"),
+                (Some((lo, hi)), false) => {
+                    format!(" · VRR {lo:.0}–{hi:.0} Hz (not usable with this GPU)")
+                }
                 (None, _) => " · no VRR".into(),
             };
-            let r = rows.info("TV", d.tv_name.clone().unwrap_or_else(|| d.connector.clone()));
+            let r = rows.info(
+                "TV",
+                d.tv_name.clone().unwrap_or_else(|| d.connector.clone()),
+            );
             r.header = "TV".into();
-            r.description = format!("{} · {} modes offered · {hdr}{vrr}", d.connector, d.offered.len()).into();
+            r.description = format!(
+                "{} · {} modes offered · {hdr}{vrr}",
+                d.connector,
+                d.offered.len()
+            )
+            .into();
         }
 
         let r = rows.info(
             "HDMI-CEC",
             match &self.cec {
-                Some(CecStatus { adapter: Some(a), physical_address, .. }) => {
-                    format!("{a} · {}", physical_address.clone().unwrap_or_else(|| "no address".into()))
+                Some(CecStatus {
+                    adapter: Some(a),
+                    physical_address,
+                    ..
+                }) => {
+                    format!(
+                        "{a} · {}",
+                        physical_address
+                            .clone()
+                            .unwrap_or_else(|| "no address".into())
+                    )
                 }
                 Some(_) => "No CEC adapter".into(),
                 None => "Service not running".into(),
@@ -822,7 +1031,9 @@ impl Settings {
 
     /// The Bluetooth sub-page open, while it is.
     pub(super) fn bt_sub_page(&self) -> Option<BtPage> {
-        self.bt_page.clone().filter(|_| self.nav.sub_depth() > 0 && self.nav.settings_cat == CAT_DEVICES)
+        self.bt_page
+            .clone()
+            .filter(|_| self.nav.sub_depth() > 0 && self.nav.settings_cat == CAT_DEVICES)
     }
 
     /// The paired device whose page is open, while it is.
@@ -835,12 +1046,17 @@ impl Settings {
 
     /// The audio device whose page is open, while it is.
     pub(super) fn sub_page_device(&self) -> Option<String> {
-        self.audio_page.clone().filter(|_| self.nav.sub_depth() > 0 && self.nav.settings_cat == CAT_SOUND)
+        self.audio_page
+            .clone()
+            .filter(|_| self.nav.sub_depth() > 0 && self.nav.settings_cat == CAT_SOUND)
     }
 
     /// Sound > Disabled devices is on screen (not a device's page over it).
     pub(super) fn disabled_list_open(&self) -> bool {
-        self.disabled_page && self.audio_page.is_none() && self.nav.sub_depth() > 0 && self.nav.settings_cat == CAT_SOUND
+        self.disabled_page
+            && self.audio_page.is_none()
+            && self.nav.sub_depth() > 0
+            && self.nav.settings_cat == CAT_SOUND
     }
 
     /// Focus on audio device `id`'s row, wherever it is now (it moves to
@@ -848,7 +1064,10 @@ impl Settings {
     /// Sound, Disabled devices if it went there.
     pub(super) fn focus_device_row(&mut self, id: &str) {
         let ids = self.build_rows(self.nav.settings_cat).2;
-        let row = ids.iter().position(|x| matches!(x, RowId::AudioDevice(d) if d == id)).or_else(|| ids.iter().position(|x| *x == RowId::DisabledDevices));
+        let row = ids
+            .iter()
+            .position(|x| matches!(x, RowId::AudioDevice(d) if d == id))
+            .or_else(|| ids.iter().position(|x| *x == RowId::DisabledDevices));
         if let Some(i) = row {
             self.nav.settings_row = i;
         }
@@ -865,10 +1084,19 @@ impl Settings {
     /// to it as soon as it is.
     pub(super) fn set_audio_output(&mut self, index: Option<usize>) -> std::io::Result<()> {
         // (id, name, connected)
-        let dev = index.and_then(|i| self.audio_device_list().get(i).map(|d| (d.0.clone(), d.1.clone(), d.2.is_some())));
+        let dev = index.and_then(|i| {
+            self.audio_device_list()
+                .get(i)
+                .map(|d| (d.0.clone(), d.1.clone(), d.2.is_some()))
+        });
         if let Some((id, name, false)) = &dev {
-            if let (Some(Ok(())), Some(address)) = (self.bt_audio_connectable(id), tvos_settings::outputs::bt_address(id)) {
-                self.bt_request(BtRequest::Connect { address: address.to_string() });
+            if let (Some(Ok(())), Some(address)) = (
+                self.bt_audio_connectable(id),
+                tvos_settings::outputs::bt_address(id),
+            ) {
+                self.bt_request(BtRequest::Connect {
+                    address: address.to_string(),
+                });
                 self.flash(format!("Connecting to {name}…"), 1);
             }
         }
@@ -879,15 +1107,24 @@ impl Settings {
     /// The name audio device `id` gives itself: what it reports while
     /// connected, else what it last reported.
     pub(super) fn audio_reported_name(&self, id: &str) -> String {
-        match self.audio.as_ref().and_then(|a| a.outputs.iter().find(|o| o.id == id)) {
+        match self
+            .audio
+            .as_ref()
+            .and_then(|a| a.outputs.iter().find(|o| o.id == id))
+        {
             Some(o) => o.name.clone(),
             None => self.store.get().audio_device(id).name,
         }
     }
 
     /// Change the open device's settings.
-    pub(super) fn update_audio_device(&mut self, f: impl Fn(&mut tvos_settings::AudioDevice) + Send + 'static) -> std::io::Result<()> {
-        let Some(id) = self.audio_page.clone() else { return Ok(()) };
+    pub(super) fn update_audio_device(
+        &mut self,
+        f: impl Fn(&mut tvos_settings::AudioDevice) + Send + 'static,
+    ) -> std::io::Result<()> {
+        let Some(id) = self.audio_page.clone() else {
+            return Ok(());
+        };
         self.store.update(move |s| {
             let mut d = s.audio_device(&id);
             f(&mut d);
@@ -914,10 +1151,17 @@ impl Settings {
                 (None, Some(a)) => format!("Auto · {}", name_of(a).unwrap_or_default()),
                 (None, None) => "Auto".into(),
                 (Some(p), a) if a.as_ref() == Some(p) => name_of(p).unwrap_or_default(),
-                (Some(p), _) => format!("{} (not connected)", name_of(p).unwrap_or_else(|| "A device".into())),
+                (Some(p), _) => format!(
+                    "{} (not connected)",
+                    name_of(p).unwrap_or_else(|| "A device".into())
+                ),
             };
-            rows.push(RowId::Choice(ChoiceKind::AudioOutput), "Audio output", value).description =
-                "Where sound goes. Auto: the device plugged in last.".into();
+            rows.push(
+                RowId::Choice(ChoiceKind::AudioOutput),
+                "Audio output",
+                value,
+            )
+            .description = "Where sound goes. Auto: the device plugged in last.".into();
         }
         for (i, d) in list.iter().enumerate() {
             let status = match d.2 {
@@ -931,7 +1175,11 @@ impl Settings {
             }
         }
         if !disabled.is_empty() {
-            let r = rows.push(RowId::DisabledDevices, "Disabled devices", disabled.len().to_string());
+            let r = rows.push(
+                RowId::DisabledDevices,
+                "Disabled devices",
+                disabled.len().to_string(),
+            );
             r.header = " ".into();
             r.description = "Devices you disabled. Open one to use it again.".into();
         }
@@ -943,17 +1191,33 @@ impl Settings {
         let disabled = tvos_settings::outputs::disabled_list(self.store.get(), self.audio.as_ref());
         let mut rows = Rows::default();
         if disabled.is_empty() {
-            rows.info("No disabled device", "").description = "Every device is in use again.".into();
+            rows.info("No disabled device", "").description =
+                "Every device is in use again.".into();
         }
         for d in &disabled {
-            self.sound_device_row(&mut rows, d, if d.2.is_some() { "Connected" } else { "Not connected" }, ui);
+            self.sound_device_row(
+                &mut rows,
+                d,
+                if d.2.is_some() {
+                    "Connected"
+                } else {
+                    "Not connected"
+                },
+                ui,
+            );
         }
         rows.finish()
     }
 
     /// A device on the Sound page: its name, `status` and what its
     /// settings make of it.
-    fn sound_device_row<'r>(&self, rows: &'r mut Rows, d: &tvos_settings::outputs::Device, status: &str, ui: &SettingsWindow) -> &'r mut SettingRow {
+    fn sound_device_row<'r>(
+        &self,
+        rows: &'r mut Rows,
+        d: &tvos_settings::outputs::Device,
+        status: &str,
+        ui: &SettingsWindow,
+    ) -> &'r mut SettingRow {
         let (id, name, out) = d;
         let dev = self.store.get().audio_device(id);
         let mut summary = vec![dev.surround.label().to_string()];
@@ -977,13 +1241,23 @@ impl Settings {
             summary.push(pcm_bits_label(dev.pcm_bits));
         }
         if dev.pcm_channels != 0 && dev.surround != SurroundMode::Stereo {
-            summary.push(format!("up to {}", tvos_settings::labels::channels(dev.pcm_channels)));
+            summary.push(format!(
+                "up to {}",
+                tvos_settings::labels::channels(dev.pcm_channels)
+            ));
         }
         if dev.delay_ms != 0 {
             summary.push(format!("delay {}", delay_label(dev.delay_ms)));
         }
         let r = rows.push(RowId::AudioDevice(id.clone()), name, status);
-        r.icon = icon(if id.starts_with("hdmi:") { "tv" } else { "volume" }, ui);
+        r.icon = icon(
+            if id.starts_with("hdmi:") {
+                "tv"
+            } else {
+                "volume"
+            },
+            ui,
+        );
         r.description = summary.join(" · ").into();
         r
     }
@@ -998,8 +1272,14 @@ impl Settings {
     pub(super) fn audio_device_rows(&self, id: &str) -> (Vec<SettingRow>, Vec<RowId>) {
         let s = self.store.get();
         let dev = s.audio_device(id);
-        let out = self.audio.as_ref().and_then(|a| a.outputs.iter().find(|o| o.id == id));
-        let in_use = self.audio.as_ref().is_some_and(|a| a.active.as_deref() == Some(id));
+        let out = self
+            .audio
+            .as_ref()
+            .and_then(|a| a.outputs.iter().find(|o| o.id == id));
+        let in_use = self
+            .audio
+            .as_ref()
+            .is_some_and(|a| a.active.as_deref() == Some(id));
         let mut rows = Rows::default();
 
         // The device's id says how it is connected (audiod's prefixes).
@@ -1031,28 +1311,44 @@ impl Settings {
         let bt = out.filter(|o| o.kind == OutputKind::Bluetooth && !o.codecs.is_empty());
         if let Some(o) = bt {
             let now = o.codec.clone().unwrap_or_default();
-            let chosen = dev.codec.as_ref().filter(|c| o.codecs.iter().any(|x| x.eq_ignore_ascii_case(c)));
+            let chosen = dev
+                .codec
+                .as_ref()
+                .filter(|c| o.codecs.iter().any(|x| x.eq_ignore_ascii_case(c)));
             let value = match chosen {
                 Some(c) => c.clone(),
                 None => format!("Auto · {now}"),
             };
             let r = rows.push(RowId::Choice(ChoiceKind::Codec), "Codec", value);
             r.header = "SOUND".into();
-            r.description = format!("In use: {now}. This device takes {}.", o.codecs.join(", ")).into();
+            r.description =
+                format!("In use: {now}. This device takes {}.", o.codecs.join(", ")).into();
         }
-        let r = rows.push(RowId::Choice(ChoiceKind::Surround), "Surround sound", dev.surround.label());
+        let r = rows.push(
+            RowId::Choice(ChoiceKind::Surround),
+            "Surround sound",
+            dev.surround.label(),
+        );
         if bt.is_none() {
             r.header = "SOUND".into();
         }
         r.description = surround_description(dev.surround).into();
 
-        rows.push(RowId::Choice(ChoiceKind::AudioDelay), "Audio delay", delay_label(dev.delay_ms)).description =
+        rows.push(
+            RowId::Choice(ChoiceKind::AudioDelay),
+            "Audio delay",
+            delay_label(dev.delay_ms),
+        )
+        .description =
             "Lip sync for this device: sound later (+) or earlier (−) than the picture.".into();
 
         // PCM, for a device that gets decoded sound only: what it gets.
         // From the saved settings, so a change shows at once.
         if let Some(o) = out {
-            let passes = dev.surround == SurroundMode::Auto && o.supported_passthrough.iter().any(|f| !dev.passthrough_off.contains(f));
+            let passes = dev.surround == SurroundMode::Auto
+                && o.supported_passthrough
+                    .iter()
+                    .any(|f| !dev.passthrough_off.contains(f));
             if !passes {
                 Self::pcm_rows(&mut rows, &dev, o);
             }
@@ -1061,7 +1357,11 @@ impl Settings {
         match out {
             Some(o) if !o.supported_passthrough.is_empty() => {
                 for (i, f) in o.supported_passthrough.iter().enumerate() {
-                    let r = rows.push(RowId::DevicePassthrough(f.clone()), tvos_settings::labels::passthrough_full(f), "");
+                    let r = rows.push(
+                        RowId::DevicePassthrough(f.clone()),
+                        tvos_settings::labels::passthrough_full(f),
+                        "",
+                    );
                     if i == 0 {
                         r.header = "PASSTHROUGH".into();
                     }
@@ -1091,7 +1391,9 @@ impl Settings {
 
         let r = if dev.disabled {
             let r = rows.push(RowId::DeviceEnabled, "Use this device again", "");
-            r.description = "Disabled: sound never goes here, and it's hidden from Sound and Quick settings.".into();
+            r.description =
+                "Disabled: sound never goes here, and it's hidden from Sound and Quick settings."
+                    .into();
             r
         } else {
             let r = rows.push(RowId::DeviceEnabled, "Disable this device", "");
@@ -1104,7 +1406,8 @@ impl Settings {
         let r = rows.push(RowId::DeviceForget, "Forget this device", "");
         r.kind = kind::ACTION;
         r.tone = tone::DANGER;
-        r.description = "Removes its settings. It starts with the defaults when it's plugged in again.".into();
+        r.description =
+            "Removes its settings. It starts with the defaults when it's plugged in again.".into();
         rows.finish()
     }
 
@@ -1122,7 +1425,11 @@ impl Settings {
                 row
             }
             None => {
-                let row = rows.push(RowId::Choice(ChoiceKind::PcmRate), "Sample rate", pcm_rate_label(rate));
+                let row = rows.push(
+                    RowId::Choice(ChoiceKind::PcmRate),
+                    "Sample rate",
+                    pcm_rate_label(rate),
+                );
                 row.description = pcm_rate_description(rate).into();
                 row
             }
@@ -1133,8 +1440,12 @@ impl Settings {
         match only(&o.pcm_bits) {
             Some(b) => rows.info("Bit depth", pcm_bits_label(b)).description = only_one.into(),
             None => {
-                rows.push(RowId::Choice(ChoiceKind::PcmBits), "Bit depth", pcm_bits_label(bits)).description =
-                    pcm_bits_description(bits).into()
+                rows.push(
+                    RowId::Choice(ChoiceKind::PcmBits),
+                    "Bit depth",
+                    pcm_bits_label(bits),
+                )
+                .description = pcm_bits_description(bits).into()
             }
         }
 
@@ -1143,11 +1454,23 @@ impl Settings {
         if dev.surround == SurroundMode::Stereo {
             rows.info("Channels", "Stereo").description = "Set by Surround sound.".into();
         } else if o.pcm_channels.len() <= 1 {
-            rows.info("Channels", tvos_settings::labels::channels(max)).description = only_one.into();
+            rows.info("Channels", tvos_settings::labels::channels(max))
+                .description = only_one.into();
         } else {
-            rows.push(RowId::Choice(ChoiceKind::PcmChannels), "Channels", pcm_channels_label(channels)).description = match channels {
-                0 => format!("As many as the content has, up to {}.", tvos_settings::labels::channels(max)),
-                c => format!("Up to {}: content with more channels is mixed down.", tvos_settings::labels::channels(c)),
+            rows.push(
+                RowId::Choice(ChoiceKind::PcmChannels),
+                "Channels",
+                pcm_channels_label(channels),
+            )
+            .description = match channels {
+                0 => format!(
+                    "As many as the content has, up to {}.",
+                    tvos_settings::labels::channels(max)
+                ),
+                c => format!(
+                    "Up to {}: content with more channels is mixed down.",
+                    tvos_settings::labels::channels(c)
+                ),
             }
             .into();
         }
@@ -1155,20 +1478,39 @@ impl Settings {
 
     pub(super) fn system_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
-        rows.info("Version", format!("TV OS {}", env!("CARGO_PKG_VERSION"))).header = "ABOUT".into();
+        rows.info("Version", format!("TV OS {}", env!("CARGO_PKG_VERSION")))
+            .header = "ABOUT".into();
         rows.info("Kernel", self.kernel.as_str());
         let up = std::fs::read_to_string("/proc/uptime")
             .ok()
-            .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()))
+            .and_then(|s| {
+                s.split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse::<f64>().ok())
+            })
             .unwrap_or(0.0) as u64;
         rows.info("Uptime", format!("{}h {:02}m", up / 3600, (up / 60) % 60));
 
         let minutes = self.store.get().screen_saver_minutes;
-        let saver = if minutes == 0 { "Never".to_string() } else { format!("After {minutes} min") };
-        rows.push(RowId::Choice(ChoiceKind::ScreenSaver), "Screen saver", saver).header = "STANDBY".into();
+        let saver = if minutes == 0 {
+            "Never".to_string()
+        } else {
+            format!("After {minutes} min")
+        };
+        rows.push(
+            RowId::Choice(ChoiceKind::ScreenSaver),
+            "Screen saver",
+            saver,
+        )
+        .header = "STANDBY".into();
 
         let button = self.store.get().power_button.label();
-        rows.push(RowId::Choice(ChoiceKind::PowerButton), "Power button", button).header = "POWER".into();
+        rows.push(
+            RowId::Choice(ChoiceKind::PowerButton),
+            "Power button",
+            button,
+        )
+        .header = "POWER".into();
         let r = rows.push(RowId::Restart, "Restart", "");
         r.kind = kind::ACTION;
         let r = rows.push(RowId::Poweroff, "Power off", "");
@@ -1187,14 +1529,18 @@ impl Settings {
             r.description = "The system hasn't listed any app yet.".into();
             return rows.finish();
         }
-        for (source, header, origin) in
-            [(AppSource::System, "SYSTEM APPS", "Comes with TV OS"), (AppSource::Installed, "INSTALLED APPS", "Installed")]
-        {
-            let list: Vec<&tvos_app::AppInfo> = self.apps.iter().filter(|a| a.source == source).collect();
+        for (source, header, origin) in [
+            (AppSource::System, "SYSTEM APPS", "Comes with TV OS"),
+            (AppSource::Installed, "INSTALLED APPS", "Installed"),
+        ] {
+            let list: Vec<&tvos_app::AppInfo> =
+                self.apps.iter().filter(|a| a.source == source).collect();
             if list.is_empty() {
                 let r = rows.info("None installed", "");
                 r.header = header.into();
-                r.description = "Apps put in /data/apps show here, each in its own folder with its app.toml.".into();
+                r.description =
+                    "Apps put in /data/apps show here, each in its own folder with its app.toml."
+                        .into();
                 continue;
             }
             for (n, a) in list.iter().enumerate() {
@@ -1206,14 +1552,24 @@ impl Settings {
                         r
                     }
                     None => {
-                        let r = rows.push(RowId::App(a.id.clone()), &a.name, format!("Version {}", a.version));
+                        let r = rows.push(
+                            RowId::App(a.id.clone()),
+                            &a.name,
+                            format!("Version {}", a.version),
+                        );
                         r.kind = kind::INFO;
                         let mut parts = vec![format!("{origin} · {}", a.id), a.dir.clone()];
                         if !a.handles.is_empty() {
                             let opens: Vec<String> = a
                                 .handles
                                 .iter()
-                                .map(|h| if a.default_for.contains(h) { format!("{h} (chosen in apps.toml)") } else { h.clone() })
+                                .map(|h| {
+                                    if a.default_for.contains(h) {
+                                        format!("{h} (chosen in apps.toml)")
+                                    } else {
+                                        h.clone()
+                                    }
+                                })
                                 .collect();
                             parts.push(format!("Opens {} links", opens.join(", ")));
                         }
@@ -1272,7 +1628,8 @@ impl Settings {
             None => {
                 let r = rows.info("Desktop window", "Keyboard · host layout");
                 r.header = "DEVICES".into();
-                r.description = "Keys come from the window, typed in the computer's own layout.".into();
+                r.description =
+                    "Keys come from the window, typed in the computer's own layout.".into();
             }
             Some(devices) if devices.is_empty() && cec.is_none() => {
                 let r = rows.info("No devices", "");
@@ -1319,23 +1676,36 @@ impl Settings {
         r.header = "BUTTONS".into();
         r.description = "Navigation and media buttons, from policy/keymaps/evdev.toml. USB remotes work as soon as they're plugged in.".into();
         let r = rows.info("Game controllers", "Controller buttons");
-        r.description = "D-pad, hat and left stick move; buttons from policy/keymaps/gamepad.toml.".into();
+        r.description =
+            "D-pad, hat and left stick move; buttons from policy/keymaps/gamepad.toml.".into();
 
-        let r = rows.push(RowId::Choice(ChoiceKind::KeyboardLayout), "Keyboard layout", layout);
+        let r = rows.push(
+            RowId::Choice(ChoiceKind::KeyboardLayout),
+            "Keyboard layout",
+            layout,
+        );
         r.header = "KEYBOARD".into();
         r.description = "For every physical keyboard, USB or Bluetooth.".into();
     }
 
     /// Title, rows and row actions for a category.
     pub(super) fn build_rows(&self, cat: usize) -> (String, Vec<SettingRow>, Vec<RowId>) {
-        let title = match (self.sub_page_device().filter(|_| cat == CAT_SOUND), self.bt_sub_page().filter(|_| cat == CAT_DEVICES)) {
+        let title = match (
+            self.sub_page_device().filter(|_| cat == CAT_SOUND),
+            self.bt_sub_page().filter(|_| cat == CAT_DEVICES),
+        ) {
             (Some(id), _) => self.store.get().audio_name(&id, ""),
-            (_, Some(BtPage::Device(address))) => self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address),
+            (_, Some(BtPage::Device(address))) => self
+                .bt_device(&address)
+                .map(|d| d.name.clone())
+                .unwrap_or(address),
             (_, Some(BtPage::Pair)) => "Pair a new device".into(),
             _ if cat == CAT_SOUND && self.disabled_list_open() => "Disabled devices".into(),
             _ => CATEGORIES[cat].0.to_string(),
         };
-        let Some(ui) = self.ui.upgrade() else { return (title, vec![], vec![]) };
+        let Some(ui) = self.ui.upgrade() else {
+            return (title, vec![], vec![]);
+        };
         let (rows, ids) = match cat {
             CAT_NETWORK => self.net_rows(&ui),
             CAT_DISPLAY => self.display_rows(),

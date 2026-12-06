@@ -45,7 +45,11 @@ impl From<ureq::Error> for Error {
             ureq::Error::Status(s, _) => Error::Status(s),
             ureq::Error::Transport(t) if refused_certificate(&t) => Error::Certificate,
             // The message alone: the full text has the URL in it.
-            ureq::Error::Transport(t) => Error::Network(t.message().map(String::from).unwrap_or_else(|| t.kind().to_string())),
+            ureq::Error::Transport(t) => Error::Network(
+                t.message()
+                    .map(String::from)
+                    .unwrap_or_else(|| t.kind().to_string()),
+            ),
         }
     }
 }
@@ -56,8 +60,13 @@ fn refused_certificate(e: &(dyn std::error::Error + 'static)) -> bool {
     if matches!(e.downcast_ref(), Some(rustls::Error::InvalidCertificate(_))) {
         return true;
     }
-    let inner = e.downcast_ref::<std::io::Error>().and_then(|e| e.get_ref()).map(|e| e as &(dyn std::error::Error + 'static));
-    inner.or_else(|| e.source()).is_some_and(refused_certificate)
+    let inner = e
+        .downcast_ref::<std::io::Error>()
+        .and_then(|e| e.get_ref())
+        .map(|e| e as &(dyn std::error::Error + 'static));
+    inner
+        .or_else(|| e.source())
+        .is_some_and(refused_certificate)
 }
 
 /// Connections are kept open between requests; cheap to clone.
@@ -75,7 +84,9 @@ impl Default for Client {
 impl Client {
     /// `timeout` covers one whole request.
     pub fn new(connect: Duration, timeout: Duration) -> Self {
-        Self { agent: builder(connect).timeout(timeout).build() }
+        Self {
+            agent: builder(connect).timeout(timeout).build(),
+        }
     }
 
     /// GET; at most `limit` bytes.
@@ -84,15 +95,31 @@ impl Client {
     }
 
     /// GET, with the URL that answered: another one after a redirect.
-    pub fn get_located(&self, url: &str, headers: &Headers, limit: u64) -> Result<(Vec<u8>, String), Error> {
+    pub fn get_located(
+        &self,
+        url: &str,
+        headers: &Headers,
+        limit: u64,
+    ) -> Result<(Vec<u8>, String), Error> {
         let r = with(self.agent.get(url), headers).call()?;
         let located = r.get_url().to_string();
         Ok((read(r, limit)?, located))
     }
 
     /// POST of a JSON document.
-    pub fn post(&self, url: &str, headers: &Headers, json: &str, limit: u64) -> Result<Vec<u8>, Error> {
-        read(with(self.agent.post(url), headers).set("Content-Type", "application/json").send_string(json)?, limit)
+    pub fn post(
+        &self,
+        url: &str,
+        headers: &Headers,
+        json: &str,
+        limit: u64,
+    ) -> Result<Vec<u8>, Error> {
+        read(
+            with(self.agent.post(url), headers)
+                .set("Content-Type", "application/json")
+                .send_string(json)?,
+            limit,
+        )
     }
 }
 
@@ -113,7 +140,10 @@ fn with(mut r: ureq::Request, headers: &Headers) -> ureq::Request {
 
 fn read(r: ureq::Response, limit: u64) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
-    r.into_reader().take(limit + 1).read_to_end(&mut out).map_err(|e| Error::Network(e.to_string()))?;
+    r.into_reader()
+        .take(limit + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| Error::Network(e.to_string()))?;
     if out.len() as u64 > limit {
         return Err(Error::TooLarge);
     }
@@ -128,10 +158,18 @@ mod tests {
     #[test]
     fn a_refused_certificate_is_told_from_no_answer() {
         let refused = rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
-        assert!(refused_certificate(&Io::new(ErrorKind::InvalidData, refused)));
+        assert!(refused_certificate(&Io::new(
+            ErrorKind::InvalidData,
+            refused
+        )));
         // What answers isn't HTTPS, or nothing does.
         let not_tls = rustls::Error::InvalidMessage(rustls::InvalidMessage::InvalidContentType);
-        assert!(!refused_certificate(&Io::new(ErrorKind::InvalidData, not_tls)));
-        assert!(!refused_certificate(&Io::from(ErrorKind::ConnectionRefused)));
+        assert!(!refused_certificate(&Io::new(
+            ErrorKind::InvalidData,
+            not_tls
+        )));
+        assert!(!refused_certificate(&Io::from(
+            ErrorKind::ConnectionRefused
+        )));
     }
 }

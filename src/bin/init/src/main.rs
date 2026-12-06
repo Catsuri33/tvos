@@ -16,9 +16,9 @@
 mod console;
 mod devlog;
 
+use console::Console;
 use serde::Deserialize;
 use std::collections::HashMap;
-use console::Console;
 use std::fs::File;
 use std::io::{BufRead, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -67,9 +67,17 @@ struct DirSpec {
 fn load_config(path: &str) -> Result<Config, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let mut cfg: Config = toml::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
-    let dir = Path::new(path).parent().unwrap_or(Path::new("/")).join("services.d");
+    let dir = Path::new(path)
+        .parent()
+        .unwrap_or(Path::new("/"))
+        .join("services.d");
     let mut extra: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect())
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+                .collect()
+        })
         .unwrap_or_default();
     extra.sort();
     for p in extra {
@@ -84,7 +92,11 @@ fn load_config(path: &str) -> Result<Config, String> {
 fn make_dirs(dirs: &[DirSpec]) {
     use std::os::unix::fs::PermissionsExt;
     for d in dirs {
-        let mode = d.mode.as_deref().and_then(|m| u32::from_str_radix(m, 8).ok()).unwrap_or(0o755);
+        let mode = d
+            .mode
+            .as_deref()
+            .and_then(|m| u32::from_str_radix(m, 8).ok())
+            .unwrap_or(0o755);
         match std::fs::create_dir_all(&d.path) {
             Ok(()) => {
                 let _ = std::fs::set_permissions(&d.path, std::fs::Permissions::from_mode(mode));
@@ -152,11 +164,28 @@ fn is_pid1() -> bool {
     std::process::id() == 1
 }
 
-fn mount(source: &str, target: &str, fstype: &str, flags: libc::c_ulong, data: &str) -> std::io::Result<()> {
+fn mount(
+    source: &str,
+    target: &str,
+    fstype: &str,
+    flags: libc::c_ulong,
+    data: &str,
+) -> std::io::Result<()> {
     let _ = std::fs::create_dir_all(target);
-    let c = |s: &str| std::ffi::CString::new(s).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    let c = |s: &str| {
+        std::ffi::CString::new(s)
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+    };
     let (s, t, f, d) = (c(source)?, c(target)?, c(fstype)?, c(data)?);
-    let r = unsafe { libc::mount(s.as_ptr(), t.as_ptr(), f.as_ptr(), flags, d.as_ptr() as *const _) };
+    let r = unsafe {
+        libc::mount(
+            s.as_ptr(),
+            t.as_ptr(),
+            f.as_ptr(),
+            flags,
+            d.as_ptr() as *const _,
+        )
+    };
     if r != 0 {
         let e = std::io::Error::last_os_error();
         if e.raw_os_error() == Some(libc::EBUSY) {
@@ -232,8 +261,20 @@ fn early_mounts(cfg: &Config) {
         ("proc", "/proc", "proc", nosuid, ""),
         ("sysfs", "/sys", "sysfs", nosuid, ""),
         ("devtmpfs", "/dev", "devtmpfs", libc::MS_NOSUID, "mode=0755"),
-        ("tmpfs", "/run", "tmpfs", libc::MS_NOSUID | libc::MS_NODEV, "mode=0755,size=32m"),
-        ("tmpfs", "/tmp", "tmpfs", libc::MS_NOSUID | libc::MS_NODEV, "mode=1777,size=64m"),
+        (
+            "tmpfs",
+            "/run",
+            "tmpfs",
+            libc::MS_NOSUID | libc::MS_NODEV,
+            "mode=0755,size=32m",
+        ),
+        (
+            "tmpfs",
+            "/tmp",
+            "tmpfs",
+            libc::MS_NOSUID | libc::MS_NODEV,
+            "mode=1777,size=64m",
+        ),
     ] {
         if let Err(e) = mount(src, tgt, fs, flags, data) {
             log::error!("mount {tgt}: {e}");
@@ -259,8 +300,18 @@ fn early_mounts(cfg: &Config) {
         match mount(&source, &m.target, &m.fstype, flags, &data.join(",")) {
             Ok(()) => log::info!("mounted {source} on {}", m.target),
             Err(e) if m.fallback_tmpfs => {
-                log::error!("mount {} on {}: {e}; using tmpfs, changes will not persist", m.source, m.target);
-                let _ = mount("tmpfs", &m.target, "tmpfs", libc::MS_NOSUID | libc::MS_NODEV, "size=16m");
+                log::error!(
+                    "mount {} on {}: {e}; using tmpfs, changes will not persist",
+                    m.source,
+                    m.target
+                );
+                let _ = mount(
+                    "tmpfs",
+                    &m.target,
+                    "tmpfs",
+                    libc::MS_NOSUID | libc::MS_NODEV,
+                    "size=16m",
+                );
             }
             Err(e) => log::error!("mount {} on {}: {e}", m.source, m.target),
         }
@@ -361,7 +412,15 @@ fn signal_mask() -> libc::sigset_t {
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
-        for s in [libc::SIGCHLD, libc::SIGTERM, libc::SIGINT, libc::SIGUSR1, libc::SIGUSR2, libc::SIGPWR, wake_signal()] {
+        for s in [
+            libc::SIGCHLD,
+            libc::SIGTERM,
+            libc::SIGINT,
+            libc::SIGUSR1,
+            libc::SIGUSR2,
+            libc::SIGPWR,
+            wake_signal(),
+        ] {
             libc::sigaddset(&mut set, s);
         }
         set
@@ -372,7 +431,11 @@ fn spawn(svc: &mut Service, log_dir: &Path, console: &Arc<Console>) {
     let s = &svc.spec;
     let (stdout, stderr) = log_output(&s.name, log_dir, console);
     let mut cmd = Command::new(&s.exec[0]);
-    cmd.args(&s.exec[1..]).envs(&s.env).stdin(Stdio::null()).stdout(stdout).stderr(stderr);
+    cmd.args(&s.exec[1..])
+        .envs(&s.env)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr);
     unsafe {
         cmd.pre_exec(|| {
             // Children start with a clean signal mask and their own session.
@@ -398,13 +461,20 @@ fn spawn(svc: &mut Service, log_dir: &Path, console: &Arc<Console>) {
 
 fn schedule_restart(svc: &mut Service) {
     let now = Instant::now();
-    svc.recent_failures.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
+    svc.recent_failures
+        .retain(|t| now.duration_since(*t) < Duration::from_secs(60));
     svc.recent_failures.push(now);
     // 100 ms, doubling, capped at 10 s.
     let n = svc.recent_failures.len() as u32;
-    let delay = Duration::from_millis(100 * 2u64.pow(n.min(8).saturating_sub(1))).min(Duration::from_secs(10));
+    let delay = Duration::from_millis(100 * 2u64.pow(n.min(8).saturating_sub(1)))
+        .min(Duration::from_secs(10));
     svc.restart_at = Some(now + delay);
-    log::warn!("{} will restart in {:?} ({} failures in the last minute)", svc.spec.name, delay, n);
+    log::warn!(
+        "{} will restart in {:?} ({} failures in the last minute)",
+        svc.spec.name,
+        delay,
+        n
+    );
 }
 
 /// What a service's readiness is, if it has one.
@@ -420,7 +490,14 @@ fn ready_target(spec: &ServiceSpec) -> Option<(PathBuf, bool)> {
 /// (`WNOWAIT`), which then restarts it as usual.
 fn has_exited(pid: u32) -> bool {
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    let r = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+    let r = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
     // ECHILD (not ours, already reaped) counts as gone too.
     r != 0 || unsafe { info.si_pid() } != 0
 }
@@ -438,15 +515,21 @@ impl DirWatch {
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
         let c = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
         let mask = libc::IN_CREATE | libc::IN_MOVED_TO | libc::IN_ATTRIB;
-        (unsafe { libc::inotify_add_watch(fd.as_raw_fd(), c.as_ptr(), mask) } >= 0).then_some(Self(fd))
+        (unsafe { libc::inotify_add_watch(fd.as_raw_fd(), c.as_ptr(), mask) } >= 0)
+            .then_some(Self(fd))
     }
 
     /// Wait up to `timeout` for an event, then forget the events read.
     fn wait(&self, timeout: Duration) {
-        let mut pfd = libc::pollfd { fd: self.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let mut pfd = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
         unsafe { libc::poll(&mut pfd, 1, timeout.as_millis().max(1) as libc::c_int) };
         let mut buf = [0u8; 4096];
-        while unsafe { libc::read(self.0.as_raw_fd(), buf.as_mut_ptr() as *mut _, buf.len()) } > 0 {}
+        while unsafe { libc::read(self.0.as_raw_fd(), buf.as_mut_ptr() as *mut _, buf.len()) } > 0 {
+        }
     }
 }
 
@@ -462,8 +545,19 @@ enum Readiness {
 /// most `timeout`, and no longer than `alive` says the service runs: a
 /// service that died won't become ready (it is restarted with backoff by
 /// the main loop, which reaps it).
-fn wait_ready(target: &Path, socket: bool, timeout: Duration, alive: impl Fn() -> bool) -> Readiness {
-    let ready = || if socket { std::os::unix::net::UnixStream::connect(target).is_ok() } else { target.exists() };
+fn wait_ready(
+    target: &Path,
+    socket: bool,
+    timeout: Duration,
+    alive: impl Fn() -> bool,
+) -> Readiness {
+    let ready = || {
+        if socket {
+            std::os::unix::net::UnixStream::connect(target).is_ok()
+        } else {
+            target.exists()
+        }
+    };
     let watch = target.parent().and_then(DirWatch::new);
     let start = Instant::now();
     loop {
@@ -489,13 +583,18 @@ fn wait_ready(target: &Path, socket: bool, timeout: Duration, alive: impl Fn() -
 
 /// Boot: wait for a started service to be ready, as its `ready_*` says.
 fn wait_service(svc: &Service, timeout: Duration) {
-    let (Some((target, socket)), Some(pid)) = (ready_target(&svc.spec), svc.pid) else { return };
+    let (Some((target, socket)), Some(pid)) = (ready_target(&svc.spec), svc.pid) else {
+        return;
+    };
     let name = &svc.spec.name;
     let start = Instant::now();
     match wait_ready(&target, socket, timeout, || !has_exited(pid)) {
         Readiness::Ready => log::info!("{name} ready after {:?}", start.elapsed()),
         Readiness::Exited => log::warn!("{name} exited before it was ready; continuing"),
-        Readiness::TimedOut => log::warn!("{} not ready after {timeout:?}; continuing", target.display()),
+        Readiness::TimedOut => log::warn!(
+            "{} not ready after {timeout:?}; continuing",
+            target.display()
+        ),
     }
 }
 
@@ -510,7 +609,11 @@ fn boot_plan(specs: &[ServiceSpec]) -> Vec<Vec<usize>> {
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let wait = if s.after_ready { std::mem::take(&mut pending) } else { Vec::new() };
+            let wait = if s.after_ready {
+                std::mem::take(&mut pending)
+            } else {
+                Vec::new()
+            };
             if ready_target(s).is_some() {
                 pending.push(i);
             }
@@ -586,14 +689,30 @@ fn shutdown(services: &mut [Service], mounts: &[MountSpec], reboot: bool) -> ! {
         libc::sync();
         // Remount every configured filesystem read-only so each is clean.
         for target in remount_order(mounts) {
-            let Ok(t) = std::ffi::CString::new(target) else { continue };
+            let Ok(t) = std::ffi::CString::new(target) else {
+                continue;
+            };
             let none = c"";
-            if libc::mount(none.as_ptr(), t.as_ptr(), none.as_ptr(), libc::MS_REMOUNT | libc::MS_RDONLY, std::ptr::null()) != 0 {
-                log::warn!("{target} stays writable: {}", std::io::Error::last_os_error());
+            if libc::mount(
+                none.as_ptr(),
+                t.as_ptr(),
+                none.as_ptr(),
+                libc::MS_REMOUNT | libc::MS_RDONLY,
+                std::ptr::null(),
+            ) != 0
+            {
+                log::warn!(
+                    "{target} stays writable: {}",
+                    std::io::Error::last_os_error()
+                );
             }
         }
         libc::sync();
-        libc::reboot(if reboot { libc::RB_AUTOBOOT } else { libc::RB_POWER_OFF });
+        libc::reboot(if reboot {
+            libc::RB_AUTOBOOT
+        } else {
+            libc::RB_POWER_OFF
+        });
     }
     loop {
         std::thread::sleep(Duration::from_secs(1));
@@ -610,49 +729,65 @@ struct Status {
 }
 
 fn control_server(tx: mpsc::Sender<Control>, status: Arc<Mutex<Status>>) {
-    let spawned = std::thread::Builder::new().name("init.sock".into()).spawn(move || {
-        let server = match Server::bind("init") {
-            Ok(s) => s,
-            Err(e) => return log::error!("cannot bind init.sock: {e}"),
-        };
-        let tx = Arc::new(Mutex::new(tx));
-        server.serve(move |mut c| {
-            let send = |ctl: Control| {
-                let _ = tx.lock().unwrap().send(ctl);
-                unsafe { libc::kill(libc::getpid(), wake_signal()) };
+    let spawned = std::thread::Builder::new()
+        .name("init.sock".into())
+        .spawn(move || {
+            let server = match Server::bind("init") {
+                Ok(s) => s,
+                Err(e) => return log::error!("cannot bind init.sock: {e}"),
             };
-            while let Ok(Some(req)) = c.recv::<InitRequest>() {
-                let resp = match req {
-                    InitRequest::Status => InitResponse::Services { services: status.lock().unwrap().services.clone() },
-                    InitRequest::Subscribe => {
-                        let s = status.lock().unwrap();
-                        s.publisher.subscribe(&c, &InitResponse::Services { services: s.services.clone() });
-                        continue;
-                    }
-                    InitRequest::Restart { service } => {
-                        let known = status.lock().unwrap().services.iter().any(|s| s.name == service);
-                        if known {
-                            send(Control::Restart(service));
-                            InitResponse::Ok
-                        } else {
-                            InitResponse::Error { message: format!("no service named {service}") }
-                        }
-                    }
-                    InitRequest::Poweroff => {
-                        send(Control::Poweroff);
-                        InitResponse::Ok
-                    }
-                    InitRequest::Reboot => {
-                        send(Control::Reboot);
-                        InitResponse::Ok
-                    }
+            let tx = Arc::new(Mutex::new(tx));
+            server.serve(move |mut c| {
+                let send = |ctl: Control| {
+                    let _ = tx.lock().unwrap().send(ctl);
+                    unsafe { libc::kill(libc::getpid(), wake_signal()) };
                 };
-                if c.send(&resp).is_err() {
-                    return;
+                while let Ok(Some(req)) = c.recv::<InitRequest>() {
+                    let resp = match req {
+                        InitRequest::Status => InitResponse::Services {
+                            services: status.lock().unwrap().services.clone(),
+                        },
+                        InitRequest::Subscribe => {
+                            let s = status.lock().unwrap();
+                            s.publisher.subscribe(
+                                &c,
+                                &InitResponse::Services {
+                                    services: s.services.clone(),
+                                },
+                            );
+                            continue;
+                        }
+                        InitRequest::Restart { service } => {
+                            let known = status
+                                .lock()
+                                .unwrap()
+                                .services
+                                .iter()
+                                .any(|s| s.name == service);
+                            if known {
+                                send(Control::Restart(service));
+                                InitResponse::Ok
+                            } else {
+                                InitResponse::Error {
+                                    message: format!("no service named {service}"),
+                                }
+                            }
+                        }
+                        InitRequest::Poweroff => {
+                            send(Control::Poweroff);
+                            InitResponse::Ok
+                        }
+                        InitRequest::Reboot => {
+                            send(Control::Reboot);
+                            InitResponse::Ok
+                        }
+                    };
+                    if c.send(&resp).is_err() {
+                        return;
+                    }
                 }
-            }
+            });
         });
-    });
     if let Err(e) = spawned {
         log::error!("no thread for init.sock: {e}; status and restart requests are not answered");
     }
@@ -692,7 +827,9 @@ fn main() {
         log::info!("TV OS init {}", env!("CARGO_PKG_VERSION"));
     }
     // Development builds keep every boot's logs on the data partition.
-    let dev_log = (is_pid1() && devlog::enabled()).then(|| devlog::start(Path::new("/data/log"))).flatten();
+    let dev_log = (is_pid1() && devlog::enabled())
+        .then(|| devlog::start(Path::new("/data/log")))
+        .flatten();
     if let Some(d) = &dev_log {
         log::info!("development build: logs saved in {}", d.display());
     }
@@ -708,7 +845,15 @@ fn main() {
     let mut services: Vec<Service> = cfg
         .service
         .iter()
-        .map(|spec| Service { spec: spec.clone(), pid: None, restarts: 0, recent_failures: vec![], restart_at: None, stopping: false, kill_at: None })
+        .map(|spec| Service {
+            spec: spec.clone(),
+            pid: None,
+            restarts: 0,
+            recent_failures: vec![],
+            restart_at: None,
+            stopping: false,
+            kill_at: None,
+        })
         .collect();
 
     let status = Arc::new(Mutex::new(Status::default()));
@@ -725,13 +870,31 @@ fn main() {
     loop {
         // Wait for a signal (a child exited, a request came in) or the next
         // scheduled restart or kill.
-        let next = services.iter().filter_map(|s| if s.pid.is_none() { s.restart_at } else { s.kill_at }).min();
-        let wait = next.map_or(Duration::from_secs(60), |t| t.saturating_duration_since(Instant::now())).max(Duration::from_millis(1));
-        let timeout = libc::timespec { tv_sec: wait.as_secs() as libc::time_t, tv_nsec: wait.subsec_nanos() as libc::c_long };
+        let next = services
+            .iter()
+            .filter_map(|s| {
+                if s.pid.is_none() {
+                    s.restart_at
+                } else {
+                    s.kill_at
+                }
+            })
+            .min();
+        let wait = next
+            .map_or(Duration::from_secs(60), |t| {
+                t.saturating_duration_since(Instant::now())
+            })
+            .max(Duration::from_millis(1));
+        let timeout = libc::timespec {
+            tv_sec: wait.as_secs() as libc::time_t,
+            tv_nsec: wait.subsec_nanos() as libc::c_long,
+        };
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         let sig = unsafe { libc::sigtimedwait(&mask, &mut info, &timeout) };
         match sig {
-            libc::SIGTERM | libc::SIGUSR2 | libc::SIGPWR => shutdown(&mut services, &cfg.mount, false),
+            libc::SIGTERM | libc::SIGUSR2 | libc::SIGPWR => {
+                shutdown(&mut services, &cfg.mount, false)
+            }
             libc::SIGINT | libc::SIGUSR1 => shutdown(&mut services, &cfg.mount, true),
             _ => {}
         }
@@ -801,12 +964,19 @@ fn main() {
 
         let st: Vec<ServiceStatus> = services
             .iter()
-            .map(|s| ServiceStatus { name: s.spec.name.clone(), pid: s.pid, restarts: s.restarts, running: s.pid.is_some() })
+            .map(|s| ServiceStatus {
+                name: s.spec.name.clone(),
+                pid: s.pid,
+                restarts: s.restarts,
+                running: s.pid.is_some(),
+            })
             .collect();
         let mut current = status.lock().unwrap();
         if current.services != st {
             current.services = st;
-            current.publisher.publish(&InitResponse::Services { services: current.services.clone() });
+            current.publisher.publish(&InitResponse::Services {
+                services: current.services.clone(),
+            });
         }
     }
 }
@@ -833,7 +1003,10 @@ mod tests {
         assert_eq!(cfg.service[0].name, "shell", "the shell must start first");
         assert!(cfg.service.iter().all(|s| !s.exec.is_empty()));
         let pos = |n: &str| cfg.service.iter().position(|s| s.name == n).unwrap();
-        assert!(pos("dbus") < pos("iwd") && pos("iwd") < pos("netd"), "dbus, then iwd, then netd");
+        assert!(
+            pos("dbus") < pos("iwd") && pos("iwd") < pos("netd"),
+            "dbus, then iwd, then netd"
+        );
         assert!(cfg.dir.iter().any(|d| d.path == "/run/dbus"));
     }
 
@@ -858,10 +1031,20 @@ mod tests {
     #[test]
     fn boot_waits_only_where_asked() {
         // shell (ready), dbus (ready, starts at once), iwd, netd.
-        let specs = [spec("shell", true, true), spec("dbus", true, false), spec("iwd", false, true), spec("netd", false, true)];
+        let specs = [
+            spec("shell", true, true),
+            spec("dbus", true, false),
+            spec("iwd", false, true),
+            spec("netd", false, true),
+        ];
         assert_eq!(boot_plan(&specs), vec![vec![], vec![], vec![0, 1], vec![]]);
         // Default: each waits for the one before it, if that one has a ready_*.
-        let specs = [spec("shell", true, true), spec("a", false, true), spec("b", true, true), spec("c", false, true)];
+        let specs = [
+            spec("shell", true, true),
+            spec("a", false, true),
+            spec("b", true, true),
+            spec("c", false, true),
+        ];
         assert_eq!(boot_plan(&specs), vec![vec![], vec![0], vec![], vec![2]]);
     }
 
@@ -874,16 +1057,31 @@ mod tests {
         let pos = |n: &str| cfg.service.iter().position(|s| s.name == n).unwrap();
         // Everything but dbus waits for the shell's socket, so the splash
         // has the machine to itself; iwd also waits for D-Bus.
-        assert!(plan[pos("iwd")].contains(&pos("shell")) && plan[pos("iwd")].contains(&pos("dbus")));
+        assert!(
+            plan[pos("iwd")].contains(&pos("shell")) && plan[pos("iwd")].contains(&pos("dbus"))
+        );
         for (i, s) in cfg.service.iter().enumerate().skip(1) {
-            assert!(s.name == "dbus" || plan[..=i].iter().flatten().any(|&j| j == pos("shell")), "{}", s.name);
+            assert!(
+                s.name == "dbus" || plan[..=i].iter().flatten().any(|&j| j == pos("shell")),
+                "{}",
+                s.name
+            );
         }
     }
 
     #[test]
     fn shutdown_remounts_every_mount_last_first() {
-        let m = |t: &str| MountSpec { source: "x".into(), target: t.into(), fstype: "ext4".into(), options: String::new(), fallback_tmpfs: false };
-        assert_eq!(remount_order(&[m("/data"), m("/data/media"), m("/var")]), vec!["/var", "/data/media", "/data"]);
+        let m = |t: &str| MountSpec {
+            source: "x".into(),
+            target: t.into(),
+            fstype: "ext4".into(),
+            options: String::new(),
+            fallback_tmpfs: false,
+        };
+        assert_eq!(
+            remount_order(&[m("/data"), m("/data/media"), m("/var")]),
+            vec!["/var", "/data/media", "/data"]
+        );
     }
 
     #[test]
@@ -897,23 +1095,48 @@ mod tests {
             std::os::unix::net::UnixListener::bind(&s).unwrap()
         });
         let start = Instant::now();
-        assert_eq!(wait_ready(&sock, true, Duration::from_secs(5), || true), Readiness::Ready);
+        assert_eq!(
+            wait_ready(&sock, true, Duration::from_secs(5), || true),
+            Readiness::Ready
+        );
         assert!(start.elapsed() < Duration::from_secs(1));
         drop(t.join());
         // A path that never comes, from a service that died: no 5 s wait.
         let start = Instant::now();
-        assert_eq!(wait_ready(&dir.join("never"), false, Duration::from_secs(5), || false), Readiness::Exited);
+        assert_eq!(
+            wait_ready(&dir.join("never"), false, Duration::from_secs(5), || false),
+            Readiness::Exited
+        );
         assert!(start.elapsed() < Duration::from_millis(500));
-        assert_eq!(wait_ready(&dir.join("never"), false, Duration::from_millis(100), || true), Readiness::TimedOut);
+        assert_eq!(
+            wait_ready(
+                &dir.join("never"),
+                false,
+                Duration::from_millis(100),
+                || true
+            ),
+            Readiness::TimedOut
+        );
         // Without inotify (no such directory): polled.
-        assert_eq!(wait_ready(&dir.join("no/dir"), false, Duration::from_millis(60), || true), Readiness::TimedOut);
+        assert_eq!(
+            wait_ready(
+                &dir.join("no/dir"),
+                false,
+                Duration::from_millis(60),
+                || true
+            ),
+            Readiness::TimedOut
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     #[allow(clippy::zombie_processes)] // reaped with waitpid, like init does
     fn exit_is_seen_without_reaping() {
-        let child = Command::new("/bin/sh").args(["-c", "exit 3"]).spawn().unwrap();
+        let child = Command::new("/bin/sh")
+            .args(["-c", "exit 3"])
+            .spawn()
+            .unwrap();
         let pid = child.id();
         let start = Instant::now();
         while !has_exited(pid) {
@@ -922,7 +1145,10 @@ mod tests {
         }
         // Still there to be reaped, with its status.
         let mut status = 0;
-        assert_eq!(unsafe { libc::waitpid(pid as i32, &mut status, 0) }, pid as i32);
+        assert_eq!(
+            unsafe { libc::waitpid(pid as i32, &mut status, 0) },
+            pid as i32
+        );
         assert_eq!(libc::WEXITSTATUS(status), 3);
     }
 
@@ -955,8 +1181,14 @@ mod tests {
         // The pump ends at the end of the pipe; give it a moment.
         let log = dir.join("svc.log");
         let start = Instant::now();
-        while !std::fs::read_to_string(&log).unwrap_or_default().contains("last-err") {
-            assert!(start.elapsed() < Duration::from_secs(5), "pump never finished");
+        while !std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("last-err")
+        {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "pump never finished"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -964,7 +1196,11 @@ mod tests {
         let old = std::fs::read_to_string(dir.join("svc.log.1")).unwrap();
         // Rotated once; nothing went to the renamed file after that.
         assert!(old.len() as u64 >= LOG_MAX_BYTES && old.len() as u64 <= LOG_MAX_BYTES + 1000);
-        assert!(current.ends_with("last-err\n") || current.ends_with("last-out\n"), "{}", &current[current.len() - 40..]);
+        assert!(
+            current.ends_with("last-err\n") || current.ends_with("last-out\n"),
+            "{}",
+            &current[current.len() - 40..]
+        );
         let lines = old.lines().count() + current.lines().count();
         assert_eq!(lines, 2 * 1200 + 2);
         let _ = std::fs::remove_dir_all(&dir);
@@ -977,7 +1213,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("services.d")).unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../external/board");
-        std::fs::copy(root.join("common/rootfs-overlay/etc/tvos/services.toml"), dir.join("services.toml")).unwrap();
+        std::fs::copy(
+            root.join("common/rootfs-overlay/etc/tvos/services.toml"),
+            dir.join("services.toml"),
+        )
+        .unwrap();
         std::fs::copy(
             root.join("qemu/rootfs-overlay/etc/tvos/services.d/wifi-testbed.toml"),
             dir.join("services.d/wifi-testbed.toml"),

@@ -52,7 +52,12 @@ fn text_label(raw: &[u8]) -> Option<String> {
 /// fetches more of the device when a format keeps its label elsewhere
 /// (exFAT).
 pub fn probe(head: &[u8], read_at: impl Fn(u64, &mut [u8]) -> io::Result<()>) -> Option<Probe> {
-    let p = |fstype: &str, label: Option<String>| Some(Probe { fstype: fstype.into(), label });
+    let p = |fstype: &str, label: Option<String>| {
+        Some(Probe {
+            fstype: fstype.into(),
+            label,
+        })
+    };
     // ext2/3/4: one driver mounts all three.
     if u16le(head, 1024 + 0x38) == Some(0xEF53) {
         return p("ext4", at(head, 1024 + 0x78, 16).and_then(text_label));
@@ -109,7 +114,9 @@ fn exfat_label(head: &[u8], read_at: impl Fn(u64, &mut [u8]) -> io::Result<()>) 
             0x00 => break,
             0x83 => {
                 let n = (e[1] as usize).min(11);
-                let units: Vec<u16> = (0..n).map(|i| u16::from_le_bytes([e[2 + 2 * i], e[3 + 2 * i]])).collect();
+                let units: Vec<u16> = (0..n)
+                    .map(|i| u16::from_le_bytes([e[2 + 2 * i], e[3 + 2 * i]]))
+                    .collect();
                 let s = String::from_utf16_lossy(&units);
                 return (!s.trim().is_empty()).then(|| s.trim().to_string());
             }
@@ -140,9 +147,13 @@ pub fn parse_mountinfo(text: &str) -> Vec<((u32, u32), String)> {
     text.lines()
         .filter_map(|l| {
             let mut f = l.split(' ');
-            let (_, _, devno, _, mountpoint) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
+            let (_, _, devno, _, mountpoint) =
+                (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
             let (ma, mi) = devno.split_once(':')?;
-            Some(((ma.parse().ok()?, mi.parse().ok()?), mountpoint.replace("\\040", " ")))
+            Some((
+                (ma.parse().ok()?, mi.parse().ok()?),
+                mountpoint.replace("\\040", " "),
+            ))
         })
         .collect()
 }
@@ -172,7 +183,11 @@ impl Sysfs {
 impl BlockSys for Sysfs {
     fn names(&self) -> Vec<String> {
         let mut v: Vec<String> = std::fs::read_dir("/sys/class/block")
-            .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
             .unwrap_or_default();
         v.sort();
         v
@@ -206,7 +221,11 @@ impl BlockSys for Sysfs {
 
 /// Disks holding something the system mounted (mount points under our own
 /// `mount_root` don't count: those are drives devd mounted before a restart).
-pub fn system_disks(sys: &dyn BlockSys, mounts: &[((u32, u32), String)], mount_root: &Path) -> HashSet<String> {
+pub fn system_disks(
+    sys: &dyn BlockSys,
+    mounts: &[((u32, u32), String)],
+    mount_root: &Path,
+) -> HashSet<String> {
     mounts
         .iter()
         .filter(|(_, mp)| !Path::new(mp).starts_with(mount_root))
@@ -217,14 +236,19 @@ pub fn system_disks(sys: &dyn BlockSys, mounts: &[((u32, u32), String)], mount_r
 
 /// Should this block device be looked at as a user drive?
 pub fn is_candidate(sys: &dyn BlockSys, system: &HashSet<String>, name: &str) -> bool {
-    let Some(disk) = sys.disk_of(name) else { return false };
+    let Some(disk) = sys.disk_of(name) else {
+        return false;
+    };
     if system.contains(&disk) || !sys.is_physical(&disk) || sys.size_bytes(name) == 0 {
         return false;
     }
     if !sys.is_partition(name) {
         // A whole disk counts only without a partition table ("superfloppy"
         // sticks); otherwise its partitions are the candidates.
-        let has_parts = sys.names().iter().any(|n| n != name && sys.is_partition(n) && sys.disk_of(n).as_deref() == Some(name));
+        let has_parts = sys
+            .names()
+            .iter()
+            .any(|n| n != name && sys.is_partition(n) && sys.disk_of(n).as_deref() == Some(name));
         if has_parts {
             return false;
         }
@@ -243,7 +267,12 @@ pub struct Storage {
 
 impl Storage {
     pub fn new(policy: StoragePolicy, manage: bool) -> Self {
-        Self { policy, manage, system: HashSet::new(), volumes: BTreeMap::new() }
+        Self {
+            policy,
+            manage,
+            system: HashSet::new(),
+            volumes: BTreeMap::new(),
+        }
     }
 
     pub fn volumes(&self) -> Vec<Volume> {
@@ -256,7 +285,9 @@ impl Storage {
         if self.manage {
             self.clear_mount_root();
         }
-        let mounts = std::fs::read_to_string("/proc/self/mountinfo").map(|t| parse_mountinfo(&t)).unwrap_or_default();
+        let mounts = std::fs::read_to_string("/proc/self/mountinfo")
+            .map(|t| parse_mountinfo(&t))
+            .unwrap_or_default();
         self.system = system_disks(&Sysfs, &mounts, &self.policy.mount_root);
         let mut sys: Vec<&String> = self.system.iter().collect();
         sys.sort();
@@ -270,7 +301,12 @@ impl Storage {
     /// ones. Mounts that are still there are kept.
     pub fn rescan(&mut self) -> bool {
         let present = Sysfs.names();
-        let gone: Vec<String> = self.volumes.keys().filter(|n| !present.contains(n)).cloned().collect();
+        let gone: Vec<String> = self
+            .volumes
+            .keys()
+            .filter(|n| !present.contains(n))
+            .cloned()
+            .collect();
         let mut changed = false;
         for n in gone {
             changed |= self.remove(&n);
@@ -282,7 +318,9 @@ impl Storage {
     }
 
     fn clear_mount_root(&self) {
-        let Ok(dir) = std::fs::read_dir(&self.policy.mount_root) else { return };
+        let Ok(dir) = std::fs::read_dir(&self.policy.mount_root) else {
+            return;
+        };
         for e in dir.flatten() {
             if let Ok(c) = CString::new(e.path().as_os_str().as_encoded_bytes()) {
                 unsafe { libc::umount2(c.as_ptr(), libc::MNT_DETACH) };
@@ -308,18 +346,29 @@ impl Storage {
                 return false;
             }
         };
-        if probe.label.as_ref().is_some_and(|l| self.policy.system_labels.contains(l)) {
-            log::info!("storage: {name}: label {:?} belongs to the system, skipped", probe.label);
+        if probe
+            .label
+            .as_ref()
+            .is_some_and(|l| self.policy.system_labels.contains(l))
+        {
+            log::info!(
+                "storage: {name}: label {:?} belongs to the system, skipped",
+                probe.label
+            );
             return false;
         }
         let fs = self.policy.fs(&probe.fstype);
-        let format = fs.map(|f| f.name.clone()).unwrap_or_else(|| probe.fstype.clone());
+        let format = fs
+            .map(|f| f.name.clone())
+            .unwrap_or_else(|| probe.fstype.clone());
         let state = match fs {
             None => VolumeState::Unsupported,
             Some(_) if !self.manage => VolumeState::NotMounted,
             Some(fs) => match self.mount(name, &dev, &fs.fstype, &fs.options) {
                 Ok(state) => state,
-                Err(e) => VolumeState::Failed { message: e.to_string() },
+                Err(e) => VolumeState::Failed {
+                    message: e.to_string(),
+                },
             },
         };
         log::info!("storage: {name}: {format} {:?} -> {state:?}", probe.label);
@@ -337,7 +386,13 @@ impl Storage {
         true
     }
 
-    fn mount(&self, name: &str, dev: &Path, fstype: &str, options: &str) -> io::Result<VolumeState> {
+    fn mount(
+        &self,
+        name: &str,
+        dev: &Path,
+        fstype: &str,
+        options: &str,
+    ) -> io::Result<VolumeState> {
         let target = self.policy.mount_root.join(name);
         std::fs::create_dir_all(&target)?;
         let mut flags = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC | libc::MS_NOATIME;
@@ -348,7 +403,13 @@ impl Storage {
         let (src, tgt) = (c(&dev.to_string_lossy())?, c(&target.to_string_lossy())?);
         let (fst, data) = (c(fstype)?, c(options)?);
         let r = unsafe {
-            libc::mount(src.as_ptr(), tgt.as_ptr(), fst.as_ptr(), flags, data.as_ptr() as *const libc::c_void)
+            libc::mount(
+                src.as_ptr(),
+                tgt.as_ptr(),
+                fst.as_ptr(),
+                flags,
+                data.as_ptr() as *const libc::c_void,
+            )
         };
         if r != 0 {
             let e = io::Error::last_os_error();
@@ -370,7 +431,9 @@ impl Storage {
 
     /// A block device went away (drive unplugged, card pulled).
     pub fn remove(&mut self, name: &str) -> bool {
-        let Some(v) = self.volumes.remove(name) else { return false };
+        let Some(v) = self.volumes.remove(name) else {
+            return false;
+        };
         if let VolumeState::Mounted { path, .. } = &v.state {
             // Lazy: the device is already gone, and the shell may still have
             // a directory open.
@@ -402,8 +465,16 @@ impl Storage {
 /// When the media in `disk` changed: the volumes to drop (on that disk, or
 /// whose device is gone) and the devices to look at again.
 pub fn on_disk(sys: &dyn BlockSys, volumes: &[String], disk: &str) -> (Vec<String>, Vec<String>) {
-    let stale = volumes.iter().filter(|n| sys.disk_of(n).is_none_or(|d| d == disk) || n.as_str() == disk).cloned().collect();
-    let fresh = sys.names().into_iter().filter(|n| n == disk || sys.disk_of(n).as_deref() == Some(disk)).collect();
+    let stale = volumes
+        .iter()
+        .filter(|n| sys.disk_of(n).is_none_or(|d| d == disk) || n.as_str() == disk)
+        .cloned()
+        .collect();
+    let fresh = sys
+        .names()
+        .into_iter()
+        .filter(|n| n == disk || sys.disk_of(n).as_deref() == Some(disk))
+        .collect();
     (stale, fresh)
 }
 
@@ -425,7 +496,13 @@ mod tests {
         let mut b = head();
         b[1024 + 0x38..1024 + 0x3a].copy_from_slice(&0xEF53u16.to_le_bytes());
         b[1024 + 0x78..1024 + 0x7c].copy_from_slice(b"data");
-        assert_eq!(probe(&b, no_read), Some(Probe { fstype: "ext4".into(), label: Some("data".into()) }));
+        assert_eq!(
+            probe(&b, no_read),
+            Some(Probe {
+                fstype: "ext4".into(),
+                label: Some("data".into())
+            })
+        );
     }
 
     #[test]
@@ -435,14 +512,26 @@ mod tests {
         b[511] = 0xAA;
         b[82..90].copy_from_slice(b"FAT32   ");
         b[71..82].copy_from_slice(b"MOVIES     ");
-        assert_eq!(probe(&b, no_read), Some(Probe { fstype: "vfat".into(), label: Some("MOVIES".into()) }));
+        assert_eq!(
+            probe(&b, no_read),
+            Some(Probe {
+                fstype: "vfat".into(),
+                label: Some("MOVIES".into())
+            })
+        );
 
         let mut b = head();
         b[510] = 0x55;
         b[511] = 0xAA;
         b[54..62].copy_from_slice(b"FAT16   ");
         b[43..54].copy_from_slice(b"NO NAME    ");
-        assert_eq!(probe(&b, no_read), Some(Probe { fstype: "vfat".into(), label: None }));
+        assert_eq!(
+            probe(&b, no_read),
+            Some(Probe {
+                fstype: "vfat".into(),
+                label: None
+            })
+        );
     }
 
     #[test]
@@ -473,7 +562,13 @@ mod tests {
             buf.copy_from_slice(&dev[off as usize..off as usize + buf.len()]);
             Ok(())
         };
-        assert_eq!(probe(&b, read), Some(Probe { fstype: "exfat".into(), label: Some("Trip".into()) }));
+        assert_eq!(
+            probe(&b, read),
+            Some(Probe {
+                fstype: "exfat".into(),
+                label: Some("Trip".into())
+            })
+        );
     }
 
     #[test]
@@ -520,7 +615,10 @@ mod tests {
             self.0.get(n).map_or(0, |e| e.3)
         }
         fn name_of(&self, devno: (u32, u32)) -> Option<String> {
-            self.0.iter().find(|(_, e)| e.4 == devno).map(|(n, _)| n.to_string())
+            self.0
+                .iter()
+                .find(|(_, e)| e.4 == devno)
+                .map(|(n, _)| n.to_string())
         }
     }
 
@@ -538,10 +636,22 @@ mod tests {
             ("sdb", ("sdb", false, true, 0, (8, 16))),
             ("loop0", ("loop0", false, false, 1 << 20, (7, 0))),
         ]));
-        let mounts = vec![((259, 2), "/".to_string()), ((259, 3), "/data".to_string()), ((8, 1), "/run/media/sda1".to_string())];
+        let mounts = vec![
+            ((259, 2), "/".to_string()),
+            ((259, 3), "/data".to_string()),
+            ((8, 1), "/run/media/sda1".to_string()),
+        ];
         let system = system_disks(&sys, &mounts, Path::new("/run/media"));
-        assert_eq!(system, HashSet::from(["nvme0n1".to_string()]), "our own mounts don't make a disk system");
-        let cands: Vec<String> = sys.names().into_iter().filter(|n| is_candidate(&sys, &system, n)).collect();
+        assert_eq!(
+            system,
+            HashSet::from(["nvme0n1".to_string()]),
+            "our own mounts don't make a disk system"
+        );
+        let cands: Vec<String> = sys
+            .names()
+            .into_iter()
+            .filter(|n| is_candidate(&sys, &system, n))
+            .collect();
         assert_eq!(cands, vec!["sda1".to_string()]);
     }
 
@@ -552,9 +662,16 @@ mod tests {
             ("vdb", ("vdb", false, true, 64 << 20, (253, 16))),
             ("sda", ("sda", false, true, 32 << 20, (8, 0))), // stick without a partition table
         ]));
-        let mounts = vec![((253, 0), "/".to_string()), ((253, 16), "/data".to_string())];
+        let mounts = vec![
+            ((253, 0), "/".to_string()),
+            ((253, 16), "/data".to_string()),
+        ];
         let system = system_disks(&sys, &mounts, Path::new("/run/media"));
-        let cands: Vec<String> = sys.names().into_iter().filter(|n| is_candidate(&sys, &system, n)).collect();
+        let cands: Vec<String> = sys
+            .names()
+            .into_iter()
+            .filter(|n| is_candidate(&sys, &system, n))
+            .collect();
         assert_eq!(cands, vec!["sda".to_string()]);
     }
 

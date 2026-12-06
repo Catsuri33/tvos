@@ -105,7 +105,11 @@ pub(super) fn passthrough_format(codec: &str, profile: &str) -> Option<&'static 
 }
 
 pub(super) fn kbps_text(k: u32) -> String {
-    if k >= 1000 { format!("{:.1} Mb/s", k as f64 / 1000.0) } else { format!("{k} kb/s") }
+    if k >= 1000 {
+        format!("{:.1} Mb/s", k as f64 / 1000.0)
+    } else {
+        format!("{k} kb/s")
+    }
 }
 
 impl Shell {
@@ -116,7 +120,13 @@ impl Shell {
     /// Everything that plays goes through here: one player, one screen.
     /// Whether it could start. `headers` go to the server `uri` is on
     /// (credentials): never logged nor shown.
-    pub(super) fn start_playback(&mut self, uri: String, headers: Vec<(String, String)>, start_ms: u64, now: NowPlaying) -> bool {
+    pub(super) fn start_playback(
+        &mut self,
+        uri: String,
+        headers: Vec<(String, String)>,
+        start_ms: u64,
+        now: NowPlaying,
+    ) -> bool {
         if !self.player.connected && !self.try_player() {
             self.toast("The player service isn't running", 2);
             return false;
@@ -135,7 +145,10 @@ impl Shell {
         self.player.linger_secs = None;
         // Frames are made at the screen's size, SDR until an HDR video opens.
         self.send_output();
-        self.services.player(PlayerCommand::Open { input: PlayerInput::container(uri, headers), start_ms });
+        self.services.player(PlayerCommand::Open {
+            input: PlayerInput::container(uri, headers),
+            start_ms,
+        });
         self.revert_mode_at = None;
         self.nav.open_player();
         self.show_controls();
@@ -149,10 +162,18 @@ impl Shell {
         std::thread::Builder::new()
             .name("poster".into())
             .spawn(move || {
-                let Some(img) = fill_picture(&path, POSTER) else { return };
+                let Some(img) = fill_picture(&path, POSTER) else {
+                    return;
+                };
                 on_ui(move |s| {
                     // Still the title it was for.
-                    if s.player.now.as_ref().and_then(|n| n.about.as_ref()).and_then(|a| a.poster.as_deref()) == Some(path.as_str()) {
+                    if s.player
+                        .now
+                        .as_ref()
+                        .and_then(|n| n.about.as_ref())
+                        .and_then(|a| a.poster.as_deref())
+                        == Some(path.as_str())
+                    {
                         s.player.poster = Some(slint::Image::from_rgb8(img));
                         s.sync();
                     }
@@ -171,9 +192,14 @@ impl Shell {
         // Nothing to seek in until the title has opened.
         if let Some(info) = &self.player.info {
             // A length of 0 is unknown (a stream): no end to stop at.
-            let to = if info.duration_ms > 0 { to_ms.min(info.duration_ms) } else { to_ms };
+            let to = if info.duration_ms > 0 {
+                to_ms.min(info.duration_ms)
+            } else {
+                to_ms
+            };
             self.player.position_ms = to;
-            self.services.player(PlayerCommand::Seek { position_ms: to });
+            self.services
+                .player(PlayerCommand::Seek { position_ms: to });
         }
         self.show_controls();
     }
@@ -213,7 +239,9 @@ impl Shell {
     /// The display refused a frame on its video plane (the host stopped
     /// offering planes for this title): the player converts frames again.
     pub fn video_planes_refused(&mut self, why: String) {
-        log::warn!("video: the display refused the video plane: {why}; frames converted by the CPU");
+        log::warn!(
+            "video: the display refused the video plane: {why}; frames converted by the CPU"
+        );
         self.player.plane_refused = why;
         self.send_output();
     }
@@ -276,7 +304,9 @@ impl Shell {
                 // Only for the title being opened: one the user already
                 // left (Back or Home while it opened) must not switch the
                 // TV's refresh rate or HDR under the menus, nor play.
-                if self.player.state != Some(PlaybackState::Opening) || self.nav.screen != Screen::Player {
+                if self.player.state != Some(PlaybackState::Opening)
+                    || self.nav.screen != Screen::Player
+                {
                     log::info!("player: {} opened after it was left; ignored", info.uri);
                     return;
                 }
@@ -293,7 +323,11 @@ impl Shell {
                 self.services.player(PlayerCommand::Play);
             }
             // The app that asked hears where it is.
-            PlayerEvent::Progress { position_ms, duration_ms, paused } => self.playback_progress(position_ms, duration_ms, paused),
+            PlayerEvent::Progress {
+                position_ms,
+                duration_ms,
+                paused,
+            } => self.playback_progress(position_ms, duration_ms, paused),
             PlayerEvent::State { state } => {
                 self.player.state = Some(state);
                 if state == PlaybackState::Ended && self.nav.screen == Screen::Player {
@@ -321,7 +355,9 @@ impl Shell {
     fn apply_display_plan(&mut self, plan: DisplayPlan) {
         use tvos_display::hdr::{Eotf, Mastering};
         self.player.linger_secs = Some(plan.linger_secs);
-        let Some(info) = self.player.info.clone() else { return };
+        let Some(info) = self.player.info.clone() else {
+            return;
+        };
         self.player.display_note = plan.rate_note;
         self.player.signal_note = plan.signal_note;
         if info.width > 0 {
@@ -329,7 +365,11 @@ impl Shell {
                 self.start_vrr(&info, v);
             }
             let hdr = plan.hdr.map(|h| {
-                let eotf = if h.signal == DynamicRange::Hlg { Eotf::Hlg } else { Eotf::Pq };
+                let eotf = if h.signal == DynamicRange::Hlg {
+                    Eotf::Hlg
+                } else {
+                    Eotf::Pq
+                };
                 let m = h.mastering;
                 let mastering = Mastering {
                     primaries: m.primaries,
@@ -341,13 +381,18 @@ impl Shell {
                 };
                 (eotf, mastering, h.name)
             });
-            let mode = plan.mode.map(|m| tvos_display::Mode::new(m.width, m.height, m.refresh));
+            let mode = plan
+                .mode
+                .map(|m| tvos_display::Mode::new(m.width, m.height, m.refresh));
             self.display_changed();
-            let (m, h) = self.host.switch_output(mode, hdr.as_ref().map(|(e, m, _)| (*e, *m)));
+            let (m, h) = self
+                .host
+                .switch_output(mode, hdr.as_ref().map(|(e, m, _)| (*e, *m)));
             if let Some(mode) = mode {
                 self.mode_switched(&info, mode, m);
             }
-            self.player.signal = self.hdr_switched(&info, hdr.as_ref().map(|(_, _, name)| name.as_str()), h);
+            self.player.signal =
+                self.hdr_switched(&info, hdr.as_ref().map(|(_, _, name)| name.as_str()), h);
             self.send_output();
         }
     }
@@ -364,7 +409,8 @@ impl Shell {
                     v.repeat
                 );
                 self.vrr_on = true;
-                self.player.display_note = format!("VRR · {:.3} Hz · each frame ×{}", v.refresh, v.repeat);
+                self.player.display_note =
+                    format!("VRR · {:.3} Hz · each frame ×{}", v.refresh, v.repeat);
             }
             Err(e) => {
                 log::warn!("display: VRR failed, staying at {mode}: {e}");
@@ -375,8 +421,15 @@ impl Shell {
 
     /// How switching to the HDR signal `name` went (None: none was asked
     /// for): the signal frames are made for.
-    fn hdr_switched(&mut self, info: &MediaInfo, name: Option<&str>, r: Result<(), String>) -> DynamicRange {
-        let Some(name) = name else { return DynamicRange::Sdr };
+    fn hdr_switched(
+        &mut self,
+        info: &MediaInfo,
+        name: Option<&str>,
+        r: Result<(), String>,
+    ) -> DynamicRange {
+        let Some(name) = name else {
+            return DynamicRange::Sdr;
+        };
         match r {
             Ok(()) => {
                 self.hdr_on = true;
@@ -387,7 +440,9 @@ impl Shell {
                 log::warn!("display: can't switch the TV to {name}: {e}");
                 let tone = self.store.get().tone_mapping.label();
                 log::info!("display: HDR video shown in SDR (switching to {name} failed), tone-mapped: {tone}");
-                self.player.signal_note = format!("SDR · 8-bit RGB · HDR video tone-mapped: switching to {name} failed: {e}");
+                self.player.signal_note = format!(
+                    "SDR · 8-bit RGB · HDR video tone-mapped: switching to {name} failed: {e}"
+                );
                 DynamicRange::Sdr
             }
         }
@@ -423,7 +478,12 @@ impl Shell {
         display_note: &str,
     ) {
         self.load_poster(about.as_ref().and_then(|a| a.poster.clone()));
-        self.player.now = Some(NowPlaying { title: title.into(), subtitle: subtitle.into(), about, chapters });
+        self.player.now = Some(NowPlaying {
+            title: title.into(),
+            subtitle: subtitle.into(),
+            about,
+            chapters,
+        });
         self.player.state = Some(PlaybackState::Paused);
         self.player.position_ms = stats.position_ms;
         self.player.info = Some(info);
@@ -437,7 +497,12 @@ impl Shell {
     pub(super) fn player_info_lines(&self) -> Vec<InfoLine> {
         let mut out = Vec::new();
         let mut line = |header: &'static str, label: &'static str, value: String, warn: bool| {
-            out.push(InfoLine { header, label, value, warn });
+            out.push(InfoLine {
+                header,
+                label,
+                value,
+                warn,
+            });
         };
         let p = &self.player;
         let Some(st) = &p.stats else {
@@ -448,9 +513,19 @@ impl Shell {
 
         match &st.video {
             Some(v) => {
-                let codec = if v.profile.is_empty() { codec_name(&v.codec) } else { format!("{} · {}", codec_name(&v.codec), v.profile) };
+                let codec = if v.profile.is_empty() {
+                    codec_name(&v.codec)
+                } else {
+                    format!("{} · {}", codec_name(&v.codec), v.profile)
+                };
                 line("VIDEO", "Codec", codec, false);
-                line("VIDEO", "Picture", format!("{} × {} · {:.3} fps", v.width, v.height, v.frame_rate).replace(".000 fps", " fps"), false);
+                line(
+                    "VIDEO",
+                    "Picture",
+                    format!("{} × {} · {:.3} fps", v.width, v.height, v.frame_rate)
+                        .replace(".000 fps", " fps"),
+                    false,
+                );
                 let transfer = match v.transfer.as_str() {
                     "smpte2084" => "PQ",
                     "arib-std-b67" => "HLG",
@@ -491,22 +566,41 @@ impl Shell {
                     line(
                         "VIDEO",
                         "Conversion",
-                        format!("{} on a display plane, to {} × {} by the display (no copy)", v.frame_format, v.output_width, v.output_height),
+                        format!(
+                            "{} on a display plane, to {} × {} by the display (no copy)",
+                            v.frame_format, v.output_width, v.output_height
+                        ),
                         false,
                     );
                 } else {
                     let to = if self.hdr_on { "XRGB2101010" } else { "BGRX" };
                     let why = if !self.player.plane_refused.is_empty() {
-                        format!(" · the display refused its plane: {}", self.player.plane_refused)
+                        format!(
+                            " · the display refused its plane: {}",
+                            self.player.plane_refused
+                        )
                     } else if !v.plane_note.is_empty() {
                         format!(" · {}", v.plane_note)
                     } else {
                         String::new()
                     };
-                    line("VIDEO", "Conversion", format!("{} → {to} {} × {} (CPU{why})", v.frame_format, v.output_width, v.output_height), false);
+                    line(
+                        "VIDEO",
+                        "Conversion",
+                        format!(
+                            "{} → {to} {} × {} (CPU{why})",
+                            v.frame_format, v.output_width, v.output_height
+                        ),
+                        false,
+                    );
                 }
                 if !v.tone_mapping.is_empty() {
-                    line("VIDEO", "HDR", format!("Tone-mapped to SDR · {}", v.tone_mapping), false);
+                    line(
+                        "VIDEO",
+                        "HDR",
+                        format!("Tone-mapped to SDR · {}", v.tone_mapping),
+                        false,
+                    );
                 }
                 match self.host.video_totals() {
                     Some(t) => {
@@ -514,15 +608,26 @@ impl Shell {
                             "VIDEO",
                             "Frames",
                             match v.frames_skipped {
-                                0 => format!("{} shown · {} dropped · {} queued", t.shown, t.dropped, v.frames_queued),
-                                s => format!("{} shown · {} dropped · {s} skipped (late) · {} queued", t.shown, t.dropped, v.frames_queued),
+                                0 => format!(
+                                    "{} shown · {} dropped · {} queued",
+                                    t.shown, t.dropped, v.frames_queued
+                                ),
+                                s => format!(
+                                    "{} shown · {} dropped · {s} skipped (late) · {} queued",
+                                    t.shown, t.dropped, v.frames_queued
+                                ),
                             },
                             t.dropped + v.frames_skipped > t.shown / 100,
                         );
                         let avg = t.late_us_sum.checked_div(t.shown).unwrap_or(0) / 1000;
                         line("VIDEO", "Lateness", format!("{avg} ms average"), avg > 20);
                     }
-                    None => line("VIDEO", "Frames", format!("{} decoded", v.frames_decoded), false),
+                    None => line(
+                        "VIDEO",
+                        "Frames",
+                        format!("{} decoded", v.frames_decoded),
+                        false,
+                    ),
                 }
             }
             None => line("VIDEO", "Video", "None".into(), false),
@@ -530,7 +635,12 @@ impl Shell {
 
         if let Some(d) = &disp {
             let tv = d.tv_name.clone().unwrap_or_else(|| "Unknown".into());
-            line("DISPLAY", "Output", format!("{} · {tv}", d.connector), false);
+            line(
+                "DISPLAY",
+                "Output",
+                format!("{} · {tv}", d.connector),
+                false,
+            );
             line("DISPLAY", "Mode", d.mode.label(), false);
             if !p.display_note.is_empty() {
                 line("DISPLAY", "Rate match", p.display_note.clone(), false);
@@ -543,7 +653,11 @@ impl Shell {
                 (false, None, _) => "Off · not supported by the TV".into(),
             };
             line("DISPLAY", "VRR", vrr, false);
-            let signal = if p.signal_note.is_empty() { "SDR · 8-bit RGB".to_string() } else { p.signal_note.clone() };
+            let signal = if p.signal_note.is_empty() {
+                "SDR · 8-bit RGB".to_string()
+            } else {
+                p.signal_note.clone()
+            };
             line("DISPLAY", "Signal", signal, false);
             let tv_hdr = match (d.hdr_pq, d.hdr_hlg) {
                 (true, true) => "HDR10 · HLG",
@@ -562,7 +676,11 @@ impl Shell {
                 if !a.profile.is_empty() && !codec_name(&a.codec).contains(&a.profile) {
                     t.push(a.profile.clone());
                 }
-                t.push(if a.layout.is_empty() { format!("{} ch", a.channels) } else { a.layout.clone() });
+                t.push(if a.layout.is_empty() {
+                    format!("{} ch", a.channels)
+                } else {
+                    a.layout.clone()
+                });
                 t.push(tvos_settings::labels::rate(a.sample_rate));
                 if let Some(k) = a.bitrate_kbps {
                     t.push(kbps_text(k));
@@ -571,11 +689,23 @@ impl Shell {
                     line("AUDIO", "Language", which, false);
                 }
                 line("AUDIO", "Track", t.join(" · "), false);
-                let out = self.audio.as_ref().and_then(|s| s.outputs.iter().find(|o| o.pcm.is_some() && o.pcm == a.device));
+                let out = self.audio.as_ref().and_then(|s| {
+                    s.outputs
+                        .iter()
+                        .find(|o| o.pcm.is_some() && o.pcm == a.device)
+                });
                 match (&a.device, out) {
                     (Some(dev), Some(o)) => {
                         let name = self.store.get().audio_name(&o.id, &o.name);
-                        line("AUDIO", "Device", format!("{name} · {} · {dev}", tvos_settings::labels::output_kind(o.kind)), false)
+                        line(
+                            "AUDIO",
+                            "Device",
+                            format!(
+                                "{name} · {} · {dev}",
+                                tvos_settings::labels::output_kind(o.kind)
+                            ),
+                            false,
+                        )
                     }
                     (Some(dev), None) => line("AUDIO", "Device", dev.clone(), false),
                     (None, _) => line("AUDIO", "Device", "None".into(), true),
@@ -585,11 +715,21 @@ impl Shell {
                     line(
                         "AUDIO",
                         "Decoding",
-                        format!("None: sent as is, {} · {} ch · {}", a.output_format, a.output_channels, tvos_settings::labels::rate(a.output_rate)),
+                        format!(
+                            "None: sent as is, {} · {} ch · {}",
+                            a.output_format,
+                            a.output_channels,
+                            tvos_settings::labels::rate(a.output_rate)
+                        ),
                         false,
                     );
                 } else {
-                    let mut dec = format!("Software → PCM {} · {} ch · {}", a.output_format, a.output_channels, tvos_settings::labels::rate(a.output_rate));
+                    let mut dec = format!(
+                        "Software → PCM {} · {} ch · {}",
+                        a.output_format,
+                        a.output_channels,
+                        tvos_settings::labels::rate(a.output_rate)
+                    );
                     if a.output_channels < a.channels {
                         dec.push_str(&format!(" · downmix from {} ch", a.channels));
                     }
@@ -600,20 +740,41 @@ impl Shell {
                     _ if passing => "Yes: the device decodes it",
                     (Some(_), None) => "No",
                     (Some(f), Some(o)) if o.passthrough.iter().any(|x| x == f) => "Starting",
-                    (Some(f), Some(o)) if o.supported_passthrough.iter().any(|x| x == f) => "Off in device settings",
+                    (Some(f), Some(o)) if o.supported_passthrough.iter().any(|x| x == f) => {
+                        "Off in device settings"
+                    }
                     (Some(_), Some(_)) => "Not supported by the device",
                 };
                 line("AUDIO", "Passthrough", pass.into(), false);
                 if a.device.is_some() {
-                    line("AUDIO", "Buffer", format!("{} ms", a.device_delay_ms), false);
+                    line(
+                        "AUDIO",
+                        "Buffer",
+                        format!("{} ms", a.device_delay_ms),
+                        false,
+                    );
                     line("AUDIO", "Lip-sync", format!("{} ms", a.lipsync_ms), false);
                 }
             }
             None => line("AUDIO", "Track", "None".into(), false),
         }
 
-        line("PLAYBACK", "Clock", if st.clock == "sound" { "Audio" } else { "System" }.into(), false);
-        let source = p.info.as_ref().map(|i| i.uri.trim_start_matches("file://").to_string()).unwrap_or_default();
+        line(
+            "PLAYBACK",
+            "Clock",
+            if st.clock == "sound" {
+                "Audio"
+            } else {
+                "System"
+            }
+            .into(),
+            false,
+        );
+        let source = p
+            .info
+            .as_ref()
+            .map(|i| i.uri.trim_start_matches("file://").to_string())
+            .unwrap_or_default();
         if !source.is_empty() {
             line("PLAYBACK", "Source", source, false);
         }

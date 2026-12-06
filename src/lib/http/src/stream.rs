@@ -77,7 +77,10 @@ impl Stream {
         let inner = Arc::new(Inner {
             url: url.into(),
             headers,
-            agent: builder(Duration::from_secs(5)).timeout_read(STALL).timeout_write(STALL).build(),
+            agent: builder(Duration::from_secs(5))
+                .timeout_read(STALL)
+                .timeout_write(STALL)
+                .build(),
             state: Mutex::default(),
             cv: Condvar::new(),
         });
@@ -152,7 +155,10 @@ impl Stream {
         let (inner, generation) = (self.inner.clone(), st.generation);
         // Not joined: one left behind by a seek or a close stops by itself
         // at its next byte, or when the connection times out.
-        if let Err(e) = std::thread::Builder::new().name("http".into()).spawn(move || inner.run(generation)) {
+        if let Err(e) = std::thread::Builder::new()
+            .name("http".into())
+            .spawn(move || inner.run(generation))
+        {
             st.done = Some(Err(e.to_string()));
         }
     }
@@ -176,7 +182,12 @@ impl Stream {
                 None => {}
             }
             // Short: `cancel` has no way to wake us.
-            st = self.inner.cv.wait_timeout(st, Duration::from_millis(50)).unwrap().0;
+            st = self
+                .inner
+                .cv
+                .wait_timeout(st, Duration::from_millis(50))
+                .unwrap()
+                .0;
         }
     }
 }
@@ -238,18 +249,30 @@ impl Inner {
             }
             st.end()
         };
-        let resp = match with(self.agent.get(&self.url), &self.headers).set("Range", &format!("bytes={from}-")).call() {
+        let resp = match with(self.agent.get(&self.url), &self.headers)
+            .set("Range", &format!("bytes={from}-"))
+            .call()
+        {
             Ok(r) => r,
             Err(ureq::Error::Status(416, _)) => return Stop::End,
-            Err(ureq::Error::Status(401 | 403, _)) => return Stop::Failed("the server refused access; sign in again".into()),
-            Err(ureq::Error::Status(404, _)) => return Stop::Failed("the server doesn't have this file any more".into()),
-            Err(ureq::Error::Status(s, _)) if s >= 500 => return Stop::Retry(format!("the server answered {s}")),
-            Err(ureq::Error::Status(s, _)) => return Stop::Failed(format!("the server answered {s}")),
+            Err(ureq::Error::Status(401 | 403, _)) => {
+                return Stop::Failed("the server refused access; sign in again".into())
+            }
+            Err(ureq::Error::Status(404, _)) => {
+                return Stop::Failed("the server doesn't have this file any more".into())
+            }
+            Err(ureq::Error::Status(s, _)) if s >= 500 => {
+                return Stop::Retry(format!("the server answered {s}"))
+            }
+            Err(ureq::Error::Status(s, _)) => {
+                return Stop::Failed(format!("the server answered {s}"))
+            }
             Err(e) => return Stop::Retry(crate::Error::from(e).to_string()),
         };
         let total = match resp.status() {
             206 => {
-                let Some((start, total)) = resp.header("Content-Range").and_then(content_range) else {
+                let Some((start, total)) = resp.header("Content-Range").and_then(content_range)
+                else {
                     return Stop::Failed("the server sent a bad range".into());
                 };
                 if start != from {
@@ -308,7 +331,10 @@ impl Inner {
 /// "bytes 5-9/10" as (5, Some(10)).
 fn content_range(h: &str) -> Option<(u64, Option<u64>)> {
     let (range, total) = h.trim().strip_prefix("bytes ")?.split_once('/')?;
-    Some((range.split_once('-')?.0.trim().parse().ok()?, total.trim().parse().ok()))
+    Some((
+        range.split_once('-')?.0.trim().parse().ok()?,
+        total.trim().parse().ok(),
+    ))
 }
 
 #[cfg(test)]
@@ -352,7 +378,9 @@ mod tests {
                     }
                     c.fetch_add(1, Ordering::SeqCst);
                     if !key {
-                        let _ = s.write_all(b"HTTP/1.1 401 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        let _ = s.write_all(
+                            b"HTTP/1.1 401 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
                         return;
                     }
                     let total = file.len();
@@ -406,7 +434,15 @@ mod tests {
         let d = data(60 << 20);
         let (url, count) = serve(d.clone(), usize::MAX);
         let mut s = Stream::open(&url, key(), never()).unwrap();
-        for at in [0usize, 59 << 20, 5, 30 << 20, (30 << 20) + 100_000, 29 << 20, 20 << 20] {
+        for at in [
+            0usize,
+            59 << 20,
+            5,
+            30 << 20,
+            (30 << 20) + 100_000,
+            29 << 20,
+            20 << 20,
+        ] {
             s.seek(at as u64);
             assert!(read_n(&mut s, 200_000) == d[at..at + 200_000], "at {at}");
         }
@@ -453,7 +489,9 @@ mod tests {
         let url = format!("http://{}/f", l.local_addr().unwrap());
         let stop = Arc::new(AtomicBool::new(false));
         let c = stop.clone();
-        let t = std::thread::spawn(move || Stream::open(&url, vec![], Arc::new(move || c.load(Ordering::SeqCst))).err());
+        let t = std::thread::spawn(move || {
+            Stream::open(&url, vec![], Arc::new(move || c.load(Ordering::SeqCst))).err()
+        });
         std::thread::sleep(Duration::from_millis(200));
         let at = Instant::now();
         stop.store(true, Ordering::SeqCst);

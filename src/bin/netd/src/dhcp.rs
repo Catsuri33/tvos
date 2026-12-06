@@ -52,13 +52,19 @@ impl Lease {
 
     /// T1: 1/2 of the lease unless the server said otherwise.
     pub fn t1(&self) -> Duration {
-        let d = self.renew_secs.map(|s| Duration::from_secs(s.into())).unwrap_or(self.total() / 2);
+        let d = self
+            .renew_secs
+            .map(|s| Duration::from_secs(s.into()))
+            .unwrap_or(self.total() / 2);
         d.min(self.t2())
     }
 
     /// T2: 7/8 of the lease unless the server said otherwise.
     pub fn t2(&self) -> Duration {
-        let d = self.rebind_secs.map(|s| Duration::from_secs(s.into())).unwrap_or(self.total() * 7 / 8);
+        let d = self
+            .rebind_secs
+            .map(|s| Duration::from_secs(s.into()))
+            .unwrap_or(self.total() * 7 / 8);
         d.min(self.total())
     }
 
@@ -93,7 +99,10 @@ impl Lease {
     /// Whether the address configuration differs (what the interface,
     /// routes and resolv.conf hold), as opposed to the timers only.
     pub fn same_config(&self, other: &Lease) -> bool {
-        self.address == other.address && self.netmask == other.netmask && self.router == other.router && self.dns == other.dns
+        self.address == other.address
+            && self.netmask == other.netmask
+            && self.router == other.router
+            && self.dns == other.dns
     }
 }
 
@@ -130,8 +139,22 @@ pub fn discover(xid: u32, mac: [u8; 6], hostname: &str) -> Vec<u8> {
 
 /// REQUEST answering an offer (SELECTING): broadcast, with the offered
 /// address and the chosen server.
-pub fn request_offer(xid: u32, mac: [u8; 6], offered: Ipv4Addr, server: Ipv4Addr, hostname: &str) -> Vec<u8> {
-    build(REQUEST, xid, mac, None, Some(offered), Some(server), hostname)
+pub fn request_offer(
+    xid: u32,
+    mac: [u8; 6],
+    offered: Ipv4Addr,
+    server: Ipv4Addr,
+    hostname: &str,
+) -> Vec<u8> {
+    build(
+        REQUEST,
+        xid,
+        mac,
+        None,
+        Some(offered),
+        Some(server),
+        hostname,
+    )
 }
 
 /// REQUEST extending a lease (RENEWING, unicast to the server; REBINDING,
@@ -248,7 +271,9 @@ mod tests {
         p[16..20].copy_from_slice(&[10, 0, 2, 15]);
         p[28..34].copy_from_slice(&MAC);
         p[236..240].copy_from_slice(&MAGIC);
-        p.extend_from_slice(&[53, 1, kind, 54, 4, 10, 0, 2, 2, 1, 4, 255, 255, 255, 0, 3, 4, 10, 0, 2, 2]);
+        p.extend_from_slice(&[
+            53, 1, kind, 54, 4, 10, 0, 2, 2, 1, 4, 255, 255, 255, 0, 3, 4, 10, 0, 2, 2,
+        ]);
         p.extend_from_slice(&[6, 8, 10, 0, 2, 3, 1, 1, 1, 1, 51, 4, 0, 0, 0x0e, 0x10, 255]);
         p
     }
@@ -267,7 +292,13 @@ mod tests {
 
     #[test]
     fn request_has_required_options() {
-        let p = request_offer(7, MAC, Ipv4Addr::new(10, 0, 2, 15), Ipv4Addr::new(10, 0, 2, 2), "tvos");
+        let p = request_offer(
+            7,
+            MAC,
+            Ipv4Addr::new(10, 0, 2, 15),
+            Ipv4Addr::new(10, 0, 2, 2),
+            "tvos",
+        );
         assert_eq!(&p[236..240], &MAGIC);
         assert_eq!(p[10], 0x80, "broadcast flag");
         assert_eq!(&p[12..16], &[0, 0, 0, 0], "no ciaddr");
@@ -303,7 +334,11 @@ mod tests {
     }
 
     fn lease(secs: u32) -> Lease {
-        Lease::from_ack(&parse(&server_reply(ACK, 1), MAC).unwrap(), Ipv4Addr::new(10, 0, 2, 2)).with_secs(secs)
+        Lease::from_ack(
+            &parse(&server_reply(ACK, 1), MAC).unwrap(),
+            Ipv4Addr::new(10, 0, 2, 2),
+        )
+        .with_secs(secs)
     }
 
     impl Lease {
@@ -396,7 +431,10 @@ mod tests {
         assert_eq!(r.xid, 42);
         assert_eq!(r.yiaddr, Ipv4Addr::new(10, 0, 2, 15));
         assert_eq!(r.router, Some(Ipv4Addr::new(10, 0, 2, 2)));
-        assert_eq!(r.dns, vec![Ipv4Addr::new(10, 0, 2, 3), Ipv4Addr::new(1, 1, 1, 1)]);
+        assert_eq!(
+            r.dns,
+            vec![Ipv4Addr::new(10, 0, 2, 3), Ipv4Addr::new(1, 1, 1, 1)]
+        );
         assert_eq!(r.lease_secs, Some(3600));
         assert_eq!(r.netmask, Some(Ipv4Addr::new(255, 255, 255, 0)));
     }

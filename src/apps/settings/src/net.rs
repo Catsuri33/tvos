@@ -35,7 +35,10 @@ impl Settings {
             Ok(NetResponse::Error { message }) => Some((message, 2)),
             Err(e) => {
                 log::warn!("netd unreachable: {e}");
-                Some(("The network service isn't responding. Try again.".to_string(), 2))
+                Some((
+                    "The network service isn't responding. Try again.".to_string(),
+                    2,
+                ))
             }
             _ => None,
         });
@@ -53,7 +56,10 @@ impl Settings {
             Ok(BtResponse::Error { message }) => Some((message, 2)),
             Err(e) => {
                 log::warn!("btd unreachable: {e}");
-                Some(("The Bluetooth service isn't responding. Try again.".to_string(), 2))
+                Some((
+                    "The Bluetooth service isn't responding. Try again.".to_string(),
+                    2,
+                ))
             }
             _ => None,
         });
@@ -67,7 +73,11 @@ impl Settings {
     }
 
     pub(super) fn bt_device(&self, address: &str) -> Option<&BtDevice> {
-        self.bt.as_ref()?.devices.iter().find(|d| d.address == address)
+        self.bt
+            .as_ref()?
+            .devices
+            .iter()
+            .find(|d| d.address == address)
     }
 
     pub(super) fn wifi(&self) -> Option<&WifiStatus> {
@@ -75,7 +85,9 @@ impl Settings {
     }
 
     pub(super) fn wifi_choice_page(&self, ssid: &str) -> ChoicePage {
-        let net = self.wifi().and_then(|w| w.networks.iter().find(|n| n.ssid == ssid));
+        let net = self
+            .wifi()
+            .and_then(|w| w.networks.iter().find(|n| n.ssid == ssid));
         let connected = net.is_some_and(|n| n.connected);
         let opt = |label: &str, description: &str, value: ChoiceValue| ChoiceOption {
             label: label.into(),
@@ -85,9 +97,17 @@ impl Settings {
         };
         let mut options = Vec::new();
         if connected {
-            options.push(opt("Disconnect", "Stays saved: join it again from the list.", ChoiceValue::WifiDisconnect));
+            options.push(opt(
+                "Disconnect",
+                "Stays saved: join it again from the list.",
+                ChoiceValue::WifiDisconnect,
+            ));
         } else {
-            options.push(opt("Connect", "Uses the saved password.", ChoiceValue::WifiConnect));
+            options.push(opt(
+                "Connect",
+                "Uses the saved password.",
+                ChoiceValue::WifiConnect,
+            ));
         }
         options.push(opt(
             "Forget this network",
@@ -99,12 +119,21 @@ impl Settings {
             Some(n) => format!("Saved · {}", signal_label(n.signal_dbm)),
             None => "Saved · out of range".into(),
         };
-        ChoicePage { title: ssid.into(), intro, options, current: usize::MAX }
+        ChoicePage {
+            title: ssid.into(),
+            intro,
+            options,
+            current: usize::MAX,
+        }
     }
 
     /// OK on a Wi-Fi network in Settings.
     pub(super) fn wifi_pick(&mut self, ssid: &str) {
-        let Some(net) = self.wifi().and_then(|w| w.networks.iter().find(|n| n.ssid == ssid)).cloned() else {
+        let Some(net) = self
+            .wifi()
+            .and_then(|w| w.networks.iter().find(|n| n.ssid == ssid))
+            .cloned()
+        else {
             return self.flash(format!("{ssid} is out of range"), 2);
         };
         if net.known || net.connected {
@@ -112,7 +141,10 @@ impl Settings {
         }
         match net.security {
             WifiSecurity::Open => {
-                self.net_request(NetRequest::WifiConnect { ssid: ssid.into(), passphrase: None });
+                self.net_request(NetRequest::WifiConnect {
+                    ssid: ssid.into(),
+                    passphrase: None,
+                });
                 self.flash(format!("Connecting to {ssid}…"), 1);
             }
             WifiSecurity::Psk => {
@@ -127,8 +159,12 @@ impl Settings {
                 };
                 self.ask_text(request, TextFor::WifiPassword { ssid: ssid.into() });
             }
-            WifiSecurity::Enterprise => self.flash("Enterprise (802.1X) networks aren't supported yet", 1),
-            WifiSecurity::Wep => self.flash("WEP networks aren't supported: WEP is no longer secure", 1),
+            WifiSecurity::Enterprise => {
+                self.flash("Enterprise (802.1X) networks aren't supported yet", 1)
+            }
+            WifiSecurity::Wep => {
+                self.flash("WEP networks aren't supported: WEP is no longer secure", 1)
+            }
         }
     }
 }

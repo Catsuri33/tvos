@@ -141,7 +141,13 @@ pub enum EdidError {
 const HEADER: [u8; 8] = [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00];
 
 fn descriptor_text(d: &[u8]) -> String {
-    d[5..18].iter().take_while(|&&b| b != 0x0a).map(|&b| b as char).collect::<String>().trim_end().to_string()
+    d[5..18]
+        .iter()
+        .take_while(|&&b| b != 0x0a)
+        .map(|&b| b as char)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
 }
 
 pub fn parse(data: &[u8]) -> Result<Edid, EdidError> {
@@ -221,7 +227,9 @@ pub fn parse(data: &[u8]) -> Result<Edid, EdidError> {
     let mut cta = None;
     let extensions = data[126] as usize;
     for i in 1..=extensions {
-        let Some(block) = data.get(i * 128..(i + 1) * 128) else { break };
+        let Some(block) = data.get(i * 128..(i + 1) * 128) else {
+            break;
+        };
         if block[0] == 0x02 && cta.is_none() {
             cta = Some(parse_cta(block, &mut hdr, &mut vrr));
         }
@@ -255,24 +263,40 @@ fn hdmi_forum_vrr(p: &[u8]) -> Option<VrrRange> {
     let (b8, b9) = (*p.get(8)?, *p.get(9)?);
     let min = (b8 & 0x3f) as f64;
     let max = (((b8 as u16 & 0xc0) << 2) | b9 as u16) as f64;
-    (min > 0.0).then_some(VrrRange { min_hz: min, max_hz: (max > 0.0).then_some(max), source: VrrSource::HdmiForum })
+    (min > 0.0).then_some(VrrRange {
+        min_hz: min,
+        max_hz: (max > 0.0).then_some(max),
+        source: VrrSource::HdmiForum,
+    })
 }
 
 /// AMD VSDB payload: bytes 5 and 6 are the FreeSync minimum and maximum.
 fn freesync_vrr(p: &[u8]) -> Option<VrrRange> {
     let (min, max) = (*p.get(5)? as f64, *p.get(6)? as f64);
-    (min > 0.0 && max > min).then_some(VrrRange { min_hz: min, max_hz: Some(max), source: VrrSource::FreeSync })
+    (min > 0.0 && max > min).then_some(VrrRange {
+        min_hz: min,
+        max_hz: Some(max),
+        source: VrrSource::FreeSync,
+    })
 }
 
 /// Deep colour flags (bits 4, 5, 6 = 30, 36, 48 bits per pixel).
 fn deep_colors(flags: u8, first_bit: u8) -> Vec<u8> {
-    [30, 36, 48].into_iter().enumerate().filter(|(i, _)| flags & (1 << (first_bit + *i as u8)) != 0).map(|(_, b)| b).collect()
+    [30, 36, 48]
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| flags & (1 << (first_bit + *i as u8)) != 0)
+        .map(|(_, b)| b)
+        .collect()
 }
 
 /// HDMI 1.4 VSDB payload, OUI included: physical address at 3..5, deep
 /// colour flags at 5, max TMDS clock (× 5 MHz) at 6.
 fn hdmi_vsdb(p: &[u8]) -> HdmiVsdb {
-    let (ab, cd) = (p.get(3).copied().unwrap_or(0), p.get(4).copied().unwrap_or(0));
+    let (ab, cd) = (
+        p.get(3).copied().unwrap_or(0),
+        p.get(4).copied().unwrap_or(0),
+    );
     let flags = p.get(5).copied().unwrap_or(0);
     HdmiVsdb {
         physical_address: [ab >> 4, ab & 0x0f, cd >> 4, cd & 0x0f],
@@ -342,13 +366,30 @@ fn short_audio(payload: &[u8]) -> Vec<ShortAudio> {
                 },
                 _ => return None,
             };
-            let rates = SAD_RATES.iter().enumerate().filter(|(i, _)| d[1] & (1 << i) != 0).map(|(_, r)| *r).collect();
+            let rates = SAD_RATES
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| d[1] & (1 << i) != 0)
+                .map(|(_, r)| *r)
+                .collect();
             Some(ShortAudio {
                 format,
                 channels: (d[0] & 0x07) + 1,
                 rates,
-                bits: if code == 1 { [16, 20, 24].into_iter().enumerate().filter(|(i, _)| d[2] & (1 << i) != 0).map(|(_, b)| b).collect() } else { vec![] },
-                max_kbps: (2..=8).contains(&code).then_some(d[2] as u32 * 8).filter(|&k| k > 0),
+                bits: if code == 1 {
+                    [16, 20, 24]
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(i, _)| d[2] & (1 << i) != 0)
+                        .map(|(_, b)| b)
+                        .collect()
+                } else {
+                    vec![]
+                },
+                max_kbps: (2..=8)
+                    .contains(&code)
+                    .then_some(d[2] as u32 * 8)
+                    .filter(|&k| k > 0),
                 atmos: code == 10 && d[2] & 0x01 != 0,
             })
         })
@@ -356,11 +397,26 @@ fn short_audio(payload: &[u8]) -> Vec<ShortAudio> {
 }
 
 fn speakers(p: &[u8]) -> Vec<&'static str> {
-    const B0: [&str; 8] = ["FL/FR", "LFE", "FC", "BL/BR", "BC", "FLC/FRC", "RLC/RRC", "FLW/FRW"];
-    const B1: [&str; 8] = ["TpFL/TpFR", "TpC", "TpFC", "LS/RS", "LFE2", "TpBC", "SiL/SiR", "TpSiL/TpSiR"];
+    const B0: [&str; 8] = [
+        "FL/FR", "LFE", "FC", "BL/BR", "BC", "FLC/FRC", "RLC/RRC", "FLW/FRW",
+    ];
+    const B1: [&str; 8] = [
+        "TpFL/TpFR",
+        "TpC",
+        "TpFC",
+        "LS/RS",
+        "LFE2",
+        "TpBC",
+        "SiL/SiR",
+        "TpSiL/TpSiR",
+    ];
     let bits = |byte: Option<&u8>, names: [&'static str; 8]| {
         let b = byte.copied().unwrap_or(0);
-        names.into_iter().enumerate().filter(move |(i, _)| b & (1 << i) != 0).map(|(_, n)| n)
+        names
+            .into_iter()
+            .enumerate()
+            .filter(move |(i, _)| b & (1 << i) != 0)
+            .map(|(_, n)| n)
     };
     bits(p.first(), B0).chain(bits(p.get(1), B1)).collect()
 }
@@ -404,10 +460,22 @@ fn parse_cta(block: &[u8], hdr: &mut HdrSupport, vrr: &mut Option<VrrRange>) -> 
                     _ => {}
                 },
                 0x05 if payload.len() >= 2 => {
-                    const C1: [&str; 8] =
-                        ["xvYCC 601", "xvYCC 709", "sYCC 601", "opYCC 601", "opRGB", "BT.2020 cYCC", "BT.2020 YCC", "BT.2020 RGB"];
-                    cta.colorimetry =
-                        C1.into_iter().enumerate().filter(|(i, _)| payload[1] & (1 << i) != 0).map(|(_, n)| n).collect();
+                    const C1: [&str; 8] = [
+                        "xvYCC 601",
+                        "xvYCC 709",
+                        "sYCC 601",
+                        "opYCC 601",
+                        "opRGB",
+                        "BT.2020 cYCC",
+                        "BT.2020 YCC",
+                        "BT.2020 RGB",
+                    ];
+                    cta.colorimetry = C1
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(i, _)| payload[1] & (1 << i) != 0)
+                        .map(|(_, n)| n)
+                        .collect();
                     if payload.get(2).is_some_and(|b| b & 0x80 != 0) {
                         cta.colorimetry.push("DCI-P3");
                     }
@@ -425,7 +493,9 @@ fn parse_cta(block: &[u8], hdr: &mut HdrSupport, vrr: &mut Option<VrrRange>) -> 
                     hdr.max_luminance = payload.get(3).filter(|&&cv| cv != 0).map(|&cv| lum(cv));
                     hdr.max_frame_avg = payload.get(4).filter(|&&cv| cv != 0).map(|&cv| lum(cv));
                     hdr.min_luminance = match (hdr.max_luminance, payload.get(5)) {
-                        (Some(max), Some(&cv)) if cv != 0 => Some(max * (cv as f32 / 255.0).powi(2) / 100.0),
+                        (Some(max), Some(&cv)) if cv != 0 => {
+                            Some(max * (cv as f32 / 255.0).powi(2) / 100.0)
+                        }
                         _ => None,
                     };
                 }
@@ -486,26 +556,64 @@ mod tests {
 
     #[test]
     fn parses_the_qemu_boards_simulated_tv() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../external/board/qemu/firmware/edid/tvos-tv.bin");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../external/board/qemu/firmware/edid/tvos-tv.bin"
+        );
         let e = parse(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(e.manufacturer, "TVS");
         assert_eq!(e.name.as_deref(), Some("TVOS Test TV"));
         assert!(e.hdr.pq && e.hdr.hlg);
-        assert_eq!(e.vrr, Some(VrrRange { min_hz: 48.0, max_hz: None, source: VrrSource::HdmiForum }));
+        assert_eq!(
+            e.vrr,
+            Some(VrrRange {
+                min_hz: 48.0,
+                max_hz: None,
+                source: VrrSource::HdmiForum
+            })
+        );
         assert_eq!(e.range_limits, Some((23.0, 121.0)));
         // Same as edid-decode reports for this file.
-        assert_eq!((e.version, e.year, e.week, e.size_cm), ((1, 3), Some(2026), Some(1), Some((110, 62))));
+        assert_eq!(
+            (e.version, e.year, e.week, e.size_cm),
+            ((1, 3), Some(2026), Some(1), Some((110, 62)))
+        );
         assert!(e.hdr.sdr && e.hdr.hdr10_plus && !e.hdr.dolby_vision);
         assert!((e.hdr.max_frame_avg.unwrap() - 351.25).abs() < 0.1);
         let cta = e.cta.unwrap();
         assert!(cta.underscan && cta.basic_audio && cta.ycbcr444 && cta.ycbcr422 && !cta.ycbcr420);
-        assert_eq!(cta.colorimetry, vec!["BT.2020 YCC", "BT.2020 RGB", "DCI-P3"]);
+        assert_eq!(
+            cta.colorimetry,
+            vec!["BT.2020 YCC", "BT.2020 RGB", "DCI-P3"]
+        );
         let hdmi = cta.hdmi.unwrap();
-        assert_eq!((hdmi.physical_address, hdmi.deep_color, hdmi.deep_color_444, hdmi.max_tmds_mhz), ([1, 0, 0, 0], vec![30, 36], true, Some(340)));
+        assert_eq!(
+            (
+                hdmi.physical_address,
+                hdmi.deep_color,
+                hdmi.deep_color_444,
+                hdmi.max_tmds_mhz
+            ),
+            ([1, 0, 0, 0], vec![30, 36], true, Some(340))
+        );
         let hf = cta.hdmi_forum.unwrap();
-        assert_eq!((hf.max_tmds_mhz, hf.scdc, hf.allm, hf.max_frl), (Some(600), true, true, None));
-        let fmt: Vec<_> = cta.audio.iter().map(|a| (a.format, a.channels, a.max_kbps, a.atmos)).collect();
-        assert_eq!(fmt, vec![("LPCM", 2, None, false), ("AC-3", 6, Some(640), false), ("E-AC-3", 8, None, true)]);
+        assert_eq!(
+            (hf.max_tmds_mhz, hf.scdc, hf.allm, hf.max_frl),
+            (Some(600), true, true, None)
+        );
+        let fmt: Vec<_> = cta
+            .audio
+            .iter()
+            .map(|a| (a.format, a.channels, a.max_kbps, a.atmos))
+            .collect();
+        assert_eq!(
+            fmt,
+            vec![
+                ("LPCM", 2, None, false),
+                ("AC-3", 6, Some(640), false),
+                ("E-AC-3", 8, None, true)
+            ]
+        );
         assert_eq!(cta.audio[0].bits, vec![16, 20, 24]);
         assert_eq!(cta.audio[0].rates, vec![32000, 44100, 48000]);
         assert_eq!(cta.speakers, vec!["FL/FR", "LFE", "FC"]);
@@ -533,7 +641,14 @@ mod tests {
         // Same bytes edid-decode reports as "VRRmin: 48 Hz, VRRmax: 120 Hz".
         let hf = [0x6a, 0xd8, 0x5d, 0xc4, 1, 0x78, 0x80, 0, 0, 48, 120];
         let e = parse(&with_cta_block(&hf)).unwrap();
-        assert_eq!(e.vrr, Some(VrrRange { min_hz: 48.0, max_hz: Some(120.0), source: VrrSource::HdmiForum }));
+        assert_eq!(
+            e.vrr,
+            Some(VrrRange {
+                min_hz: 48.0,
+                max_hz: Some(120.0),
+                source: VrrSource::HdmiForum
+            })
+        );
     }
 
     #[test]
@@ -541,7 +656,14 @@ mod tests {
         // edid-decode: "Minimum Refresh Rate: 48 Hz, Maximum Refresh Rate: 60 Hz".
         let amd = [0x68, 0x1a, 0x00, 0x00, 0x01, 0x01, 48, 60, 0x00];
         let e = parse(&with_cta_block(&amd)).unwrap();
-        assert_eq!(e.vrr, Some(VrrRange { min_hz: 48.0, max_hz: Some(60.0), source: VrrSource::FreeSync }));
+        assert_eq!(
+            e.vrr,
+            Some(VrrRange {
+                min_hz: 48.0,
+                max_hz: Some(60.0),
+                source: VrrSource::FreeSync
+            })
+        );
     }
 
     #[test]

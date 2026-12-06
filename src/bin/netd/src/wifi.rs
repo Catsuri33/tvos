@@ -78,20 +78,38 @@ impl Agent {
             Some(p) => Ok(p.clone()),
             // Not an attempt the user started with a password (a saved
             // network whose password changed): the shell will ask.
-            None => Err(AgentError::Canceled("no password from the user for this network".into())),
+            None => Err(AgentError::Canceled(
+                "no password from the user for this network".into(),
+            )),
         }
     }
 
-    fn request_private_key_passphrase(&self, _network: OwnedObjectPath) -> Result<String, AgentError> {
-        Err(AgentError::Canceled("enterprise networks are not supported".into()))
+    fn request_private_key_passphrase(
+        &self,
+        _network: OwnedObjectPath,
+    ) -> Result<String, AgentError> {
+        Err(AgentError::Canceled(
+            "enterprise networks are not supported".into(),
+        ))
     }
 
-    fn request_user_name_and_password(&self, _network: OwnedObjectPath) -> Result<(String, String), AgentError> {
-        Err(AgentError::Canceled("enterprise networks are not supported".into()))
+    fn request_user_name_and_password(
+        &self,
+        _network: OwnedObjectPath,
+    ) -> Result<(String, String), AgentError> {
+        Err(AgentError::Canceled(
+            "enterprise networks are not supported".into(),
+        ))
     }
 
-    fn request_user_password(&self, _network: OwnedObjectPath, _user: String) -> Result<String, AgentError> {
-        Err(AgentError::Canceled("enterprise networks are not supported".into()))
+    fn request_user_password(
+        &self,
+        _network: OwnedObjectPath,
+        _user: String,
+    ) -> Result<String, AgentError> {
+        Err(AgentError::Canceled(
+            "enterprise networks are not supported".into(),
+        ))
     }
 
     fn cancel(&self, reason: String) {
@@ -123,8 +141,15 @@ fn station(objs: &Objects) -> Option<(String, String, bool)> {
         .iter()
         .filter_map(|(p, ifs)| {
             let d = ifs.get("net.connman.iwd.Device")?;
-            let station = ifs.contains_key("net.connman.iwd.Station") || prop_str(d, "Mode").as_deref() == Some("station");
-            station.then(|| Some((p.to_string(), prop_str(d, "Name")?, prop_bool(d, "Powered").unwrap_or(false))))?
+            let station = ifs.contains_key("net.connman.iwd.Station")
+                || prop_str(d, "Mode").as_deref() == Some("station");
+            station.then(|| {
+                Some((
+                    p.to_string(),
+                    prop_str(d, "Name")?,
+                    prop_bool(d, "Powered").unwrap_or(false),
+                ))
+            })?
         })
         .collect();
     v.sort();
@@ -133,7 +158,9 @@ fn station(objs: &Objects) -> Option<(String, String, bool)> {
 
 /// The station's ConnectedNetwork (set while connecting, too).
 fn connected_network(objs: &Objects, dev: &str) -> Option<String> {
-    let st = objs.get(&OwnedObjectPath::try_from(dev.to_string()).ok()?)?.get("net.connman.iwd.Station")?;
+    let st = objs
+        .get(&OwnedObjectPath::try_from(dev.to_string()).ok()?)?
+        .get("net.connman.iwd.Station")?;
     prop_path(st, "ConnectedNetwork")
 }
 
@@ -162,8 +189,14 @@ fn status(conn: &Connection, objs: &Objects) -> Option<WifiStatus> {
         return Some(off);
     }
     // Powered but not a station yet (just switched on): nothing in range.
-    let Some(st) = objs.get(&OwnedObjectPath::try_from(dev.clone()).ok()?)?.get("net.connman.iwd.Station") else {
-        return Some(WifiStatus { enabled: true, ..off });
+    let Some(st) = objs
+        .get(&OwnedObjectPath::try_from(dev.clone()).ok()?)?
+        .get("net.connman.iwd.Station")
+    else {
+        return Some(WifiStatus {
+            enabled: true,
+            ..off
+        });
     };
     let state = prop_str(st, "State").unwrap_or_default();
     let connected = prop_path(st, "ConnectedNetwork");
@@ -172,15 +205,27 @@ fn status(conn: &Connection, objs: &Objects) -> Option<WifiStatus> {
         prop_str(objs.get(&p)?.get("net.connman.iwd.Network")?, "Name")
     };
     let state = match (state.as_str(), &connected) {
-        ("connected" | "roaming", Some(p)) => WifiState::Connected { ssid: ssid_of(p).unwrap_or_default() },
-        ("connecting", Some(p)) => WifiState::Connecting { ssid: ssid_of(p).unwrap_or_default() },
-        ("connecting", None) => WifiState::Connecting { ssid: String::new() },
+        ("connected" | "roaming", Some(p)) => WifiState::Connected {
+            ssid: ssid_of(p).unwrap_or_default(),
+        },
+        ("connecting", Some(p)) => WifiState::Connecting {
+            ssid: ssid_of(p).unwrap_or_default(),
+        },
+        ("connecting", None) => WifiState::Connecting {
+            ssid: String::new(),
+        },
         ("disconnecting", _) => WifiState::Disconnecting,
         _ => WifiState::Disconnected,
     };
     // GetOrderedNetworks: (network path, signal in 100 * dBm), strongest first.
     let ordered: Vec<(OwnedObjectPath, i16)> = conn
-        .call_method(Some(IWD), dev.as_str(), Some("net.connman.iwd.Station"), "GetOrderedNetworks", &())
+        .call_method(
+            Some(IWD),
+            dev.as_str(),
+            Some("net.connman.iwd.Station"),
+            "GetOrderedNetworks",
+            &(),
+        )
         .and_then(|r| r.body().deserialize())
         .unwrap_or_default();
     let mut seen = HashSet::new();
@@ -216,8 +261,21 @@ fn status(conn: &Connection, objs: &Objects) -> Option<WifiStatus> {
 pub fn run(shared: Shared) {
     let pending: Pending = Arc::default();
     let agent_pending = pending.clone();
-    let bus = SystemBus::new(move |b| b.object_server().at(AGENT_PATH, Agent { pending: agent_pending.clone() }).map(|_| ()));
-    let ctl = CTL.get_or_init(|| Ctl { bus, pending, errors: Mutex::new(0) });
+    let bus = SystemBus::new(move |b| {
+        b.object_server()
+            .at(
+                AGENT_PATH,
+                Agent {
+                    pending: agent_pending.clone(),
+                },
+            )
+            .map(|_| ())
+    });
+    let ctl = CTL.get_or_init(|| Ctl {
+        bus,
+        pending,
+        errors: Mutex::new(0),
+    });
     // iwd's unique bus name and ours when the agent was registered.
     let mut agent_owner: Option<(String, String)> = None;
     // The network the station is (or was last) on: (interface, network path).
@@ -239,17 +297,32 @@ pub fn run(shared: Shared) {
                             dev.as_str(),
                             Some("org.freedesktop.DBus.Properties"),
                             "Set",
-                            &("net.connman.iwd.Device", "Powered", zbus::zvariant::Value::from(want)),
+                            &(
+                                "net.connman.iwd.Device",
+                                "Powered",
+                                zbus::zvariant::Value::from(want),
+                            ),
                         );
                         match set {
                             Ok(_) => log::info!("wifi: {name} {}", if want { "on" } else { "off" }),
-                            Err(e) => log::warn!("wifi: can't turn {name} {}: {e}", if want { "on" } else { "off" }),
+                            Err(e) => log::warn!(
+                                "wifi: can't turn {name} {}: {e}",
+                                if want { "on" } else { "off" }
+                            ),
                         }
                     }
                 }
-                if let Some(owner) = bus_owner(&conn, IWD).filter(|o| agent_owner.as_ref() != Some(o)) {
+                if let Some(owner) =
+                    bus_owner(&conn, IWD).filter(|o| agent_owner.as_ref() != Some(o))
+                {
                     let path = ObjectPath::try_from(AGENT_PATH).unwrap();
-                    match conn.call_method(Some(IWD), "/net/connman/iwd", Some("net.connman.iwd.AgentManager"), "RegisterAgent", &(path,)) {
+                    match conn.call_method(
+                        Some(IWD),
+                        "/net/connman/iwd",
+                        Some("net.connman.iwd.AgentManager"),
+                        "RegisterAgent",
+                        &(path,),
+                    ) {
                         Ok(_) => {
                             if agent_owner.as_ref().is_some_and(|(i, _)| *i != owner.0) {
                                 log::info!("wifi: iwd restarted; agent registered again");
@@ -263,8 +336,13 @@ pub fn run(shared: Shared) {
                 }
                 // Another network than the last one: the lease from there
                 // isn't valid here.
-                if let Some((name, net)) = station(&objs).and_then(|(dev, name, _)| Some((name, connected_network(&objs, &dev)?))) {
-                    if joined.as_ref().is_some_and(|(n, old)| *n == name && *old != net) {
+                if let Some((name, net)) = station(&objs)
+                    .and_then(|(dev, name, _)| Some((name, connected_network(&objs, &dev)?)))
+                {
+                    if joined
+                        .as_ref()
+                        .is_some_and(|(n, old)| *n == name && *old != net)
+                    {
                         log::info!("wifi: {name} changed networks");
                         links::rejoin(&name);
                     }
@@ -273,14 +351,26 @@ pub fn run(shared: Shared) {
                 let st = status(&conn, &objs);
                 if let Some(s) = &st {
                     if !announced {
-                        log::info!("wifi: {} is a station; {} networks in range", s.device, s.networks.len());
+                        log::info!(
+                            "wifi: {} is a station; {} networks in range",
+                            s.device,
+                            s.networks.len()
+                        );
                         announced = true;
                     }
                     // By name: signal changes reorder the list all the time.
-                    let mut names: Vec<String> = s.networks.iter().map(|n| n.ssid.clone()).collect();
+                    let mut names: Vec<String> =
+                        s.networks.iter().map(|n| n.ssid.clone()).collect();
                     names.sort();
                     if names != in_range {
-                        log::info!("wifi: in range: {}", if names.is_empty() { "none".into() } else { names.join(", ") });
+                        log::info!(
+                            "wifi: in range: {}",
+                            if names.is_empty() {
+                                "none".into()
+                            } else {
+                                names.join(", ")
+                            }
+                        );
                         in_range = names;
                     }
                     links::adopt_wifi(&s.device);
@@ -309,7 +399,11 @@ fn record_error(shared: &Shared, ssid: &str, message: String) {
         *n
     };
     log::warn!("wifi: {ssid}: {message}");
-    shared.lock().unwrap().set_wifi_error(WifiError { ssid: ssid.into(), message, seq });
+    shared.lock().unwrap().set_wifi_error(WifiError {
+        ssid: ssid.into(),
+        message,
+        seq,
+    });
 }
 
 /// What a failed Network.Connect means for the user.
@@ -321,7 +415,9 @@ fn connect_error(e: &zbus::Error, had_password: bool) -> String {
     match name.as_str() {
         "net.connman.iwd.Failed" if had_password => "Couldn't connect. Check the password.".into(),
         "net.connman.iwd.Failed" => "Couldn't connect.".into(),
-        "net.connman.iwd.Aborted" | "net.connman.iwd.Agent.Error.Canceled" => "The password is needed again.".into(),
+        "net.connman.iwd.Aborted" | "net.connman.iwd.Agent.Error.Canceled" => {
+            "The password is needed again.".into()
+        }
         "net.connman.iwd.NotSupported" => "This kind of network isn't supported.".into(),
         "net.connman.iwd.InProgress" => "Already connecting.".into(),
         "net.connman.iwd.Busy" => "Wi-Fi is busy; try again in a moment.".into(),
@@ -332,8 +428,13 @@ fn connect_error(e: &zbus::Error, had_password: bool) -> String {
 /// A request from the shell. Connect only starts the attempt; its outcome
 /// shows up in the status.
 pub fn command(shared: &Shared, req: NetRequest) -> Result<(), String> {
-    let ctl = CTL.get().ok_or("Wi-Fi isn't available (iwd isn't running)")?;
-    let conn = ctl.bus.get().ok_or("Wi-Fi isn't available (no system bus)")?;
+    let ctl = CTL
+        .get()
+        .ok_or("Wi-Fi isn't available (iwd isn't running)")?;
+    let conn = ctl
+        .bus
+        .get()
+        .ok_or("Wi-Fi isn't available (no system bus)")?;
     let objs = objects().ok_or("Wi-Fi isn't available (iwd isn't running)")?;
     let (dev, _, powered) = station(&objs).ok_or("No Wi-Fi adapter")?;
     if !powered {
@@ -342,11 +443,16 @@ pub fn command(shared: &Shared, req: NetRequest) -> Result<(), String> {
     let network_path = |ssid: &str| -> Option<String> {
         objs.iter()
             .filter_map(|(p, ifs)| Some((p, ifs.get("net.connman.iwd.Network")?)))
-            .find(|(_, n)| prop_str(n, "Name").as_deref() == Some(ssid) && prop_path(n, "Device").as_deref() == Some(dev.as_str()))
+            .find(|(_, n)| {
+                prop_str(n, "Name").as_deref() == Some(ssid)
+                    && prop_path(n, "Device").as_deref() == Some(dev.as_str())
+            })
             .map(|(p, _)| p.to_string())
     };
     let call = |path: &str, iface: &str, method: &str| -> Result<(), String> {
-        conn.call_method(Some(IWD), path, Some(iface), method, &()).map(|_| ()).map_err(|e| e.to_string())
+        conn.call_method(Some(IWD), path, Some(iface), method, &())
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     };
     match req {
         NetRequest::WifiScan => match call(&dev, "net.connman.iwd.Station", "Scan") {
@@ -375,7 +481,13 @@ pub fn command(shared: &Shared, req: NetRequest) -> Result<(), String> {
             let (conn, pending, shared) = (conn.clone(), ctl.pending.clone(), shared.clone());
             // Connect blocks until associated or failed: in its own thread.
             std::thread::spawn(move || {
-                let r = conn.call_method(Some(IWD), path.as_str(), Some("net.connman.iwd.Network"), "Connect", &());
+                let r = conn.call_method(
+                    Some(IWD),
+                    path.as_str(),
+                    Some("net.connman.iwd.Network"),
+                    "Connect",
+                    &(),
+                );
                 pending.lock().unwrap().remove(&path);
                 match r {
                     Ok(_) => log::info!("wifi: connected to {ssid}"),

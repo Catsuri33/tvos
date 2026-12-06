@@ -4,7 +4,9 @@
 //! simulated time that writes PNGs, for tests.
 
 use crate::{deliver, script_step, Error, Event};
-use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
+use slint::platform::software_renderer::{
+    MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
+};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
 use slint::PhysicalSize;
 use std::cell::{Cell, RefCell};
@@ -42,7 +44,10 @@ impl Link {
                     }
                     r => r,
                 };
-                log::info!("request: {}", serde_json::to_string(req).unwrap_or_default())
+                log::info!(
+                    "request: {}",
+                    serde_json::to_string(req).unwrap_or_default()
+                )
             }
         }
     }
@@ -60,10 +65,17 @@ struct Proxy(Sender<Msg>);
 
 impl slint::platform::EventLoopProxy for Proxy {
     fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
-        self.0.send(Msg::Quit).map_err(|_| slint::EventLoopError::EventLoopTerminated)
+        self.0
+            .send(Msg::Quit)
+            .map_err(|_| slint::EventLoopError::EventLoopTerminated)
     }
-    fn invoke_from_event_loop(&self, f: Box<dyn FnOnce() + Send>) -> Result<(), slint::EventLoopError> {
-        self.0.send(Msg::Invoke(f)).map_err(|_| slint::EventLoopError::EventLoopTerminated)
+    fn invoke_from_event_loop(
+        &self,
+        f: Box<dyn FnOnce() + Send>,
+    ) -> Result<(), slint::EventLoopError> {
+        self.0
+            .send(Msg::Invoke(f))
+            .map_err(|_| slint::EventLoopError::EventLoopTerminated)
     }
 }
 
@@ -76,22 +88,41 @@ struct Surface {
 impl Surface {
     fn map(fd: i32, bytes: u64) -> Result<Self, Error> {
         let bytes = bytes as usize;
-        let ptr = unsafe { libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd, 0) };
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                bytes,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                fd,
+                0,
+            )
+        };
         if ptr == libc::MAP_FAILED {
             return Err(Error::Io(std::io::Error::last_os_error()));
         }
-        Ok(Self { ptr: ptr.cast(), bytes })
+        Ok(Self {
+            ptr: ptr.cast(),
+            bytes,
+        })
     }
 
     /// The first `pixels` pixels, if the surface holds that many.
     fn pixels(&mut self, pixels: usize) -> Option<&mut [PremultipliedRgbaColor]> {
-        (pixels * 4 <= self.bytes).then(|| unsafe { std::slice::from_raw_parts_mut(self.ptr, pixels) })
+        (pixels * 4 <= self.bytes)
+            .then(|| unsafe { std::slice::from_raw_parts_mut(self.ptr, pixels) })
     }
 }
 
 enum Run {
-    Shell { surface: RefCell<Surface>, link: Link },
-    Script { steps: Vec<String>, now_ms: Rc<Cell<u64>> },
+    Shell {
+        surface: RefCell<Surface>,
+        link: Link,
+    },
+    Script {
+        steps: Vec<String>,
+        now_ms: Rc<Cell<u64>>,
+    },
 }
 
 struct AppPlatform {
@@ -129,7 +160,9 @@ impl Platform for AppPlatform {
 }
 
 fn set_scale(window: &MinimalSoftwareWindow, (w, h): (u32, u32), scale: f32) {
-    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+    window.dispatch_event(WindowEvent::ScaleFactorChanged {
+        scale_factor: scale,
+    });
     window.set_size(PhysicalSize::new(w, h));
     window.request_redraw();
 }
@@ -149,13 +182,23 @@ impl AppPlatform {
                         let region = r.render(pixels, w as usize);
                         damage = region
                             .iter()
-                            .map(|(p, s)| Rect { x: p.x.max(0) as u32, y: p.y.max(0) as u32, w: s.width, h: s.height })
+                            .map(|(p, s)| Rect {
+                                x: p.x.max(0) as u32,
+                                y: p.y.max(0) as u32,
+                                w: s.width,
+                                h: s.height,
+                            })
                             .filter(|r| r.w > 0 && r.h > 0)
                             .collect();
                     });
                 }
                 if !damage.is_empty() {
-                    link.send(&AppRequest::Frame { width: w, height: h, stride: w, damage });
+                    link.send(&AppRequest::Frame {
+                        width: w,
+                        height: h,
+                        stride: w,
+                        damage,
+                    });
                     free = false;
                 }
             }
@@ -179,7 +222,11 @@ impl AppPlatform {
             while let Some(msg) = next {
                 match msg {
                     Msg::Event(AppEvent::FrameDone) => free = true,
-                    Msg::Event(AppEvent::Resize { width, height, scale }) => self.resize(width, height, scale),
+                    Msg::Event(AppEvent::Resize {
+                        width,
+                        height,
+                        scale,
+                    }) => self.resize(width, height, scale),
                     Msg::Event(AppEvent::Stop) | Msg::Closed => {
                         deliver(Event::Stop);
                         return;
@@ -258,7 +305,10 @@ impl AppPlatform {
                     }
                 }
             } else if let Some(action) = tvos_ipc::Action::from_name(step) {
-                deliver(Event::Action { action, repeat: false });
+                deliver(Event::Action {
+                    action,
+                    repeat: false,
+                });
             } else if script_step(step) {
             } else {
                 log::error!("unknown step `{step}`");
@@ -312,7 +362,13 @@ fn script_args() -> Option<(Vec<String>, Option<String>, Option<String>)> {
             _ => {}
         }
     }
-    headless.then(|| (script.split_whitespace().map(String::from).collect(), data, id))
+    headless.then(|| {
+        (
+            script.split_whitespace().map(String::from).collect(),
+            data,
+            id,
+        )
+    })
 }
 
 /// Connect to the shell (or set up a scripted run) and install the
@@ -338,11 +394,20 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
                 preferences: Preferences::default(),
             };
             let link = Link(Rc::new(None));
-            (link, welcome, Run::Script { steps, now_ms: Rc::new(Cell::new(0)) })
+            (
+                link,
+                welcome,
+                Run::Script {
+                    steps,
+                    now_ms: Rc::new(Cell::new(0)),
+                },
+            )
         }
         None => {
             let mut st: libc::stat = unsafe { std::mem::zeroed() };
-            if unsafe { libc::fstat(APP_SOCKET_FD, &mut st) } != 0 || st.st_mode & libc::S_IFMT != libc::S_IFSOCK {
+            if unsafe { libc::fstat(APP_SOCKET_FD, &mut st) } != 0
+                || st.st_mode & libc::S_IFMT != libc::S_IFSOCK
+            {
                 return Err(Error::NotStarted);
             }
             use std::os::fd::FromRawFd;
@@ -352,14 +417,23 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
             }
             let stream = unsafe { std::os::unix::net::UnixStream::from_raw_fd(APP_SOCKET_FD) };
             let mut conn = Connection::new(stream)?;
-            conn.send(&AppRequest::Hello { protocol: APP_PROTOCOL })?;
+            conn.send(&AppRequest::Hello {
+                protocol: APP_PROTOCOL,
+            })?;
             conn.set_read_timeout(Some(Duration::from_secs(5)))?;
             let welcome = match conn.recv::<AppEvent>()? {
                 Some(AppEvent::Welcome(w)) if w.protocol == APP_PROTOCOL => w,
                 Some(AppEvent::Welcome(w)) => {
-                    return Err(Error::Protocol(format!("the shell speaks version {}, this app {APP_PROTOCOL}", w.protocol)))
+                    return Err(Error::Protocol(format!(
+                        "the shell speaks version {}, this app {APP_PROTOCOL}",
+                        w.protocol
+                    )))
                 }
-                other => return Err(Error::Protocol(format!("expected a welcome, got {other:?}"))),
+                other => {
+                    return Err(Error::Protocol(format!(
+                        "expected a welcome, got {other:?}"
+                    )))
+                }
             };
             conn.set_read_timeout(None)?;
             let surface = Surface::map(APP_SURFACE_FD, welcome.surface_bytes)?;
@@ -390,12 +464,27 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
                     let _ = events.send(Msg::Closed);
                 })?;
             let link = Link(Rc::new(Some(RefCell::new(writer))));
-            (link.clone(), welcome, Run::Shell { surface: RefCell::new(surface), link })
+            (
+                link.clone(),
+                welcome,
+                Run::Shell {
+                    surface: RefCell::new(surface),
+                    link,
+                },
+            )
         }
     };
     let size = (welcome.width, welcome.height);
-    let platform = AppPlatform { window: window.clone(), tx, rx, size: Cell::new(size), run, start: Instant::now() };
-    slint::platform::set_platform(Box::new(platform)).map_err(|e| Error::Platform(e.to_string()))?;
+    let platform = AppPlatform {
+        window: window.clone(),
+        tx,
+        rx,
+        size: Cell::new(size),
+        run,
+        start: Instant::now(),
+    };
+    slint::platform::set_platform(Box::new(platform))
+        .map_err(|e| Error::Platform(e.to_string()))?;
     set_scale(&window, size, welcome.scale);
     Ok((link, welcome))
 }

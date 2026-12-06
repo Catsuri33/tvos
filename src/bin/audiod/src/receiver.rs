@@ -46,7 +46,11 @@ impl Receiver {
             log::info!("bluetooth receiver: stopped playing to {d}");
         }
         let Some(device) = want else { return };
-        match Command::new("/usr/bin/bluealsa-aplay").arg("--profile-a2dp").arg(format!("--pcm={device}")).spawn() {
+        match Command::new("/usr/bin/bluealsa-aplay")
+            .arg("--profile-a2dp")
+            .arg(format!("--pcm={device}"))
+            .spawn()
+        {
             Ok(c) => {
                 log::info!("bluetooth receiver: a phone's sound plays to {device}");
                 self.child = Some((c, device));
@@ -72,6 +76,9 @@ mod tests {
     #[test]
     fn hardware_devices_go_through_plug() {
         assert_eq!(playback_device("hw:0,3"), "plughw:0,3");
-        assert_eq!(playback_device("bluealsa:DEV=00:11:22:33:44:55,PROFILE=a2dp"), "bluealsa:DEV=00:11:22:33:44:55,PROFILE=a2dp");
+        assert_eq!(
+            playback_device("bluealsa:DEV=00:11:22:33:44:55,PROFILE=a2dp"),
+            "bluealsa:DEV=00:11:22:33:44:55,PROFILE=a2dp"
+        );
     }
 }

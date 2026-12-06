@@ -41,8 +41,9 @@ use std::rc::Rc;
 use tvos_ipc::app::*;
 
 pub use tvos_ipc::app::{
-    AppInfo, AppSource, Channel, ChannelKind, Chapter, ContentItem, DisplayInfo, FeaturedDetails, InputDeviceInfo, PlayAbout, PlayRequest,
-    PlaybackProgress, PlaybackResult, PowerAction, Preferences, SystemEvent, SystemRequest, TextLayout, Tone, WireMode,
+    AppInfo, AppSource, Channel, ChannelKind, Chapter, ContentItem, DisplayInfo, FeaturedDetails,
+    InputDeviceInfo, PlayAbout, PlayRequest, PlaybackProgress, PlaybackResult, PowerAction,
+    Preferences, SystemEvent, SystemRequest, TextLayout, Tone, WireMode,
 };
 pub use tvos_ipc::Action;
 
@@ -89,7 +90,9 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::NotStarted => f.write_str("not started by the TV OS shell (run it from Home, or with --headless --script)"),
+            Error::NotStarted => f.write_str(
+                "not started by the TV OS shell (run it from Home, or with --headless --script)",
+            ),
             Error::Io(e) => write!(f, "talking to the shell: {e}"),
             Error::Protocol(e) => write!(f, "shell protocol: {e}"),
             Error::Platform(e) => write!(f, "Slint platform: {e}"),
@@ -135,7 +138,11 @@ thread_local! {
 pub fn start() -> Result<App, Error> {
     let exe = std::env::args()
         .next()
-        .and_then(|a| Path::new(&a).file_name().map(|n| n.to_string_lossy().into_owned()))
+        .and_then(|a| {
+            Path::new(&a)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| "app".into());
     tvos_ipc::logger::init(Box::leak(exe.clone().into_boxed_str()));
     let (link, welcome) = platform::install(&exe)?;
@@ -157,7 +164,9 @@ pub fn start() -> Result<App, Error> {
 /// A script step the SDK doesn't know, for the app's own test steps
 /// (`App::on_script_step`): whether it knew it.
 fn script_step(step: &str) -> bool {
-    let Some(app) = CURRENT.with(|c| c.borrow().clone()) else { return false };
+    let Some(app) = CURRENT.with(|c| c.borrow().clone()) else {
+        return false;
+    };
     let taken = app.inner.script_steps.borrow_mut().take();
     let Some(mut f) = taken else { return false };
     let known = f(step);
@@ -167,7 +176,9 @@ fn script_step(step: &str) -> bool {
 
 /// Hand an event to the app's handler (UI thread, from the platform).
 fn deliver(event: Event) {
-    let Some(app) = CURRENT.with(|c| c.borrow().clone()) else { return };
+    let Some(app) = CURRENT.with(|c| c.borrow().clone()) else {
+        return;
+    };
     if let Event::Preferences(p) = &event {
         *app.inner.preferences.borrow_mut() = p.clone();
     }
@@ -252,13 +263,21 @@ impl App {
     /// A toast for news the screen already shows, or for an answer to the
     /// key just pressed.
     pub fn flash(&self, text: impl Into<String>, tone: Tone) {
-        self.send(AppRequest::Notify { text: text.into(), tone, history: false });
+        self.send(AppRequest::Notify {
+            text: text.into(),
+            tone,
+            history: false,
+        });
     }
 
     /// A toast also kept in Quick settings' notifications: failures, and
     /// what the viewer may have missed.
     pub fn notify(&self, text: impl Into<String>, tone: Tone) {
-        self.send(AppRequest::Notify { text: text.into(), tone, history: true });
+        self.send(AppRequest::Notify {
+            text: text.into(),
+            tone,
+            history: true,
+        });
     }
 
     /// Ask for text with the system keyboard. Its `id` is set here and
