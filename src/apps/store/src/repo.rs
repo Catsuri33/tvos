@@ -378,7 +378,7 @@ mod tests {
         let j = i
             .apps
             .iter()
-            .find(|a| a.id == "tvos.jellyfin")
+            .find(|a| a.id == "dev.dimmarr.jellyfin")
             .expect("Jellyfin is listed");
         assert_eq!(j.source, ("DimMarr".into(), "tvos-jellyfin".into()));
     }

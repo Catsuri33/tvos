@@ -153,8 +153,8 @@ def install_jellyfin(q):
     time.sleep(0.5)
     q.shot("08d2-store-jellyfin")
     q.key("ret")  # Install
-    check(wait_for("store: Install tvos.jellyfin", 5, at), "App Store: installing Jellyfin")
-    check(wait_for("store: Install tvos.jellyfin: done", 180, at), "App Store: Jellyfin downloaded, checked and unpacked")
+    check(wait_for("store: Install dev.dimmarr.jellyfin", 5, at), "App Store: installing Jellyfin")
+    check(wait_for("store: Install dev.dimmarr.jellyfin: done", 180, at), "App Store: Jellyfin downloaded, checked and unpacked")
     check(wait_re(r"apps: \d+ \(.*tvos\.jellyfin", 10, at), "the shell read the apps again: Jellyfin is one")
     time.sleep(1)
     q.shot("08e-store-installed")
@@ -175,7 +175,7 @@ def jellyfin(q, address, user, password, search=None):
     at = mark()
     # Home's focus is where it was left: to the apps row's start first.
     q.key("home", *["left"] * 4, "right", "right", "right", "ret")  # Files, Settings, App Store, [Jellyfin]
-    check(wait_for("apps: tvos.jellyfin drew its first frame", 15, at), "Jellyfin started as its own process and drew")
+    check(wait_for("apps: dev.dimmarr.jellyfin drew its first frame", 15, at), "Jellyfin started as its own process and drew")
     time.sleep(0.5)
     q.key("ret")
     typed(address)

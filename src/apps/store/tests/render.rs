@@ -73,29 +73,32 @@ fn lists_the_official_repositorys_apps() {
 fn installs_the_latest_release() {
     // No release known yet: the page looks for it, and offers nothing.
     let (_, log) = render("looking", "ok ok");
-    assert!(log.contains("store: looking up tvos.jellyfin"), "{log}");
+    assert!(
+        log.contains("store: looking up dev.dimmarr.jellyfin"),
+        "{log}"
+    );
     assert!(!log.contains("store: Install"), "{log}");
 
-    let (p, _) = render("page", "release:tvos.jellyfin@0.1.0 ok");
+    let (p, _) = render("page", "release:dev.dimmarr.jellyfin@0.1.0 ok");
     assert_eq!(pixel(&p, BUTTON_1.0, BUTTON_1.1), WHITE, "Install focused");
-    let (_, log) = render("install", "release:tvos.jellyfin@0.1.0 ok ok");
-    assert!(log.contains("store: Install tvos.jellyfin"), "{log}");
+    let (_, log) = render("install", "release:dev.dimmarr.jellyfin@0.1.0 ok ok");
+    assert!(log.contains("store: Install dev.dimmarr.jellyfin"), "{log}");
 }
 
 #[test]
 fn opens_updates_or_removes_an_installed_app() {
     // Installed: Open first, focused, so OK opens it.
-    let current = "installed:tvos.jellyfin@0.1.0 release:tvos.jellyfin@0.1.0 ok";
+    let current = "installed:dev.dimmarr.jellyfin@0.1.0 release:dev.dimmarr.jellyfin@0.1.0 ok";
     let (p, log) = render("open", &format!("{current} ok"));
-    assert!(log.contains("store: Open tvos.jellyfin"), "{log}");
+    assert!(log.contains("store: Open dev.dimmarr.jellyfin"), "{log}");
     assert_eq!(pixel(&p, BUTTON_1.0, BUTTON_1.1), WHITE, "Open focused");
 
     // A newer release: Open, Update, then the ⋯.
     let (_, log) = render(
         "update",
-        "installed:tvos.jellyfin@0.0.1 release:tvos.jellyfin@0.1.0 ok right ok",
+        "installed:dev.dimmarr.jellyfin@0.0.1 release:dev.dimmarr.jellyfin@0.1.0 ok right ok",
     );
-    assert!(log.contains("store: Update tvos.jellyfin"), "{log}");
+    assert!(log.contains("store: Update dev.dimmarr.jellyfin"), "{log}");
 
     // Removing is in the ⋯: a dialog with Cancel focused first.
     let (p, log) = render("remove-asked", &format!("{current} right ok"));
@@ -108,7 +111,7 @@ fn opens_updates_or_removes_an_installed_app() {
     let (_, log) = render("remove-cancelled", &format!("{current} right ok ok"));
     assert!(!log.contains("store: Remove"), "{log}");
     let (_, log) = render("remove", &format!("{current} right ok right ok"));
-    assert!(log.contains("store: Remove tvos.jellyfin"), "{log}");
+    assert!(log.contains("store: Remove dev.dimmarr.jellyfin"), "{log}");
 }
 
 #[test]

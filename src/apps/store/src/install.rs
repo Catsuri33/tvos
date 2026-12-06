@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn touches_only_installed_apps_folders() {
         let apps = Path::new("/data/apps");
-        assert!(inside(Path::new("/data/apps/tvos.jellyfin"), apps).is_ok());
+        assert!(inside(Path::new("/data/apps/dev.dimmarr.jellyfin"), apps).is_ok());
         assert!(inside(Path::new("/usr/share/tvos/apps/files"), apps).is_err());
         assert!(inside(Path::new("/data/apps"), apps).is_err());
         assert!(inside(Path::new("/data/apps/.x.new"), apps).is_err());

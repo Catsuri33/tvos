@@ -184,7 +184,7 @@ mod tests {
 
     fn manifest(extra: &str) -> String {
         format!(
-            "format = 1\nid = \"tvos.jellyfin\"\nversion = \"0.1.0\"\n{extra}\n[[packages]]\narch = \"aarch64\"\nfile = \"a.tar.gz\"\nsize = 1\nsha256 = \"{SHA}\"\n\n[[packages]]\narch = \"x86_64\"\nfile = \"tvos-jellyfin-0.1.0-x86_64-linux-gnu.tar.gz\"\nsize = 6356095\nsha256 = \"{}\"\n",
+            "format = 1\nid = \"dev.dimmarr.jellyfin\"\nversion = \"0.1.0\"\n{extra}\n[[packages]]\narch = \"aarch64\"\nfile = \"a.tar.gz\"\nsize = 1\nsha256 = \"{SHA}\"\n\n[[packages]]\narch = \"x86_64\"\nfile = \"tvos-jellyfin-0.1.0-x86_64-linux-gnu.tar.gz\"\nsize = 6356095\nsha256 = \"{}\"\n",
             SHA.to_uppercase()
         )
     }
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn picks_this_boxs_package() {
         let base = "https://github.com/DimMarr/tvos-jellyfin/releases/latest/download/";
-        let r = parse(&manifest(""), "tvos.jellyfin", "x86_64", |f| {
+        let r = parse(&manifest(""), "dev.dimmarr.jellyfin", "x86_64", |f| {
             format!("{base}{f}")
         })
         .unwrap();
@@ -204,7 +204,7 @@ mod tests {
         assert_eq!((r.package.size, r.package.sha256.as_str()), (6356095, SHA));
         assert_eq!(
             (r.package.id.as_deref(), r.package.version.as_deref()),
-            (Some("tvos.jellyfin"), Some("0.1.0"))
+            (Some("dev.dimmarr.jellyfin"), Some("0.1.0"))
         );
     }
 
@@ -213,19 +213,22 @@ mod tests {
         let url = |f: &str| f.to_string();
         let err = |text: &str, id: &str, arch: &str| parse(text, id, arch, url).unwrap_err();
         assert!(err(&manifest(""), "tvos.other", "x86_64").contains("not tvos.other"));
-        assert!(err(&manifest(""), "tvos.jellyfin", "riscv64").contains("no package for this box"));
-        assert!(err(&manifest("extra = 1"), "tvos.jellyfin", "x86_64").contains("isn't valid"));
+        assert!(err(&manifest(""), "dev.dimmarr.jellyfin", "riscv64")
+            .contains("no package for this box"));
+        assert!(
+            err(&manifest("extra = 1"), "dev.dimmarr.jellyfin", "x86_64").contains("isn't valid")
+        );
         assert!(err(
             &manifest("").replace("format = 1", "format = 2"),
-            "tvos.jellyfin",
+            "dev.dimmarr.jellyfin",
             "x86_64"
         )
         .contains("update TV OS"));
         let path = manifest("").replace("file = \"tvos-jellyfin", "file = \"../tvos-jellyfin");
-        assert!(err(&path, "tvos.jellyfin", "x86_64").contains("isn't a file"));
+        assert!(err(&path, "dev.dimmarr.jellyfin", "x86_64").contains("isn't a file"));
         let big = manifest("").replace("6356095", &(MAX_SIZE + 1).to_string());
-        assert!(err(&big, "tvos.jellyfin", "x86_64").contains("larger"));
+        assert!(err(&big, "dev.dimmarr.jellyfin", "x86_64").contains("larger"));
         let sha = manifest("").replace(&SHA.to_uppercase(), "abc");
-        assert!(err(&sha, "tvos.jellyfin", "x86_64").contains("SHA-256"));
+        assert!(err(&sha, "dev.dimmarr.jellyfin", "x86_64").contains("SHA-256"));
     }
 }
