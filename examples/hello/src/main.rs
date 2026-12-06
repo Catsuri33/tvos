@@ -47,7 +47,7 @@ fn main() {
     let handle = app.clone();
     let play = move |app: &tvos_app::App, i: usize| {
         let (title, url) = TITLES[i];
-        app.play(PlayRequest { url: url.into(), title: title.into(), subtitle: "Hello".into(), start_ms: 0, headers: vec![] });
+        app.play(PlayRequest { url: url.into(), title: title.into(), subtitle: "Hello".into(), start_ms: 0, ..Default::default() });
     };
     app.on_event(move |event| {
         let ui = weak.unwrap();
