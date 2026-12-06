@@ -651,6 +651,7 @@ impl Shell {
                     },
                 });
             }
+            SystemRequest::ReloadApps => self.apps_reload(),
         }
     }
 }
