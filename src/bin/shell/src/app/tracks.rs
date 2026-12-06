@@ -1,7 +1,6 @@
 //! The player's buttons and their panels (decision 0026): the audio and
-//! subtitle tracks the file carries (and the subtitle files next to it),
-//! the chapters and what the title is (when the app gave them), and what
-//! picking a row does.
+//! subtitle tracks the file carries, the chapters and what the title is
+//! (when the app gave them), and what picking a row does.
 
 use super::*;
 use tvos_ipc::app::{Chapter, PlayAbout};
@@ -27,7 +26,7 @@ pub(super) fn track_label(t: &Track, n: usize) -> String {
     parts.join(" · ")
 }
 
-/// What kind of track: "DTS · 5.1", "PGS", "SRT file", and the file's own
+/// What kind of track: "DTS · 5.1", "PGS", "SRT", and the file's own
 /// name for it.
 pub(super) fn track_detail(t: &Track, audio: bool) -> String {
     let mut parts = vec![codec_name(&t.codec)];
@@ -43,8 +42,6 @@ pub(super) fn track_detail(t: &Track, audio: bool) -> String {
                 },
             );
         }
-    } else if t.external {
-        parts[0].push_str(" file");
     }
     if let Some(title) = t.title.as_deref().filter(|s| !s.is_empty()) {
         parts.push(title.to_string());
@@ -290,7 +287,6 @@ mod tests {
             forced,
             hearing_impaired: sdh,
             bitmap: true,
-            external: false,
         }
     }
 
@@ -301,8 +297,8 @@ mod tests {
         assert_eq!(track_label(&track(None, false, false), 3), "Track 3");
         let a = Track { codec: "dts".into(), channels: Some(6), title: Some("Commentary".into()), ..track(Some("eng"), false, false) };
         assert_eq!(track_detail(&a, true), "DTS · 5.1 · Commentary");
-        let f = Track { codec: "subrip".into(), external: true, title: Some("Movie.fr.srt".into()), ..track(Some("fr"), false, false) };
-        assert_eq!(track_detail(&f, false), "SRT file · Movie.fr.srt");
+        let s = Track { codec: "subrip".into(), title: Some("Signs".into()), ..track(Some("fr"), false, false) };
+        assert_eq!(track_detail(&s, false), "SRT · Signs");
     }
 
     fn ch(title: &str, start_ms: u64) -> Chapter {

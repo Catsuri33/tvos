@@ -12,7 +12,9 @@
 * After a video ends the shell stays in the playback mode for
   `linger_secs` (8 s) so a queue of episodes blanks the TV once.
 
-Code: `src/lib/display/src/modes.rs` (tested), `Shell::choose_playback_mode`.
+Code: `src/lib/display/src/modes.rs` (tested); the choice is the Video Playback
+API's (`src/lib/playback/src/display.rs`), the shell does the switch
+(decision 0027).
 
 ## The UI's own resolution and refresh rate (added later)
 

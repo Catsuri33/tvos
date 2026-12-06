@@ -64,7 +64,7 @@ pub(super) fn mode_change_label(from: Mode, to: Mode) -> String {
     if from.size() == to.size() { to.rate_label() } else { to.label() }
 }
 
-fn wire(m: Mode) -> WireMode {
+pub(super) fn wire(m: Mode) -> WireMode {
     WireMode { width: m.width, height: m.height, refresh: m.refresh }
 }
 

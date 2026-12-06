@@ -1,7 +1,8 @@
 # 0003: One player, built from libraries
 
 **Decision.** The OS has one media player: the `tvos-player` service, with
-the shell's single player screen. Everything that plays goes through it:
+the shell's single player screen (two layers since decision 0027: the Video
+Playback API, `tvos-playback`, and the Video Player API on top). Everything that plays goes through it:
 the Files app's videos and music today, and any app later. Decoding is FFmpeg (libavformat, libavcodec, VA-API on the GPU when
 it can, dav1d for AV1); sound is alsa-lib. The clock, A/V sync, frame
 pacing, letterboxing decisions and track choice are our own code. libmpv
@@ -15,7 +16,7 @@ exactly the part we want to own.
   struct layouts (the image has FFmpeg 6.1, desktops newer). Mechanics
   only: demux, decode, scale to the screen with black bars, convert audio
   to interleaved S16 in ALSA's channel order, seek, ALSA writes.
-- **The player** (`src/bin/player`): a decode thread fills the video frame
+- **The playback** (`src/lib/playback`, run by `src/bin/player`): a decode thread fills the video frame
   ring and an audio queue (2 s ahead at most); the audio thread writes to
   the active output's ALSA device (from audiod) and is the master clock:
   the media time heard now is what was written minus what the device still
@@ -61,9 +62,8 @@ exactly the part we want to own.
   the UI into a transparent overlay (still only what changed), blended
   only on rows where the UI paints something (`platform/video.rs`).
   Nothing is composed when neither the frame nor the UI changed.
-- **Tracks**: every audio and subtitle track of the file, plus subtitle
-  files next to it (`Movie.srt`, `Movie.fr.srt`, `.ass`, `.vtt`; the
-  language comes from the name). The player's Audio and Subtitles
+- **Tracks**: every audio and subtitle track of the file (subtitle files
+  next to it are not read). The player's Audio and Subtitles
   buttons (decision 0026; a remote's Subtitle key opens Subtitles) list
   them. A switch is a
   seek to the current position, so the new sound starts where the picture
@@ -89,8 +89,9 @@ exactly the part we want to own.
 - Sound is decoded to PCM (2, 6 or 8 channels as the output and its
   settings allow), or passed through to a receiver that decodes it
   (decision 0014).
-- Picture subtitle files (`.sup`, `.idx/.sub`) next to the video aren't
-  read; picture subtitles inside the file are. No language preference
-  yet (each title starts on its own defaults).
+- Subtitle files next to the video (`.srt`, `.ass`, `.vtt`, `.sup`,
+  `.idx/.sub`) aren't read (the feature was removed in decision 0027);
+  subtitles inside the file are. No language preference yet (each title
+  starts on its own defaults).
 - The output keeps its channel count if the active device changes during
   playback; a device that can't take it plays nothing until the next title.

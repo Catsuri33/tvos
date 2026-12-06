@@ -1,5 +1,9 @@
 # Video player
 
+This is the Video Player API: what an app calls. Underneath it the Video
+Playback API (`tvos-playback`, no UI, [decision 0027](../decisions/0027-playback-and-player-apis.md))
+does the decoding, sound and display decisions; the player adds the screen.
+
 Apps play with the system's player: the same screen, controls, audio and
 subtitle tracks, Info panel, refresh rate and HDR switching as everywhere
 on TV OS ([decisions 0003, 0004, 0013, 0026](../decisions/)). The app says

@@ -1,0 +1,312 @@
+//! The Video Playback API: one `Playback` plays one title at a time, told
+//! with `PlayerCommand`s and telling with `PlayerEvent`s.
+//!
+//! It has no screen and no controls. It understands the protocol of the
+//! title (a file, a server), finds the pipeline (GPU or software decoding,
+//! passthrough or PCM), keeps the clock and the sound, draws subtitles into
+//! the frames, follows the sound output and its volume, and says what the
+//! display should do for the video (`PlayerEvent::Display`). Whoever shows
+//! the frames (`PlayerEvent::Video`) and owns the display does the rest.
+
+use super::*;
+
+/// Where it is is told this often while playing.
+const PROGRESS_EVERY: Duration = Duration::from_secs(10);
+
+struct Inner {
+    emit: Emit,
+    session: Mutex<Option<Session>>,
+    /// The screen's size and signal, kept for the next title.
+    out_size: Mutex<Option<OutSize>>,
+    /// What the display can do, for the plan of the next title.
+    caps: Mutex<Option<DisplayCaps>>,
+    /// When `Progress` is next told, while it plays.
+    progress_at: Mutex<Option<std::time::Instant>>,
+    alive: AtomicBool,
+}
+
+impl Inner {
+    fn send(&self, ev: PlayerEvent) {
+        (self.emit)(ev);
+    }
+
+    /// Tell where the title is (`paused`: it isn't playing), and again in
+    /// `PROGRESS_EVERY` if it is.
+    fn progress(&self, s: &Session, paused: bool) {
+        *self.progress_at.lock().unwrap() = (!paused).then(|| std::time::Instant::now() + PROGRESS_EVERY);
+        self.send(PlayerEvent::Progress { position_ms: s.position_ms(), duration_ms: s.info.duration_ms, paused });
+    }
+}
+
+/// A playback: the engine behind one connection. Commands go in through
+/// [`Playback::submit`] (from any thread, never blocks on a title being
+/// opened), events come out through the function given to
+/// [`Playback::new`], from several threads.
+pub struct Playback {
+    inner: Arc<Inner>,
+    /// Counts `Open`s and `Stop`s (and the end): a title is closed when it
+    /// no longer is the count it was opened at.
+    titles: Arc<AtomicU64>,
+    tx: Option<std::sync::mpsc::Sender<(u64, PlayerCommand)>>,
+    worker: Option<JoinHandle<()>>,
+    ticker: Option<JoinHandle<()>>,
+}
+
+impl Playback {
+    pub fn new(emit: impl Fn(PlayerEvent) + Send + Sync + 'static) -> Self {
+        let inner = Arc::new(Inner {
+            emit: Arc::new(emit),
+            session: Mutex::new(None),
+            out_size: Mutex::new(None),
+            caps: Mutex::new(None),
+            progress_at: Mutex::new(None),
+            alive: AtomicBool::new(true),
+        });
+        follow_audiod();
+        let titles = Arc::new(AtomicU64::new(0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ticker = {
+            let inner = inner.clone();
+            std::thread::Builder::new().name("tick".into()).spawn(move || tick_loop(inner)).ok()
+        };
+        let worker = {
+            let (inner, titles) = (inner.clone(), titles.clone());
+            std::thread::Builder::new().name("commands".into()).spawn(move || command_loop(inner, titles, rx)).ok()
+        };
+        Self { inner, titles, tx: Some(tx), worker, ticker }
+    }
+
+    /// Hand a command over. `Open` and `Stop` close the title being opened
+    /// or read at once, even when the worker is held up by a server that
+    /// doesn't answer; the command itself runs in order.
+    pub fn submit(&self, cmd: PlayerCommand) {
+        if matches!(cmd, PlayerCommand::Open { .. } | PlayerCommand::Stop) {
+            self.titles.fetch_add(1, Ordering::SeqCst);
+        }
+        if let Some(tx) = &self.tx {
+            let _ = tx.send((self.titles.load(Ordering::SeqCst), cmd));
+        }
+    }
+}
+
+impl Drop for Playback {
+    fn drop(&mut self) {
+        self.titles.fetch_add(1, Ordering::SeqCst);
+        self.inner.alive.store(false, Ordering::Relaxed);
+        self.tx = None;
+        for t in [self.worker.take(), self.ticker.take()].into_iter().flatten() {
+            let _ = t.join();
+        }
+        *self.inner.session.lock().unwrap() = None;
+    }
+}
+
+/// Position reports (4 Hz while playing), end detection, progress, and
+/// following the active audio output (as audiod says it changed), the
+/// volume and the tone mapping setting.
+fn tick_loop(inner: Arc<Inner>) {
+    let mut tick = 0u32;
+    // Settings > Display > Tone mapping, re-read when the file changes (the
+    // tick looks anyway: nothing to wake).
+    let mut settings = tvos_settings::Reader::watched(|| {});
+    while inner.alive.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(250));
+        tick += 1;
+        let out = AUDIOD_NEW.swap(false, Ordering::AcqRel).then(|| AUDIOD.lock().unwrap().clone().flatten());
+        let mut g = inner.session.lock().unwrap();
+        let Some(s) = g.as_mut() else { continue };
+        if let Some(out) = out {
+            let sink = out.as_ref().map(|o| o.sink.clone());
+            let mut cur = s.sh.sink.lock().unwrap();
+            if *cur != sink {
+                log::info!("sound: output now {:?}", sink.as_ref().map(|s| &s.pcm));
+                *cur = sink;
+            }
+            drop(cur);
+            // Another device, or its settings changed (passthrough
+            // formats, Surround sound, PCM): choose the format again,
+            // from where it is.
+            let decides = |o: &Option<ActiveOutput>| {
+                o.clone().map(|mut o| {
+                    o.sink.delay_ms = 0;
+                    o
+                })
+            };
+            let changed = decides(&s.sh.output.lock().unwrap()) != decides(&out);
+            *s.sh.output.lock().unwrap() = out;
+            if changed && s.sh.fmt().channels > 0 {
+                s.select(TrackReq::Output);
+            }
+        }
+        // The volume, as the shell saved it; one it sent
+        // (`PlayerCommand::Volume`) and hasn't saved yet wins.
+        let (saved, id) = match s.sh.output.lock().unwrap().as_ref() {
+            Some(o) => (o.volume(settings.get(), s.sh.volume_policy.as_ref()), Some(o.id.clone())),
+            None => (None, None),
+        };
+        let volume = volume_now(saved, id.as_deref(), &mut s.sh.sent_volume.lock().unwrap(), std::time::Instant::now());
+        s.sh.set_volume(volume);
+        if tick.is_multiple_of(4) {
+            let t = tone_mapping(settings.get().tone_mapping) as u8;
+            if s.sh.tone_mapping.swap(t, Ordering::Relaxed) != t {
+                log::info!("video: tone mapping now {:?}", tone_mapping_from(t));
+            }
+            let stats = s.stats();
+            // Development builds: what the information panel shows, every
+            // 10 s of playback, for reading back afterwards.
+            if tvos_ipc::logger::development() && tick.is_multiple_of(40) && s.sh.playing.load(Ordering::Relaxed) {
+                log::info!("playback: {}", summary(&stats));
+            }
+            inner.send(PlayerEvent::Stats { stats });
+        }
+        if s.check_ended() {
+            let p = s.position_ms();
+            *inner.progress_at.lock().unwrap() = None;
+            drop(g);
+            inner.send(PlayerEvent::Position { position_ms: p });
+            inner.send(PlayerEvent::State { state: PlaybackState::Ended });
+        } else if s.sh.playing.load(Ordering::Relaxed) {
+            let p = s.position_ms();
+            let due = inner.progress_at.lock().unwrap().is_some_and(|t| std::time::Instant::now() >= t);
+            if due {
+                inner.progress(s, false);
+            }
+            drop(g);
+            inner.send(PlayerEvent::Position { position_ms: p });
+        }
+    }
+}
+
+/// Commands are run in the order they came; closing a title is known at
+/// once (see `Playback::submit`).
+fn command_loop(inner: Arc<Inner>, titles: Arc<AtomicU64>, rx: std::sync::mpsc::Receiver<(u64, PlayerCommand)>) {
+    for (title, cmd) in rx {
+        match cmd {
+            PlayerCommand::Open { uri, headers, start_ms } => open(&inner, &titles, title, uri, headers, start_ms),
+            PlayerCommand::Output { width, height, signal, planes } => {
+                *inner.out_size.lock().unwrap() = Some((width, height, signal, planes));
+                if let Some(s) = inner.session.lock().unwrap().as_ref() {
+                    *s.sh.out_size.lock().unwrap() = Some((width, height, signal, planes));
+                }
+            }
+            PlayerCommand::Display { caps } => *inner.caps.lock().unwrap() = Some(caps),
+            PlayerCommand::Play => {
+                let mut g = inner.session.lock().unwrap();
+                if let Some(s) = g.as_mut() {
+                    let was = s.sh.playing.load(Ordering::Relaxed);
+                    s.play();
+                    if !was {
+                        inner.progress(s, false);
+                    }
+                    drop(g);
+                    inner.send(PlayerEvent::State { state: PlaybackState::Playing });
+                }
+            }
+            PlayerCommand::Pause => {
+                let mut g = inner.session.lock().unwrap();
+                if let Some(s) = g.as_mut() {
+                    let was = s.sh.playing.load(Ordering::Relaxed);
+                    s.pause();
+                    let p = s.position_ms();
+                    if was {
+                        inner.progress(s, true);
+                    }
+                    drop(g);
+                    inner.send(PlayerEvent::State { state: PlaybackState::Paused });
+                    inner.send(PlayerEvent::Position { position_ms: p });
+                }
+            }
+            PlayerCommand::Seek { position_ms } => {
+                let mut g = inner.session.lock().unwrap();
+                if let Some(s) = g.as_mut() {
+                    s.seek(position_ms);
+                    let p = s.position_ms();
+                    drop(g);
+                    inner.send(PlayerEvent::Position { position_ms: p });
+                }
+            }
+            PlayerCommand::Stop => {
+                *inner.session.lock().unwrap() = None;
+                *inner.progress_at.lock().unwrap() = None;
+                inner.send(PlayerEvent::State { state: PlaybackState::Idle });
+            }
+            PlayerCommand::SelectAudio { index } => {
+                if let Some(s) = inner.session.lock().unwrap().as_mut() {
+                    s.select(TrackReq::Audio(index));
+                }
+            }
+            PlayerCommand::SelectSubtitle { index } => {
+                if let Some(s) = inner.session.lock().unwrap().as_mut() {
+                    s.select(TrackReq::Subtitle(index));
+                }
+            }
+            PlayerCommand::Volume { output, percent } => {
+                if let Some(s) = inner.session.lock().unwrap().as_ref() {
+                    let ours = s.sh.output.lock().unwrap().as_ref().is_some_and(|o| o.id == output && o.software_volume);
+                    if ours {
+                        *s.sh.sent_volume.lock().unwrap() = Some(SentVolume { output, percent, at: std::time::Instant::now() });
+                        s.sh.set_volume(Some(percent));
+                    }
+                }
+            }
+        }
+    }
+    *inner.session.lock().unwrap() = None;
+    log::info!("playback closed");
+}
+
+fn open(inner: &Arc<Inner>, titles: &Arc<AtomicU64>, title: u64, uri: String, headers: Vec<(String, String)>, start_ms: u64) {
+    let closed: Cancel = {
+        let titles = titles.clone();
+        Arc::new(move || titles.load(Ordering::SeqCst) != title)
+    };
+    *inner.session.lock().unwrap() = None; // stops the previous title
+    *inner.progress_at.lock().unwrap() = None;
+    inner.send(PlayerEvent::State { state: PlaybackState::Opening });
+    let emit = inner.emit.clone();
+    match Session::open(&uri, headers, closed.clone(), emit) {
+        Ok(s) => {
+            let i = &s.info;
+            log::info!(
+                "opened {} ({}x{}, {:.3} fps, {} ms, {:?}, video {}, audio {:?})",
+                i.title,
+                i.width,
+                i.height,
+                i.frame_rate(),
+                i.duration_ms,
+                i.dynamic_range,
+                if i.decoder.is_empty() { "none" } else { &i.decoder },
+                i.audio_tracks.first().map(|t| (&t.codec, t.channels))
+            );
+            *s.sh.out_size.lock().unwrap() = *inner.out_size.lock().unwrap();
+            let info = s.info.clone();
+            let (audio, subtitle) = s.selected;
+            *inner.session.lock().unwrap() = Some(s);
+            inner.send(PlayerEvent::Opened { info: info.clone() });
+            inner.send(PlayerEvent::Tracks { audio, subtitle });
+            inner.send(PlayerEvent::State { state: PlaybackState::Paused });
+            // From where the viewer stopped last time, before anything is
+            // said about where it is or what the display does.
+            let mut g = inner.session.lock().unwrap();
+            let Some(s) = g.as_mut() else { return };
+            if start_ms > 0 {
+                s.seek(start_ms);
+                inner.send(PlayerEvent::Position { position_ms: s.position_ms() });
+            }
+            let policy = tvos_policy::DisplayPolicy::load().ok();
+            let settings = crate::display::Settings::from(tvos_settings::Reader::new().get());
+            let plan = crate::display::plan(&info, inner.caps.lock().unwrap().as_ref(), policy.as_ref(), settings);
+            inner.progress(s, true);
+            drop(g);
+            // The display is switched before it plays: TVs blank while they
+            // resync.
+            inner.send(PlayerEvent::Display { plan });
+        }
+        Err(_) if closed() => log::info!("closed while opening {uri}"),
+        Err(message) => {
+            log::warn!("cannot open {uri}: {message}");
+            inner.send(PlayerEvent::State { state: PlaybackState::Idle });
+            inner.send(PlayerEvent::Error { message: format!("Can't play this: {message}") });
+        }
+    }
+}

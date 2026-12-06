@@ -19,8 +19,7 @@ use std::time::{Duration, Instant};
 use tvos_display::Mode;
 use tvos_ipc::app::AppEvent;
 use tvos_ipc::*;
-use tvos_policy::DisplayPolicy;
-use tvos_settings::{HdrMode, KeyboardLayout, PowerButton, Store};
+use tvos_settings::{KeyboardLayout, PowerButton, Store};
 
 mod apps_view;
 mod featured_view;
@@ -182,7 +181,6 @@ pub struct Shell {
     store: Store,
     services: Services,
     host: Rc<dyn Host>,
-    display_policy: Option<DisplayPolicy>,
     /// The display as last read from the host: KmsHost builds it afresh,
     /// EDID included, on every call. Dropped when the shell changes the
     /// mode, and every tick.
@@ -341,20 +339,12 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
 
 impl Shell {
     pub fn new(ui: &AppWindow, services: Services, host: Rc<dyn Host>, store: Store) -> Self {
-        let display_policy = match DisplayPolicy::load() {
-            Ok(p) => Some(p),
-            Err(e) => {
-                log::error!("{e}");
-                None
-            }
-        };
         let s = Self {
             ui: ui.as_weak(),
             nav: Nav::new(),
             store,
             services,
             host,
-            display_policy,
             display_cache: Default::default(),
             net: None,
             audio: None,
@@ -956,7 +946,6 @@ impl Shell {
             on(saver > 0 && !self.asleep && !playing, Some(self.last_input + Duration::from_secs(saver as u64 * 60))),
             on(!self.asleep, Some(minute)),
             on(self.nav.screen == Screen::Player, self.player.controls_until),
-            on(playing, self.player.progress_at),
             self.hold_due(),
             self.home_held_since.map(|t| t + HOME_HOLD),
         ]
@@ -991,9 +980,6 @@ impl Shell {
         if self.volume.osd_until.is_some_and(|t| now >= t) {
             self.volume.osd_until = None;
             changed = true;
-        }
-        if self.player.progress_at.is_some_and(|t| now >= t) && self.player.state == Some(PlaybackState::Playing) {
-            self.playback_progress();
         }
         if self.mode_confirm.as_ref().is_some_and(|c| now >= c.deadline) {
             self.mode_revert("no answer");

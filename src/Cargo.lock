@@ -4554,17 +4554,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "tvos-player"
+name = "tvos-playback"
 version = "0.1.0"
 dependencies = [
  "libc",
  "log",
  "tvos-av",
+ "tvos-display",
  "tvos-http",
  "tvos-ipc",
  "tvos-media",
  "tvos-policy",
  "tvos-settings",
+]
+
+[[package]]
+name = "tvos-player"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "tvos-ipc",
+ "tvos-playback",
 ]
 
 [[package]]

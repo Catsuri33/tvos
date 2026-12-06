@@ -42,12 +42,11 @@ pub(super) struct PlayerView {
     /// The app that asked for it (its run) and the URL: told where
     /// playback stopped.
     pub(super) owner: Option<(u64, String)>,
-    /// Where to start, once it has opened (ms).
-    pub(super) start_ms: u64,
+    /// Seconds to stay in the playback mode once it ends, as the playback
+    /// said for this title (None: not told yet).
+    pub(super) linger_secs: Option<u32>,
     /// Why it stopped, when it failed: for the app that asked.
     pub(super) error: Option<String>,
-    /// When the app that asked hears where it is next, while it plays.
-    pub(super) progress_at: Option<Instant>,
 }
 
 /// One line of the player's information panel.
@@ -117,7 +116,7 @@ impl Shell {
     /// Everything that plays goes through here: one player, one screen.
     /// Whether it could start. `headers` go to the server `uri` is on
     /// (credentials): never logged nor shown.
-    pub(super) fn start_playback(&mut self, uri: String, headers: Vec<(String, String)>, now: NowPlaying) -> bool {
+    pub(super) fn start_playback(&mut self, uri: String, headers: Vec<(String, String)>, start_ms: u64, now: NowPlaying) -> bool {
         if !self.player.connected && !self.try_player() {
             self.toast("The player service isn't running", 2);
             return false;
@@ -133,9 +132,10 @@ impl Shell {
         self.player.position_ms = 0;
         self.player.signal = DynamicRange::Sdr;
         self.player.plane_refused = String::new();
+        self.player.linger_secs = None;
         // Frames are made at the screen's size, SDR until an HDR video opens.
         self.send_output();
-        self.services.player(PlayerCommand::Open { uri, headers });
+        self.services.player(PlayerCommand::Open { uri, headers, start_ms });
         self.revert_mode_at = None;
         self.nav.open_player();
         self.show_controls();
@@ -181,6 +181,9 @@ impl Shell {
     /// Tell the player the screen its frames are for: size, signal, and
     /// whether GPU frames can go on a display plane as they are.
     fn send_output(&self) {
+        if let Some(caps) = self.display_caps() {
+            self.services.player(PlayerCommand::Display { caps });
+        }
         if let Some(d) = self.display() {
             self.services.player(PlayerCommand::Output {
                 width: d.mode.width,
@@ -189,6 +192,22 @@ impl Shell {
                 planes: d.video_planes,
             });
         }
+    }
+
+    /// What the display can do, for the playback to decide what it should do
+    /// for a video (`PlayerEvent::Display`).
+    fn display_caps(&self) -> Option<DisplayCaps> {
+        let d = self.display()?;
+        Some(DisplayCaps {
+            offered: d.offered.iter().copied().map(wire).collect(),
+            current: wire(d.mode),
+            vrr: d.vrr(),
+            tv_vrr: d.tv_vrr.is_some(),
+            gpu_vrr: d.vrr_capable,
+            hdr_pq: d.hdr_pq,
+            hdr_hlg: d.hdr_hlg,
+            hdr_unavailable: self.hdr_unavailable(),
+        })
     }
 
     /// The display refused a frame on its video plane (the host stopped
@@ -232,7 +251,7 @@ impl Shell {
         }
         if self.mode_switched {
             // Stay in the playback mode for a moment: the next episode may start.
-            let linger = self.display_policy.as_ref().map(|p| p.refresh_matching.linger_secs).unwrap_or(8);
+            let linger = self.player.linger_secs.unwrap_or(8);
             self.revert_mode_at = Some(Instant::now() + Duration::from_secs(linger as u64));
         }
     }
@@ -255,38 +274,24 @@ impl Shell {
                     log::info!("player: {} opened after it was left; ignored", info.uri);
                     return;
                 }
-                if info.width > 0 {
-                    // The content's frame rate and HDR decide the output;
-                    // both change together, so the TV resyncs once. Frames
-                    // are made for the signal it gets.
-                    let mode = self.choose_playback_mode(&info);
-                    let hdr = self.choose_hdr(&info);
-                    self.display_changed();
-                    let (m, h) = self.host.switch_output(mode, hdr.map(|(e, m, _)| (e, m)));
-                    if let Some(mode) = mode {
-                        self.mode_switched(&info, mode, m);
-                    }
-                    self.player.signal = self.hdr_switched(&info, hdr.map(|(_, _, name)| name), h);
-                    self.send_output();
-                }
                 self.player.info = Some(info);
-                // From where the viewer stopped last time.
-                let start = std::mem::take(&mut self.player.start_ms);
-                if start > 0 {
-                    self.player.position_ms = start;
-                    self.services.player(PlayerCommand::Seek { position_ms: start });
+            }
+            // What the display should do for it, decided by the playback:
+            // done here, which owns the display.
+            PlayerEvent::Display { plan } => {
+                if self.player.info.is_none() || self.nav.screen != Screen::Player {
+                    return;
                 }
-                self.playback_progress();
+                self.apply_display_plan(plan);
                 // Start only after the mode switch: TVs blank while they resync.
                 self.services.player(PlayerCommand::Play);
             }
+            // The app that asked hears where it is.
+            PlayerEvent::Progress { position_ms, duration_ms, paused } => self.playback_progress(position_ms, duration_ms, paused),
             PlayerEvent::State { state } => {
-                let was = self.player.state.replace(state);
-                match state {
-                    PlaybackState::Ended if self.nav.screen == Screen::Player => self.stop_playback(),
-                    // The app that asked hears it play or pause.
-                    PlaybackState::Playing | PlaybackState::Paused if was != Some(state) => self.playback_progress(),
-                    _ => {}
+                self.player.state = Some(state);
+                if state == PlaybackState::Ended && self.nav.screen == Screen::Player {
+                    self.stop_playback();
                 }
             }
             PlayerEvent::Position { position_ms } => self.player.position_ms = position_ms,
@@ -302,49 +307,64 @@ impl Shell {
         }
     }
 
-    /// The HDR signal for this video (and its name): HDR10 or HLG as the
-    /// video is, if HDR is Auto and the TV and the GPU can take it. None:
-    /// SDR, and the player tone-maps HDR video.
-    pub(super) fn choose_hdr(
-        &mut self,
-        info: &MediaInfo,
-    ) -> Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering, &'static str)> {
+    /// Do what the playback decided the display should do for this video
+    /// (decision 0004 for the rate, 0013 for HDR; the decision itself is
+    /// `tvos-playback`'s): the notes say what happened. The rate and the
+    /// signal change together, so the TV resyncs once; frames are made for
+    /// the signal it gets.
+    fn apply_display_plan(&mut self, plan: DisplayPlan) {
         use tvos_display::hdr::{Eotf, Mastering};
-        let eotf = match info.dynamic_range {
-            DynamicRange::Sdr => return None,
-            DynamicRange::Hdr10 => Eotf::Pq,
-            DynamicRange::Hlg => Eotf::Hlg,
-        };
-        let tone = self.store.get().tone_mapping.label();
-        let sdr = |why: String, note: &mut String| {
-            log::info!("display: HDR video shown in SDR ({why}), tone-mapped: {tone}");
-            *note = format!("SDR · 8-bit RGB · HDR video tone-mapped: {why}");
-            None
-        };
-        if self.store.get().hdr == HdrMode::Off {
-            return sdr("HDR is Off".into(), &mut self.player.signal_note);
+        self.player.linger_secs = Some(plan.linger_secs);
+        let Some(info) = self.player.info.clone() else { return };
+        self.player.display_note = plan.rate_note;
+        self.player.signal_note = plan.signal_note;
+        if info.width > 0 {
+            if let Some(v) = plan.vrr {
+                self.start_vrr(&info, v);
+            }
+            let hdr = plan.hdr.map(|h| {
+                let eotf = if h.signal == DynamicRange::Hlg { Eotf::Hlg } else { Eotf::Pq };
+                let m = h.mastering;
+                let mastering = Mastering {
+                    primaries: m.primaries,
+                    white: m.white,
+                    max_nits: m.max_nits,
+                    min_nits: m.min_nits,
+                    max_cll: m.max_cll,
+                    max_fall: m.max_fall,
+                };
+                (eotf, mastering, h.name)
+            });
+            let mode = plan.mode.map(|m| tvos_display::Mode::new(m.width, m.height, m.refresh));
+            self.display_changed();
+            let (m, h) = self.host.switch_output(mode, hdr.as_ref().map(|(e, m, _)| (*e, *m)));
+            if let Some(mode) = mode {
+                self.mode_switched(&info, mode, m);
+            }
+            self.player.signal = self.hdr_switched(&info, hdr.as_ref().map(|(_, _, name)| name.as_str()), h);
+            self.send_output();
         }
-        if let Some(why) = self.hdr_unavailable() {
-            return sdr(why, &mut self.player.signal_note);
+    }
+
+    /// Seamless matching: VRR on, the mode stays.
+    fn start_vrr(&mut self, info: &MediaInfo, v: VrrPlan) {
+        let mode = self.display().map(|d| d.mode.label()).unwrap_or_default();
+        match self.set_vrr(true) {
+            Ok(()) => {
+                log::info!(
+                    "display: seamless: {:.3} fps content at {:.3} Hz with VRR (each frame x{}), mode stays {mode}",
+                    info.frame_rate(),
+                    v.refresh,
+                    v.repeat
+                );
+                self.vrr_on = true;
+                self.player.display_note = format!("VRR · {:.3} Hz · each frame ×{}", v.refresh, v.repeat);
+            }
+            Err(e) => {
+                log::warn!("display: VRR failed, staying at {mode}: {e}");
+                self.player.display_note = format!("VRR failed: {e}");
+            }
         }
-        let d = self.display()?;
-        let (takes, name) = match eotf {
-            Eotf::Pq => (d.hdr_pq, "HDR10"),
-            Eotf::Hlg => (d.hdr_hlg, "HLG"),
-        };
-        if !takes {
-            return sdr(format!("the TV doesn't accept {name}"), &mut self.player.signal_note);
-        }
-        let m = info.mastering.unwrap_or_default();
-        let mastering = Mastering {
-            primaries: m.primaries,
-            white: m.white,
-            max_nits: m.max_nits,
-            min_nits: m.min_nits,
-            max_cll: m.max_cll,
-            max_fall: m.max_fall,
-        };
-        Some((eotf, mastering, name))
     }
 
     /// How switching to the HDR signal `name` went (None: none was asked
@@ -381,55 +401,6 @@ impl Shell {
                 self.player.display_note = format!("Switch to {} failed: {e}", mode.rate_label());
             }
         }
-    }
-
-    /// The mode for this video's frame rate, if the output should switch to
-    /// one (VRR and staying put are done here; notes say what happened).
-    pub(super) fn choose_playback_mode(&mut self, info: &MediaInfo) -> Option<tvos_display::Mode> {
-        let (Some(policy), Some(disp)) = (&self.display_policy, self.display()) else {
-            log::info!("player: {:.3} fps content; no display owned, no mode switch", info.frame_rate());
-            self.player.display_note = "None".into();
-            return None;
-        };
-        let setting = self.store.get().match_frame_rate;
-        let fps = info.frame_rate();
-        use tvos_display::modes::PlaybackOutput;
-        match tvos_display::modes::choose_playback_output(policy, setting, &disp.offered, disp.mode, disp.vrr(), fps) {
-            PlaybackOutput::Mode(mode) => return Some(mode),
-            PlaybackOutput::Vrr { refresh, repeat } => match self.set_vrr(true) {
-                Ok(()) => {
-                    log::info!(
-                        "display: seamless: {fps:.3} fps content at {refresh:.3} Hz with VRR (each frame x{repeat}), mode stays {}",
-                        disp.mode.label()
-                    );
-                    self.vrr_on = true;
-                    self.player.display_note = format!("VRR · {refresh:.3} Hz · each frame ×{repeat}");
-                }
-                Err(e) => {
-                    log::warn!("display: VRR failed, staying at {}: {e}", disp.mode.label());
-                    self.player.display_note = format!("VRR failed: {e}");
-                }
-            },
-            PlaybackOutput::Stay => {
-                let why = match (setting, disp.tv_vrr, disp.vrr_capable) {
-                    (tvos_settings::FrameRateMatching::SeamlessOnly, None, _) => " (seamless: the TV declares no VRR range)",
-                    (tvos_settings::FrameRateMatching::SeamlessOnly, Some(_), false) => {
-                        " (seamless: the GPU driver can't do VRR on this output)"
-                    }
-                    _ => "",
-                };
-                self.player.display_note = match setting {
-                    tvos_settings::FrameRateMatching::Off => "None (setting Off)".into(),
-                    _ => "None".into(),
-                };
-                log::info!(
-                    "display: staying at {} for {fps:.3} fps content (setting: {}){why}",
-                    disp.mode.label(),
-                    setting.label()
-                );
-            }
-        }
-        None
     }
 
     /// Show the player screen for a title that isn't playing (headless

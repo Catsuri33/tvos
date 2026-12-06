@@ -498,8 +498,7 @@ pub fn run(script: &str, connect: bool) {
 /// with DTS-HD on a receiver, decoded on the GPU.
 fn demo_player(app_details: bool) {
     use tvos_ipc::*;
-    #[allow(clippy::too_many_arguments)]
-    fn track(index: usize, codec: &str, lang: Option<&str>, ch: Option<u32>, title: &str, forced: bool, sdh: bool, file: bool) -> Track {
+    fn track(index: usize, codec: &str, lang: Option<&str>, ch: Option<u32>, title: &str, forced: bool, sdh: bool) -> Track {
         Track {
             index,
             codec: codec.into(),
@@ -510,7 +509,6 @@ fn demo_player(app_details: bool) {
             forced,
             hearing_impaired: sdh,
             bitmap: codec.ends_with("pgs_subtitle"),
-            external: file,
         }
     }
     let info = MediaInfo {
@@ -524,16 +522,15 @@ fn demo_player(app_details: bool) {
         dynamic_range: DynamicRange::Hdr10,
         mastering: None,
         // Two DTS-HD tracks, French forced and full subtitles,
-        // English SDH, and a subtitle file next to it.
+        // and English SDH.
         audio_tracks: vec![
-            track(1, "dts", Some("fre"), Some(6), "DTS-HDMA / 2262 Kbps / 5.1 / Français", false, false, false),
-            track(2, "dts", Some("eng"), Some(6), "DTS-HDMA / 3814 Kbps / 5.1 / English", false, false, false),
+            track(1, "dts", Some("fre"), Some(6), "DTS-HDMA / 2262 Kbps / 5.1 / Français", false, false),
+            track(2, "dts", Some("eng"), Some(6), "DTS-HDMA / 3814 Kbps / 5.1 / English", false, false),
         ],
         subtitle_tracks: vec![
-            track(3, "hdmv_pgs_subtitle", Some("fre"), None, "Sous-titres Français forcés PGS", true, false, false),
-            track(4, "hdmv_pgs_subtitle", Some("fre"), None, "Sous-titres Français complets PGS", false, false, false),
-            track(5, "hdmv_pgs_subtitle", Some("eng"), None, "English Subtitles SDH PGS", false, true, false),
-            track(10000, "subrip", Some("es"), None, "The.Odyssey.es.srt", false, false, true),
+            track(3, "hdmv_pgs_subtitle", Some("fre"), None, "Sous-titres Français forcés PGS", true, false),
+            track(4, "hdmv_pgs_subtitle", Some("fre"), None, "Sous-titres Français complets PGS", false, false),
+            track(5, "hdmv_pgs_subtitle", Some("eng"), None, "English Subtitles SDH PGS", false, true),
         ],
         decoder: "hevc (GPU)".into(),
     };

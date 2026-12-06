@@ -67,13 +67,6 @@ pub fn name(code: &str) -> Option<String> {
     Some(find(c).map(|l| l.2.to_string()).unwrap_or_else(|| c.to_ascii_uppercase()))
 }
 
-/// Whether a code looks like a language code at all (two or three letters,
-/// a region allowed): for names like "Movie.fr.srt".
-pub fn is_code(s: &str) -> bool {
-    let base = s.split(['-', '_']).next().unwrap_or("");
-    (2..=3).contains(&base.len()) && base.chars().all(|c| c.is_ascii_alphabetic()) && find(s).is_some()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,6 +78,5 @@ mod tests {
         assert_eq!(name("ger").as_deref(), Some("German"));
         assert_eq!(name("tlh").as_deref(), Some("TLH"));
         assert_eq!(name("und"), None);
-        assert!(is_code("fr") && is_code("pt-BR") && !is_code("forced") && !is_code("final"));
     }
 }

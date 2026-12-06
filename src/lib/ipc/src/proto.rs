@@ -126,7 +126,14 @@ pub enum PlayerCommand {
         uri: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         headers: Vec<(String, String)>,
+        /// Where to start (ms): the playback seeks there before it reports
+        /// `Display` and `Progress`, so `Play` starts from it.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        start_ms: u64,
     },
+    /// What the display can do, for `PlayerEvent::Display`'s plan. Sent
+    /// before `Open`, and again whenever it changes.
+    Display { caps: DisplayCaps },
     /// The screen's size: video frames are scaled to it (letterboxed). Sent
     /// by the shell before `Play` and whenever the output mode changes.
     /// `signal`: what the TV gets. SDR: HDR video is tone-mapped into 8-bit
@@ -152,6 +159,76 @@ pub enum PlayerCommand {
     /// `percent`: sent as the user moves it, ahead of the settings file
     /// that the player also follows.
     Volume { output: String, percent: u32 },
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+/// What the display can do, as the shell (which owns it) knows it. The
+/// playback decides from this, and the user's settings it reads itself,
+/// what the display should do for a video (`DisplayPlan`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisplayCaps {
+    /// Every mode the TV offers, and the one it is in.
+    pub offered: Vec<crate::app::WireMode>,
+    pub current: crate::app::WireMode,
+    /// The VRR range usable now: declared by the TV and driven by the GPU.
+    pub vrr: Option<(f64, f64)>,
+    /// The TV declares a VRR range / the GPU can drive VRR (for the reason
+    /// "Seamless only" does nothing).
+    pub tv_vrr: bool,
+    pub gpu_vrr: bool,
+    /// What the TV takes.
+    pub hdr_pq: bool,
+    pub hdr_hlg: bool,
+    /// Why the display can't be switched to HDR at all (the GPU, the
+    /// driver), if it can't.
+    #[serde(default)]
+    pub hdr_unavailable: Option<String>,
+}
+
+/// What the display should do for the video that opened: decided by the
+/// playback, done by the shell (which owns the display, decision 0002).
+/// The playback waits for `Play`, so the TV is switched before sound starts.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DisplayPlan {
+    /// Switch to this mode (the content's refresh rate).
+    #[serde(default)]
+    pub mode: Option<crate::app::WireMode>,
+    /// Seamless matching: turn VRR on, each frame shown `repeat` times at
+    /// about `refresh` Hz.
+    #[serde(default)]
+    pub vrr: Option<VrrPlan>,
+    /// Switch the TV to this HDR signal; None: SDR (HDR video is
+    /// tone-mapped).
+    #[serde(default)]
+    pub hdr: Option<HdrPlan>,
+    /// Why nothing is switched for the rate ("None", "None (setting Off)").
+    #[serde(default)]
+    pub rate_note: String,
+    /// Why HDR video is shown in SDR.
+    #[serde(default)]
+    pub signal_note: String,
+    /// Seconds to stay in the playback mode once the video ends, for a queue
+    /// of titles to blank the TV once.
+    #[serde(default)]
+    pub linger_secs: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct VrrPlan {
+    pub refresh: f64,
+    pub repeat: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HdrPlan {
+    /// `Hdr10` or `Hlg`: as the video is.
+    pub signal: DynamicRange,
+    /// "HDR10", "HLG".
+    pub name: String,
+    pub mastering: HdrMastering,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,9 +288,6 @@ pub struct Track {
     /// Picture subtitles (PGS, DVD, DVB).
     #[serde(default)]
     pub bitmap: bool,
-    /// A subtitle file next to the video.
-    #[serde(default)]
-    pub external: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -344,6 +418,15 @@ pub struct AudioStats {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum PlayerEvent {
     Opened { info: MediaInfo },
+    /// What the display should do for this video, once it has opened (after
+    /// `Opened`, before anything plays): the shell does it, sends `Output`
+    /// with the signal it got, then `Play`. Sent for sound-only titles too
+    /// (an empty plan).
+    Display { plan: DisplayPlan },
+    /// Where it is, for whoever keeps the viewer's place: once it has
+    /// opened (at `start_ms`), whenever it starts or pauses, and every 10 s
+    /// while it plays.
+    Progress { position_ms: u64, duration_ms: u64, paused: bool },
     /// Video frames are in the ring at `path` (tvos_media::video), at the
     /// size given by `Output`.
     Video { path: String, width: u32, height: u32 },
