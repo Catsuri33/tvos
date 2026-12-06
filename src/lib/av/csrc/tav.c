@@ -61,6 +61,9 @@ struct ext_event {
 /* A text subtitle file next to the video, read whole when added. */
 struct ext_sub {
     char lang[16], title[128], codec[32];
+    int forced, hearing_impaired;
+    /* Taken away (tav_remove_subtitle): its id stays, nothing is listed. */
+    int removed;
     char *header;
     int header_size;
     struct ext_event *ev;
@@ -88,6 +91,12 @@ struct tav {
      * given up on. */
     int64_t decode_errors;
     int verr_run, aerr_run;
+    /* Raw video (an .hevc file) has no timestamps: its frames are numbered,
+     * and timed from the frame rate. A seek goes back to the start and the
+     * frames before the target are decoded and dropped by the caller. */
+    int synth;
+    int64_t synth_n;
+    AVRational synth_fps;
     /* After a seek: video packets before this time (µs) are decoded only
      * to reach it, without their non-reference frames (skip_frame). */
     int64_t skip_until;
@@ -283,13 +292,13 @@ static void probe_hdr_metadata(tav *t) {
 /* ---- A title that isn't a file: bytes from the caller (tav_io). -------- */
 
 static int io_read(void *opaque, uint8_t *buf, int len) {
-    const struct tav_io *io = &((struct tav *)opaque)->io;
+    const struct tav_io *io = opaque;
     int n = io->read(io->opaque, buf, len);
     return n > 0 ? n : n == 0 ? AVERROR_EOF : AVERROR(EIO);
 }
 
 static int64_t io_seek(void *opaque, int64_t pos, int whence) {
-    const struct tav_io *io = &((struct tav *)opaque)->io;
+    const struct tav_io *io = opaque;
     _Static_assert(TAV_SEEK_SIZE == AVSEEK_SIZE, "AVSEEK_SIZE");
     int64_t r = io->seek(io->opaque, pos, whence & ~AVSEEK_FORCE);
     return r >= 0 ? r : AVERROR(EINVAL);
@@ -297,32 +306,47 @@ static int64_t io_seek(void *opaque, int64_t pos, int whence) {
 
 #define IO_BUFFER (64 << 10)
 
-static int io_open(struct tav *t, const struct tav_io *io) {
-    t->io = *io;
+/* A format context reading through `io`, which must outlive it. */
+static int io_alloc(const struct tav_io *io, AVFormatContext **fmt, AVIOContext **pb) {
     uint8_t *buf = av_malloc(IO_BUFFER);
-    t->pb = buf ? avio_alloc_context(buf, IO_BUFFER, 0, t, io_read, NULL, io_seek) : NULL;
-    t->fmt = t->pb ? avformat_alloc_context() : NULL;
-    if (!t->fmt) {
-        if (!t->pb)
+    *pb = buf ? avio_alloc_context(buf, IO_BUFFER, 0, (void *)io, io_read, NULL, io_seek) : NULL;
+    *fmt = *pb ? avformat_alloc_context() : NULL;
+    if (!*fmt) {
+        if (!*pb)
             av_free(buf);
         return AVERROR(ENOMEM);
     }
-    t->fmt->pb = t->pb;
-    t->fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    (*fmt)->pb = *pb;
+    (*fmt)->flags |= AVFMT_FLAG_CUSTOM_IO;
     /* What a server sends must never make a demuxer open something else
      * (a playlist naming local files). */
-    t->fmt->protocol_whitelist = av_strdup("none");
-    return t->fmt->protocol_whitelist ? 0 : AVERROR(ENOMEM);
+    (*fmt)->protocol_whitelist = av_strdup("none");
+    return (*fmt)->protocol_whitelist ? 0 : AVERROR(ENOMEM);
+}
+
+static void io_free(AVIOContext **pb) {
+    if (!*pb)
+        return;
+    av_freep(&(*pb)->buffer);
+    avio_context_free(pb);
+}
+
+static int io_open(struct tav *t, const struct tav_io *io) {
+    t->io = *io;
+    return io_alloc(&t->io, &t->fmt, &t->pb);
 }
 
 static void io_close(struct tav *t) {
-    if (!t->pb)
-        return;
-    av_freep(&t->pb->buffer);
-    avio_context_free(&t->pb);
+    io_free(&t->pb);
 }
 
 tav *tav_open(const char *url, const struct tav_io *io, int hwaccel, char *err, int errlen) {
+    struct tav_open_opts o = {.hwaccel = hwaccel};
+    return tav_open_ex(url, io, &o, err, errlen);
+}
+
+tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open_opts *o, char *err, int errlen) {
+    int hwaccel = o->hwaccel;
     struct tav *t = calloc(1, sizeof *t);
     if (!t) {
         err_str(AVERROR(ENOMEM), err, errlen);
@@ -333,7 +357,20 @@ tav *tav_open(const char *url, const struct tav_io *io, int hwaccel, char *err, 
     int r = io ? io_open(t, io) : 0;
     if (r < 0)
         goto fail;
-    r = avformat_open_input(&t->fmt, io ? NULL : url, NULL, NULL);
+    const AVInputFormat *ifmt = NULL;
+    if (o->format && *o->format && !(ifmt = av_find_input_format(o->format))) {
+        r = AVERROR_DEMUXER_NOT_FOUND;
+        goto fail;
+    }
+    AVDictionary *dict = NULL;
+    if (o->fps_num > 0 && o->fps_den > 0) {
+        /* Raw video has no timestamps: its frame rate gives them. */
+        char fr[32];
+        snprintf(fr, sizeof fr, "%d/%d", o->fps_num, o->fps_den);
+        av_dict_set(&dict, "framerate", fr, 0);
+    }
+    r = avformat_open_input(&t->fmt, io ? NULL : url, ifmt, &dict);
+    av_dict_free(&dict);
     if (r < 0)
         goto fail;
     r = avformat_find_stream_info(t->fmt, NULL);
@@ -349,9 +386,20 @@ tav *tav_open(const char *url, const struct tav_io *io, int hwaccel, char *err, 
     /* Cover art is a "video" stream of one picture: not video. */
     if (t->vi >= 0 && (t->fmt->streams[t->vi]->disposition & AV_DISPOSITION_ATTACHED_PIC))
         t->vi = -1;
+    /* Taken from another source, or not wanted. */
+    if (o->no_video)
+        t->vi = -1;
+    if (o->no_audio)
+        t->ai = -1;
     if (t->vi < 0 && t->ai < 0) {
         r = AVERROR_STREAM_NOT_FOUND;
         goto fail;
+    }
+    if (t->vi >= 0 && (t->fmt->iformat->flags & AVFMT_NOTIMESTAMPS)) {
+        t->synth = 1;
+        t->synth_fps = av_guess_frame_rate(t->fmt, t->fmt->streams[t->vi], NULL);
+        if (t->synth_fps.num <= 0 || t->synth_fps.den <= 0)
+            t->synth_fps = (AVRational){25, 1};
     }
     if (t->vi >= 0 && (r = open_decoder(t, t->vi, &t->vdec, hwaccel)) < 0)
         goto fail;
@@ -574,6 +622,17 @@ void tav_plane_release(tav *t) {
         av_frame_free(&t->held[i]);
 }
 
+static void ext_free(struct ext_sub *x) {
+    for (int e = 0; e < x->nev; e++)
+        free(x->ev[e].line);
+    free(x->ev);
+    free(x->header);
+    x->ev = NULL;
+    x->nev = 0;
+    x->header = NULL;
+    x->header_size = 0;
+}
+
 void tav_close(tav *t) {
     if (!t)
         return;
@@ -586,12 +645,8 @@ void tav_close(tav *t) {
         ass_renderer_done(t->assr);
     if (t->ass)
         ass_library_done(t->ass);
-    for (int i = 0; i < t->next; i++) {
-        for (int e = 0; e < t->ext[i].nev; e++)
-            free(t->ext[i].ev[e].line);
-        free(t->ext[i].ev);
-        free(t->ext[i].header);
-    }
+    for (int i = 0; i < t->next; i++)
+        ext_free(&t->ext[i]);
     free(t->ext);
     avcodec_free_context(&t->vdec);
     avcodec_free_context(&t->adec);
@@ -859,6 +914,8 @@ int tav_next(tav *t, int64_t *pts_us) {
                 t->gpu_frames += t->frame->format == AV_PIX_FMT_VAAPI;
                 /* GPU frames stay on the GPU until shown (tav_video). */
                 av_frame_move_ref(t->vlast, t->frame);
+                if (t->synth)
+                    *pts_us = av_rescale_q(t->synth_n++, av_inv_q(t->synth_fps), AV_TIME_BASE_Q);
                 t->vpts_us = *pts_us;
                 return TAV_VIDEO;
             }
@@ -1944,13 +2001,20 @@ int tav_seek(tav *t, int64_t us) {
     /* Times handed out are from the file's start; the demuxer's are not. */
     int64_t ts = us + t->start_us;
     int r = -1;
-    if (t->vi >= 0 && (t->fmt->iformat->flags & AVFMT_TS_DISCONT))
+    if (t->synth)
+        r = avformat_seek_file(t->fmt, -1, INT64_MIN, 0, 0, AVSEEK_FLAG_BYTE);
+    else if (t->vi >= 0 && (t->fmt->iformat->flags & AVFMT_TS_DISCONT))
         r = seek_keyframe_unindexed(t, ts);
-    if (r < 0)
+    if (r < 0 && !t->synth)
         r = avformat_seek_file(t->fmt, -1, INT64_MIN, ts, ts, 0);
     if (r < 0)
         return r;
-    if (t->vdec) {
+    t->synth_n = 0;
+    if (t->vdec && t->synth) {
+        avcodec_flush_buffers(t->vdec);
+        t->vdec->skip_frame = AVDISCARD_DEFAULT;
+        t->skip_until = AV_NOPTS_VALUE;
+    } else if (t->vdec) {
         avcodec_flush_buffers(t->vdec);
         /* Frames before the target are decoded only to get there: those
          * nothing refers to are skipped until near it (preroll_packet).
@@ -2045,11 +2109,15 @@ int tav_tracks(tav *t, struct tav_track *out, int max) {
         k->bitmap = type == AVMEDIA_TYPE_SUBTITLE && d && (d->props & AV_CODEC_PROP_BITMAP_SUB);
     }
     for (int i = 0; i < t->next && n < max; i++) {
+        if (t->ext[i].removed)
+            continue;
         struct tav_track *k = &out[n++];
         memset(k, 0, sizeof *k);
         k->id = TAV_EXTERNAL + i;
         k->type = TAV_SUBTITLE;
         k->external = 1;
+        k->forced = t->ext[i].forced;
+        k->hearing_impaired = t->ext[i].hearing_impaired;
         snprintf(k->codec, sizeof k->codec, "%s", t->ext[i].codec);
         snprintf(k->lang, sizeof k->lang, "%s", t->ext[i].lang);
         snprintf(k->title, sizeof k->title, "%s", t->ext[i].title);
@@ -2092,7 +2160,7 @@ int tav_select_subtitle(tav *t, int id) {
         return 0;
     if (id >= TAV_EXTERNAL) {
         int k = id - TAV_EXTERNAL;
-        if (k >= t->next)
+        if (k >= t->next || t->ext[k].removed)
             return AVERROR(EINVAL);
         int r = ensure_ass(t);
         if (r < 0)
@@ -2141,11 +2209,24 @@ int tav_select_subtitle(tav *t, int id) {
 }
 
 int tav_add_subtitle_file(tav *t, const char *path, const char *lang, const char *title, char *err, int errlen) {
+    return tav_add_subtitle(t, path, NULL, NULL, 0, lang, title, 0, 0, err, errlen);
+}
+
+int tav_add_subtitle(tav *t, const char *url, const struct tav_io *io, const char *format, int64_t offset_us,
+                     const char *lang, const char *title, int forced, int hearing_impaired, char *err, int errlen) {
     AVFormatContext *f = NULL;
+    AVIOContext *pb = NULL;
     AVCodecContext *c = NULL;
     AVPacket *pkt = av_packet_alloc();
     struct ext_sub x = {0};
-    int r = pkt ? avformat_open_input(&f, path, NULL, NULL) : AVERROR(ENOMEM);
+    const AVInputFormat *ifmt = NULL;
+    int r = pkt ? 0 : AVERROR(ENOMEM);
+    if (r >= 0 && format && *format && !(ifmt = av_find_input_format(format)))
+        r = AVERROR_DEMUXER_NOT_FOUND;
+    if (r >= 0 && io)
+        r = io_alloc(io, &f, &pb);
+    if (r >= 0)
+        r = avformat_open_input(&f, io ? NULL : url, ifmt, NULL);
     if (r < 0)
         goto done;
     if ((r = avformat_find_stream_info(f, NULL)) < 0)
@@ -2175,6 +2256,8 @@ int tav_add_subtitle_file(tav *t, const char *path, const char *lang, const char
     snprintf(x.lang, sizeof x.lang, "%s", lang ? lang : "");
     snprintf(x.title, sizeof x.title, "%s", title ? title : "");
     snprintf(x.codec, sizeof x.codec, "%s", codec->name);
+    x.forced = forced;
+    x.hearing_impaired = hearing_impaired;
     if (c->subtitle_header && c->subtitle_header_size > 0) {
         x.header = malloc(c->subtitle_header_size);
         if (x.header) {
@@ -2186,12 +2269,12 @@ int tav_add_subtitle_file(tav *t, const char *path, const char *lang, const char
         AVSubtitle sub;
         int got = 0;
         if (pkt->stream_index == idx && avcodec_decode_subtitle2(c, &sub, &got, pkt) >= 0 && got) {
-            long long start = (sub.pts != AV_NOPTS_VALUE ? sub.pts / 1000 : 0) + sub.start_display_time;
+            long long start = (sub.pts != AV_NOPTS_VALUE ? sub.pts / 1000 : 0) + sub.start_display_time + offset_us / 1000;
             long long dur = (long long)sub.end_display_time - sub.start_display_time;
             if (dur <= 0 && pkt->duration > 0)
                 dur = av_rescale_q(pkt->duration, st->time_base, (AVRational){1, 1000});
             for (unsigned i = 0; i < sub.num_rects; i++) {
-                if (!sub.rects[i]->ass)
+                if (!sub.rects[i]->ass || start < 0)
                     continue;
                 struct ext_event *ev = realloc(x.ev, sizeof *ev * (x.nev + 1));
                 if (!ev)
@@ -2215,14 +2298,23 @@ int tav_add_subtitle_file(tav *t, const char *path, const char *lang, const char
 done:
     if (r < 0)
         err_str(r, err, errlen);
-    for (int e = 0; e < x.nev; e++)
-        free(x.ev[e].line);
-    free(x.ev);
-    free(x.header);
+    ext_free(&x);
     avcodec_free_context(&c);
     avformat_close_input(&f);
+    io_free(&pb);
     av_packet_free(&pkt);
     return r;
+}
+
+int tav_remove_subtitle(tav *t, int id) {
+    int k = id - TAV_EXTERNAL;
+    if (id < TAV_EXTERNAL || k >= t->next || t->ext[k].removed)
+        return AVERROR(EINVAL);
+    if (t->si == id)
+        sub_off(t);
+    ext_free(&t->ext[k]);
+    t->ext[k].removed = 1;
+    return 0;
 }
 
 /* ------------------------------------------------------------- ALSA ---- */

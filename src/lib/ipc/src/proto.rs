@@ -123,14 +123,17 @@ pub enum PlayerCommand {
     /// `headers` go with every request when `uri` is http(s): credentials
     /// travel here, never in the URI (it is logged and shown).
     Open {
-        uri: String,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        headers: Vec<(String, String)>,
+        input: PlayerInput,
         /// Where to start (ms): the playback seeks there before it reports
         /// `Display` and `Progress`, so `Play` starts from it.
         #[serde(default, skip_serializing_if = "is_zero")]
         start_ms: u64,
     },
+    /// A custom input's subtitle list is now this one (see `CustomInput`):
+    /// tracks no longer listed go, new ones are read, the one shown stays if
+    /// it is still listed (and still fits the audio in use). Answered with
+    /// `PlayerEvent::Subtitles`. Without effect on a container.
+    SetSubtitles { subtitles: Vec<SubtitleSpec> },
     /// What the display can do, for `PlayerEvent::Display`'s plan. Sent
     /// before `Open`, and again whenever it changes.
     Display { caps: DisplayCaps },
@@ -163,6 +166,120 @@ pub enum PlayerCommand {
 
 fn is_zero(v: &u64) -> bool {
     *v == 0
+}
+
+/// What to play: where it comes from, and who says what is in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum PlayerInput {
+    /// A classic container (Matroska, MP4, MPEG-TS...), from wherever it
+    /// comes (a file, an `http(s)` server, HLS): the file says what is in
+    /// it, the tracks are its own. `headers` go with every request to a
+    /// server: credentials travel here, never in the URI.
+    Container {
+        uri: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        headers: Vec<(String, String)>,
+    },
+    /// The consumer says where the video, each audio track and each
+    /// subtitle track come from, and which is what.
+    Custom(CustomInput),
+}
+
+impl PlayerInput {
+    pub fn container(uri: impl Into<String>, headers: Vec<(String, String)>) -> Self {
+        Self::Container { uri: uri.into(), headers }
+    }
+
+    /// What names it in logs and in `MediaInfo::uri`.
+    pub fn uri(&self) -> String {
+        match self {
+            Self::Container { uri, .. } => uri.clone(),
+            Self::Custom(c) => c.video.as_ref().or(c.audio.first().map(|a| &a.source)).map(|s| s.uri.clone()).unwrap_or_default(),
+        }
+    }
+}
+
+/// An input assembled by the consumer. Everything is on one timeline that
+/// starts at 0: each source's own start is taken off, then its
+/// `offset_ms` added. A source is a container or a raw stream.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CustomInput {
+    /// The name of the title, if the sources don't carry one.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Its length when no source knows it (raw video has none): without
+    /// one, and without a source that knows, it is a stream.
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+    /// The video: its first video stream. Without, sound only.
+    #[serde(default)]
+    pub video: Option<SourceSpec>,
+    /// The audio tracks, in the order they are offered (the track's `index`
+    /// is its place here). The first one marked `default`, else the first,
+    /// plays first.
+    #[serde(default)]
+    pub audio: Vec<AudioSpec>,
+    /// The subtitle tracks, which `SetSubtitles` can change while it plays.
+    #[serde(default)]
+    pub subtitles: Vec<SubtitleSpec>,
+}
+
+/// Where one stream comes from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourceSpec {
+    /// A path, a `file://` URI, or an `http(s)` URL.
+    pub uri: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<(String, String)>,
+    /// What it is when the bytes don't say: "hevc", "h264", "ac3", "srt"
+    /// (an FFmpeg demuxer name). Containers don't need it.
+    #[serde(default)]
+    pub format: Option<String>,
+    /// Added to its times: the source starts this late (negative: early).
+    #[serde(default)]
+    pub offset_ms: i64,
+    /// The frame rate of raw video, which has no timestamps (default 25).
+    #[serde(default)]
+    pub frame_rate: Option<(u32, u32)>,
+}
+
+impl SourceSpec {
+    pub fn new(uri: impl Into<String>) -> Self {
+        Self { uri: uri.into(), headers: vec![], format: None, offset_ms: 0, frame_rate: None }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AudioSpec {
+    pub source: SourceSpec,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubtitleSpec {
+    /// Text subtitles: SRT, ASS, WebVTT, or a container with such a stream.
+    /// Read whole, when it is added.
+    pub source: SourceSpec,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub default: bool,
+    #[serde(default)]
+    pub forced: bool,
+    #[serde(default)]
+    pub hearing_impaired: bool,
+    /// The audio tracks (`AudioSpec` places) it goes with: it is listed
+    /// only while one of them plays. Empty: with all of them.
+    #[serde(default)]
+    pub audio: Vec<usize>,
 }
 
 /// What the display can do, as the shell (which owns it) knows it. The
@@ -418,6 +535,10 @@ pub struct AudioStats {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum PlayerEvent {
     Opened { info: MediaInfo },
+    /// The subtitle tracks on offer changed (`SetSubtitles`, or another
+    /// audio track with subtitles of its own): the whole list, as
+    /// `MediaInfo::subtitle_tracks` was.
+    Subtitles { tracks: Vec<Track> },
     /// What the display should do for this video, once it has opened (after
     /// `Opened`, before anything plays): the shell does it, sends `Output`
     /// with the signal it got, then `Play`. Sent for sound-only titles too
@@ -982,5 +1103,24 @@ mod tests {
     fn wire_format_is_tagged() {
         let json = serde_json::to_string(&PlayerCommand::Seek { position_ms: 5 }).unwrap();
         assert_eq!(json, r#"{"type":"seek","position_ms":5}"#);
+    }
+
+    #[test]
+    fn open_takes_a_container_or_a_custom_input() {
+        let c = PlayerCommand::Open { input: PlayerInput::container("https://x/a.mkv", vec![("A".into(), "b".into())]), start_ms: 0 };
+        let json = serde_json::to_string(&c).unwrap();
+        assert_eq!(json, r#"{"type":"open","input":{"kind":"container","uri":"https://x/a.mkv","headers":[["A","b"]]}}"#);
+        assert!(matches!(serde_json::from_str::<PlayerCommand>(&json).unwrap(), PlayerCommand::Open { start_ms: 0, .. }));
+        // Everything but the sources' places is optional.
+        let json = r#"{"type":"open","start_ms":5,"input":{"kind":"custom","video":{"uri":"/v.hevc","format":"hevc","frame_rate":[24000,1001]},
+            "audio":[{"source":{"uri":"/a.ac3","offset_ms":-40},"language":"eng","default":true}],
+            "subtitles":[{"source":{"uri":"/a.srt"},"audio":[0]}]}}"#;
+        let PlayerCommand::Open { input: PlayerInput::Custom(c), start_ms: 5 } = serde_json::from_str(json).unwrap() else { panic!() };
+        assert_eq!(c.video.as_ref().and_then(|v| v.frame_rate), Some((24000, 1001)));
+        assert_eq!((c.audio[0].source.offset_ms, c.audio[0].default), (-40, true));
+        assert_eq!((c.subtitles[0].audio.clone(), c.subtitles[0].forced), (vec![0], false));
+        assert_eq!(PlayerInput::Custom(c).uri(), "/v.hevc");
+        let set: PlayerCommand = serde_json::from_str(r#"{"type":"set-subtitles","subtitles":[]}"#).unwrap();
+        assert!(matches!(set, PlayerCommand::SetSubtitles { .. }));
     }
 }

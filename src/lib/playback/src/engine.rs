@@ -24,8 +24,10 @@
 //! and picture carry on together.
 
 mod control;
+mod pipeline;
 
 pub use control::Playback;
+use pipeline::Pipeline;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
@@ -203,10 +205,12 @@ fn volume_now(saved: Option<u32>, output: Option<&str>, sent: &mut Option<SentVo
     saved
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum TrackReq {
     Audio(usize),
     Subtitle(Option<usize>),
+    /// A custom input's subtitle list is now this one: no seek follows.
+    Subtitles(Vec<SubtitleSpec>),
     /// The output or its settings changed: choose the sound's format again.
     Output,
 }
@@ -368,7 +372,7 @@ fn queue_audio(sh: &Shared, gen: u64, pts: i64, data: Vec<u8>, f: &AudioFormat) 
 /// A new frame ring of `kind` for the screen `out` (so no frame made for
 /// the old one is shown), keeping the generation and clock; the shell is
 /// told to show it. False if it can't be made.
-fn make_ring(sh: &Shared, media: &mut Media, kind: Kind, out: OutSize, gen: u64, frame_us: i64) -> bool {
+fn make_ring(sh: &Shared, media: &mut Pipeline, kind: Kind, out: OutSize, gen: u64, frame_us: i64) -> bool {
     let (w, h, signal, _) = out;
     let slots = match kind {
         Kind::Planes => PLANE_SLOTS,
@@ -411,7 +415,7 @@ fn make_ring(sh: &Shared, media: &mut Media, kind: Kind, out: OutSize, gen: u64,
     }
 }
 
-fn decode_loop(sh: Arc<Shared>, mut media: Media) {
+fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
     let mut out_size: Option<OutSize> = None;
     let mut preroll_us = i64::MIN;
     let mut gen = sh.generation.load(Ordering::Relaxed);
@@ -463,6 +467,10 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                         media.select_audio(i)
                     }
                     TrackReq::Subtitle(i) => media.select_subtitle(i),
+                    TrackReq::Subtitles(ref list) => {
+                        media.set_subtitles(list);
+                        Ok(())
+                    }
                     TrackReq::Output => {
                         rechoose = true;
                         continue;
@@ -489,6 +497,11 @@ fn decode_loop(sh: Arc<Shared>, mut media: Media) {
                     }
                     Err(e) => log::warn!("sound: can't set the output up: {e}"),
                 }
+            }
+            // A list that changed (and the track shown with it) is told
+            // whole.
+            if let Some(tracks) = media.take_subtitles() {
+                (sh.send)(PlayerEvent::Subtitles { tracks: tracks.iter().map(to_track).collect() });
             }
             let (audio, subtitle) = media.selected();
             (sh.send)(PlayerEvent::Tracks { audio, subtitle });
@@ -1090,7 +1103,7 @@ fn passthrough_label(mode: &str) -> &'static str {
 /// through if the output takes it, else PCM with as many channels as it
 /// takes (Stereo setting: 2), at the content's rate if audio-formats.toml
 /// allows it, unless its PCM settings fix the rate or the sample size.
-fn choose_audio(media: &mut Media, out: Option<&ActiveOutput>, pcm_rates: Option<&[u32]>) -> Result<AudioFormat, String> {
+fn choose_audio(media: &mut Pipeline, out: Option<&ActiveOutput>, pcm_rates: Option<&[u32]>) -> Result<AudioFormat, String> {
     let i = media.info();
     let Some((codec, ch, src_rate, _)) = &i.audio else { return Ok(AudioFormat::default()) };
     if let Some(mode) = out.and_then(|o| passthrough_mode(codec, &i.details.audio_profile, &o.passthrough)) {
@@ -1330,14 +1343,22 @@ struct Session {
 
 impl Session {
     /// `closed`: the title was closed meanwhile, give up.
-    fn open(uri: &str, headers: Vec<(String, String)>, closed: Cancel, send: Emit) -> Result<Self, String> {
+    fn open(input: &PlayerInput, closed: Cancel, send: Emit) -> Result<Self, String> {
+        let uri = input.uri();
+        let uri = uri.as_str();
         let remote = is_remote(uri);
         let path = uri.strip_prefix("file://").unwrap_or(uri);
-        let mut media = if remote {
-            let stream = Stream::open(uri, headers, closed.clone())?;
-            Media::open_source(Box::new(Remote { stream, error: None }), true)?
-        } else {
-            Media::open(path, true)?
+        let mut media = match input {
+            PlayerInput::Container { headers, .. } => {
+                let media = if remote {
+                    let stream = Stream::open(uri, headers.clone(), closed.clone())?;
+                    Media::open_source(Box::new(Remote { stream, error: None }), true)?
+                } else {
+                    Media::open(path, true)?
+                };
+                Pipeline::container(media)
+            }
+            PlayerInput::Custom(c) => Pipeline::custom(c.clone(), closed.clone())?,
         };
         if let Some(font) = subtitle_font() {
             media.set_subtitle_font(&font);
@@ -1355,6 +1376,8 @@ impl Session {
             .iter()
             .find(|t| !t.audio && is_forced(t) && t.language.as_deref().is_some_and(|l| tvos_media::lang::same(l, &audio_lang)))
             .map(|t| t.id);
+        // A custom input's own choice wins.
+        let forced = media.default_subtitle().or(forced);
         if forced.is_some() {
             if let Err(e) = media.select_subtitle(forced) {
                 log::warn!("subtitles: {e}");
@@ -1811,8 +1834,14 @@ mod tests {
             eprintln!("no ffmpeg CLI: skipped");
             return None;
         }
-        let mut s = Session::open(&path.to_string_lossy(), vec![], Arc::new(|| false), Arc::new(|_| {})).unwrap();
+        let s = Session::open(&tvos_ipc::PlayerInput::container(path.to_string_lossy(), vec![]), Arc::new(|| false), Arc::new(|_| {})).unwrap();
         let _ = std::fs::remove_file(&path);
+        Some(start(s))
+    }
+
+    /// Sound into ALSA's null device, a thread showing frames as the shell
+    /// does, and play.
+    fn start(mut s: Session) -> (Session, Showing) {
         let sh = s.sh.clone();
         *sh.sink.lock().unwrap() = Some(Sink { pcm: "null".into(), delay_ms: 0 });
         *sh.out_size.lock().unwrap() = Some((320, 240, DynamicRange::Sdr, false));
@@ -1834,7 +1863,7 @@ mod tests {
             })
         };
         s.play();
-        Some((s, Showing { shown, thread }))
+        (s, Showing { shown, thread })
     }
 
     struct Showing {
@@ -1912,6 +1941,81 @@ mod tests {
         let start = Instant::now();
         assert!(wait(|| s.sh.audio_clock.load(Ordering::Relaxed)));
         assert!(start.elapsed().as_millis() as u64 + p >= 1400);
+        showing.stop(s);
+    }
+
+    #[test]
+    fn a_custom_input_plays_and_changes_its_subtitles_without_a_seek() {
+        use tvos_ipc::{AudioSpec, CustomInput, SourceSpec, SubtitleSpec};
+        let dir = std::env::temp_dir().join(format!("tvos-player-custom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let make = |name: &str, args: &[&str]| -> Option<String> {
+            let path = dir.join(name);
+            let ok = std::process::Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).arg(&path).status().is_ok_and(|s| s.success());
+            ok.then(|| path.to_string_lossy().into_owned())
+        };
+        let Some(v) = make("v.hevc", &["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=6", "-c:v", "libx265", "-f", "hevc"]) else { return };
+        let Some(a1) = make("1.ac3", &["-f", "lavfi", "-i", "sine=duration=6", "-f", "ac3"]) else { return };
+        let Some(a2) = make("2.ac3", &["-f", "lavfi", "-i", "sine=frequency=880:duration=6", "-f", "ac3"]) else { return };
+        let srt = |name: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, "1\n00:00:01,000 --> 00:00:02,000\nTEXT\n\n").unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let sub = |uri: String, lang: &str, audio: Vec<usize>| SubtitleSpec {
+            source: SourceSpec { format: Some("srt".into()), ..SourceSpec::new(uri) },
+            language: Some(lang.into()),
+            title: None,
+            default: false,
+            forced: false,
+            hearing_impaired: false,
+            audio,
+        };
+        let aud = |uri: String, lang: &str| AudioSpec {
+            source: SourceSpec { format: Some("ac3".into()), ..SourceSpec::new(uri) },
+            language: Some(lang.into()),
+            title: None,
+            default: false,
+        };
+        let input = CustomInput {
+            title: None,
+            duration_ms: Some(6000),
+            video: Some(SourceSpec { format: Some("hevc".into()), frame_rate: Some((25, 1)), ..SourceSpec::new(v) }),
+            audio: vec![aud(a1, "eng"), aud(a2, "fra")],
+            subtitles: vec![sub(srt("en.srt"), "eng", vec![0])],
+        };
+        let events = Arc::new(std::sync::Mutex::new(Vec::<tvos_ipc::PlayerEvent>::new()));
+        let log = events.clone();
+        let s = Session::open(&tvos_ipc::PlayerInput::Custom(input), Arc::new(|| false), Arc::new(move |e| log.lock().unwrap().push(e))).unwrap();
+        assert_eq!(s.info.audio_tracks.len(), 2);
+        assert_eq!(s.info.subtitle_tracks.iter().map(|t| t.language.clone().unwrap()).collect::<Vec<_>>(), ["eng"]);
+        let (mut s, showing) = start(s);
+        let sh = s.sh.clone();
+        assert!(wait(|| sh.audio_clock.load(Ordering::Relaxed)), "the sound never started");
+        let subtitles = || -> Vec<Vec<String>> {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| match e {
+                    tvos_ipc::PlayerEvent::Subtitles { tracks } => Some(tracks.iter().map(|t| t.language.clone().unwrap()).collect()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(subtitles().is_empty());
+        // The list changes while it plays: told, and the picture didn't seek.
+        let generation = sh.generation.load(Ordering::Acquire);
+        sh.track_req.lock().unwrap().push(super::TrackReq::Subtitles(vec![sub(srt("en.srt"), "eng", vec![0]), sub(srt("it.srt"), "ita", vec![0])]));
+        assert!(wait(|| !subtitles().is_empty()), "the new list was never told");
+        assert_eq!(subtitles()[0], ["eng", "ita"]);
+        assert_eq!(sh.generation.load(Ordering::Acquire), generation, "a subtitle change must not seek");
+        assert!(s.position_ms() < 5000 && sh.audio_clock.load(Ordering::Relaxed));
+        // Another sound: it has its own list (none), and plays from here.
+        s.select(super::TrackReq::Audio(1));
+        assert!(wait(|| subtitles().len() == 2), "another sound, another list");
+        assert!(subtitles()[1].is_empty());
+        assert!(wait(|| sh.audio_clock.load(Ordering::Relaxed)), "the other sound never started");
         showing.stop(s);
     }
 }

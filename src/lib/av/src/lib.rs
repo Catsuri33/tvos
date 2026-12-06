@@ -64,6 +64,16 @@ struct RawTrack {
     external: c_int,
 }
 
+#[repr(C)]
+struct RawOpenOpts {
+    hwaccel: c_int,
+    format: *const c_char,
+    fps_num: c_int,
+    fps_den: c_int,
+    no_video: c_int,
+    no_audio: c_int,
+}
+
 #[allow(non_camel_case_types)]
 type tav = std::ffi::c_void;
 
@@ -100,7 +110,7 @@ extern "C" {
     fn tav_subtitle_draw(t: *mut tav, dst: *mut u8, stride: c_int, y0: *mut c_int, y1: *mut c_int) -> c_int;
     fn tav_plane_release_one(t: *mut tav, hold: c_int);
     fn tav_plane_blocker(t: *mut tav, why: *mut c_char, len: c_int) -> c_int;
-    fn tav_open(url: *const c_char, io: *const RawIo, hwaccel: c_int, err: *mut c_char, len: c_int) -> *mut tav;
+    fn tav_open_ex(url: *const c_char, io: *const RawIo, opts: *const RawOpenOpts, err: *mut c_char, len: c_int) -> *mut tav;
     fn tav_close(t: *mut tav);
     fn tav_info(t: *mut tav, i: *mut RawInfo);
     fn tav_set_video_output(t: *mut tav, w: c_int, h: c_int) -> c_int;
@@ -125,6 +135,20 @@ extern "C" {
         err: *mut c_char,
         len: c_int,
     ) -> c_int;
+    fn tav_add_subtitle(
+        t: *mut tav,
+        url: *const c_char,
+        io: *const RawIo,
+        format: *const c_char,
+        offset_us: i64,
+        lang: *const c_char,
+        title: *const c_char,
+        forced: c_int,
+        hearing_impaired: c_int,
+        err: *mut c_char,
+        len: c_int,
+    ) -> c_int;
+    fn tav_remove_subtitle(t: *mut tav, id: c_int) -> c_int;
     fn tav_set_subtitle_font(t: *mut tav, path: *const c_char);
     fn tav_strerror(e: c_int, buf: *mut c_char, len: c_int);
     fn tav_pcm_open(dev: *const c_char, rate: c_int, ch: c_int, bits: c_int, err: *mut c_char, len: c_int) -> *mut tav;
@@ -295,6 +319,44 @@ pub struct Track {
     pub external: bool,
 }
 
+/// The id of the first subtitle added to a title (`add_subtitle`): ids below
+/// it are streams of the source.
+pub const EXTERNAL: usize = 10000;
+
+/// How a source is opened.
+#[derive(Debug, Clone)]
+pub struct OpenOptions {
+    /// Decode video on the GPU (VA-API) when it can.
+    pub hwaccel: bool,
+    /// The demuxer ("hevc", "ac3"), when the bytes don't say; None probes.
+    pub format: Option<String>,
+    /// The frame rate of raw video, which has no timestamps.
+    pub frame_rate: Option<(u32, u32)>,
+    /// Use the video / the audio of the source. Not using one leaves it to
+    /// another source.
+    pub video: bool,
+    pub audio: bool,
+}
+
+impl Default for OpenOptions {
+    fn default() -> Self {
+        Self { hwaccel: false, format: None, frame_rate: None, video: true, audio: true }
+    }
+}
+
+/// A subtitle source for [`Media::add_subtitle`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SubtitleOptions<'a> {
+    /// A path or URL; a name for `from` when the bytes come from a source.
+    pub url: &'a str,
+    pub format: Option<&'a str>,
+    pub offset_us: i64,
+    pub language: Option<&'a str>,
+    pub title: Option<&'a str>,
+    pub forced: bool,
+    pub hearing_impaired: bool,
+}
+
 pub struct Media {
     t: *mut tav,
     /// Audio output channels and bytes per sample (set_audio_output).
@@ -374,27 +436,43 @@ impl Media {
     /// Open `url` (a path or anything FFmpeg opens). With `hwaccel`, video
     /// decodes on the GPU (VA-API) when it can.
     pub fn open(url: &str, hwaccel: bool) -> Result<Self, String> {
-        let u = CString::new(url).map_err(|e| e.to_string())?;
-        let mut err = [0 as c_char; 256];
-        let t = unsafe { tav_open(u.as_ptr(), std::ptr::null(), hwaccel as c_int, err.as_mut_ptr(), err.len() as c_int) };
-        if t.is_null() {
-            return Err(cstr(&err));
-        }
-        Ok(Self { t, channels: 0, sample_bytes: 2, source: None })
+        Self::open_with(url, &OpenOptions { hwaccel, ..Default::default() })
     }
 
     /// Open a title that isn't a file: its bytes come from `source`.
     pub fn open_source(source: Box<dyn Source>, hwaccel: bool) -> Result<Self, String> {
+        Self::open_source_with(source, &OpenOptions { hwaccel, ..Default::default() })
+    }
+
+    pub fn open_with(url: &str, o: &OpenOptions) -> Result<Self, String> {
+        let u = CString::new(url).map_err(|e| e.to_string())?;
+        Self::open_raw(u.as_ptr(), std::ptr::null(), o, None)
+    }
+
+    pub fn open_source_with(source: Box<dyn Source>, o: &OpenOptions) -> Result<Self, String> {
         // Boxed twice: C keeps a plain pointer to the inner box.
         let mut source = Box::new(source);
         let io = RawIo { opaque: &mut *source as *mut Box<dyn Source> as *mut c_void, read: source_read, seek: source_seek };
+        Self::open_raw(std::ptr::null(), &io, o, Some(source))
+    }
+
+    fn open_raw(url: *const c_char, io: *const RawIo, o: &OpenOptions, source: Option<Box<Box<dyn Source>>>) -> Result<Self, String> {
+        let format = o.format.as_deref().map(|f| CString::new(f).map_err(|e| e.to_string())).transpose()?;
+        let raw = RawOpenOpts {
+            hwaccel: o.hwaccel as c_int,
+            format: format.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
+            fps_num: o.frame_rate.map_or(0, |f| f.0 as c_int),
+            fps_den: o.frame_rate.map_or(0, |f| f.1 as c_int),
+            no_video: !o.video as c_int,
+            no_audio: !o.audio as c_int,
+        };
         let mut err = [0 as c_char; 256];
-        let t = unsafe { tav_open(std::ptr::null(), &io, hwaccel as c_int, err.as_mut_ptr(), err.len() as c_int) };
+        let t = unsafe { tav_open_ex(url, io, &raw, err.as_mut_ptr(), err.len() as c_int) };
         if t.is_null() {
             // The source says better than FFmpeg why it failed.
-            return Err(source.error().unwrap_or_else(|| cstr(&err)));
+            return Err(source.as_ref().and_then(|s| s.error()).unwrap_or_else(|| cstr(&err)));
         }
-        Ok(Self { t, channels: 0, sample_bytes: 2, source: Some(source) })
+        Ok(Self { t, channels: 0, sample_bytes: 2, source })
     }
 
     /// Why its source can't be read, if it has one and it can't.
@@ -692,6 +770,46 @@ impl Media {
             return Err(cstr(&err));
         }
         Ok(r as usize)
+    }
+
+    /// A text subtitle source (SRT, ASS, WebVTT) as one more track, read
+    /// whole from `url` or from `source`: returns its id. Every event is
+    /// moved by `offset_us`.
+    pub fn add_subtitle(&mut self, s: SubtitleOptions<'_>, from: Option<Box<dyn Source>>) -> Result<usize, String> {
+        let c = |v: &str| CString::new(v).map_err(|e| e.to_string());
+        let url = c(s.url)?;
+        let format = s.format.map(c).transpose()?;
+        let (lang, title) = (c(s.language.unwrap_or(""))?, c(s.title.unwrap_or(""))?);
+        // Only used during the call.
+        let mut from = from.map(Box::new);
+        let io = from.as_mut().map(|b| RawIo { opaque: &mut **b as *mut Box<dyn Source> as *mut c_void, read: source_read, seek: source_seek });
+        let mut err = [0 as c_char; 256];
+        let r = unsafe {
+            tav_add_subtitle(
+                self.t,
+                url.as_ptr(),
+                io.as_ref().map_or(std::ptr::null(), |i| i as *const RawIo),
+                format.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
+                s.offset_us,
+                lang.as_ptr(),
+                title.as_ptr(),
+                s.forced as c_int,
+                s.hearing_impaired as c_int,
+                err.as_mut_ptr(),
+                err.len() as c_int,
+            )
+        };
+        if r < 0 {
+            return Err(from.as_ref().and_then(|b| b.error()).unwrap_or_else(|| cstr(&err)));
+        }
+        Ok(r as usize)
+    }
+
+    /// Take a subtitle track added with `add_subtitle` (or a file) away;
+    /// showing, it goes off.
+    pub fn remove_subtitle(&mut self, id: usize) -> Result<(), String> {
+        let r = unsafe { tav_remove_subtitle(self.t, id as c_int) };
+        if r < 0 { Err(av_error(r)) } else { Ok(()) }
     }
 
     /// The font for text subtitles (their files may carry their own).
@@ -1215,6 +1333,82 @@ mod tests {
         assert!(file.external && file.language.as_deref() == Some("fra"));
         m.select_subtitle(Some(id)).unwrap();
         assert!(text_pixels(&mut m, 1_000_000) > 50, "subtitle file drawn");
+    }
+
+    #[test]
+    fn subtitle_sources_come_and_go_with_an_offset() {
+        let Some(path) = clip("subsrc.mkv", &["testsrc2=size=640x360:rate=25:duration=4"], &[]) else { return };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        let file = srt("moved.srt");
+        let url = file.to_str().unwrap();
+        // The cue is at 0.5 s; moved 1 s later it shows at 1.8 s, not 1 s.
+        let opts = SubtitleOptions { url, offset_us: 1_000_000, language: Some("fra"), forced: true, ..Default::default() };
+        let id = m.add_subtitle(opts, None).unwrap();
+        let t = m.tracks().into_iter().find(|t| t.id == id).unwrap();
+        assert!(t.external && t.forced && t.language.as_deref() == Some("fra"));
+        m.select_subtitle(Some(id)).unwrap();
+        assert_eq!(text_pixels(&mut m, 700_000), 0, "not yet");
+        assert!(text_pixels(&mut m, 1_800_000) > 50, "drawn once moved");
+        // Another one through a source (the bytes aren't read from the path).
+        struct Bytes(std::io::Cursor<Vec<u8>>);
+        impl Source for Bytes {
+            fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+                std::io::Read::read(&mut self.0, buf).map_err(|e| e.to_string())
+            }
+            fn position(&self) -> u64 {
+                self.0.position()
+            }
+            fn seek(&mut self, pos: u64) {
+                self.0.set_position(pos)
+            }
+            fn size(&self) -> Option<u64> {
+                Some(self.0.get_ref().len() as u64)
+            }
+            fn error(&self) -> Option<String> {
+                None
+            }
+        }
+        let bytes = Bytes(std::io::Cursor::new(b"1\n00:00:01,000 --> 00:00:02,000\nFROM A SERVER\n\n".to_vec()));
+        let b = SubtitleOptions { url: "https://x/sub.srt", format: Some("srt"), title: Some("Remote"), ..Default::default() };
+        let id2 = m.add_subtitle(b, Some(Box::new(bytes))).unwrap();
+        assert_ne!(id, id2);
+        // Taking the one shown away: it goes off, the other stays listed, and
+        // ids aren't reused.
+        m.remove_subtitle(id).unwrap();
+        assert_eq!(m.selected().1, None);
+        assert!(m.tracks().iter().all(|t| t.id != id));
+        assert!(m.tracks().iter().any(|t| t.id == id2 && t.title.as_deref() == Some("Remote")));
+        assert!(m.remove_subtitle(id).is_err() && m.select_subtitle(Some(id)).is_err());
+        assert_eq!(m.add_subtitle(SubtitleOptions { url, ..Default::default() }, None).unwrap(), id2 + 1);
+    }
+
+    #[test]
+    fn raw_streams_open_with_a_format_and_a_frame_rate() {
+        // Video and sound as separate raw streams, no container.
+        let Some(v) = clip("raw.hevc", &["testsrc2=size=320x240:rate=25:duration=2"], &["-c:v", "libx265", "-f", "hevc"]) else { return };
+        let Some(a) = clip("raw.ac3", &["sine=duration=2"], &["-f", "ac3"]) else { return };
+        let video = OpenOptions { format: Some("hevc".into()), frame_rate: Some((25, 1)), audio: false, ..Default::default() };
+        let mut m = Media::open_with(v.to_str().unwrap(), &video).unwrap();
+        let i = m.info();
+        assert_eq!((i.video, i.fps, i.audio.is_none()), (Some((320, 240)), (25, 1), true));
+        m.set_video_output(320, 240);
+        let mut last = None;
+        let mut n = 0;
+        while let Ok(Frame::Video(p)) = m.next_frame() {
+            last = p;
+            n += 1;
+        }
+        assert_eq!(n, 50);
+        assert!(last.is_some_and(|p| (1_900_000..=2_000_000).contains(&p)), "{last:?}");
+        // No timestamps to seek by: it starts over, and the caller drops the
+        // frames before its target.
+        m.seek(1_000_000).unwrap();
+        assert_eq!(m.next_frame(), Ok(Frame::Video(Some(0))));
+        let audio = OpenOptions { format: Some("ac3".into()), video: false, ..Default::default() };
+        let m = Media::open_with(a.to_str().unwrap(), &audio).unwrap();
+        let i = m.info();
+        assert_eq!((i.video, i.audio.map(|a| a.0)), (None, Some("ac3".to_string())));
+        assert!(Media::open_with(a.to_str().unwrap(), &OpenOptions { format: Some("nope".into()), ..Default::default() }).is_err());
     }
 
     #[test]

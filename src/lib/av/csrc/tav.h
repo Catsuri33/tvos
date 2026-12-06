@@ -120,10 +120,23 @@ int64_t tav_subtitle_sig(tav *t);
  * 1 if anything was, its rows in [*y0, *y1). */
 int tav_subtitle_draw(tav *t, uint8_t *dst, int stride, int *y0, int *y1);
 
+/* How a source is opened. `format`: the demuxer to use, when it can't be
+ * told from the bytes ("hevc", "ac3", "srt"); NULL probes. `fps_*`: the
+ * frame rate of raw video, which has no timestamps (0: the demuxer's).
+ * `no_video`, `no_audio`: leave that stream out, it comes from another
+ * source. */
+struct tav_open_opts {
+    int hwaccel;
+    const char *format;
+    int fps_num, fps_den;
+    int no_video, no_audio;
+};
+
 /* `hwaccel`: decode video on the GPU (VA-API) when it can. */
 /* `io` (may be NULL): read the title through it, not from `url`; it must
  * outlive the tav. */
 tav *tav_open(const char *url, const struct tav_io *io, int hwaccel, char *err, int errlen);
+tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open_opts *opts, char *err, int errlen);
 void tav_close(tav *t);
 void tav_info(tav *t, struct tav_info *info);
 /* Video frames are scaled to fit w x h (BGRX), with black bars. */
@@ -170,6 +183,15 @@ int tav_select_subtitle(tav *t, int id);
 /* A text subtitle file (SRT, ASS, WebVTT) as one more track. Returns its
  * id, or <0. */
 int tav_add_subtitle_file(tav *t, const char *path, const char *lang, const char *title, char *err, int errlen);
+/* A text subtitle source (SRT, ASS, WebVTT, or a container with such a
+ * stream) as one more track, read whole: from `url`, or through `io` (it
+ * is only used during the call). `format` as in tav_open_opts; every event
+ * is moved by `offset_us`. Returns its id, or <0. */
+int tav_add_subtitle(tav *t, const char *url, const struct tav_io *io, const char *format, int64_t offset_us,
+                     const char *lang, const char *title, int forced, int hearing_impaired, char *err, int errlen);
+/* Take a track added so (or as a file) away: nothing lists it any more, its
+ * id is not used again. Showing, it goes off. */
+int tav_remove_subtitle(tav *t, int id);
 /* Font for text subtitles that name none the file carries. */
 void tav_set_subtitle_font(tav *t, const char *path);
 

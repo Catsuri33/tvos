@@ -38,6 +38,44 @@ It owns:
 
 Not in it: any screen, controls, panel, About, chapters, or what an app is.
 
+### Two kinds of input
+
+`PlayerCommand::Open { input, start_ms }` takes a `PlayerInput`:
+
+- **`Container`**: a classic container (Matroska, MP4, MPEG-TS...) from
+  wherever it comes (a file, an `http(s)` server, HLS). The file says what is
+  in it; the tracks are its own. This is what the player screen uses.
+- **`Custom`**: the consumer says where everything comes from. A
+  `CustomInput` has an optional **video** source, an ordered list of
+  **audio** sources (a track's `index` is its place in the list; the first
+  `default`, else the first, plays first) and a list of **subtitle** sources.
+  A source (`SourceSpec`) is a URI (path, `file://`, `http(s)` with headers)
+  that is a container or a raw stream (`.hevc`, `.ac3`, `.srt`), with an
+  optional `format` hint for what the bytes don't say, an `offset_ms`, and a
+  `frame_rate` for raw video. Sources are separate files, or the same one
+  used for different streams.
+
+How a custom input is played (`engine/pipeline.rs`): each source is its own
+demuxer, read in turn, whichever is behind. Each starts at 0 on its own,
+shifted by its offset, so all are on one timeline. Only the video source and
+the audio track in use are open; the other audio sources are opened once to
+be listed (codec, channels) and again when chosen. A switch of audio is a seek
+like any track switch.
+
+**Subtitles change while it plays.** `SetSubtitles { subtitles }` replaces the
+list: sources no longer in it go, new ones are read, the others stay (same
+id), and nothing seeks. A subtitle lists the audio tracks it goes with
+(`audio`, empty: all): the list on offer is those of the audio in use, so a
+switch of audio swaps the list, and the track shown goes off if it doesn't go
+with the new sound. Every change of the list is told whole
+(`PlayerEvent::Subtitles`). A subtitle marked `default` starts shown.
+
+Limits: subtitle sources are text (SRT, ASS, WebVTT, or a container with such
+a stream), read whole when added; picture subtitles (`.sup`) aren't read.
+Raw video has no timestamps: its frames are timed from the frame rate (25 if
+none is given), it has no length (give `duration_ms`) and a seek starts over
+from the beginning, decoding and dropping up to the target.
+
 ## The Video Player API (the shell's player screen and `app.play`)
 
 What uses the Video Playback API and adds the rest, as before
@@ -51,9 +89,10 @@ and sends `PlaybackEnded` when the viewer stops.
 
 ## Removed
 
-- **Subtitle files next to the video** (`Movie.srt`, `Movie.fr.srt`...) are
-  no longer read, and `Track::external` is gone from the wire. (`tvos-av`
-  can still add a subtitle file to a title; nothing uses it.)
+- **Subtitle files discovered next to the video** (`Movie.srt`, `Movie.fr.srt`...) are
+  no longer looked for, and `Track::external` is gone from the wire. A
+  consumer that wants a subtitle file gives it as a custom input's subtitle
+  source.
 
 ## Why
 

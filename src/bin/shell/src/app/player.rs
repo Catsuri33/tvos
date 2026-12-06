@@ -135,7 +135,7 @@ impl Shell {
         self.player.linger_secs = None;
         // Frames are made at the screen's size, SDR until an HDR video opens.
         self.send_output();
-        self.services.player(PlayerCommand::Open { uri, headers, start_ms });
+        self.services.player(PlayerCommand::Open { input: PlayerInput::container(uri, headers), start_ms });
         self.revert_mode_at = None;
         self.nav.open_player();
         self.show_controls();
@@ -265,6 +265,12 @@ impl Shell {
                 }
             }
             PlayerEvent::Notice { message } => self.toast(message, 1),
+            // The subtitle tracks on offer changed while it plays.
+            PlayerEvent::Subtitles { tracks } => {
+                if let Some(info) = self.player.info.as_mut() {
+                    info.subtitle_tracks = tracks;
+                }
+            }
             PlayerEvent::Stats { stats } => self.player.stats = Some(stats),
             PlayerEvent::Opened { info } => {
                 // Only for the title being opened: one the user already

@@ -182,7 +182,7 @@ fn tick_loop(inner: Arc<Inner>) {
 fn command_loop(inner: Arc<Inner>, titles: Arc<AtomicU64>, rx: std::sync::mpsc::Receiver<(u64, PlayerCommand)>) {
     for (title, cmd) in rx {
         match cmd {
-            PlayerCommand::Open { uri, headers, start_ms } => open(&inner, &titles, title, uri, headers, start_ms),
+            PlayerCommand::Open { input, start_ms } => open(&inner, &titles, title, input, start_ms),
             PlayerCommand::Output { width, height, signal, planes } => {
                 *inner.out_size.lock().unwrap() = Some((width, height, signal, planes));
                 if let Some(s) = inner.session.lock().unwrap().as_ref() {
@@ -240,6 +240,12 @@ fn command_loop(inner: Arc<Inner>, titles: Arc<AtomicU64>, rx: std::sync::mpsc::
                     s.select(TrackReq::Subtitle(index));
                 }
             }
+            PlayerCommand::SetSubtitles { subtitles } => {
+                // No seek: the list changes under the picture.
+                if let Some(s) = inner.session.lock().unwrap().as_ref() {
+                    s.sh.track_req.lock().unwrap().push(TrackReq::Subtitles(subtitles));
+                }
+            }
             PlayerCommand::Volume { output, percent } => {
                 if let Some(s) = inner.session.lock().unwrap().as_ref() {
                     let ours = s.sh.output.lock().unwrap().as_ref().is_some_and(|o| o.id == output && o.software_volume);
@@ -255,7 +261,8 @@ fn command_loop(inner: Arc<Inner>, titles: Arc<AtomicU64>, rx: std::sync::mpsc::
     log::info!("playback closed");
 }
 
-fn open(inner: &Arc<Inner>, titles: &Arc<AtomicU64>, title: u64, uri: String, headers: Vec<(String, String)>, start_ms: u64) {
+fn open(inner: &Arc<Inner>, titles: &Arc<AtomicU64>, title: u64, input: PlayerInput, start_ms: u64) {
+    let uri = input.uri();
     let closed: Cancel = {
         let titles = titles.clone();
         Arc::new(move || titles.load(Ordering::SeqCst) != title)
@@ -264,7 +271,7 @@ fn open(inner: &Arc<Inner>, titles: &Arc<AtomicU64>, title: u64, uri: String, he
     *inner.progress_at.lock().unwrap() = None;
     inner.send(PlayerEvent::State { state: PlaybackState::Opening });
     let emit = inner.emit.clone();
-    match Session::open(&uri, headers, closed.clone(), emit) {
+    match Session::open(&input, closed.clone(), emit) {
         Ok(s) => {
             let i = &s.info;
             log::info!(
