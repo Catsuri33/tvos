@@ -69,6 +69,19 @@ fn refused_certificate(e: &(dyn std::error::Error + 'static)) -> bool {
         .is_some_and(refused_certificate)
 }
 
+/// What [`Client::get_cached`] got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fetched {
+    /// The copy kept is current.
+    NotModified,
+    /// A new copy, its ETag if it has one, and the URL that answered.
+    Body {
+        bytes: Vec<u8>,
+        etag: Option<String>,
+        url: String,
+    },
+}
+
 /// Connections are kept open between requests; cheap to clone.
 #[derive(Clone)]
 pub struct Client {
@@ -92,6 +105,61 @@ impl Client {
     /// GET; at most `limit` bytes.
     pub fn get(&self, url: &str, headers: &Headers, limit: u64) -> Result<Vec<u8>, Error> {
         read(with(self.agent.get(url), headers).call()?, limit)
+    }
+
+    /// GET; at most `limit` bytes, telling `progress` how many have come
+    /// so far as they come (a download's progress bar).
+    pub fn get_progress(
+        &self,
+        url: &str,
+        headers: &Headers,
+        limit: u64,
+        mut progress: impl FnMut(u64),
+    ) -> Result<Vec<u8>, Error> {
+        let r = with(self.agent.get(url), headers).call()?;
+        let mut reader = r.into_reader().take(limit + 1);
+        let mut out = Vec::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| Error::Network(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+            if out.len() as u64 > limit {
+                return Err(Error::TooLarge);
+            }
+            progress(out.len() as u64);
+        }
+        Ok(out)
+    }
+
+    /// GET, unless what is kept is still current: `etag` is the one it was
+    /// sent with (`If-None-Match`).
+    pub fn get_cached(
+        &self,
+        url: &str,
+        headers: &Headers,
+        limit: u64,
+        etag: Option<&str>,
+    ) -> Result<Fetched, Error> {
+        let mut r = with(self.agent.get(url), headers);
+        if let Some(e) = etag {
+            r = r.set("If-None-Match", e);
+        }
+        let r = r.call()?;
+        if r.status() == 304 {
+            return Ok(Fetched::NotModified);
+        }
+        let etag = r.header("ETag").map(String::from);
+        let located = r.get_url().to_string();
+        Ok(Fetched::Body {
+            bytes: read(r, limit)?,
+            etag,
+            url: located,
+        })
     }
 
     /// GET, with the URL that answered: another one after a redirect.
