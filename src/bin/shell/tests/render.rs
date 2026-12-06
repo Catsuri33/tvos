@@ -160,5 +160,10 @@ fn a_tile_moved_along_home_stays_there() {
     render("home-move", "boot hold ok right ok");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render");
     let saved = std::fs::read_to_string(dir.join("data-home-move/settings.toml")).unwrap();
-    assert!(saved.contains("home_order = [\n    \"tvos.settings\",\n    \"tvos.files\",\n    \"tvos.catalog\",\n]"), "{saved}");
+    assert!(
+        saved.contains(
+            "home_order = [\n    \"tvos.settings\",\n    \"tvos.files\",\n    \"tvos.catalog\",\n]"
+        ),
+        "{saved}"
+    );
 }

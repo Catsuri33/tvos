@@ -15,7 +15,14 @@ fn render(name: &str, script: &str) -> (PathBuf, String) {
         .args(["--headless", "--data", &dir.join("data").to_string_lossy()])
         .args(["--script", &format!("{script} shot:{}", out.display())])
         .env("TVOS_POLICY_DIR", repo.join("policy"))
-        .env("TVOS_APPS_DIRS", format!("{}:{}", repo.join("src/apps").display(), dir.join("apps").display()))
+        .env(
+            "TVOS_APPS_DIRS",
+            format!(
+                "{}:{}",
+                repo.join("src/apps").display(),
+                dir.join("apps").display()
+            ),
+        )
         .output()
         .expect("run tvos-catalog");
     assert!(run.status.success());
@@ -51,7 +58,11 @@ fn installs_an_app_that_isnt() {
 fn updates_or_removes_an_app_that_is() {
     let (p, _) = render("update", "installed:tvos.jellyfin@0.0.1 right");
     assert_eq!(pixel(&p, ROW_1.0, ROW_1.1), WHITE, "Update first");
-    assert_ne!(pixel(&p, ROW_2.0, ROW_2.1), [0x0B, 0x0D, 0x10], "then Remove");
+    assert_ne!(
+        pixel(&p, ROW_2.0, ROW_2.1),
+        [0x0B, 0x0D, 0x10],
+        "then Remove"
+    );
 
     // Removing asks for OK twice.
     let current = format!("installed:tvos.jellyfin@{}", jellyfin_version());
@@ -64,12 +75,19 @@ fn updates_or_removes_an_app_that_is() {
 /// The version catalog.toml offers.
 fn jellyfin_version() -> String {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let p = tvos_policy_version(&std::fs::read_to_string(repo.join("policy/catalog.toml")).unwrap());
+    let p =
+        tvos_policy_version(&std::fs::read_to_string(repo.join("policy/catalog.toml")).unwrap());
     p.expect("a version for tvos.jellyfin")
 }
 
 fn tvos_policy_version(text: &str) -> Option<String> {
     let start = text.find("id = \"tvos.jellyfin\"")?;
-    let line = text[start..].lines().find(|l| l.starts_with("version = "))?;
-    Some(line.trim_start_matches("version = ").trim_matches('"').to_string())
+    let line = text[start..]
+        .lines()
+        .find(|l| l.starts_with("version = "))?;
+    Some(
+        line.trim_start_matches("version = ")
+            .trim_matches('"')
+            .to_string(),
+    )
 }

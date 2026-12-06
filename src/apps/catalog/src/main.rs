@@ -137,7 +137,12 @@ fn main() {
                 return true;
             }
             if let Some(id) = step.strip_prefix("busy:") {
-                with(|c| c.job = Some(Job { id: id.into(), what: Do::Install }));
+                with(|c| {
+                    c.job = Some(Job {
+                        id: id.into(),
+                        what: Do::Install,
+                    })
+                });
                 return true;
             }
             false
@@ -193,12 +198,17 @@ impl Catalog {
 
     /// The app of the catalogue as the system has it, if it does.
     fn installed(&self, id: &str) -> Option<&AppInfo> {
-        self.installed.as_ref()?.iter().find(|a| a.id == id && a.error.is_none())
+        self.installed
+            .as_ref()?
+            .iter()
+            .find(|a| a.id == id && a.error.is_none())
     }
 
     /// What the focused app's page offers, in order.
     fn actions(&self) -> Vec<Do> {
-        let Some(a) = self.focused() else { return vec![] };
+        let Some(a) = self.focused() else {
+            return vec![];
+        };
         if self.job.is_some() || self.installed.is_none() {
             return vec![];
         }
@@ -271,14 +281,20 @@ impl Catalog {
 
     /// Install, update or remove the focused app.
     fn start(&mut self, what: Do) {
-        let Some(a) = self.focused().cloned() else { return };
+        let Some(a) = self.focused().cloned() else {
+            return;
+        };
         let Some(apps_dir) = self.apps_dir.clone() else {
-            self.app.flash("This system has no folder for installed apps", Tone::Warning);
+            self.app.flash(
+                "This system has no folder for installed apps",
+                Tone::Warning,
+            );
             return;
         };
         let installed = self.installed(&a.id).cloned();
         if installed.as_ref().is_some_and(|i| i.running) {
-            self.app.flash(format!("Close {} first", a.name), Tone::Info);
+            self.app
+                .flash(format!("Close {} first", a.name), Tone::Info);
             return;
         }
         if what == Do::Remove && !self.confirm {
@@ -286,7 +302,10 @@ impl Catalog {
             return;
         }
         self.confirm = false;
-        self.job = Some(Job { id: a.id.clone(), what });
+        self.job = Some(Job {
+            id: a.id.clone(),
+            what,
+        });
         self.on_page = false;
         log::info!("catalog: {what:?} {} {}", a.id, a.version);
         if tvos_app::headless() {
@@ -297,9 +316,13 @@ impl Catalog {
             .name("install".into())
             .spawn(move || {
                 let r = match what {
-                    Do::Install | Do::Update => install::download(&a).and_then(|p| install::install(&a, &p, &apps_dir, current.as_deref())).map(|_| ()),
+                    Do::Install | Do::Update => install::download(&a)
+                        .and_then(|p| install::install(&a, &p, &apps_dir, current.as_deref()))
+                        .map(|_| ()),
                     Do::Remove => match &current {
-                        Some(dir) => install::remove(&a.id, dir, &apps_dir, &tvos_settings::data_dir()),
+                        Some(dir) => {
+                            install::remove(&a.id, dir, &apps_dir, &tvos_settings::data_dir())
+                        }
                         None => Ok(()),
                     },
                 };
@@ -328,7 +351,8 @@ impl Catalog {
                     Do::Update => "update",
                     Do::Remove => "remove",
                 };
-                self.app.notify(format!("Couldn't {verb} {}: {e}", a.name), Tone::Warning);
+                self.app
+                    .notify(format!("Couldn't {verb} {}: {e}", a.name), Tone::Warning);
             }
         }
     }
@@ -347,7 +371,14 @@ impl Catalog {
             Some("search") => icons.get_search(),
             _ => icons.get_grid(),
         };
-        let apps: Vec<NavEntry> = self.offered().iter().map(|a| NavEntry { label: a.name.as_str().into(), icon: icon(a.icon.as_deref()) }).collect();
+        let apps: Vec<NavEntry> = self
+            .offered()
+            .iter()
+            .map(|a| NavEntry {
+                label: a.name.as_str().into(),
+                icon: icon(a.icon.as_deref()),
+            })
+            .collect();
         update_model(&self.m_apps, apps);
         ui.set_selected(self.focus as i32);
         ui.set_on_page(self.on_page);
@@ -368,7 +399,16 @@ impl Catalog {
         ui.set_has_app(true);
         ui.set_name(a.name.as_str().into());
         ui.set_summary(a.summary.as_str().into());
-        ui.set_details(format!("Version {}  ·  {}  ·  {}  ·  {}", a.version, size(a.size), a.publisher, a.license).into());
+        ui.set_details(
+            format!(
+                "Version {}  ·  {}  ·  {}  ·  {}",
+                a.version,
+                size(a.size),
+                a.publisher,
+                a.license
+            )
+            .into(),
+        );
         ui.set_description(a.description.as_str().into());
         ui.set_homepage(a.homepage.as_str().into());
         ui.set_tile_color(slint::Color::from_rgb_u8(
@@ -396,7 +436,13 @@ impl Catalog {
             _ if self.installed.is_none() => (String::new(), 0),
             (_, None) => ("Not installed".into(), 0),
             (_, Some(i)) if i.source == AppSource::System => ("Part of the system".into(), 1),
-            (_, Some(i)) if i.version != a.version => (format!("Version {} installed  ·  {} available", i.version, a.version), 2),
+            (_, Some(i)) if i.version != a.version => (
+                format!(
+                    "Version {} installed  ·  {} available",
+                    i.version, a.version
+                ),
+                2,
+            ),
             (_, Some(_)) => ("Installed".into(), 1),
         };
         ui.set_status(status.into());
@@ -406,7 +452,13 @@ impl Catalog {
             .actions()
             .iter()
             .map(|d| match d {
-                Do::Install => SettingRow { label: "Install".into(), value: size(a.size).into(), icon: icons.get_check(), kind: 3, ..Default::default() },
+                Do::Install => SettingRow {
+                    label: "Install".into(),
+                    value: size(a.size).into(),
+                    icon: icons.get_check(),
+                    kind: 3,
+                    ..Default::default()
+                },
                 Do::Update => SettingRow {
                     label: format!("Update to {}", a.version).into(),
                     value: size(a.size).into(),
@@ -415,8 +467,13 @@ impl Catalog {
                     ..Default::default()
                 },
                 Do::Remove => SettingRow {
-                    label: if self.confirm { "Press OK again to remove it and its data".into() } else { "Remove".into() },
-                    description: "Also removes what it keeps on the box: sign-ins and settings.".into(),
+                    label: if self.confirm {
+                        "Press OK again to remove it and its data".into()
+                    } else {
+                        "Remove".into()
+                    },
+                    description: "Also removes what it keeps on the box: sign-ins and settings."
+                        .into(),
                     icon: icons.get_alert(),
                     kind: 3,
                     tone: 3,

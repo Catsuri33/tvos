@@ -47,10 +47,14 @@ fn disk(e: std::io::Error) -> Error {
 /// Download `app`'s package: exactly its size, at most.
 pub fn download(app: &CatalogApp) -> Result<Vec<u8>, Error> {
     let client = tvos_http::Client::new(Duration::from_secs(10), Duration::from_secs(600));
-    let bytes = client.get(&app.url, &Vec::new(), app.size).map_err(|e| match e {
-        tvos_http::Error::TooLarge => Error::Mismatch(format!("larger than {} bytes", app.size)),
-        e => Error::Network(e.to_string()),
-    })?;
+    let bytes = client
+        .get(&app.url, &Vec::new(), app.size)
+        .map_err(|e| match e {
+            tvos_http::Error::TooLarge => {
+                Error::Mismatch(format!("larger than {} bytes", app.size))
+            }
+            e => Error::Network(e.to_string()),
+        })?;
     verify(app, &bytes)?;
     Ok(bytes)
 }
@@ -58,7 +62,11 @@ pub fn download(app: &CatalogApp) -> Result<Vec<u8>, Error> {
 /// The package is the one catalog.toml names.
 pub fn verify(app: &CatalogApp, bytes: &[u8]) -> Result<(), Error> {
     if bytes.len() as u64 != app.size {
-        return Err(Error::Mismatch(format!("{} bytes instead of {}", bytes.len(), app.size)));
+        return Err(Error::Mismatch(format!(
+            "{} bytes instead of {}",
+            bytes.len(),
+            app.size
+        )));
     }
     let sum = sha256(bytes);
     if sum != app.sha256 {
@@ -68,17 +76,28 @@ pub fn verify(app: &CatalogApp, bytes: &[u8]) -> Result<(), Error> {
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Install `app` from its verified package into `apps_dir`, replacing a
 /// version already there (`current`, its folder). Returns where it is.
-pub fn install(app: &CatalogApp, package: &[u8], apps_dir: &Path, current: Option<&Path>) -> Result<PathBuf, Error> {
+pub fn install(
+    app: &CatalogApp,
+    package: &[u8],
+    apps_dir: &Path,
+    current: Option<&Path>,
+) -> Result<PathBuf, Error> {
     if let Some(c) = current {
         inside(c, apps_dir)?;
     }
     fs::create_dir_all(apps_dir).map_err(disk)?;
-    let target = current.map(Path::to_path_buf).unwrap_or_else(|| apps_dir.join(&app.id));
+    let target = current
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| apps_dir.join(&app.id));
     let staging = apps_dir.join(format!(".{}.new", app.id));
     let old = apps_dir.join(format!(".{}.old", app.id));
     for leftover in [&staging, &old] {
@@ -125,11 +144,17 @@ pub fn remove(id: &str, dir: &Path, apps_dir: &Path, data: &Path) -> Result<(), 
 /// `dir` is a folder right inside `apps_dir`: the Catalogue never touches
 /// anything else (a system app, or a path a manifest made up).
 fn inside(dir: &Path, apps_dir: &Path) -> Result<(), Error> {
-    let ok = dir.parent() == Some(apps_dir) && dir.file_name().is_some_and(|n| !n.to_string_lossy().starts_with('.'));
+    let ok = dir.parent() == Some(apps_dir)
+        && dir
+            .file_name()
+            .is_some_and(|n| !n.to_string_lossy().starts_with('.'));
     if ok {
         Ok(())
     } else {
-        Err(Error::Disk(format!("{} isn't an installed app's folder", dir.display())))
+        Err(Error::Disk(format!(
+            "{} isn't an installed app's folder",
+            dir.display()
+        )))
     }
 }
 
@@ -142,8 +167,14 @@ fn unpack(package: &[u8], dir: &Path) -> Result<(), Error> {
     for entry in archive.entries().map_err(bad)? {
         let mut entry = entry.map_err(bad)?;
         let path = entry.path().map_err(bad)?.into_owned();
-        if path.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
-            return Err(Error::Package(format!("{} is outside the package", path.display())));
+        if path
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+        {
+            return Err(Error::Package(format!(
+                "{} is outside the package",
+                path.display()
+            )));
         }
         let to = dir.join(&path);
         match entry.header().entry_type() {
@@ -157,7 +188,12 @@ fn unpack(package: &[u8], dir: &Path) -> Result<(), Error> {
                     fs::create_dir_all(parent).map_err(disk)?;
                 }
                 let exec = entry.header().mode().map_err(bad)? & 0o111 != 0;
-                let mut out = OpenOptions::new().write(true).create_new(true).mode(if exec { 0o755 } else { 0o644 }).open(&to).map_err(disk)?;
+                let mut out = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(if exec { 0o755 } else { 0o644 })
+                    .open(&to)
+                    .map_err(disk)?;
                 let mut buf = [0u8; 64 * 1024];
                 loop {
                     let n = entry.read(&mut buf).map_err(bad)?;
@@ -168,7 +204,12 @@ fn unpack(package: &[u8], dir: &Path) -> Result<(), Error> {
                 }
                 out.sync_all().map_err(disk)?;
             }
-            other => return Err(Error::Package(format!("{} is a {other:?}, not a file or a folder", path.display()))),
+            other => {
+                return Err(Error::Package(format!(
+                    "{} is a {other:?}, not a file or a folder",
+                    path.display()
+                )))
+            }
         }
     }
     Ok(())
@@ -182,10 +223,16 @@ fn check(app: &CatalogApp, dir: &Path) -> Result<(), Error> {
         return Err(Error::Package(format!("it is {}, not {}", m.id, app.id)));
     }
     if m.version != app.version {
-        return Err(Error::Package(format!("it is version {}, not {}", m.version, app.version)));
+        return Err(Error::Package(format!(
+            "it is version {}, not {}",
+            m.version, app.version
+        )));
     }
     if !m.exec.starts_with(dir) || !m.exec.is_file() {
-        return Err(Error::Package(format!("its program {} isn't in the package", m.exec.display())));
+        return Err(Error::Package(format!(
+            "its program {} isn't in the package",
+            m.exec.display()
+        )));
     }
     Ok(())
 }
@@ -204,7 +251,10 @@ mod tests {
     /// A package of `files` (path, mode, contents), as tools/package.sh
     /// makes them.
     fn package(files: &[(&str, u32, &[u8])]) -> Vec<u8> {
-        let mut b = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        let mut b = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::fast(),
+        ));
         for (path, mode, data) in files {
             let mut h = tar::Header::new_gnu();
             h.set_size(data.len() as u64);
@@ -242,21 +292,42 @@ mod tests {
     fn installs_updates_and_removes() {
         let root = tmp("install");
         let (apps, data) = (root.join("apps"), root.join("data"));
-        let v1 = package(&[("app.toml", 0o644, manifest("org.example.movies", "1.0.0").as_bytes()), ("bin/movies", 0o755, b"#!/bin/sh\n")]);
+        let v1 = package(&[
+            (
+                "app.toml",
+                0o644,
+                manifest("org.example.movies", "1.0.0").as_bytes(),
+            ),
+            ("bin/movies", 0o755, b"#!/bin/sh\n"),
+        ]);
         let app = entry("org.example.movies", "1.0.0", &v1);
         verify(&app, &v1).unwrap();
         let dir = install(&app, &v1, &apps, None).unwrap();
         assert_eq!(dir, apps.join("org.example.movies"));
-        let mode = |p: &Path| std::os::unix::fs::PermissionsExt::mode(&fs::metadata(p).unwrap().permissions()) & 0o7777;
+        let mode = |p: &Path| {
+            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(p).unwrap().permissions())
+                & 0o7777
+        };
         assert_eq!(mode(&dir.join("bin/movies")), 0o755);
         assert_eq!(mode(&dir.join("app.toml")), 0o644);
 
         // An update replaces the folder, wherever it is.
-        let v2 = package(&[("app.toml", 0o644, manifest("org.example.movies", "1.1.0").as_bytes()), ("bin/movies", 0o755, b"v2")]);
+        let v2 = package(&[
+            (
+                "app.toml",
+                0o644,
+                manifest("org.example.movies", "1.1.0").as_bytes(),
+            ),
+            ("bin/movies", 0o755, b"v2"),
+        ]);
         let app2 = entry("org.example.movies", "1.1.0", &v2);
         assert_eq!(install(&app2, &v2, &apps, Some(&dir)).unwrap(), dir);
         assert_eq!(fs::read(dir.join("bin/movies")).unwrap(), b"v2");
-        assert_eq!(fs::read_dir(&apps).unwrap().count(), 1, "no staging or old folder left");
+        assert_eq!(
+            fs::read_dir(&apps).unwrap().count(),
+            1,
+            "no staging or old folder left"
+        );
 
         fs::create_dir_all(data.join("app-data/org.example.movies")).unwrap();
         fs::create_dir_all(data.join("content")).unwrap();
@@ -271,34 +342,79 @@ mod tests {
     fn refuses_what_the_catalogue_doesnt_name() {
         let root = tmp("refuse");
         let apps = root.join("apps");
-        let good = package(&[("app.toml", 0o644, manifest("org.example.movies", "1.0.0").as_bytes()), ("bin/movies", 0o755, b"x")]);
+        let good = package(&[
+            (
+                "app.toml",
+                0o644,
+                manifest("org.example.movies", "1.0.0").as_bytes(),
+            ),
+            ("bin/movies", 0o755, b"x"),
+        ]);
         let app = entry("org.example.movies", "1.0.0", &good);
         let mut tampered = good.clone();
         *tampered.last_mut().unwrap() ^= 1;
-        assert!(matches!(verify(&app, &tampered), Err(Error::Mismatch(_))), "another SHA-256");
-        assert!(matches!(verify(&app, &good[1..]), Err(Error::Mismatch(_))), "another size");
+        assert!(
+            matches!(verify(&app, &tampered), Err(Error::Mismatch(_))),
+            "another SHA-256"
+        );
+        assert!(
+            matches!(verify(&app, &good[1..]), Err(Error::Mismatch(_))),
+            "another size"
+        );
 
         let refused = |files: &[(&str, u32, &[u8])], id: &str, version: &str| {
             let p = package(files);
             let r = install(&entry(id, version, &p), &p, &apps, None);
             assert!(matches!(r, Err(Error::Package(_))), "{r:?}");
-            assert_eq!(fs::read_dir(&apps).unwrap().count(), 0, "nothing left behind");
+            assert_eq!(
+                fs::read_dir(&apps).unwrap().count(),
+                0,
+                "nothing left behind"
+            );
         };
         let m = manifest("org.example.movies", "1.0.0");
-        refused(&[("app.toml", 0o644, m.as_bytes()), ("bin/movies", 0o755, b"x")], "org.example.other", "1.0.0");
-        refused(&[("app.toml", 0o644, m.as_bytes()), ("bin/movies", 0o755, b"x")], "org.example.movies", "2.0.0");
-        refused(&[("app.toml", 0o644, m.as_bytes())], "org.example.movies", "1.0.0");
+        refused(
+            &[
+                ("app.toml", 0o644, m.as_bytes()),
+                ("bin/movies", 0o755, b"x"),
+            ],
+            "org.example.other",
+            "1.0.0",
+        );
+        refused(
+            &[
+                ("app.toml", 0o644, m.as_bytes()),
+                ("bin/movies", 0o755, b"x"),
+            ],
+            "org.example.movies",
+            "2.0.0",
+        );
+        refused(
+            &[("app.toml", 0o644, m.as_bytes())],
+            "org.example.movies",
+            "1.0.0",
+        );
         let outside = manifest("org.example.movies", "1.0.0").replace("bin/movies", "/usr/bin/sh");
-        refused(&[("app.toml", 0o644, outside.as_bytes())], "org.example.movies", "1.0.0");
+        refused(
+            &[("app.toml", 0o644, outside.as_bytes())],
+            "org.example.movies",
+            "1.0.0",
+        );
 
         // A link in the archive.
-        let mut b = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        let mut b = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::fast(),
+        ));
         let mut h = tar::Header::new_gnu();
         h.set_entry_type(tar::EntryType::Symlink);
         h.set_size(0);
         b.append_link(&mut h, "app.toml", "/etc/passwd").unwrap();
         let p = b.into_inner().unwrap().finish().unwrap();
-        assert!(matches!(install(&entry("org.example.movies", "1.0.0", &p), &p, &apps, None), Err(Error::Package(_))));
+        assert!(matches!(
+            install(&entry("org.example.movies", "1.0.0", &p), &p, &apps, None),
+            Err(Error::Package(_))
+        ));
         let _ = fs::remove_dir_all(&root);
     }
 

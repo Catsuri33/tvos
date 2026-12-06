@@ -770,9 +770,29 @@ impl CatalogPolicy {
 
     fn validate(&self, path: &Path) -> Result<()> {
         for (n, a) in self.apps.iter().enumerate() {
-            let bad = |m: String| Err(invalid(path, format!("app {}: {m}", if a.id.is_empty() { (n + 1).to_string() } else { a.id.clone() })));
-            if a.id.is_empty() || !a.id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')) || a.id.starts_with('.') {
-                return bad("id must be letters, digits, '.', '-' or '_', not starting with '.'".into());
+            let bad = |m: String| {
+                Err(invalid(
+                    path,
+                    format!(
+                        "app {}: {m}",
+                        if a.id.is_empty() {
+                            (n + 1).to_string()
+                        } else {
+                            a.id.clone()
+                        }
+                    ),
+                ))
+            };
+            if a.id.is_empty()
+                || !a
+                    .id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                || a.id.starts_with('.')
+            {
+                return bad(
+                    "id must be letters, digits, '.', '-' or '_', not starting with '.'".into(),
+                );
             }
             if self.apps[..n].iter().any(|o| o.id == a.id) {
                 return bad("listed twice".into());
@@ -783,13 +803,23 @@ impl CatalogPolicy {
             if !a.url.starts_with("https://") {
                 return bad("url must be https://".into());
             }
-            if a.sha256.len() != 64 || !a.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+            if a.sha256.len() != 64
+                || !a
+                    .sha256
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            {
                 return bad("sha256 must be 64 lowercase hex digits".into());
             }
             if a.size == 0 || a.size > CATALOG_MAX_SIZE {
-                return bad(format!("size must be between 1 and {CATALOG_MAX_SIZE} bytes"));
+                return bad(format!(
+                    "size must be between 1 and {CATALOG_MAX_SIZE} bytes"
+                ));
             }
-            if a.color.len() != 7 || !a.color.starts_with('#') || !a.color[1..].chars().all(|c| c.is_ascii_hexdigit()) {
+            if a.color.len() != 7
+                || !a.color.starts_with('#')
+                || !a.color[1..].chars().all(|c| c.is_ascii_hexdigit())
+            {
                 return bad("color must be #RRGGBB".into());
             }
         }
@@ -808,8 +838,14 @@ mod tests {
     #[test]
     fn catalog_from_the_repository_and_what_it_refuses() {
         let c = CatalogPolicy::load_from(&repo_policy().join("catalog.toml")).unwrap();
-        let j = c.get("tvos.jellyfin").expect("Jellyfin is in the catalogue");
-        assert!(j.url.contains(&format!("/v{}/", j.version)), "the URL is the release of the version: {}", j.url);
+        let j = c
+            .get("tvos.jellyfin")
+            .expect("Jellyfin is in the catalogue");
+        assert!(
+            j.url.contains(&format!("/v{}/", j.version)),
+            "the URL is the release of the version: {}",
+            j.url
+        );
 
         let entry = |field: &str, value: &str| {
             let mut fields = vec![
@@ -822,7 +858,10 @@ mod tests {
                 ("license", "\"MIT\""),
                 ("version", "\"1.0.0\""),
                 ("url", "\"https://example.com/m.tar.gz\""),
-                ("sha256", "\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\""),
+                (
+                    "sha256",
+                    "\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"",
+                ),
                 ("size", "10"),
                 ("color", "\"#336699\""),
                 ("mono", "\"Mo\""),
@@ -834,7 +873,10 @@ mod tests {
             CatalogPolicy::parse(Path::new("catalog.toml"), &format!("[[app]]\n{body}"))
         };
         assert!(entry("name", "\"Movies\"").is_ok());
-        assert!(entry("url", "\"http://example.com/m.tar.gz\"").is_err(), "plain HTTP");
+        assert!(
+            entry("url", "\"http://example.com/m.tar.gz\"").is_err(),
+            "plain HTTP"
+        );
         assert!(entry("sha256", "\"E3B0\"").is_err(), "not a SHA-256");
         assert!(entry("size", "0").is_err());
         assert!(entry("size", "999999999999").is_err(), "too large");
@@ -842,7 +884,10 @@ mod tests {
         assert!(entry("id", "\".hidden\"").is_err());
         assert!(entry("color", "\"blue\"").is_err());
         let twice = "[[app]]\nid = \"a\"\nname = \"A\"\nsummary = \"\"\ndescription = \"\"\npublisher = \"\"\nhomepage = \"\"\nlicense = \"\"\nversion = \"1\"\nurl = \"https://x/a\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\nsize = 1\ncolor = \"#000000\"\nmono = \"A\"\n";
-        assert!(CatalogPolicy::parse(Path::new("catalog.toml"), &format!("{twice}{twice}")).is_err(), "listed twice");
+        assert!(
+            CatalogPolicy::parse(Path::new("catalog.toml"), &format!("{twice}{twice}")).is_err(),
+            "listed twice"
+        );
     }
 
     #[test]
