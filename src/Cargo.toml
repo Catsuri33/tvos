@@ -17,7 +17,7 @@ members = [
     "lib/app-build",
     "apps/files",
     "apps/settings",
-    "apps/catalog",
+    "apps/store",
     "bin/init",
     "bin/shell",
     "bin/player",

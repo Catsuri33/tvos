@@ -104,7 +104,7 @@ impl Shell {
         self.home_rows_changed();
     }
 
-    /// The installed apps changed (the Catalogue): read the folders again
+    /// The installed apps changed (the App Store): read the folders again
     /// and redraw every tile, since an updated app may have a new picture.
     pub(super) fn apps_reload(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };

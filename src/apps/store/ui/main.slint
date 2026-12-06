@@ -1,0 +1,67 @@
+// The App Store's window: its screen on the design system's ground.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { StoreScreen, CardData, ButtonData, RepoRow } from "screen.slint";
+
+export { Icons, CardData, ButtonData, RepoRow }
+
+export component StoreWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: Theme.ground;
+    default-font-family: Theme.ui-font;
+
+    in property <bool> reduce-motion;
+    in property <bool> active: true;
+    in property <int> screen;
+    in property <string> subtitle;
+    in property <[CardData]> cards;
+    in property <int> focused;
+    in property <string> empty-text;
+    in property <string> name;
+    in property <string> summary;
+    in property <[string]> facts;
+    in property <string> description;
+    in property <string> source;
+    in property <string> warning;
+    in property <CardData> tile;
+    in property <string> status;
+    in property <int> status-tone;
+    in property <float> progress: -1;
+    in property <[ButtonData]> buttons;
+    in property <int> button;
+    in property <[image]> shots;
+    in property <[RepoRow]> repos;
+    in property <int> repo-row;
+
+    init => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+    changed reduce-motion => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+
+    StoreScreen {
+        active: root.active;
+        screen: root.screen;
+        subtitle: root.subtitle;
+        cards: root.cards;
+        focused: root.focused;
+        empty-text: root.empty-text;
+        name: root.name;
+        summary: root.summary;
+        facts: root.facts;
+        description: root.description;
+        source: root.source;
+        warning: root.warning;
+        tile: root.tile;
+        status: root.status;
+        status-tone: root.status-tone;
+        progress: root.progress;
+        buttons: root.buttons;
+        button: root.button;
+        shots: root.shots;
+        repos: root.repos;
+        repo-row: root.repo-row;
+    }
+}

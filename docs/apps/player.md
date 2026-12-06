@@ -100,7 +100,7 @@ headers: vec![("Authorization".into(), format!("MediaBrowser Token=\"{token}\"")
 ```
 
 Jellyfin ([DimMarr/tvos-jellyfin](https://github.com/DimMarr/tvos-jellyfin),
-installed from the Catalogue) plays this way, and tells its server where
+installed from the App Store) plays this way, and tells its server where
 the viewer is from `PlaybackProgress` and `PlaybackEnded`. It fetches the
 title's genres, people, chapters and poster first, for About and Chapters
 (its `src/playing.rs`).

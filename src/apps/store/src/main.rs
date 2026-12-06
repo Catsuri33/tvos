@@ -1,0 +1,1421 @@
+//! App Store: installs, updates and removes apps from repositories. A
+//! system app (decisions 0022, 0028 and 0029).
+//!
+//! A repository is a `tvos-repo.toml` that lists apps (repo.rs); the
+//! system's are in policy/store.toml, the viewer's in the store's data
+//! folder (`repositories.json`). Each app's latest GitHub release says its
+//! version and its package (package.rs), which is downloaded, checked and
+//! unpacked into the installed apps' folder (install.rs). An installed app
+//! remembers its repository (`installed.json`), so its updates never come
+//! from another.
+//!
+//! Repository files and pictures are kept on disk with their ETag
+//! (fetch.rs): the store opens with what it had, then refreshes. What is
+//! installed comes from the shell (the system API's `Apps` news); once an
+//! app is in place, the shell reads the apps' folders again and Home shows
+//! it. Everything that waits on the network runs on a thread.
+
+mod fetch;
+mod install;
+mod package;
+mod repo;
+
+slint::include_modules!();
+
+use fetch::Cache;
+use package::Release;
+use repo::{Index, StoreApp};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use tvos_app::{
+    Action, App, AppInfo, AppSource, Event, SystemEvent, SystemRequest, TextLayout, TextRequest,
+    Tone,
+};
+use tvos_policy::{AppsPolicy, StorePolicy};
+
+/// This system's version, for an app's `min_os`.
+const OS_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Grid columns (as screen.slint).
+const COLS: usize = 4;
+
+/// Pictures are scaled down to these (a tile, a screenshot).
+const TILE_PX: (u32, u32) = (624, 351);
+const SHOT_PX: (u32, u32) = (800, 450);
+
+/// A repository the store reads.
+#[derive(Debug, Clone)]
+struct Repository {
+    /// As typed or as policy/store.toml has it: what identifies it.
+    location: String,
+    url: Result<String, String>,
+    /// From policy/store.toml: the viewer can't remove it.
+    builtin: bool,
+    /// The last copy read (kept on disk, or fresh).
+    index: Option<Index>,
+    /// Why the last refresh failed.
+    error: Option<String>,
+    loading: bool,
+}
+
+impl Repository {
+    fn new(location: &str, builtin: bool) -> Self {
+        Repository {
+            location: location.into(),
+            url: repo::locate(location),
+            builtin,
+            index: None,
+            error: None,
+            loading: false,
+        }
+    }
+
+    fn name(&self) -> String {
+        self.index
+            .as_ref()
+            .map(|i| i.name.clone())
+            .unwrap_or_else(|| self.location.clone())
+    }
+}
+
+/// A card of the grid.
+#[derive(Debug, Clone, PartialEq)]
+enum Item {
+    /// An app, by its repository's location.
+    App(String, StoreApp),
+    /// Installed from a repository that no longer lists it.
+    Unlisted(String),
+    Repositories,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Screen {
+    Grid,
+    /// An app's page: its repository's location, its id.
+    App(String, String),
+    Unlisted(String),
+    Repositories,
+}
+
+/// An app's latest release, being looked up or as it was.
+#[derive(Debug, Clone, PartialEq)]
+enum Lookup {
+    Looking,
+    Found(Release),
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Do {
+    Install,
+    Update,
+    Remove,
+}
+
+/// An install, update or removal under way.
+#[derive(Debug, Clone, PartialEq)]
+struct Job {
+    id: String,
+    what: Do,
+    done: u64,
+    total: u64,
+}
+
+struct Store {
+    app: App,
+    ui: slint::Weak<StoreWindow>,
+    cache: Cache,
+    repos: Vec<Repository>,
+    /// System apps' ids: a repository can't list them.
+    system: HashSet<String>,
+    /// Where apps are installed, if the policy has such a folder.
+    apps_dir: Option<PathBuf>,
+    /// Every app the shell knows (`None` until it said).
+    installed: Option<Vec<AppInfo>>,
+    /// The repository each installed app came from, by id.
+    origin: HashMap<String, String>,
+    /// Latest releases, by (repository, id).
+    releases: HashMap<(String, String), Lookup>,
+    /// Pictures by URL: `None` while fetched or if it failed.
+    pictures: HashMap<String, Option<slint::Image>>,
+    /// Installed apps' tiles, by folder.
+    tiles: RefCell<HashMap<String, Option<CardData>>>,
+    screen: Screen,
+    focus: usize,
+    button: usize,
+    row: usize,
+    /// Remove was pressed once: OK again does it.
+    confirm: bool,
+    /// The system keyboard's request, while it is open.
+    asking: Option<u32>,
+    job: Option<Job>,
+    m_cards: Rc<VecModel<CardData>>,
+    m_facts: Rc<VecModel<SharedString>>,
+    m_buttons: Rc<VecModel<ButtonData>>,
+    m_shots: Rc<VecModel<slint::Image>>,
+    m_repos: Rc<VecModel<RepoRow>>,
+}
+
+thread_local! {
+    static STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
+}
+
+fn with(f: impl FnOnce(&mut Store)) {
+    STORE.with(|s| {
+        if let Some(s) = s.borrow_mut().as_mut() {
+            f(s);
+            s.clamp();
+            s.sync();
+        }
+    });
+}
+
+/// Run `f` on the app's state from any thread (on the UI thread, later).
+fn later(f: impl FnOnce(&mut Store) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with(f));
+}
+
+fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(f)
+        .expect("spawn");
+}
+
+fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
+    for (i, item) in items.iter().enumerate() {
+        if i < model.row_count() {
+            if model.row_data(i).as_ref() != Some(item) {
+                model.set_row_data(i, item.clone());
+            }
+        } else {
+            model.push(item.clone());
+        }
+    }
+    while model.row_count() > items.len() {
+        model.remove(model.row_count() - 1);
+    }
+}
+
+fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    match std::fs::read(path) {
+        Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
+            log::warn!("store: {}: {e}", path.display());
+            T::default()
+        }),
+        Err(_) => T::default(),
+    }
+}
+
+fn write_json<T: serde::Serialize>(path: &Path, value: &T) {
+    let tmp = path.with_extension("new");
+    let r = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))
+        .and_then(|()| std::fs::write(&tmp, serde_json::to_vec_pretty(value).unwrap_or_default()))
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if let Err(e) = r {
+        log::warn!("store: can't save {}: {e}", path.display());
+    }
+}
+
+/// The ids of the system's apps (the first apps folder).
+fn system_ids(policy: Option<&AppsPolicy>) -> HashSet<String> {
+    let Some(dir) = policy.and_then(|p| p.app_dirs().into_iter().next()) else {
+        return HashSet::new();
+    };
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| tvos_app::manifest::load(&e.path()).ok())
+        .map(|m| m.id)
+        .collect()
+}
+
+fn main() {
+    let app = match tvos_app::start() {
+        Ok(a) => a,
+        Err(e) => {
+            log::error!("{e}");
+            std::process::exit(2);
+        }
+    };
+    let ui = StoreWindow::new().expect("window");
+    ui.set_reduce_motion(app.preferences().reduce_motion);
+    let m_cards = Rc::new(VecModel::default());
+    let m_facts = Rc::new(VecModel::default());
+    let m_buttons = Rc::new(VecModel::default());
+    let m_shots = Rc::new(VecModel::default());
+    let m_repos = Rc::new(VecModel::default());
+    ui.set_cards(ModelRc::from(m_cards.clone()));
+    ui.set_facts(ModelRc::from(m_facts.clone()));
+    ui.set_buttons(ModelRc::from(m_buttons.clone()));
+    ui.set_shots(ModelRc::from(m_shots.clone()));
+    ui.set_repos(ModelRc::from(m_repos.clone()));
+
+    let data = app.data_dir().to_path_buf();
+    let builtin = StorePolicy::load()
+        .map(|p| p.repositories)
+        .unwrap_or_else(|e| {
+            log::error!("{e}");
+            Vec::new()
+        });
+    let mut repos: Vec<Repository> = builtin.iter().map(|l| Repository::new(l, true)).collect();
+    for l in read_json::<Vec<String>>(&data.join("repositories.json")) {
+        if !repos.iter().any(|r| r.location == l) {
+            repos.push(Repository::new(&l, false));
+        }
+    }
+    let apps_policy = AppsPolicy::load().ok();
+    let mut store = Store {
+        app: app.clone(),
+        ui: ui.as_weak(),
+        cache: Cache::new(&data.join("cache")),
+        repos,
+        system: system_ids(apps_policy.as_ref()),
+        apps_dir: apps_policy.and_then(|p| p.install_dir()),
+        installed: None,
+        origin: read_json(&data.join("installed.json")),
+        releases: HashMap::new(),
+        pictures: HashMap::new(),
+        tiles: RefCell::new(HashMap::new()),
+        screen: Screen::Grid,
+        focus: 0,
+        button: 0,
+        row: 0,
+        confirm: false,
+        asking: None,
+        job: None,
+        m_cards,
+        m_facts,
+        m_buttons,
+        m_shots,
+        m_repos,
+    };
+    // What was kept first: the store opens with it, even offline.
+    for i in 0..store.repos.len() {
+        store.read_kept(i);
+    }
+    STORE.with(|s| *s.borrow_mut() = Some(store));
+    app.on_event(|e| with(|s| s.event(e)));
+    if tvos_app::headless() {
+        app.on_script_step(|step| {
+            let mut known = true;
+            with(|s| known = s.script_step(step));
+            known
+        });
+        with(|s| s.installed = Some(Vec::new()));
+    } else {
+        app.system(SystemRequest::Subscribe);
+        with(|s| {
+            for i in 0..s.repos.len() {
+                s.refresh(i);
+            }
+        });
+    }
+    ui.show().expect("show");
+    if let Err(e) = app.run() {
+        log::error!("{e}");
+    }
+}
+
+/// An installed app, as the shell would describe it (headless runs).
+fn info(id: &str, version: &str) -> AppInfo {
+    AppInfo {
+        id: id.into(),
+        name: id.into(),
+        version: version.into(),
+        source: AppSource::Installed,
+        dir: format!("/data/apps/{id}"),
+        handles: vec![],
+        default_for: vec![],
+        running: false,
+        channels: 0,
+        error: None,
+    }
+}
+
+/// "5.2 MB".
+fn size(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_000_000.0;
+    if mb >= 10.0 {
+        format!("{mb:.0} MB")
+    } else {
+        format!("{mb:.1} MB")
+    }
+}
+
+fn rgb(hex: &str) -> slint::Color {
+    let c = |i: usize| {
+        hex.get(i..i + 2)
+            .and_then(|s| u8::from_str_radix(s, 16).ok())
+            .unwrap_or(0)
+    };
+    slint::Color::from_rgb_u8(c(1), c(3), c(5))
+}
+
+impl Store {
+    fn data(&self) -> PathBuf {
+        self.app.data_dir().to_path_buf()
+    }
+
+    fn save_repos(&self) {
+        let mine: Vec<&String> = self
+            .repos
+            .iter()
+            .filter(|r| !r.builtin)
+            .map(|r| &r.location)
+            .collect();
+        write_json(&self.data().join("repositories.json"), &mine);
+    }
+
+    fn save_origin(&self) {
+        write_json(&self.data().join("installed.json"), &self.origin);
+    }
+
+    /// Read repository `i`'s copy kept on disk.
+    fn read_kept(&mut self, i: usize) {
+        let Ok(url) = self.repos[i].url.clone() else {
+            return;
+        };
+        if let Some(bytes) = self.cache.kept(&url) {
+            if let Ok(index) = repo::parse(&url, &String::from_utf8_lossy(&bytes), &self.system) {
+                self.repos[i].index = Some(index);
+            }
+        }
+    }
+
+    /// Fetch repository `i` again, then its apps' tiles and the releases
+    /// of the apps installed from it.
+    fn refresh(&mut self, i: usize) {
+        let r = &mut self.repos[i];
+        let url = match &r.url {
+            Ok(u) => u.clone(),
+            Err(e) => {
+                r.error = Some(e.clone());
+                return;
+            }
+        };
+        r.loading = true;
+        let location = r.location.clone();
+        let (cache, system) = (self.cache.clone(), self.system.clone());
+        log::info!("store: refreshing {location}");
+        spawn("refresh", move || {
+            let r = cache
+                .fetch(&url, 2 << 20)
+                .and_then(|b| repo::parse(&url, &String::from_utf8_lossy(&b), &system));
+            if let Err(e) = &r {
+                log::warn!("store: {location}: {e}");
+            }
+            later(move |s| {
+                let Some(repo) = s.repos.iter_mut().find(|x| x.location == location) else {
+                    return;
+                };
+                repo.loading = false;
+                match r {
+                    Ok(index) => {
+                        for skipped in &index.skipped {
+                            log::warn!("store: {location}: skipped {skipped}");
+                        }
+                        repo.index = Some(index);
+                        repo.error = None;
+                    }
+                    Err(e) => repo.error = Some(e),
+                }
+                s.after_refresh(&location);
+            });
+        });
+    }
+
+    /// A repository was read: its tiles, and its installed apps' updates.
+    fn after_refresh(&mut self, location: &str) {
+        let Some(index) = self
+            .repos
+            .iter()
+            .find(|r| r.location == location)
+            .and_then(|r| r.index.clone())
+        else {
+            return;
+        };
+        for a in &index.apps {
+            if let Some(icon) = &a.icon {
+                self.want_picture(icon, TILE_PX);
+            }
+            if self.installed(&a.id).is_some() && self.from(&a.id, location) {
+                self.look_up(location, a);
+            }
+        }
+    }
+
+    /// Fetch a picture, once.
+    fn want_picture(&mut self, url: &str, px: (u32, u32)) {
+        if self.pictures.contains_key(url) || tvos_app::headless() {
+            return;
+        }
+        self.pictures.insert(url.into(), None);
+        let (cache, url) = (self.cache.clone(), url.to_string());
+        spawn("picture", move || {
+            let r = cache
+                .fetch(&url, 8 << 20)
+                .and_then(|b| fetch::picture(&b, px));
+            if let Err(e) = &r {
+                log::warn!("store: picture {url}: {e}");
+            }
+            if let Ok(buf) = r {
+                later(move |s| {
+                    s.pictures.insert(url, Some(slint::Image::from_rgba8(buf)));
+                });
+            }
+        });
+    }
+
+    fn picture(&self, url: Option<&str>) -> Option<slint::Image> {
+        self.pictures.get(url?).cloned().flatten()
+    }
+
+    /// Look for app `a`'s latest release.
+    fn look_up(&mut self, location: &str, a: &StoreApp) {
+        let key = (location.to_string(), a.id.clone());
+        if matches!(self.releases.get(&key), Some(Lookup::Looking)) {
+            return;
+        }
+        self.releases.insert(key.clone(), Lookup::Looking);
+        log::info!(
+            "store: looking up {} from {}/{}",
+            a.id,
+            a.source.0,
+            a.source.1
+        );
+        if tvos_app::headless() {
+            return; // never the network without a shell
+        }
+        let a = a.clone();
+        spawn("lookup", move || {
+            let r = package::latest(&a.source, &a.id, a.prerelease);
+            match &r {
+                Ok(r) => log::info!("store: {}: latest release {}", a.id, r.version),
+                Err(e) => log::warn!("store: {}: {e}", a.id),
+            }
+            later(move |s| {
+                s.releases
+                    .insert(key, r.map_or_else(Lookup::Failed, Lookup::Found));
+            });
+        });
+    }
+
+    /// An app as the system has it, if it does.
+    fn installed(&self, id: &str) -> Option<&AppInfo> {
+        self.installed
+            .as_ref()?
+            .iter()
+            .find(|a| a.id == id && a.error.is_none())
+    }
+
+    /// The installed app `id` is the one of repository `location`: it came
+    /// from there, or it doesn't say (copied by hand, or installed before
+    /// the store kept it) and that repository adopts it.
+    fn from(&self, id: &str, location: &str) -> bool {
+        self.origin.get(id).is_none_or(|o| o == location)
+    }
+
+    fn repo(&self, location: &str) -> Option<&Repository> {
+        self.repos.iter().find(|r| r.location == location)
+    }
+
+    fn store_app(&self, location: &str, id: &str) -> Option<StoreApp> {
+        self.repo(location)?
+            .index
+            .as_ref()?
+            .apps
+            .iter()
+            .find(|a| a.id == id)
+            .cloned()
+    }
+
+    /// The cards, in order.
+    fn items(&self) -> Vec<Item> {
+        let mut items = Vec::new();
+        for r in &self.repos {
+            for a in r.index.iter().flat_map(|i| &i.apps) {
+                items.push(Item::App(r.location.clone(), a.clone()));
+            }
+        }
+        // Installed from a repository that doesn't list it (any more).
+        let mut unlisted: Vec<&String> = self
+            .origin
+            .iter()
+            .filter(|(id, loc)| {
+                self.installed(id).is_some()
+                    && self.store_app(loc, id).is_none()
+                    && self.repo(loc).is_none_or(|r| r.index.is_some())
+            })
+            .map(|(id, _)| id)
+            .collect();
+        unlisted.sort();
+        items.extend(unlisted.into_iter().cloned().map(Item::Unlisted));
+        items.push(Item::Repositories);
+        items
+    }
+
+    fn release(&self, location: &str, id: &str) -> Option<&Lookup> {
+        self.releases.get(&(location.to_string(), id.to_string()))
+    }
+
+    fn found(&self, location: &str, id: &str) -> Option<&Release> {
+        match self.release(location, id) {
+            Some(Lookup::Found(r)) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// What a page's buttons do, in order.
+    fn actions(&self) -> Vec<Do> {
+        if self.installed.is_none() || self.job.is_some() || self.apps_dir.is_none() {
+            return vec![];
+        }
+        match &self.screen {
+            Screen::App(loc, id) => {
+                let Some(a) = self.store_app(loc, id) else {
+                    return vec![];
+                };
+                let release = self.found(loc, id);
+                match self.installed(id) {
+                    Some(i) if i.source == AppSource::System => vec![],
+                    Some(_) if !self.from(id, loc) => vec![],
+                    Some(i) if release.is_some_and(|r| repo::older(&i.version, &r.version)) => {
+                        vec![Do::Update, Do::Remove]
+                    }
+                    Some(_) => vec![Do::Remove],
+                    None if a
+                        .min_os
+                        .as_deref()
+                        .is_some_and(|m| repo::older(OS_VERSION, m)) =>
+                    {
+                        vec![]
+                    }
+                    None if release.is_some() => vec![Do::Install],
+                    None => vec![],
+                }
+            }
+            Screen::Unlisted(id) if self.installed(id).is_some() => vec![Do::Remove],
+            _ => vec![],
+        }
+    }
+
+    fn event(&mut self, e: Event) {
+        match e {
+            Event::Action { action, .. } => self.on_action(action),
+            Event::System(SystemEvent::Apps { apps }) => {
+                let first = self.installed.is_none();
+                self.installed = Some(apps);
+                self.tiles.borrow_mut().clear();
+                if first {
+                    // Now it is known what is installed: look for updates.
+                    for loc in self
+                        .repos
+                        .iter()
+                        .map(|r| r.location.clone())
+                        .collect::<Vec<_>>()
+                    {
+                        self.after_refresh(&loc);
+                    }
+                }
+            }
+            Event::TextEntered { id, text } if Some(id) == self.asking => {
+                self.asking = None;
+                if let Some(t) = text {
+                    self.add_repo(&t);
+                }
+            }
+            Event::Preferences(p) => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_reduce_motion(p.reduce_motion);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Steps of its own for headless runs (screenshots and tests, without a
+    /// shell or the network): `index:<file>` (the first repository's file),
+    /// `installed:<id>@<version>`, `release:<id>@<version>` (its latest
+    /// release, from the first repository), `busy:<id>@<percent>`,
+    /// `typed:<text>` (a repository typed in).
+    fn script_step(&mut self, step: &str) -> bool {
+        let (kind, arg) = step.split_once(':').unwrap_or((step, ""));
+        let at = |arg: &str| -> (String, String) {
+            let (a, b) = arg.split_once('@').unwrap_or((arg, "1"));
+            (a.into(), b.into())
+        };
+        match kind {
+            "index" => {
+                let Ok(text) = std::fs::read_to_string(arg) else {
+                    return false;
+                };
+                let Some(r) = self.repos.first_mut() else {
+                    return false;
+                };
+                let url = r.url.clone().unwrap_or_default();
+                match repo::parse(&url, &text, &self.system) {
+                    Ok(i) => r.index = Some(i),
+                    Err(e) => r.error = Some(e),
+                }
+            }
+            "installed" => {
+                let (id, version) = at(arg);
+                let mut apps = self.installed.clone().unwrap_or_default();
+                apps.push(info(&id, &version));
+                self.installed = Some(apps);
+            }
+            "release" => {
+                let (id, version) = at(arg);
+                let Some(loc) = self.repos.first().map(|r| r.location.clone()) else {
+                    return false;
+                };
+                let release = Release {
+                    package: install::Package {
+                        id: Some(id.clone()),
+                        version: Some(version.clone()),
+                        url: format!("https://github.com/o/r/releases/latest/download/{id}.tar.gz"),
+                        sha256: "0".repeat(64),
+                        size: 6_356_095,
+                    },
+                    version,
+                };
+                self.releases.insert((loc, id), Lookup::Found(release));
+            }
+            "busy" => {
+                let (id, pct) = at(arg);
+                self.job = Some(Job {
+                    id,
+                    what: Do::Install,
+                    done: pct.parse().unwrap_or(0),
+                    total: 100,
+                });
+            }
+            "typed" => self.add_repo(arg),
+            _ => return false,
+        }
+        true
+    }
+
+    fn on_action(&mut self, action: Action) {
+        if !matches!(action, Action::Ok) {
+            self.confirm = false;
+        }
+        match self.screen.clone() {
+            Screen::Grid => {
+                let n = self.items().len();
+                let f = self.focus;
+                match action {
+                    Action::Left if f % COLS > 0 => self.focus -= 1,
+                    Action::Right if f % COLS < COLS - 1 && f + 1 < n => self.focus += 1,
+                    Action::Up if f >= COLS => self.focus -= COLS,
+                    Action::Down if (f / COLS + 1) * COLS < n => self.focus = (f + COLS).min(n - 1),
+                    Action::Ok => self.open(),
+                    Action::Back => self.app.close(),
+                    _ => {}
+                }
+            }
+            Screen::Repositories => {
+                let n = self.repos.len() + 1;
+                match action {
+                    Action::Up if self.row > 0 => self.row -= 1,
+                    Action::Down if self.row + 1 < n => self.row += 1,
+                    Action::Ok if self.row == self.repos.len() => self.ask(),
+                    Action::Ok => self.remove_repo(self.row),
+                    Action::Back => self.screen = Screen::Grid,
+                    _ => {}
+                }
+            }
+            Screen::App(..) | Screen::Unlisted(_) => {
+                let n = self.actions().len();
+                match action {
+                    Action::Left if self.button > 0 => self.button -= 1,
+                    Action::Right if self.button + 1 < n => self.button += 1,
+                    Action::Ok => {
+                        if let Some(what) = self.actions().get(self.button).copied() {
+                            self.press(what);
+                        }
+                    }
+                    Action::Back => self.screen = Screen::Grid,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// OK on a card.
+    fn open(&mut self) {
+        let Some(item) = self.items().get(self.focus).cloned() else {
+            return;
+        };
+        self.button = 0;
+        match item {
+            Item::App(loc, a) => {
+                // Its latest release, again if the last lookup failed.
+                if !matches!(self.release(&loc, &a.id), Some(Lookup::Found(_))) {
+                    self.look_up(&loc, &a);
+                }
+                for shot in a.screenshots.iter().take(2) {
+                    self.want_picture(shot, SHOT_PX);
+                }
+                self.screen = Screen::App(loc, a.id);
+            }
+            Item::Unlisted(id) => self.screen = Screen::Unlisted(id),
+            Item::Repositories => {
+                self.row = 0;
+                self.screen = Screen::Repositories;
+            }
+        }
+    }
+
+    /// Open the system keyboard for a repository.
+    fn ask(&mut self) {
+        self.asking = Some(self.app.text_input(TextRequest {
+            title: "Add a repository".into(),
+            subtitle:
+                "owner/repository on GitHub, owner/repository@branch, or an https link".into(),
+            min_len: 3,
+            max_len: 300,
+            done_label: "Add".into(),
+            layout: TextLayout::Address,
+            ..Default::default()
+        }));
+    }
+
+    fn add_repo(&mut self, text: &str) {
+        let location = text.trim().to_string();
+        let url = match repo::locate(&location) {
+            Ok(u) => u,
+            Err(e) => {
+                log::info!("store: {location:?}: {e}");
+                self.app.flash(e, Tone::Warning);
+                return;
+            }
+        };
+        if self.repos.iter().any(|r| r.url.as_ref() == Ok(&url)) {
+            self.app
+                .flash(format!("{location} is already there"), Tone::Info);
+            return;
+        }
+        log::info!("store: adding repository {location}");
+        self.repos.push(Repository::new(&location, false));
+        self.save_repos();
+        self.screen = Screen::Repositories;
+        self.row = self.repos.len() - 1;
+        let i = self.repos.len() - 1;
+        if !tvos_app::headless() {
+            self.refresh(i);
+        }
+    }
+
+    fn remove_repo(&mut self, i: usize) {
+        let Some(r) = self.repos.get(i) else { return };
+        if r.builtin {
+            self.app.flash("This one comes with TV OS", Tone::Info);
+            return;
+        }
+        if !self.confirm {
+            self.confirm = true;
+            return;
+        }
+        self.confirm = false;
+        let r = self.repos.remove(i);
+        log::info!("store: removing repository {}", r.location);
+        self.save_repos();
+        self.app.flash(
+            format!("{} was removed: its installed apps stay", r.name()),
+            Tone::Success,
+        );
+    }
+
+    fn clamp(&mut self) {
+        self.focus = self.focus.min(self.items().len().saturating_sub(1));
+        self.button = self.button.min(self.actions().len().saturating_sub(1));
+        self.row = self.row.min(self.repos.len());
+    }
+
+    /// A page's button.
+    fn press(&mut self, what: Do) {
+        let Some(apps_dir) = self.apps_dir.clone() else {
+            return;
+        };
+        let (id, location, package) = match &self.screen {
+            Screen::App(loc, id) => {
+                let package = self.found(loc, id).map(|r| r.package.clone());
+                (id.clone(), Some(loc.clone()), package)
+            }
+            Screen::Unlisted(id) => (id.clone(), None, None),
+            _ => return,
+        };
+        let Some(installed_or_name) = self.installed(&id).map(|i| i.name.clone()).or_else(|| {
+            location
+                .as_ref()
+                .and_then(|l| self.store_app(l, &id))
+                .map(|a| a.name)
+        }) else {
+            return;
+        };
+        let name = installed_or_name;
+        let installed = self.installed(&id).cloned();
+        if installed.as_ref().is_some_and(|i| i.running) {
+            self.app.flash(format!("Close {name} first"), Tone::Info);
+            return;
+        }
+        if what == Do::Remove && !self.confirm {
+            self.confirm = true;
+            return;
+        }
+        self.confirm = false;
+        let package = match (what, package) {
+            (Do::Remove, _) => None,
+            (_, Some(p)) => Some(p),
+            (_, None) => return,
+        };
+        self.job = Some(Job {
+            id: id.clone(),
+            what,
+            done: 0,
+            total: package.as_ref().map_or(0, |p| p.size),
+        });
+        log::info!("store: {what:?} {id}");
+        if tvos_app::headless() {
+            return; // never a download without a shell
+        }
+        let current = installed.map(|i| PathBuf::from(i.dir));
+        spawn("install", move || {
+            let r = match package {
+                None => match &current {
+                    Some(dir) => install::remove(&id, dir, &apps_dir, &tvos_settings::data_dir())
+                        .map(|()| None),
+                    None => Ok(None),
+                },
+                Some(p) => {
+                    let total = p.size.max(1);
+                    let mut shown = 0;
+                    install::download(&p, |n| {
+                        // A step a percent at most.
+                        if n * 100 / total != shown * 100 / total {
+                            shown = n;
+                            later(move |s| {
+                                if let Some(j) = s.job.as_mut() {
+                                    j.done = n;
+                                }
+                            })
+                        }
+                    })
+                    .and_then(|bytes| {
+                        install::install(&p, &bytes, &apps_dir, current.as_deref(), |_| Ok(()))
+                    })
+                    .map(Some)
+                }
+            };
+            later(move |s| s.done(id, name, location, what, r));
+        });
+    }
+
+    fn done(
+        &mut self,
+        id: String,
+        name: String,
+        location: Option<String>,
+        what: Do,
+        r: Result<Option<install::Installed>, install::Error>,
+    ) {
+        self.job = None;
+        let installed = match r {
+            Ok(i) => i,
+            Err(e) => {
+                log::warn!("store: {what:?} {id}: {e}");
+                let verb = match what {
+                    Do::Install => "install",
+                    Do::Update => "update",
+                    Do::Remove => "remove",
+                };
+                self.app
+                    .notify(format!("Couldn't {verb} {name}: {e}"), Tone::Warning);
+                return;
+            }
+        };
+        log::info!("store: {what:?} {id}: done");
+        self.app.system(SystemRequest::ReloadApps);
+        match (&installed, &location) {
+            (Some(_), Some(loc)) => {
+                self.origin.insert(id.clone(), loc.clone());
+            }
+            _ => {
+                self.origin.remove(&id);
+            }
+        }
+        self.save_origin();
+        if what == Do::Remove && matches!(self.screen, Screen::Unlisted(_)) {
+            self.screen = Screen::Grid;
+        }
+        let name = installed.map(|i| i.name).unwrap_or(name);
+        self.app.flash(
+            match what {
+                Do::Install => format!("{name} is installed: it's on Home"),
+                Do::Update => format!("{name} is up to date"),
+                Do::Remove => format!("{name} was removed"),
+            },
+            Tone::Success,
+        );
+    }
+
+    /// The tile an installed app draws on Home: its manifest's.
+    fn installed_tile(
+        &self,
+        a: &AppInfo,
+        icon: &dyn Fn(Option<&str>) -> SharedString,
+    ) -> Option<CardData> {
+        self.tiles
+            .borrow_mut()
+            .entry(a.dir.clone())
+            .or_insert_with(|| {
+                let m = tvos_app::manifest::load(Path::new(&a.dir)).ok()?;
+                let picture = m
+                    .icon_file
+                    .and_then(|p| std::fs::read(p).ok())
+                    .and_then(|b| fetch::picture(&b, TILE_PX).ok())
+                    .map(slint::Image::from_rgba8);
+                Some(CardData {
+                    color: slint::Color::from_argb_encoded(0xFF00_0000 | m.color),
+                    icon: icon(m.icon.as_deref()),
+                    mono: m.mono.into(),
+                    has_picture: picture.is_some(),
+                    picture: picture.unwrap_or_default(),
+                    ..Default::default()
+                })
+            })
+            .clone()
+    }
+
+    /// An app's tile: the repository's picture, or the installed app's
+    /// own, or its colour and icon.
+    fn tile(&self, a: &StoreApp, icon: &dyn Fn(Option<&str>) -> SharedString) -> CardData {
+        if let Some(p) = self.picture(a.icon.as_deref()) {
+            return CardData {
+                color: rgb(&a.color),
+                picture: p,
+                has_picture: true,
+                ..Default::default()
+            };
+        }
+        if let Some(t) = self
+            .installed(&a.id)
+            .and_then(|i| self.installed_tile(i, icon))
+        {
+            return t;
+        }
+        CardData {
+            color: rgb(&a.color),
+            mono: a.mono.as_str().into(),
+            ..Default::default()
+        }
+    }
+
+    /// How an app is, in a word, and its tone (0 neutral, 1 success,
+    /// 2 warning, 3 accent).
+    fn badge(&self, loc: &str, a: &StoreApp) -> (String, i32) {
+        if let Some(j) = self.job.as_ref().filter(|j| j.id == a.id) {
+            let pct = j.done * 100 / j.total.max(1);
+            return match j.what {
+                Do::Remove => ("Removing…".into(), 3),
+                Do::Update => (format!("Updating · {pct}%"), 3),
+                Do::Install => (format!("Installing · {pct}%"), 3),
+            };
+        }
+        if self.installed.is_none() {
+            return (String::new(), 0);
+        }
+        let release = self.found(loc, &a.id);
+        match self.installed(&a.id) {
+            Some(i) if i.source == AppSource::System => ("Part of the system".into(), 1),
+            Some(_) if !self.from(&a.id, loc) => {
+                let other = self
+                    .origin
+                    .get(&a.id)
+                    .and_then(|o| self.repo(o))
+                    .map(|r| r.name())
+                    .unwrap_or_default();
+                (format!("Installed from {other}"), 0)
+            }
+            Some(i) if release.is_some_and(|r| repo::older(&i.version, &r.version)) => {
+                ("Update available".into(), 2)
+            }
+            Some(_) => ("Installed".into(), 1),
+            None => match &a.min_os {
+                Some(m) if repo::older(OS_VERSION, m) => (format!("Needs TV OS {m}"), 2),
+                _ => (
+                    release
+                        .map(|r| format!("Get · {}", size(r.package.size)))
+                        .unwrap_or("Get".into()),
+                    3,
+                ),
+            },
+        }
+    }
+
+    fn progress(&self, id: &str) -> f32 {
+        match self.job.as_ref().filter(|j| j.id == id) {
+            Some(j) if j.what != Do::Remove => j.done as f32 / j.total.max(1) as f32,
+            _ => -1.0,
+        }
+    }
+
+    /// Push the state to the window.
+    fn sync(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let icons = ui.global::<Icons>();
+        let icon = |name: Option<&str>| match name {
+            Some("film") => icons.get_film(),
+            Some("tv") => icons.get_tv(),
+            Some("music") => icons.get_music(),
+            Some("photos") => icons.get_photos(),
+            Some("gamepad") => icons.get_gamepad(),
+            Some("folder") => icons.get_folder(),
+            Some("search") => icons.get_search(),
+            Some("grid") => icons.get_grid(),
+            _ => SharedString::default(),
+        };
+        let items = self.items();
+        // The same app in two repositories: say which is which.
+        let twice = |id: &str| {
+            items
+                .iter()
+                .filter(|i| matches!(i, Item::App(_, a) if a.id == id))
+                .count()
+                > 1
+        };
+        let cards: Vec<CardData> = items
+            .iter()
+            .map(|item| match item {
+                Item::App(loc, a) => {
+                    let (badge, badge_tone) = self.badge(loc, a);
+                    let repo_name = self.repo(loc).map(|r| r.name()).unwrap_or_default();
+                    CardData {
+                        name: a.name.as_str().into(),
+                        summary: if twice(&a.id) {
+                            format!("{} · {repo_name}", a.summary)
+                        } else {
+                            a.summary.clone()
+                        }
+                        .into(),
+                        badge: badge.into(),
+                        badge_tone,
+                        progress: self.progress(&a.id),
+                        ..self.tile(a, &icon)
+                    }
+                }
+                Item::Unlisted(id) => {
+                    let i = self.installed(id);
+                    CardData {
+                        name: i.map(|i| i.name.clone()).unwrap_or(id.clone()).into(),
+                        summary: "Its repository doesn't list it any more".into(),
+                        badge: "Installed".into(),
+                        badge_tone: 1,
+                        progress: -1.0,
+                        ..i.and_then(|i| self.installed_tile(i, &icon))
+                            .unwrap_or_default()
+                    }
+                }
+                Item::Repositories => CardData {
+                    name: "Repositories".into(),
+                    summary: match self.repos.len() {
+                        1 => "1 repository · add another".to_string(),
+                        n => format!("{n} repositories · add another"),
+                    }
+                    .into(),
+                    color: rgb("#15181D"),
+                    icon: icons.get_link(),
+                    special: true,
+                    progress: -1.0,
+                    ..Default::default()
+                },
+            })
+            .collect();
+        update_model(&self.m_cards, cards.clone());
+        ui.set_focused(self.focus as i32);
+        let n_apps = items.iter().filter(|i| matches!(i, Item::App(..))).count();
+        let n_installed = self
+            .installed
+            .iter()
+            .flatten()
+            .filter(|a| a.source == AppSource::Installed)
+            .count();
+        ui.set_subtitle(
+            format!(
+                "{}  ·  {n_installed} installed",
+                match n_apps {
+                    1 => "1 app".to_string(),
+                    n => format!("{n} apps"),
+                }
+            )
+            .into(),
+        );
+        ui.set_empty_text(
+            if n_apps > 0 {
+                String::new()
+            } else if self.repos.iter().any(|r| r.loading) {
+                "Loading the repositories…".into()
+            } else if let Some(r) = self.repos.iter().find(|r| r.error.is_some()) {
+                format!(
+                    "{} can't be read: {}",
+                    r.name(),
+                    r.error.clone().unwrap_or_default()
+                )
+            } else {
+                "No repository lists an app yet. Add one in Repositories.".into()
+            }
+            .into(),
+        );
+
+        let rows: Vec<RepoRow> = self
+            .repos
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let (detail, tone) = match (&r.index, &r.error) {
+                    _ if r.loading && r.index.is_none() => ("Loading…".to_string(), 0),
+                    (None, Some(e)) => (format!("Can't be read: {e}"), 2),
+                    (Some(_), Some(e)) => {
+                        (format!("Couldn't refresh ({e}): showing the copy kept"), 2)
+                    }
+                    (Some(ix), None) => {
+                        let n = match ix.apps.len() {
+                            1 => "1 app".to_string(),
+                            n => format!("{n} apps"),
+                        };
+                        match ix.skipped.first() {
+                            Some(s) => (format!("{n} · {} skipped ({s})", ix.skipped.len()), 2),
+                            None => (n, 0),
+                        }
+                    }
+                    (None, None) => (String::new(), 0),
+                };
+                let who = if r.builtin {
+                    "comes with TV OS"
+                } else {
+                    "added by you"
+                };
+                let title = if self.confirm && self.row == i && !r.builtin {
+                    format!("Remove {}? OK again", r.name())
+                } else {
+                    format!("{}  ·  {}  ·  {who}", r.name(), r.location)
+                };
+                RepoRow {
+                    title: title.into(),
+                    detail: detail.into(),
+                    tone,
+                    add: false,
+                }
+            })
+            .chain(std::iter::once(RepoRow {
+                title: "Add a repository".into(),
+                detail: "owner/repository on GitHub, or an https link to a tvos-repo.toml".into(),
+                tone: 0,
+                add: true,
+            }))
+            .collect();
+        update_model(&self.m_repos, rows);
+        ui.set_repo_row(self.row as i32);
+
+        ui.set_screen(match self.screen {
+            Screen::Grid => 0,
+            Screen::App(..) | Screen::Unlisted(_) => 1,
+            Screen::Repositories => 2,
+        });
+        ui.set_button(self.button as i32);
+
+        let mut facts: Vec<String> = Vec::new();
+        let (mut status, mut tone) = (String::new(), 0);
+        let mut warning = String::new();
+        let mut shots = Vec::new();
+        let (name, summary, description, source, tile, id, offered) = match self.screen.clone() {
+            Screen::App(loc, id) => {
+                let Some(a) = self.store_app(&loc, &id) else {
+                    self.screen = Screen::Grid;
+                    return self.sync();
+                };
+                let repo_name = self.repo(&loc).map(|r| r.name()).unwrap_or_default();
+                let release = self.release(&loc, &id).cloned();
+                let i = self.installed(&id).cloned();
+                if let Some(Lookup::Found(r)) = &release {
+                    facts.push(format!("Version {}", r.version));
+                    facts.push(size(r.package.size));
+                }
+                facts.extend(a.categories.iter().map(|c| {
+                    let mut c = c.chars();
+                    c.next()
+                        .map(|f| f.to_uppercase().chain(c).collect())
+                        .unwrap_or_default()
+                }));
+                facts.push(format!("From {repo_name}"));
+                (status, tone) = match (&i, &release) {
+                    (Some(i), _) if i.source == AppSource::System => {
+                        ("Part of the system".into(), 1)
+                    }
+                    (Some(_), _) if !self.from(&id, &loc) => (
+                        format!("Installed from another repository: its updates come from there"),
+                        0,
+                    ),
+                    (Some(i), Some(Lookup::Found(r))) if repo::older(&i.version, &r.version) => (
+                        format!(
+                            "Version {} is out  ·  {} is installed",
+                            r.version, i.version
+                        ),
+                        2,
+                    ),
+                    (Some(i), Some(Lookup::Failed(e))) => (
+                        format!(
+                            "Version {} is installed  ·  couldn't look for updates: {e}",
+                            i.version
+                        ),
+                        2,
+                    ),
+                    (Some(i), Some(Lookup::Looking)) => (
+                        format!(
+                            "Version {} is installed  ·  looking for updates…",
+                            i.version
+                        ),
+                        0,
+                    ),
+                    (Some(i), _) => (
+                        format!("Version {} is installed and up to date", i.version),
+                        1,
+                    ),
+                    (None, _)
+                        if a.min_os
+                            .as_deref()
+                            .is_some_and(|m| repo::older(OS_VERSION, m)) =>
+                    {
+                        (
+                            format!(
+                                "Needs TV OS {} or later: this is {OS_VERSION}",
+                                a.min_os.clone().unwrap_or_default()
+                            ),
+                            2,
+                        )
+                    }
+                    (None, Some(Lookup::Looking) | None) => {
+                        ("Looking for its latest release…".into(), 0)
+                    }
+                    (None, Some(Lookup::Failed(e))) => (format!("Can't install it: {e}"), 2),
+                    (None, Some(Lookup::Found(_))) => (String::new(), 0),
+                };
+                if i.is_none() {
+                    warning = format!(
+                        "TV OS doesn't review the apps of repositories, and doesn't keep them apart from the rest of the box. \
+                         Install it only if you trust {repo_name} and {}, who makes it.",
+                        a.source.0
+                    );
+                }
+                shots = a
+                    .screenshots
+                    .iter()
+                    .take(2)
+                    .filter_map(|u| self.picture(Some(u)))
+                    .collect();
+                let offered = self.found(&loc, &id).map_or(0, |r| r.package.size);
+                (
+                    a.name.clone(),
+                    a.summary.clone(),
+                    a.description.clone(),
+                    format!("github.com/{}/{}", a.source.0, a.source.1),
+                    self.tile(&a, &icon),
+                    id,
+                    offered,
+                )
+            }
+            Screen::Unlisted(id) => {
+                let i = self.installed(&id).cloned();
+                let loc = self.origin.get(&id).cloned().unwrap_or_default();
+                if let Some(i) = &i {
+                    facts.push(format!("Version {}", i.version));
+                    status =
+                        "Installed  ·  no updates: its repository doesn't list it any more".into();
+                }
+                let tile = i
+                    .as_ref()
+                    .and_then(|i| self.installed_tile(i, &icon))
+                    .unwrap_or_default();
+                (
+                    i.map(|i| i.name).unwrap_or(id.clone()),
+                    format!("Installed from {loc}"),
+                    String::new(),
+                    String::new(),
+                    tile,
+                    id,
+                    0,
+                )
+            }
+            Screen::Grid | Screen::Repositories => return,
+        };
+        let mut progress = -1.0;
+        if let Some(j) = self.job.clone() {
+            if j.id == id {
+                status = match j.what {
+                    Do::Remove => "Removing…".into(),
+                    _ if j.done >= j.total => "Installing…".into(),
+                    _ => format!("Downloading  ·  {} of {}", size(j.done), size(j.total)),
+                };
+                tone = 0;
+                progress = if j.what == Do::Remove {
+                    -1.0
+                } else {
+                    self.progress(&id)
+                };
+            } else {
+                status = "Wait until the App Store is done with the other app".into();
+                tone = 0;
+            }
+        }
+        ui.set_name(name.into());
+        ui.set_summary(summary.into());
+        update_model(
+            &self.m_facts,
+            facts.into_iter().map(SharedString::from).collect(),
+        );
+        ui.set_description(description.into());
+        ui.set_source(source.into());
+        ui.set_warning(warning.into());
+        ui.set_tile(tile);
+        ui.set_status(status.into());
+        ui.set_status_tone(tone);
+        ui.set_progress(progress);
+        update_model(&self.m_shots, shots);
+        let buttons: Vec<ButtonData> = self
+            .actions()
+            .iter()
+            .map(|d| match d {
+                Do::Install => ButtonData {
+                    label: "Install".into(),
+                    value: size(offered).into(),
+                    icon: icons.get_download(),
+                    danger: false,
+                },
+                Do::Update => ButtonData {
+                    label: "Update".into(),
+                    value: size(offered).into(),
+                    icon: icons.get_restart(),
+                    danger: false,
+                },
+                Do::Remove if self.confirm => ButtonData {
+                    label: "Remove it and its data?".into(),
+                    value: "OK".into(),
+                    icon: icons.get_alert(),
+                    danger: true,
+                },
+                Do::Remove => ButtonData {
+                    label: "Remove".into(),
+                    danger: true,
+                    ..Default::default()
+                },
+            })
+            .collect();
+        update_model(&self.m_buttons, buttons);
+    }
+}

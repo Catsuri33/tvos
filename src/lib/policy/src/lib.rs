@@ -698,132 +698,30 @@ impl AppsPolicy {
     }
 
     /// The folder apps are installed into: the first after the system's,
-    /// `None` when there is none (the Catalogue can't install then).
+    /// `None` when there is none (the App Store can't install then).
     pub fn install_dir(&self) -> Option<PathBuf> {
         self.app_dirs().into_iter().nth(1)
     }
 }
 
-/// The largest package the Catalogue downloads, in bytes.
-pub const CATALOG_MAX_SIZE: u64 = 256 * 1024 * 1024;
-
-/// catalog.toml: the apps the Catalogue offers to install (decision 0028).
-/// Each entry pins one release: its URL, size and SHA-256, so what is
-/// installed is what this file, on the read-only root, names.
+/// store.toml: the repositories the App Store comes with (decision 0028,
+/// docs/apps/repository.md). Each is `owner/repo` (its tvos-repo.toml, on
+/// its default branch), `owner/repo@ref`, or an https URL; the ones the
+/// viewer adds are the store's own data.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CatalogPolicy {
-    #[serde(default, rename = "app")]
-    pub apps: Vec<CatalogApp>,
-}
-
-/// One app of the catalogue, at the version it offers.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CatalogApp {
-    /// The id in the package's app.toml: what was installed is checked
-    /// against it.
-    pub id: String,
-    pub name: String,
-    /// One line, under the name.
-    pub summary: String,
-    /// A paragraph on the app's page.
-    pub description: String,
-    /// Who makes it, and where its source is.
-    pub publisher: String,
-    pub homepage: String,
-    pub license: String,
-    /// The version the package holds (its app.toml says the same).
-    pub version: String,
-    /// The package: a tar.gz holding app.toml at its root (docs/apps/catalog.md).
-    pub url: String,
-    pub sha256: String,
-    /// The package's size in bytes.
-    pub size: u64,
-    /// The tile shown before it is installed: as in app.toml.
-    pub color: String,
-    pub mono: String,
+pub struct StorePolicy {
     #[serde(default)]
-    pub icon: Option<String>,
+    pub repositories: Vec<String>,
 }
 
-impl CatalogPolicy {
+impl StorePolicy {
     pub fn load() -> Result<Self> {
-        Self::load_from(&policy_dir().join("catalog.toml"))
+        Self::load_from(&policy_dir().join("store.toml"))
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
-        let p: Self = load(path)?;
-        p.validate(path)?;
-        Ok(p)
-    }
-
-    pub fn parse(path: &Path, text: &str) -> Result<Self> {
-        let p: Self = parse(path, text)?;
-        p.validate(path)?;
-        Ok(p)
-    }
-
-    pub fn get(&self, id: &str) -> Option<&CatalogApp> {
-        self.apps.iter().find(|a| a.id == id)
-    }
-
-    fn validate(&self, path: &Path) -> Result<()> {
-        for (n, a) in self.apps.iter().enumerate() {
-            let bad = |m: String| {
-                Err(invalid(
-                    path,
-                    format!(
-                        "app {}: {m}",
-                        if a.id.is_empty() {
-                            (n + 1).to_string()
-                        } else {
-                            a.id.clone()
-                        }
-                    ),
-                ))
-            };
-            if a.id.is_empty()
-                || !a
-                    .id
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-                || a.id.starts_with('.')
-            {
-                return bad(
-                    "id must be letters, digits, '.', '-' or '_', not starting with '.'".into(),
-                );
-            }
-            if self.apps[..n].iter().any(|o| o.id == a.id) {
-                return bad("listed twice".into());
-            }
-            if a.name.trim().is_empty() || a.version.trim().is_empty() {
-                return bad("name and version can't be empty".into());
-            }
-            if !a.url.starts_with("https://") {
-                return bad("url must be https://".into());
-            }
-            if a.sha256.len() != 64
-                || !a
-                    .sha256
-                    .chars()
-                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-            {
-                return bad("sha256 must be 64 lowercase hex digits".into());
-            }
-            if a.size == 0 || a.size > CATALOG_MAX_SIZE {
-                return bad(format!(
-                    "size must be between 1 and {CATALOG_MAX_SIZE} bytes"
-                ));
-            }
-            if a.color.len() != 7
-                || !a.color.starts_with('#')
-                || !a.color[1..].chars().all(|c| c.is_ascii_hexdigit())
-            {
-                return bad("color must be #RRGGBB".into());
-            }
-        }
-        Ok(())
+        load(path)
     }
 }
 
@@ -836,58 +734,9 @@ mod tests {
     }
 
     #[test]
-    fn catalog_from_the_repository_and_what_it_refuses() {
-        let c = CatalogPolicy::load_from(&repo_policy().join("catalog.toml")).unwrap();
-        let j = c
-            .get("tvos.jellyfin")
-            .expect("Jellyfin is in the catalogue");
-        assert!(
-            j.url.contains(&format!("/v{}/", j.version)),
-            "the URL is the release of the version: {}",
-            j.url
-        );
-
-        let entry = |field: &str, value: &str| {
-            let mut fields = vec![
-                ("id", "\"org.example.movies\""),
-                ("name", "\"Movies\""),
-                ("summary", "\"\""),
-                ("description", "\"\""),
-                ("publisher", "\"\""),
-                ("homepage", "\"\""),
-                ("license", "\"MIT\""),
-                ("version", "\"1.0.0\""),
-                ("url", "\"https://example.com/m.tar.gz\""),
-                (
-                    "sha256",
-                    "\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"",
-                ),
-                ("size", "10"),
-                ("color", "\"#336699\""),
-                ("mono", "\"Mo\""),
-            ];
-            for f in fields.iter_mut().filter(|f| f.0 == field) {
-                f.1 = value;
-            }
-            let body: String = fields.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
-            CatalogPolicy::parse(Path::new("catalog.toml"), &format!("[[app]]\n{body}"))
-        };
-        assert!(entry("name", "\"Movies\"").is_ok());
-        assert!(
-            entry("url", "\"http://example.com/m.tar.gz\"").is_err(),
-            "plain HTTP"
-        );
-        assert!(entry("sha256", "\"E3B0\"").is_err(), "not a SHA-256");
-        assert!(entry("size", "0").is_err());
-        assert!(entry("size", "999999999999").is_err(), "too large");
-        assert!(entry("id", "\"../etc\"").is_err(), "an id that is a path");
-        assert!(entry("id", "\".hidden\"").is_err());
-        assert!(entry("color", "\"blue\"").is_err());
-        let twice = "[[app]]\nid = \"a\"\nname = \"A\"\nsummary = \"\"\ndescription = \"\"\npublisher = \"\"\nhomepage = \"\"\nlicense = \"\"\nversion = \"1\"\nurl = \"https://x/a\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\nsize = 1\ncolor = \"#000000\"\nmono = \"A\"\n";
-        assert!(
-            CatalogPolicy::parse(Path::new("catalog.toml"), &format!("{twice}{twice}")).is_err(),
-            "listed twice"
-        );
+    fn store_from_the_repository() {
+        let s = StorePolicy::load_from(&repo_policy().join("store.toml")).unwrap();
+        assert_eq!(s.repositories, vec!["RichardDorian/tvos".to_string()]);
     }
 
     #[test]

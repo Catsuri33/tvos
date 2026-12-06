@@ -28,7 +28,7 @@ fn render(name: &str, script: &str) -> PathBuf {
         .env("TVOS_RUN_DIR", dir.join("run"))
         // No featured titles: Home on the plain ground.
         .env("TVOS_FEATURED_DIR", dir.join("no-featured"))
-        // The system's apps, from the source tree: Files, Settings, Catalogue.
+        // The system's apps, from the source tree: Files, Settings, App Store.
         .env(
             "TVOS_APPS_DIRS",
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps"),
@@ -162,7 +162,7 @@ fn a_tile_moved_along_home_stays_there() {
     let saved = std::fs::read_to_string(dir.join("data-home-move/settings.toml")).unwrap();
     assert!(
         saved.contains(
-            "home_order = [\n    \"tvos.settings\",\n    \"tvos.files\",\n    \"tvos.catalog\",\n]"
+            "home_order = [\n    \"tvos.settings\",\n    \"tvos.files\",\n    \"tvos.store\",\n]"
         ),
         "{saved}"
     );

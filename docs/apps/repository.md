@@ -86,4 +86,4 @@ Browsing makes no GitHub API call: the file and its pictures are plain
 fetches, kept with their `ETag`. The release is found through
 `https://github.com/<owner>/<repo>/releases/latest/download/tvos-package.toml`;
 only `channel = "prerelease"` uses the API (60 requests an hour without a
-token). The package itself is described in a later page.
+token). The package itself is described in [Releasing an app](package.md).

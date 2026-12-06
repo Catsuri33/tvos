@@ -13,7 +13,7 @@ app.system(SystemRequest::Subscribe);
 | `Subscribe` | Get the news below now, and whenever it changes. A system app is subscribed from the start: the news comes before its first `Open`. |
 | `SetUiMode { resolution, refresh_hz }` | Run the menus at this resolution and refresh rate (`None`: Auto, the policy's). The shell switches, asks the viewer to keep it and goes back by itself after 15 s without an answer: an app can never leave a black screen. Saved only if kept. |
 | `PowerMenu { focus }` | The power menu (Sleep, Restart, Power off), on that choice: the viewer confirms there. |
-| `ReloadApps` | Read the apps' folders again, after an app was installed, updated or removed (the Catalogue). Home, All apps and the `Apps` news follow. |
+| `ReloadApps` | Read the apps' folders again, after an app was installed, updated or removed (the App Store). Home, All apps and the `Apps` news follow. |
 
 | News (`Event::System`) | |
 |---|---|

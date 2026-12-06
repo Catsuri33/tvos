@@ -9,4 +9,17 @@ name = "TV OS"
 description = "The official TV OS apps."
 homepage = "https://github.com/RichardDorian/tvos"
 
-# No apps yet.
+[[apps]]
+id = "tvos.jellyfin"
+source = "github:DimMarr/tvos-jellyfin"
+name = "Jellyfin"
+summary = "Your own Jellyfin server's films and shows"
+description = "Sign in with the remote or with your phone, browse your films and shows, search, and play them with the system player, at their own refresh rate and in HDR. Your server's Next up shows on Home."
+color = "#6B4FC8"
+mono = "Je"
+icon = "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/jellyfin-tile.png"
+screenshots = [
+    "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/docs/screenshots/films.png",
+    "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/docs/screenshots/film.png",
+]
+categories = ["video"]

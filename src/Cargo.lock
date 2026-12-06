@@ -4420,23 +4420,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tvos-catalog"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "log",
- "png 0.17.16",
- "ring",
- "slint",
- "tar",
- "tvos-app",
- "tvos-app-build",
- "tvos-http",
- "tvos-policy",
- "tvos-settings",
-]
-
-[[package]]
 name = "tvos-cecd"
 version = "0.1.0"
 dependencies = [
@@ -4645,6 +4628,27 @@ dependencies = [
  "tvos-policy",
  "tvos-settings",
  "tvos-watch",
+]
+
+[[package]]
+name = "tvos-store"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "image",
+ "log",
+ "png 0.17.16",
+ "ring",
+ "serde",
+ "serde_json",
+ "slint",
+ "tar",
+ "toml 0.8.23",
+ "tvos-app",
+ "tvos-app-build",
+ "tvos-http",
+ "tvos-policy",
+ "tvos-settings",
 ]
 
 [[package]]

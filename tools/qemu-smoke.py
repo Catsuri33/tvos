@@ -35,8 +35,8 @@ Checks, in order:
 With JELLYFIN="address user password [search]" in the environment (a server whose
 first film lasts 6 to 8 minutes, so that Jellyfin keeps a position 25 s in
 and hasn't marked it watched; 10.0.2.2 is the host), Jellyfin is first
-installed from the Catalogue (downloaded from its release, so the VM needs
-the internet), then set up through the UI, its first film played, stopped
+installed from the App Store (its latest release, so the VM needs the
+internet), then set up through the UI, its first film played, stopped
 and resumed.
 `search` (a word in lower case) must find exactly one title, a film other
 than the first: it is searched for and played from the results.
@@ -140,19 +140,25 @@ def wait_re(pattern, timeout, since=0):
 
 
 def install_jellyfin(q):
-    """Install Jellyfin from the Catalogue: downloaded, checked, unpacked, on Home."""
+    """Install Jellyfin from the App Store: the official repository lists it,
+    its latest release is found, downloaded, checked, unpacked, on Home."""
     at = mark()
-    q.key("home", *["left"] * 4, "right", "right", "ret")  # Files, Settings, [Catalogue]
-    check(wait_for("apps: tvos.catalog drew its first frame", 15, at), "Catalogue started as its own process and drew")
+    q.key("home", *["left"] * 4, "right", "right", "ret")  # Files, Settings, [App Store]
+    check(wait_for("apps: tvos.store drew its first frame", 15, at), "App Store started as its own process and drew")
+    check(wait_re(r"store: refreshing ", 10, at), "App Store: refreshing its repositories")
+    time.sleep(3)
+    q.shot("08d-store")
+    q.key("ret")  # Jellyfin, the official repository's first app
+    check(wait_re(r"store: tvos\.jellyfin: latest release \S+", 30, at), "App Store: Jellyfin's latest release found")
     time.sleep(0.5)
-    q.shot("08d-catalog")
-    q.key("right", "ret")  # Jellyfin's page, Install
-    check(wait_for("catalog: Install tvos.jellyfin", 5, at), "Catalogue: installing Jellyfin")
-    check(wait_re(r"catalog: Install tvos\.jellyfin \S+: done", 180, at), "Catalogue: Jellyfin downloaded, checked and unpacked")
+    q.shot("08d2-store-jellyfin")
+    q.key("ret")  # Install
+    check(wait_for("store: Install tvos.jellyfin", 5, at), "App Store: installing Jellyfin")
+    check(wait_for("store: Install tvos.jellyfin: done", 180, at), "App Store: Jellyfin downloaded, checked and unpacked")
     check(wait_re(r"apps: \d+ \(.*tvos\.jellyfin", 10, at), "the shell read the apps again: Jellyfin is one")
     time.sleep(1)
-    q.shot("08e-catalog-installed")
-    q.key("esc")
+    q.shot("08e-store-installed")
+    q.key("esc", "esc")
 
 
 def jellyfin(q, address, user, password, search=None):
@@ -168,7 +174,7 @@ def jellyfin(q, address, user, password, search=None):
 
     at = mark()
     # Home's focus is where it was left: to the apps row's start first.
-    q.key("home", *["left"] * 4, "right", "right", "right", "ret")  # Files, Settings, Catalogue, [Jellyfin]
+    q.key("home", *["left"] * 4, "right", "right", "right", "ret")  # Files, Settings, App Store, [Jellyfin]
     check(wait_for("apps: tvos.jellyfin drew its first frame", 15, at), "Jellyfin started as its own process and drew")
     time.sleep(0.5)
     q.key("ret")

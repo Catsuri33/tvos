@@ -392,7 +392,7 @@ pub enum SystemRequest {
     /// focused: the viewer confirms there.
     PowerMenu { focus: PowerAction },
     /// An app was installed into, updated in, or removed from the
-    /// installed apps' folder (the Catalogue, which leaves running apps
+    /// installed apps' folder (the App Store, which leaves running apps
     /// alone): read the folders again. Home, All apps and the `Apps` news
     /// follow.
     ReloadApps,

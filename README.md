@@ -24,8 +24,8 @@ Every behaviour of the box is a decision written down in this repository,
 with its reasons: see the [decision records](docs/decisions/).
 
 > [!WARNING]
-> TV OS is experimental. It comes with Files, Settings and the Catalogue;
-> the Catalogue installs the other apps, so far
+> TV OS is experimental. It comes with Files, Settings and the App Store;
+> the App Store installs the other apps, so far
 > [Jellyfin](https://github.com/DimMarr/tvos-jellyfin) (your own server's
 > films and shows). There are no streaming services' apps yet (apps can be
 > written: see [docs/apps](docs/apps/)), no media library of the box's own
@@ -100,9 +100,9 @@ PC's boot menu, often F12, F10 or Esc.
 | **Input** | Remotes, keyboards and game controllers over USB ([0005](docs/decisions/0005-usb-devices.md), [0018](docs/decisions/0018-input-devices.md)) or Bluetooth ([0011](docs/decisions/0011-bluetooth.md)); the TV's own remote through HDMI-CEC |
 | **Network** | Ethernet, and, on the `intel` board, Wi-Fi with WPA2/WPA3 Personal ([0009](docs/decisions/0009-wifi.md)) |
 | **Interface** | Made for a D-pad at three metres; Home, Quick settings with notifications, and Diagnostics showing what the TV and audio devices report |
-| **Apps** | Each app its own process drawing its own UI, with the system's player, rows on Home and links between apps; Files, Settings and the Catalogue come with the system, the others live in their own repositories ([0022](docs/decisions/0022-apps.md), [docs/apps](docs/apps/)) |
-| **Catalogue** | Installs, updates and removes the apps the system doesn't come with, each at a version pinned with its SHA-256 in [policy/catalog.toml](policy/catalog.toml) ([0028](docs/decisions/0028-app-catalogue.md)) |
-| **Jellyfin** | From the Catalogue: films and shows from a Jellyfin server, played directly by the system's player and resumed where they were left ([0024](docs/decisions/0024-jellyfin.md), [DimMarr/tvos-jellyfin](https://github.com/DimMarr/tvos-jellyfin)) |
+| **Apps** | Each app its own process drawing its own UI, with the system's player, rows on Home and links between apps; Files, Settings and the App Store come with the system, the others live in their own repositories ([0022](docs/decisions/0022-apps.md), [docs/apps](docs/apps/)) |
+| **App Store** | Installs, updates and removes apps from repositories: [tvos-repo.toml](tvos-repo.toml), the official one, and those the viewer adds; each app from its latest GitHub release, checked with its SHA-256 ([0028](docs/decisions/0028-app-store-repositories.md), [0029](docs/decisions/0029-app-packages.md)) |
+| **Jellyfin** | From the App Store: films and shows from a Jellyfin server, played directly by the system's player and resumed where they were left ([0024](docs/decisions/0024-jellyfin.md), [DimMarr/tvos-jellyfin](https://github.com/DimMarr/tvos-jellyfin)) |
 
 ### Not yet
 

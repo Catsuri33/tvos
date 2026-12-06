@@ -2,7 +2,7 @@
 
 > Jellyfin is no longer a system app: it moved to its own repository,
 > [DimMarr/tvos-jellyfin](https://github.com/DimMarr/tvos-jellyfin), and is
-> installed from the Catalogue ([decision 0028](0028-app-catalogue.md)).
+> installed from the App Store ([decisions 0028](0028-app-store-repositories.md) and [0029](0029-app-packages.md)).
 > What follows still describes how it works; `src/apps/jellyfin` paths are
 > its repository's `src/`.
 

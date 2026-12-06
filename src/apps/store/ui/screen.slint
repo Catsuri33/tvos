@@ -1,0 +1,580 @@
+// App Store: a grid of cards, one per app of its repositories, then
+// "Repositories". OK on an app opens its page: its tile large, what it is,
+// buttons in a row, a progress bar while it downloads, who the viewer
+// trusts by installing it, and screenshots. "Repositories" lists them,
+// with what each holds or why it failed, and adds or removes one.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { AppTile, Icon, Hint } from "@tvos/components.slint";
+
+export struct CardData {
+    name: string,
+    summary: string,
+    color: color,
+    icon: string,
+    mono: string,
+    picture: image,
+    has-picture: bool,
+    // The "Repositories" card: an outlined tile.
+    special: bool,
+    // Under the summary: "Installed", "Update available", "Get"... tone 0
+    // neutral, 1 success, 2 warning, 3 accent.
+    badge: string,
+    badge-tone: int,
+    // 0 to 1 while it downloads; below 0 otherwise.
+    progress: float,
+}
+
+export struct ButtonData {
+    label: string,
+    value: string,
+    icon: string,
+    danger: bool,
+}
+
+export struct RepoRow {
+    title: string,
+    detail: string,
+    // 0 neutral, 1 success, 2 warning.
+    tone: int,
+    // A row that adds one (the last).
+    add: bool,
+}
+
+component Pill {
+    in property <string> text;
+    in property <int> tone;
+    in property <string> icon;
+    property <color> fg: root.tone == 1 ? Theme.success : root.tone == 2 ? Theme.warning : root.tone == 3 ? Theme.accent : Theme.text-2;
+    height: 34px;
+    Rectangle {
+        border-radius: 17px;
+        background: Theme.surface-2;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 8px;
+        if root.icon != "": Icon {
+            y: (parent.height - self.height) / 2;
+            data: root.icon;
+            size: 18px;
+            color: root.fg;
+        }
+        Text {
+            text: root.text;
+            color: root.fg;
+            font-family: Theme.ui-font;
+            font-size: 18px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Progress {
+    in property <float> value;
+    height: 8px;
+    Rectangle {
+        border-radius: 4px;
+        background: Theme.surface-3;
+    }
+    Rectangle {
+        x: 0;
+        width: parent.width * max(0, min(1, root.value));
+        border-radius: 4px;
+        background: Theme.accent;
+        animate width { duration: Theme.row-scroll; easing: Theme.ease; }
+    }
+}
+
+component Button {
+    in property <ButtonData> data;
+    in property <bool> focused;
+    property <float> s: root.focused ? 1.04 : 1.0;
+    animate s { duration: Theme.focus-move; easing: Theme.ease; }
+    height: 72px;
+    min-width: 200px;
+    Rectangle {
+        width: root.width * root.s;
+        height: root.height * root.s;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: 36px;
+        background: root.focused ? Theme.focus : Theme.surface-3;
+        drop-shadow-offset-y: root.focused ? 10px : 0px;
+        drop-shadow-blur: root.focused ? 28px : 0px;
+        drop-shadow-color: root.focused ? #00000080 : transparent;
+    }
+    property <color> fg: root.focused ? (root.data.danger ? #B42318 : Theme.ground) : (root.data.danger ? Theme.danger : Theme.text);
+    HorizontalLayout {
+        padding-left: 32px;
+        padding-right: 36px;
+        spacing: 14px;
+        alignment: center;
+        if root.data.icon != "": Icon {
+            y: (parent.height - self.height) / 2;
+            data: root.data.icon;
+            size: 26px;
+            color: root.fg;
+        }
+        Text {
+            text: root.data.label;
+            color: root.fg;
+            font-family: Theme.ui-font;
+            font-size: 26px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        if root.data.value != "": Text {
+            text: root.data.value;
+            color: root.focused ? Theme.on-focus-2 : Theme.text-3;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Breadcrumb {
+    in property <string> text;
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            data: Icons.chevron-left;
+            size: 22px;
+            color: Theme.text-2;
+        }
+        Text {
+            text: root.text;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+            font-weight: 500;
+        }
+    }
+}
+
+component Title inherits Text {
+    color: Theme.text;
+    font-family: Theme.display-font;
+    font-size: 56px;
+    font-weight: 600;
+    letter-spacing: -0.5px;
+}
+
+export component StoreScreen {
+    in property <bool> active;
+    // 0: the grid; 1: an app's page; 2: the repositories.
+    in property <int> screen;
+
+    // The grid
+    in property <string> subtitle;
+    in property <[CardData]> cards;
+    in property <int> focused;
+    in property <string> empty-text;
+
+    // The page
+    in property <string> name;
+    in property <string> summary;
+    in property <[string]> facts;
+    in property <string> description;
+    in property <string> source;
+    in property <string> warning;
+    in property <CardData> tile;
+    in property <string> status;
+    in property <int> status-tone;
+    in property <float> progress;
+    in property <[ButtonData]> buttons;
+    in property <int> button;
+    in property <[image]> shots;
+
+    // The repositories
+    in property <[RepoRow]> repos;
+    in property <int> repo-row;
+
+    width: 1920px;
+    height: 1080px;
+
+    property <int> cols: 4;
+    property <length> gap: 40px;
+    property <length> tile-w: (1920px - 2 * Theme.margin-x - (root.cols - 1) * root.gap) / root.cols;
+    property <length> tile-h: self.tile-w * 9 / 16;
+    property <length> card-h: self.tile-h + 140px;
+    property <length> grid-top: Theme.margin-y + 190px;
+    // Scroll so the focused row stays on screen.
+    property <length> grid-y: max(0px, (floor(root.focused / root.cols) - 1) * root.card-h);
+    animate grid-y { duration: Theme.row-scroll; easing: Theme.ease; }
+
+    if root.screen == 0: Rectangle {
+        VerticalLayout {
+            alignment: start;
+            x: Theme.margin-x;
+            y: Theme.margin-y;
+            width: root.width - 2 * Theme.margin-x;
+            spacing: 8px;
+            Breadcrumb { text: "Home"; }
+            Title { text: "App Store"; }
+            Text {
+                text: root.subtitle;
+                color: Theme.text-3;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+                font-weight: 500;
+            }
+        }
+
+        if root.empty-text != "": Text {
+            x: Theme.margin-x;
+            y: root.grid-top + root.card-h + 20px;
+            width: 1100px;
+            text: root.empty-text;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 26px;
+            wrap: word-wrap;
+        }
+
+        // The cards. They clip while they scroll, with room around the
+        // tiles for a focused one to grow.
+        property <length> pad: 40px;
+        Rectangle {
+            x: Theme.margin-x - parent.pad;
+            y: root.grid-top - parent.pad;
+            width: root.width - 2 * Theme.margin-x + 2 * parent.pad;
+            height: root.height - self.y - 110px;
+            clip: true;
+            for c[i] in root.cards: card := Rectangle {
+                property <bool> f: root.active && root.focused == i;
+                x: 40px + mod(i, root.cols) * (root.tile-w + root.gap);
+                y: 40px + floor(i / root.cols) * root.card-h - root.grid-y;
+                width: root.tile-w;
+                height: root.card-h;
+                AppTile {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: root.tile-h;
+                    label: c.name;
+                    color: c.color;
+                    icon: c.icon;
+                    mono: c.mono;
+                    picture: c.picture;
+                    has-picture: c.has-picture;
+                    focused: card.f;
+                    grow-factor: 1.06;
+                }
+                if c.special && !card.f: Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: root.tile-w;
+                    height: root.tile-h;
+                    border-radius: Theme.radius-tile;
+                    border-width: 2px;
+                    border-color: Theme.line;
+                }
+                if c.progress >= 0: Rectangle {
+                    x: 20px;
+                    y: root.tile-h - 28px;
+                    width: parent.width - 40px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: #00000066;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * c.progress;
+                        border-radius: 4px;
+                        background: #FFFFFF;
+                    }
+                }
+                Text {
+                    y: root.tile-h + (card.f ? 26px : 18px);
+                    width: parent.width;
+                    text: c.name;
+                    overflow: elide;
+                    color: card.f ? Theme.text : Theme.text-2;
+                    font-family: Theme.ui-font;
+                    font-size: 26px;
+                    font-weight: 600;
+                }
+                Text {
+                    y: root.tile-h + (card.f ? 62px : 54px);
+                    width: parent.width;
+                    text: c.summary;
+                    overflow: elide;
+                    color: Theme.text-3;
+                    font-family: Theme.ui-font;
+                    font-size: 20px;
+                    font-weight: 500;
+                }
+                if c.badge != "": Pill {
+                    x: 0;
+                    y: root.tile-h + (card.f ? 98px : 90px);
+                    text: c.badge;
+                    tone: c.badge-tone;
+                    icon: c.badge-tone == 1 ? Icons.check : c.badge-tone == 2 ? Icons.download : "";
+                }
+            }
+        }
+
+        HorizontalLayout {
+            x: Theme.margin-x;
+            y: root.height - 48px - 36px;
+            height: 36px;
+            spacing: 40px;
+            alignment: start;
+            Hint { key: "OK"; label: "Open"; }
+            Hint { icon: Icons.chevron-left; label: "Back"; }
+        }
+    }
+
+    if root.screen == 1: Rectangle {
+        property <length> tw: 560px;
+        property <length> th: self.tw * 9 / 16;
+        property <length> right: Theme.margin-x + self.tw + 64px;
+        property <length> about-y: Theme.margin-y + 80px + self.th + 90px;
+
+        Breadcrumb {
+            x: Theme.margin-x;
+            y: Theme.margin-y;
+            text: "App Store";
+        }
+
+        AppTile {
+            x: Theme.margin-x;
+            y: Theme.margin-y + 80px;
+            width: parent.tw;
+            height: parent.th;
+            label: root.name;
+            color: root.tile.color;
+            icon: root.tile.icon;
+            mono: root.tile.mono;
+            picture: root.tile.picture;
+            has-picture: root.tile.has-picture;
+            focused: false;
+        }
+
+        VerticalLayout {
+            alignment: start;
+            x: parent.right;
+            y: Theme.margin-y + 80px;
+            width: root.width - self.x - Theme.margin-x;
+            spacing: 12px;
+            Text {
+                text: root.name;
+                overflow: elide;
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-size: 64px;
+                font-weight: 600;
+                letter-spacing: -0.5px;
+            }
+            Text {
+                text: root.summary;
+                overflow: elide;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 28px;
+                font-weight: 500;
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                padding-top: 8px;
+                for f in root.facts: Pill { text: f; }
+            }
+        }
+
+        // Buttons, the progress, what it's doing
+        HorizontalLayout {
+            x: parent.right;
+            y: Theme.margin-y + 80px + parent.th - 72px;
+            height: 72px;
+            spacing: 24px;
+            alignment: start;
+            for b[i] in root.buttons: Button {
+                data: b;
+                focused: root.active && root.button == i;
+            }
+        }
+        if root.buttons.length == 0 || root.progress >= 0: VerticalLayout {
+            alignment: start;
+            x: parent.right;
+            y: Theme.margin-y + 80px + parent.th - (root.progress >= 0 ? 64px : 40px);
+            width: min(760px, root.width - self.x - Theme.margin-x);
+            spacing: 16px;
+            Text {
+                text: root.status;
+                color: root.status-tone == 1 ? Theme.success : root.status-tone == 2 ? Theme.warning : Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            if root.progress >= 0: Progress { value: root.progress; }
+        }
+        if root.buttons.length > 0 && root.progress < 0 && root.status != "": Text {
+            x: parent.right;
+            y: Theme.margin-y + 80px + parent.th + 24px;
+            text: root.status;
+            color: root.status-tone == 1 ? Theme.success : root.status-tone == 2 ? Theme.warning : Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+            font-weight: 500;
+        }
+
+        // About, and the screenshots next to it
+        property <length> shot-w: 400px;
+        property <bool> has-shots: root.shots.length > 0;
+        VerticalLayout {
+            alignment: start;
+            x: Theme.margin-x;
+            y: parent.about-y;
+            width: parent.has-shots ? root.width - 2 * Theme.margin-x - 2 * parent.shot-w - 64px : 1240px;
+            spacing: 20px;
+            if root.warning != "": Rectangle {
+                height: warn.preferred-height + 40px;
+                border-radius: Theme.radius-chip;
+                background: Theme.surface-1;
+                border-width: 2px;
+                border-color: #F2B65A55;
+                Icon {
+                    x: 24px;
+                    y: 20px;
+                    data: Icons.alert;
+                    size: 28px;
+                    color: Theme.warning;
+                }
+                warn := Text {
+                    x: 72px;
+                    y: 20px;
+                    width: parent.width - 96px;
+                    text: root.warning;
+                    color: Theme.text;
+                    font-family: Theme.ui-font;
+                    font-size: 22px;
+                    wrap: word-wrap;
+                }
+            }
+            if root.description != "": Text {
+                text: root.description;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+                wrap: word-wrap;
+            }
+            if root.source != "": HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    data: Icons.link;
+                    size: 20px;
+                    color: Theme.text-3;
+                }
+                Text {
+                    text: root.source;
+                    color: Theme.text-3;
+                    font-family: Theme.ui-font;
+                    font-size: 20px;
+                }
+            }
+        }
+        for s[i] in root.shots: Rectangle {
+            x: root.width - Theme.margin-x - (2 - i) * parent.shot-w - (1 - i) * 24px;
+            y: parent.about-y;
+            width: parent.shot-w;
+            height: parent.shot-w * 9 / 16;
+            border-radius: Theme.radius-chip;
+            background: Theme.surface-1;
+            clip: true;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: s;
+                image-fit: cover;
+            }
+        }
+
+        HorizontalLayout {
+            x: Theme.margin-x;
+            y: root.height - 48px - 36px;
+            height: 36px;
+            spacing: 40px;
+            alignment: start;
+            Hint { key: "OK"; label: "Choose"; }
+            Hint { icon: Icons.chevron-left; label: "App Store"; }
+        }
+    }
+
+    if root.screen == 2: Rectangle {
+        VerticalLayout {
+            alignment: start;
+            x: Theme.margin-x;
+            y: Theme.margin-y;
+            width: 1300px;
+            spacing: 8px;
+            Breadcrumb { text: "App Store"; }
+            Title { text: "Repositories"; }
+            Text {
+                text: "Lists of apps. The App Store shows the apps of every repository here; adding one means trusting who runs it.";
+                color: Theme.text-3;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+                font-weight: 500;
+                wrap: word-wrap;
+            }
+        }
+        for r[i] in root.repos: entry := Rectangle {
+            property <bool> f: root.active && root.repo-row == i;
+            x: Theme.margin-x;
+            y: Theme.margin-y + 230px + i * 112px;
+            width: 1300px;
+            height: 96px;
+            border-radius: Theme.radius-chip;
+            background: self.f ? Theme.focus : Theme.surface-1;
+            if r.add: Icon {
+                x: 28px;
+                y: (parent.height - self.height) / 2;
+                data: Icons.plus;
+                size: 30px;
+                color: entry.f ? Theme.ground : Theme.text;
+            }
+            Text {
+                x: r.add ? 80px : 28px;
+                y: r.detail == "" ? (parent.height - self.height) / 2 : 16px;
+                width: parent.width - self.x - 28px;
+                text: r.title;
+                overflow: elide;
+                color: entry.f ? Theme.ground : Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+                font-weight: 600;
+            }
+            if r.detail != "": Text {
+                x: r.add ? 80px : 28px;
+                y: 54px;
+                width: parent.width - 56px;
+                text: r.detail;
+                overflow: elide;
+                color: entry.f ? Theme.on-focus-2 : r.tone == 1 ? Theme.success : r.tone == 2 ? Theme.warning : Theme.text-3;
+                font-family: Theme.ui-font;
+                font-size: 20px;
+                font-weight: 500;
+            }
+        }
+
+        HorizontalLayout {
+            x: Theme.margin-x;
+            y: root.height - 48px - 36px;
+            height: 36px;
+            spacing: 40px;
+            alignment: start;
+            Hint { key: "OK"; label: "Add, or remove one you added"; }
+            Hint { icon: Icons.chevron-left; label: "App Store"; }
+        }
+    }
+}

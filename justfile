@@ -19,7 +19,7 @@ build:
     cd src && cargo build --workspace
 
 # Run every service on this PC: shell in a window, daemons observe-only.
-# Apps installed from the Catalogue go to target-data/apps.
+# Apps installed from the App Store go to target-data/apps.
 run-desktop: build
     mkdir -p {{run_dir}} target-data
     TVOS_RUN_DIR={{run_dir}} TVOS_DATA_DIR={{justfile_directory()}}/target-data \

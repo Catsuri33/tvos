@@ -25,8 +25,9 @@ what would otherwise go to a thread, so pictures don't depend on timing.
 An app can add steps of its own for made-up data with
 `app.on_script_step(|step| ...)`: Settings has `tv`, `net-demo`,
 `audio-demo`, `bt-demo`, `input-demo`, `wifi-demo`, `apps-demo`; Files has
-`volume:LABEL=/dir`; the Catalogue has `installed:<id>@<version>` and
-`busy:<id>` (run headless, it never downloads); Jellyfin, in its own
+`volume:LABEL=/dir`; the App Store has `index:<file>`,
+`installed:<id>@<version>`, `release:<id>@<version>`, `busy:<id>@<percent>`
+and `typed:<text>` (run headless, it never uses the network); Jellyfin, in its own
 repository, has `server-demo`, `code-demo`, `library-demo`, `search-demo`
 and `page-demo`, a made-up server (run headless, it never makes a request).
 

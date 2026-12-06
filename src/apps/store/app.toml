@@ -1,0 +1,10 @@
+# App Store: a system app (decision 0022, docs/apps/manifest.md) that
+# installs, updates and removes apps from repositories (decisions 0028 and
+# 0029).
+id = "tvos.store"
+name = "App Store"
+version = "0.1.0"
+exec = "tvos-store"
+color = "#2B6CB0"
+mono = "St"
+icon = "grid"
