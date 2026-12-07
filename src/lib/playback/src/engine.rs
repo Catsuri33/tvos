@@ -660,13 +660,13 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 if wait_picture {
                     wait_picture = false;
                     preroll_us = pts;
+                    log::info!(
+                        "live: the first picture is at {} ms: starts there",
+                        pts / 1000
+                    );
                     let mut clock = sh.clock.lock().unwrap();
                     let now = mono_ns();
                     if clock.at(now) < pts * 1000 {
-                        log::info!(
-                            "live: the first picture is at {} ms: starts there",
-                            pts / 1000
-                        );
                         let c = ClockPoint {
                             media_ns: pts * 1000,
                             mono_ns: now,
