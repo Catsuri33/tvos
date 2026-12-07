@@ -30,8 +30,8 @@ Checks, in order:
      refused; the VPN configuration on it is added in Settings and connects
      to the test server (services.d/vpn-testbed.toml), its key never
      logged; IPTV adds the playlist on it (its channels and guide served
-     from the host by tools/live-testbed.py), Live TV plays a channel and
-     zaps to the other; unplugging unmounts it,
+     from the host by tools/live-testbed.py), Live TV plays a channel,
+     pauses it and goes back to live, and zaps to the other; unplugging unmounts it,
   9. the notification history is cleared and the power-off button shuts
      the box down cleanly; settings, the audio device's setting and the
      Wi-Fi network are on the data partition, and the next boot starts at
@@ -751,6 +751,21 @@ try:
     check(wait_for("shell info: video: showing frames", 10, at), "the shell shows the channel's frames")
     time.sleep(0.8)
     q.shot("21c-live-banner")
+    # Pausing live TV: paused 4 s, it plays on behind live; Right past the
+    # end of what is kept goes back to live.
+    at = mark()
+    q.key("spc")
+    check(wait_for("timeshift: kept from now on", 5, at), "pausing live TV kept the channel")
+    time.sleep(4)
+    q.shot("21c2-live-paused")
+    at = mark()
+    q.key("spc")
+    check(wait_for("live: plays", 5, at), "live TV resumed behind live")
+    time.sleep(1)
+    at = mark()
+    q.key("right")
+    check(wait_for("live: back to live", 5, at), "Right past what is kept went back to live")
+    check(wait_for("live: the first picture is at", 10, at), "the picture came at live")
     at = mark()
     q.key("pgup")  # Channel +: the next channel
     check(wait_for("live: tuning to Test Two", 5, at), "Channel + zapped to the next channel")
