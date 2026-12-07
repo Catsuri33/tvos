@@ -291,6 +291,15 @@ testbed = subprocess.Popen(
     stdout=open(os.path.join(OUT, "live-testbed.log"), "w"),
     stderr=subprocess.STDOUT,
 )
+# It makes its clips first (once), then listens: or says why it can't.
+for _ in range(600):
+    if testbed.poll() is not None:
+        sys.exit(f"tools/live-testbed.py stopped (port 8099 taken?): see {OUT}/live-testbed.log")
+    try:
+        socket.create_connection(("127.0.0.1", 8099), timeout=1).close()
+        break
+    except OSError:
+        time.sleep(0.2)
 start = time.time()
 qemu = subprocess.Popen(
     [os.path.join(IMAGES, "run-qemu.sh"), "headless"],
@@ -724,7 +733,8 @@ try:
     at = mark()
     q.key("home", *["left"] * 8, "right", "right", "right", "ret")  # Files, Live TV, DVD/Blu-ray, [IPTV]
     check(wait_for("apps: tvos.iptv drew its first frame", 15, at), "IPTV started as its own process and drew")
-    time.sleep(0.8)
+    # It looks for playlists on the drives on a thread of its own.
+    time.sleep(3)
     q.key("right", "down", "ret")  # Add a playlist: Playlist address, [Channels.m3u]
     check(wait_for("live: tvos.iptv published 2 channels", 30, at), "IPTV published the stick's playlist")
     time.sleep(1)
@@ -742,8 +752,8 @@ try:
     time.sleep(0.8)
     q.shot("21c-live-banner")
     at = mark()
-    q.key("up")  # the next channel
-    check(wait_for("live: tuning to Test Two", 5, at), "Up zapped to the next channel")
+    q.key("pgup")  # Channel +: the next channel
+    check(wait_for("live: tuning to Test Two", 5, at), "Channel + zapped to the next channel")
     check(wait_for("live: the first picture is at", 15, at), "the next channel's picture came")
     q.key("ret")
     time.sleep(0.8)
