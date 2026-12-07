@@ -1460,6 +1460,20 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_without_a_decoder_is_named() {
+        // C64 pictures: FFmpeg codes them, but can't decode them.
+        let Some(path) = clip(
+            "c64.nut",
+            &["testsrc=size=320x200:rate=25:duration=1"],
+            &["-c:v", "a64multi"],
+        ) else {
+            return;
+        };
+        let e = Media::open(path.to_str().unwrap(), false).err().unwrap();
+        assert_eq!(e, "no video decoder for an unknown codec");
+    }
+
+    #[test]
     fn decodes_video_and_audio_in_order() {
         // 2 s of 1280x720 at 24000/1001 with a stereo tone, losslessly coded
         // so every frame and sample comes back.
