@@ -7,7 +7,7 @@
 //! - The servers the router gives (DHCP) first, then policy/time.toml's. The
 //!   one chosen in Settings (`time_server`) is asked alone: never the others.
 //! - A small difference is made up for slowly; a large one at once. The
-//!   kernel then writes the hardware clock by itself (RTC_SYSTOHC).
+//!   hardware clock is written too.
 //! - Requests take the same way as everything else: through the VPN while it
 //!   works, nowhere while its kill switch blocks the internet.
 
@@ -157,6 +157,30 @@ fn os_error() -> String {
     std::io::Error::last_os_error().to_string()
 }
 
+/// linux/rtc.h's `struct rtc_time` for `t` (Unix time), to the nearest
+/// second, in UTC.
+fn rtc_time(t: Duration) -> [libc::c_int; 9] {
+    let secs = (t + Duration::from_millis(500)).as_secs() as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::gmtime_r(&secs, &mut tm) };
+    [
+        tm.tm_sec, tm.tm_min, tm.tm_hour, tm.tm_mday, tm.tm_mon, tm.tm_year, tm.tm_wday,
+        tm.tm_yday, 0,
+    ]
+}
+
+fn set_hardware_clock(t: Duration) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // _IOW('p', 0x0a, struct rtc_time)
+    const RTC_SET_TIME: libc::c_ulong = 0x4024_700a;
+    let rtc = std::fs::File::open("/dev/rtc0")?;
+    let tm = rtc_time(t);
+    if unsafe { libc::ioctl(rtc.as_raw_fd(), RTC_SET_TIME as _, tm.as_ptr()) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Make the system's clock say what `r` does.
 fn set_clock(r: Reading) -> Result<Change, String> {
     let right = r.time + r.at.elapsed();
@@ -182,12 +206,16 @@ fn set_clock(r: Reading) -> Result<Change, String> {
         }
         Change::Set { off_ns }
     };
-    // Synchronized, for the kernel: it writes the hardware clock now, and
-    // every 11 minutes while it trusts this one.
+    // At once, whatever happens to the box next.
+    if let Err(e) = set_hardware_clock(r.time + r.at.elapsed()) {
+        log::warn!("clock: can't set the hardware's: {e}");
+    }
+    // Synchronized, for the kernel: it keeps the hardware clock to the
+    // fraction of a second, when it finds the right moment (RTC_SYSTOHC).
     let mut t: libc::timex = unsafe { std::mem::zeroed() };
     t.modes = libc::ADJ_STATUS | libc::ADJ_MAXERROR | libc::ADJ_ESTERROR;
     if unsafe { libc::adjtimex(&mut t) } < 0 {
-        log::warn!("clock: the hardware clock won't be set: {}", os_error());
+        log::warn!("clock: the kernel doesn't take it as right: {}", os_error());
     }
     Ok(change)
 }
@@ -401,6 +429,13 @@ mod tests {
             assert_eq!(unix(&stamp(t, 0)), Some(Duration::from_secs(t)));
         }
         assert_eq!(unix(&stamp(FLOOR - 1, 0)), None);
+    }
+
+    #[test]
+    fn the_hardware_clock_gets_the_nearest_second_in_utc() {
+        // 7 December 2026, 18:00:00.6 UTC, a Monday.
+        let t = rtc_time(Duration::from_millis(NOW * 1000 + 600));
+        assert_eq!(t, [1, 0, 18, 7, 11, 126, 1, 340, 0]);
     }
 
     #[test]
