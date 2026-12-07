@@ -27,11 +27,13 @@ Checks, in order:
      and Files lists them, while the system disks (root, data) are never
      offered; a video on it plays to the end (frames on screen, sound on
      the Bluetooth speaker, the information panel), a broken file is
-     refused; unplugging unmounts it,
+     refused; the VPN configuration on it is added in Settings and connects
+     to the test server (services.d/vpn-testbed.toml), its key never
+     logged; unplugging unmounts it,
   9. the notification history is cleared and the power-off button shuts
      the box down cleanly; settings, the audio device's setting and the
      Wi-Fi network are on the data partition, and the next boot starts at
-     50 Hz and rejoins the network by itself.
+     50 Hz, rejoins the network and connects the VPN by itself.
 With JELLYFIN="address user password [search]" in the environment (a server whose
 first film lasts 6 to 8 minutes, so that Jellyfin keeps a position 25 s in
 and hasn't marked it watched; 10.0.2.2 is the host), Jellyfin is first
@@ -59,6 +61,8 @@ IMAGES, OUT = sys.argv[1], sys.argv[2]
 os.makedirs(OUT, exist_ok=True)
 QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "tvos-qmp.sock")
 SERIAL = os.path.join(OUT, "serial.log")
+# The test VPN's private key, as tools/make-test-drive.sh writes it.
+VPN_KEY = "uBhqbiTG+uLb7qVXQXj6ICzir+DYsyYSh/QiPQjNXmI="
 failures = []
 
 
@@ -700,6 +704,51 @@ try:
     check(wait_for("cannot open", 10, at), "a broken file is refused")
     time.sleep(1)
     q.shot("19-files-broken-file")
+    # The VPN on the stick: Settings > Network & internet > VPN (the last
+    # row) > Add a VPN > From a USB drive > Test VPN > Add and connect.
+    at = mark()
+    q.key("home", "up", "right", "ret")
+    check(wait_for("apps: tvos.settings drew its first frame", 15, at), "Settings opened for the VPN")
+    time.sleep(0.6)
+    q.key("left", "up", "right", *["down"] * 25)
+    time.sleep(0.5)
+    q.shot("20-network-vpn-row")
+    q.key("ret", "ret")
+    time.sleep(0.5)
+    q.shot("20a-vpn-add")
+    q.key("ret")
+    time.sleep(1)
+    q.shot("20b-vpn-usb")
+    q.key("ret")
+    time.sleep(1)
+    q.shot("20c-vpn-review")
+    q.key("ret")
+    check(wait_re(r"vpn: [0-9a-f]{8} saved", 5, at), "the VPN on the stick was added")
+    check(wait_re(r"vpn: [0-9a-f]{8} connected", 20, at), "the VPN connected: its server answered")
+    time.sleep(1)
+    q.shot("20d-vpn-connected")
+    # Edit it: its row (above Add a VPN), Edit, Name: an x more.
+    at = mark()
+    q.key("up", "ret", "down", "down")  # Use this VPN, Connect at startup, [Edit]
+    time.sleep(0.5)
+    q.shot("20e-vpn-saved")
+    q.key("ret", "ret")
+    time.sleep(0.5)
+    q.key("x", "ret")
+    time.sleep(0.5)
+    q.shot("20f-vpn-edit")
+    q.key(*["down"] * 15, "ret")  # Save changes, the last row
+    check(wait_re(r"vpn: [0-9a-f]{8} changed", 5, at), "the VPN's name was changed")
+    time.sleep(1)
+    q.shot("20g-vpn-edited")
+    q.key("down", "ret")  # Statistics, under Edit
+    time.sleep(5)
+    q.shot("20i-vpn-statistics")
+    check(VPN_KEY not in serial_text(), "the VPN's private key never appears in any log")
+    q.key("home")
+    time.sleep(1)
+    q.shot("20h-home-vpn")  # the padlock in the top bar
+
     q.cmd("device_del", id="stick0")
     check(wait_for("storage: sda1 removed", 10), "unplugged stick was unmounted")
     time.sleep(1)
@@ -753,6 +802,8 @@ check(re.search(r'\[audio_devices\."bt:[^"]*"\]\nname = "[^"]*"\ndisplay_name = 
       "the speaker's AZERTY name persisted with Caps Lock, Ctrl and AltGr (caféÉ@)")
 r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "ls -l /iwd", DATA], capture_output=True, text=True)
 check("TVOS-Test.psk" in r.stdout, "iwd saved the network on the data partition")
+r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "ls -l /wireguard", DATA], capture_output=True, text=True)
+check(re.search(r"100600 .*[0-9a-f]{8}\.conf", r.stdout) is not None, "the VPN is saved on the data partition, private to root")
 
 # Second boot: the box must start at the kept refresh rate. The first
 # boot's log is kept as serial-boot1.log.
@@ -762,6 +813,7 @@ qemu = subprocess.Popen([os.path.join(IMAGES, "run-qemu.sh"), "headless"],
 try:
     check(wait_for("display: Virtual-1 1080p 50 Hz", 30), "next boot starts at 50 Hz")
     check(wait_for("wlan0: 192.168.77.10", 40), "next boot rejoins the saved Wi-Fi network by itself")
+    check(wait_re(r"vpn: [0-9a-f]{8} connected", 40), "next boot connects the VPN by itself")
 finally:
     qemu.kill()
     qemu.wait()

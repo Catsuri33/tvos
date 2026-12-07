@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build a USB-stick image for testing Files: MBR with a FAT32 partition
-# labelled MOVIES (folders and small sample files) and an empty exFAT
-# partition labelled TRIP. No root needed (mtools writes into the image).
+# labelled MOVIES (folders, small sample files and a VPN configuration) and
+# an empty exFAT partition labelled TRIP. No root needed (mtools writes into
+# the image).
 #   tools/make-test-drive.sh <out.img>
 set -eu
 OUT="$1"
@@ -38,6 +39,20 @@ for f in "Movies/Copper Coast/Copper Coast.mp4" "Movies/Copper Coast/Copper Coas
     head -c 4096 /dev/urandom > "$TMP/f"
     mcopy -i "$TMP/p1" "$TMP/f" "::$f"
 done
+# A VPN for Settings to import: the box's end of the QEMU board's test
+# server (services.d/vpn-testbed.toml). Test keys, used nowhere else.
+mmd -i "$TMP/p1" ::wireguard
+cat > "$TMP/vpn.conf" <<'EOF'
+[Interface]
+PrivateKey = uBhqbiTG+uLb7qVXQXj6ICzir+DYsyYSh/QiPQjNXmI=
+Address = 10.99.0.2/32
+
+[Peer]
+PublicKey = lcnGnKdjNoL0SGDC70eezCMjT5d7tUhIMBfu3W9kp20=
+Endpoint = 127.0.0.1:51820
+AllowedIPs = 10.99.0.0/24
+EOF
+mcopy -i "$TMP/p1" "$TMP/vpn.conf" "::wireguard/Test VPN.conf"
 for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
     head -c 2048 /dev/urandom > "$TMP/f"
     mcopy -i "$TMP/p1" "$TMP/f" "::TV Shows/Night Shift/Season 2/Night Shift S02E$i.mkv"
