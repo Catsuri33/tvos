@@ -44,7 +44,9 @@ settings we control; own the code wherever policy lives.
   overlays and gives them the remote's actions. Files, Settings and the
   App Store are the system's apps; the App Store installs the others
   (Jellyfin) from repositories into `/data/apps` (decisions 0028, 0029). Their API, `tvos-app`, is
-  documented in [docs/apps](apps/).
+  documented in [docs/apps](apps/). Apps keep data in LocalStorage
+  (`/data/app-data/<id>`) and CacheStorage (`/data/app-cache/<id>`), which
+  the shell empties when the data partition runs short (decision 0031).
 * The shell owns the display (decision 0002). The player decodes into a
   shared frame ring and sends position and stream info; the shell shows
   each frame when it is due and decides display mode changes (decisions

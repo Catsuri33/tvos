@@ -1,0 +1,12 @@
+[package]
+name = "tvos-storage"
+description = "Where apps keep data: LocalStorage (kept) and CacheStorage (the system may empty it when the disk runs short)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true

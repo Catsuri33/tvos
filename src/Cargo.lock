@@ -4374,6 +4374,7 @@ dependencies = [
  "slint",
  "toml 0.8.23",
  "tvos-ipc",
+ "tvos-storage",
 ]
 
 [[package]]
@@ -4601,6 +4602,7 @@ dependencies = [
  "tvos-ipc",
  "tvos-policy",
  "tvos-settings",
+ "tvos-storage",
  "tvos-watch",
 ]
 
@@ -4627,7 +4629,18 @@ dependencies = [
  "tvos-media",
  "tvos-policy",
  "tvos-settings",
+ "tvos-storage",
  "tvos-watch",
+]
+
+[[package]]
+name = "tvos-storage"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4649,6 +4662,7 @@ dependencies = [
  "tvos-http",
  "tvos-policy",
  "tvos-settings",
+ "tvos-storage",
 ]
 
 [[package]]

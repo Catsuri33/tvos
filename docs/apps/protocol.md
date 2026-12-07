@@ -17,7 +17,7 @@ The shell starts the program with:
 ## Start
 
 1. App: `{"type":"hello","protocol":1}`.
-2. Shell: `{"type":"welcome","protocol":1,"app_id":...,"width":1920,"height":1080,"scale":1.0,"surface_bytes":...,"data_dir":...,"preferences":{...}}`.
+2. Shell: `{"type":"welcome","protocol":1,"app_id":...,"width":1920,"height":1080,"scale":1.0,"surface_bytes":...,"data_dir":...,"cache_dir":...,"preferences":{...}}`.
    Another protocol version: the shell answers, then closes.
 3. Shell: `{"type":"open","uri":null}` and whatever else is due.
 

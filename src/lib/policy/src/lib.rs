@@ -638,6 +638,35 @@ pub struct AppsPolicy {
     pub uri: std::collections::BTreeMap<String, String>,
     /// How long a stopped app has to exit before it is killed, in ms.
     pub stop_timeout_ms: u64,
+    /// When the system empties the apps' caches (decision 0031).
+    #[serde(default)]
+    pub cache: CachePolicy,
+}
+
+/// When the system empties the apps' caches (`CacheStorage`, decision
+/// 0031): the least recently used values first.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CachePolicy {
+    /// Emptied when the data partition has less than this free (MiB)…
+    pub min_free_mb: u64,
+    /// …until it has this much.
+    pub target_free_mb: u64,
+    /// The most one app's cache may hold (MiB); 0: no limit.
+    pub max_per_app_mb: u64,
+    /// How often the system looks, in seconds.
+    pub check_secs: u64,
+}
+
+impl Default for CachePolicy {
+    fn default() -> Self {
+        Self {
+            min_free_mb: 512,
+            target_free_mb: 1024,
+            max_per_app_mb: 1024,
+            check_secs: 300,
+        }
+    }
 }
 
 impl AppsPolicy {
@@ -681,6 +710,19 @@ impl AppsPolicy {
             return Err(invalid(
                 path,
                 "stop_timeout_ms must be between 100 and 10000",
+            ));
+        }
+        let c = &self.cache;
+        if c.target_free_mb < c.min_free_mb {
+            return Err(invalid(
+                path,
+                "cache.target_free_mb must be at least cache.min_free_mb",
+            ));
+        }
+        if !(10..=86_400).contains(&c.check_secs) {
+            return Err(invalid(
+                path,
+                "cache.check_secs must be between 10 and 86400",
             ));
         }
         Ok(())
@@ -864,6 +906,16 @@ mod tests {
         assert!(
             AppsPolicy::parse(Path::new("x"), "dirs = [\"/a\"]\nstop_timeout_ms = 5").is_err(),
             "timeout"
+        );
+        // The cache's limits: from the file, else the defaults.
+        assert_eq!(p.cache.min_free_mb, 512);
+        let bare =
+            AppsPolicy::parse(Path::new("x"), "dirs = [\"/a\"]\nstop_timeout_ms = 1000").unwrap();
+        assert_eq!(bare.cache, CachePolicy::default());
+        let low = "dirs = [\"/a\"]\nstop_timeout_ms = 1000\n[cache]\nmin_free_mb = 900\ntarget_free_mb = 800\nmax_per_app_mb = 0\ncheck_secs = 60";
+        assert!(
+            AppsPolicy::parse(Path::new("x"), low).is_err(),
+            "target under min"
         );
     }
 }

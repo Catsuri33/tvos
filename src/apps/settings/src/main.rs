@@ -12,6 +12,7 @@
 //! Bluetooth), `diagnostics` (what the devices report), `services` (the
 //! connections), `demo` (made-up data for headless screenshots).
 
+mod app_page;
 mod choice;
 mod demo;
 mod diagnostics;
@@ -170,6 +171,13 @@ pub struct Settings {
     input_devices: Option<Vec<tvos_input::InputDevice>>,
     /// Every app, from the shell.
     apps: Vec<AppInfo>,
+    /// The app whose page is open (Settings > Apps > an app).
+    app_page: Option<String>,
+    /// What it takes on the disk, once measured (its id with it).
+    app_usage: Option<(String, app_page::Usage)>,
+    /// Clear local storage was pressed once on this app's page: the next
+    /// OK on it clears. Any other key disarms it.
+    clear_armed: Option<String>,
     /// Setting shown on the Choice screen.
     choice: Option<ChoiceKind>,
     /// btd's view; `None` while btd isn't reachable.
@@ -315,6 +323,9 @@ fn main() {
         cec: None,
         input_devices: None,
         apps: Vec::new(),
+        app_page: None,
+        app_usage: None,
+        clear_armed: None,
         choice: None,
         bt: None,
         bt_scan: None,
@@ -426,14 +437,27 @@ impl Settings {
 
     fn action(&mut self, action: Action) {
         let c = self.counts();
+        // Clear local storage asks for a second OK, right after the first.
+        let armed = self.clear_armed.take();
         for e in self.nav.handle(action, &c) {
             match e {
                 nav::Effect::Moved => {}
+                nav::Effect::ActivateSetting { row }
+                    if self.rows.get(row) == Some(&RowId::AppClearLocal)
+                        && armed.is_some()
+                        && armed == self.app_sub_page() =>
+                {
+                    self.clear_app(app_page::Clear::Local)
+                }
                 nav::Effect::ActivateSetting { row } => self.activate_row(row),
                 nav::Effect::CloseSubPage => {
                     // The innermost page closes: a device's, else the
                     // disabled devices.
                     self.bt_page = None;
+                    if self.app_page.take().is_some() {
+                        self.app_usage = None;
+                        continue;
+                    }
                     match self.audio_page.take() {
                         Some(id) => self.focus_device_row(&id),
                         None => self.disabled_page = false,

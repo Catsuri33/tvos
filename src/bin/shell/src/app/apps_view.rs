@@ -58,7 +58,10 @@ impl Shell {
             }
         };
         self.apps.registry = policy.as_ref().map(Registry::load).unwrap_or_default();
-        self.apps.stop_timeout = Duration::from_millis(policy.map_or(1000, |p| p.stop_timeout_ms));
+        self.apps.stop_timeout =
+            Duration::from_millis(policy.as_ref().map_or(1000, |p| p.stop_timeout_ms));
+        // Their caches, emptied when the disk needs the room.
+        crate::apps::cache::start(policy.map(|p| p.cache).unwrap_or_default());
         self.apps.content = Content::load(&Content::dir());
         let tiles: Vec<AppEntry> = self
             .apps

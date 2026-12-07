@@ -56,3 +56,34 @@ pub fn channels(c: u32) -> String {
         c => format!("{c} channels"),
     }
 }
+
+/// A size as drives are sold, in decimal units: "734 MB", "1.5 GB".
+pub fn size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} bytes");
+    }
+    let mut v = bytes as f64;
+    let mut u = 0;
+    while v >= 1000.0 && u < UNITS.len() - 1 {
+        v /= 1000.0;
+        u += 1;
+    }
+    if v >= 100.0 {
+        format!("{:.0} {}", v, UNITS[u])
+    } else {
+        format!("{:.1} {}", v, UNITS[u]).replace(".0 ", " ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sizes_are_decimal() {
+        assert_eq!(super::size(0), "0 bytes");
+        assert_eq!(super::size(999), "999 bytes");
+        assert_eq!(super::size(1_536_000), "1.5 MB");
+        assert_eq!(super::size(734_003_200), "734 MB");
+        assert_eq!(super::size(2_000_000_000), "2 GB");
+    }
+}

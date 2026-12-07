@@ -1,6 +1,7 @@
 //! Apps (decision 0022): which there are (`Registry`), the ones running
 //! (`process`), and what they publish for Home (`content`).
 
+pub mod cache;
 pub mod content;
 pub mod process;
 

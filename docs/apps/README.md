@@ -25,6 +25,7 @@ this workspace.
 | [Video player](player.md) | `play`, `PlaybackProgress`, `PlaybackEnded`, resuming, servers |
 | [Content for Home](content.md) | `publish`: featured titles, Continue watching, rows |
 | [URIs](uri.md) | Opening links, and the links an app opens |
+| [Storing data](storage.md) | `local_storage`, `cache_storage`: what the app keeps, what the system may empty |
 | [Notifications](notifications.md) | `flash`, `notify` |
 | [System API](system.md) | What only system apps may ask |
 | [Testing](testing.md) | Headless runs and screenshots |
@@ -57,4 +58,6 @@ isn't running, it publishes ([content](content.md)); the shell keeps it.
 - Never block the UI thread: work goes on threads, results come back with
   `slint::invoke_from_event_loop`.
 - Back always goes back, and on the first screen it closes the app.
-- Keep what must survive in `app.data_dir()`; it is the app's alone.
+- Keep what must survive in `app.local_storage()`, and what can be
+  fetched again in `app.cache_storage()`, which the system empties when it
+  needs the room ([storing data](storage.md)). Both are the app's alone.

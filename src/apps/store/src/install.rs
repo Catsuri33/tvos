@@ -168,14 +168,18 @@ pub fn install(
 }
 
 /// Remove the installed app in `dir` (inside `apps_dir`), and what it kept
-/// in `data` (its data folder and its channels on Home): an app removed
-/// leaves no session or token behind.
+/// in `data` (its data folder with its local storage, its cache and its
+/// channels on Home): an app removed leaves no session or token behind.
 pub fn remove(id: &str, dir: &Path, apps_dir: &Path, data: &Path) -> Result<(), Error> {
     inside(dir, apps_dir)?;
     fs::remove_dir_all(dir).map_err(disk)?;
     let app_data = data.join("app-data").join(id);
     if app_data.exists() {
         fs::remove_dir_all(&app_data).map_err(disk)?;
+    }
+    let cache = tvos_storage::cache_dir(data, id);
+    if cache.exists() {
+        fs::remove_dir_all(&cache).map_err(disk)?;
     }
     let _ = fs::remove_file(data.join("content").join(format!("{id}.json")));
     Ok(())
@@ -376,11 +380,17 @@ mod tests {
             "no staging or old folder left"
         );
 
-        fs::create_dir_all(data.join("app-data/org.example.movies")).unwrap();
+        fs::create_dir_all(data.join("app-data/org.example.movies/local-storage")).unwrap();
+        fs::create_dir_all(data.join("app-cache/org.example.movies")).unwrap();
+        fs::write(data.join("app-cache/org.example.movies/poster"), "jpeg").unwrap();
         fs::create_dir_all(data.join("content")).unwrap();
         fs::write(data.join("content/org.example.movies.json"), "{}").unwrap();
         remove("org.example.movies", &done.dir, &apps, &data).unwrap();
         assert!(!done.dir.exists() && !data.join("app-data/org.example.movies").exists());
+        assert!(
+            !data.join("app-cache/org.example.movies").exists(),
+            "its cache too"
+        );
         assert!(!data.join("content/org.example.movies.json").exists());
         let _ = fs::remove_dir_all(&root);
     }

@@ -186,6 +186,8 @@ impl Running {
         let m = &app.manifest;
         let data = super::data_dir(&m.id);
         std::fs::create_dir_all(&data)?;
+        let cache = tvos_storage::cache_dir(&tvos_settings::data_dir(), &m.id);
+        std::fs::create_dir_all(&cache)?;
         let (ours, theirs) = UnixStream::pair()?;
         let surface = memfd(&format!("tvos-app-{}", m.id), SURFACE_BYTES)?;
         let child_sock = above_four(&theirs)?;
@@ -256,6 +258,7 @@ impl Running {
             scale: start.scale,
             surface_bytes: SURFACE_BYTES,
             data_dir: data.to_string_lossy().into_owned(),
+            cache_dir: cache.to_string_lossy().into_owned(),
             preferences: start.preferences,
         };
         let (acks, id) = (writer.clone(), m.id.clone());

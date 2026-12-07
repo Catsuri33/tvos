@@ -25,3 +25,18 @@ stop_timeout_ms = 1000
 [uri]
 "file" = "tvos.files"
 "settings" = "tvos.settings"
+
+# The apps' caches (CacheStorage, decision 0031): values an app can fetch or
+# make again, which the system takes away, the least recently used first,
+# when it needs the room. An app's local storage is never touched.
+[cache]
+# Every app's cache is emptied when the data partition has less than this
+# free (MiB)...
+min_free_mb = 512
+# ...until it has this much.
+target_free_mb = 1024
+# The most one app's cache may hold (MiB): past it, its own least recently
+# used go. 0: no limit.
+max_per_app_mb = 1024
+# How often the system looks, in seconds.
+check_secs = 300

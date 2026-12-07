@@ -1,0 +1,288 @@
+//! Settings > Apps > an app: what it is, what it takes on the disk, and
+//! clearing its cache or its local storage (decision 0031).
+//!
+//! Sizes are measured, and folders emptied, on threads: a cache of
+//! thousands of pictures takes a moment. An app that is open (under
+//! Settings, or Settings itself) isn't cleared: it would find its files
+//! gone under it.
+
+use super::*;
+use std::path::{Path, PathBuf};
+
+/// What an app takes on the disk, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Usage {
+    /// The app itself: its folder.
+    pub program: u64,
+    /// What it keeps: its data folder, its LocalStorage in it.
+    pub local: u64,
+    /// Its CacheStorage.
+    pub cache: u64,
+}
+
+impl Usage {
+    pub fn total(&self) -> u64 {
+        self.program + self.local + self.cache
+    }
+}
+
+/// Which of an app's stores to clear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clear {
+    Cache,
+    Local,
+}
+
+/// Where app `id` keeps its data (its LocalStorage is in it) and its
+/// cache, under the data partition `data`.
+pub fn folders(data: &Path, id: &str) -> (PathBuf, PathBuf) {
+    (
+        data.join("app-data").join(id),
+        tvos_storage::cache_dir(data, id),
+    )
+}
+
+/// Measure app `id`, its program in `dir`.
+pub fn measure(data: &Path, id: &str, dir: &Path) -> Usage {
+    let (local, cache) = folders(data, id);
+    Usage {
+        program: tvos_storage::dir_size(dir),
+        local: tvos_storage::dir_size(&local),
+        cache: tvos_storage::dir_size(&cache),
+    }
+}
+
+/// Empty app `id`'s `store`.
+pub fn clear(data: &Path, id: &str, store: Clear) -> std::io::Result<()> {
+    let (local, cache) = folders(data, id);
+    tvos_storage::empty_dir(match store {
+        Clear::Cache => &cache,
+        Clear::Local => &local,
+    })
+}
+
+impl Settings {
+    /// The app whose page is open, while it is.
+    pub(super) fn app_sub_page(&self) -> Option<String> {
+        self.app_page
+            .clone()
+            .filter(|_| self.nav.sub_depth() > 0 && self.nav.settings_cat == CAT_APPS)
+    }
+
+    fn app_info(&self, id: &str) -> Option<&AppInfo> {
+        self.apps.iter().find(|a| a.id == id && a.error.is_none())
+    }
+
+    /// Open app `id`'s page, and measure it.
+    pub(super) fn open_app_page(&mut self, id: String) {
+        self.app_page = Some(id.clone());
+        self.app_usage = None;
+        self.nav.open_sub_page();
+        self.measure_app(id);
+    }
+
+    /// Measure app `id` on a thread; its page shows it once done.
+    pub(super) fn measure_app(&self, id: String) {
+        let Some(dir) = self.app_info(&id).map(|a| PathBuf::from(&a.dir)) else {
+            return;
+        };
+        let data = tvos_settings::data_dir();
+        let spawned = std::thread::Builder::new()
+            .name("app-usage".into())
+            .spawn(move || {
+                let usage = measure(&data, &id, &dir);
+                later(move |s| {
+                    if s.app_page.as_deref() == Some(id.as_str()) {
+                        s.app_usage = Some((id, usage));
+                    }
+                });
+            });
+        if let Err(e) = spawned {
+            log::warn!("apps: {e}");
+        }
+    }
+
+    /// Empty the open app's `store` on a thread, then say so and measure it
+    /// again.
+    pub(super) fn clear_app(&mut self, store: Clear) {
+        let Some(id) = self.app_sub_page() else {
+            return;
+        };
+        let Some(a) = self.app_info(&id) else { return };
+        if a.running {
+            return;
+        }
+        let name = a.name.clone();
+        let data = tvos_settings::data_dir();
+        let spawned = std::thread::Builder::new()
+            .name("app-clear".into())
+            .spawn(move || {
+                let r = clear(&data, &id, store);
+                later(move |s| {
+                    match r {
+                        Ok(()) => {
+                            log::info!("apps: {id}: {store:?} cleared");
+                            s.flash(
+                                match store {
+                                    Clear::Cache => format!("{name}'s cache cleared"),
+                                    Clear::Local => format!("{name}'s local storage cleared"),
+                                },
+                                0,
+                            );
+                        }
+                        Err(e) => {
+                            log::error!("apps: {id}: can't clear {store:?}: {e}");
+                            s.toast(format!("Couldn't clear {name}'s data. Try again."), 2);
+                        }
+                    }
+                    s.measure_app(id);
+                });
+            });
+        if let Err(e) = spawned {
+            log::warn!("apps: {e}");
+        }
+    }
+
+    /// The open app's page: what it is, its sizes, the two buttons.
+    pub(super) fn app_page_rows(&self, id: &str) -> (Vec<SettingRow>, Vec<RowId>) {
+        use tvos_app::AppSource;
+        let mut rows = Rows::default();
+        let Some(a) = self.app_info(id) else {
+            let r = rows.info("Not installed", "");
+            r.description = "This app was removed.".into();
+            return rows.finish();
+        };
+        let r = rows.info("Version", a.version.as_str());
+        r.header = "ABOUT".into();
+        let r = rows.info(
+            "Source",
+            match a.source {
+                AppSource::System => "Comes with TV OS",
+                AppSource::Installed => "Installed",
+            },
+        );
+        r.description = a.dir.as_str().into();
+        rows.info("Id", a.id.as_str());
+        if !a.handles.is_empty() {
+            let opens: Vec<String> = a
+                .handles
+                .iter()
+                .map(|h| {
+                    if a.default_for.contains(h) {
+                        format!("{h} (chosen in apps.toml)")
+                    } else {
+                        h.clone()
+                    }
+                })
+                .collect();
+            rows.info("Opens links", opens.join(", "));
+        }
+        if a.channels > 0 {
+            rows.info("Rows on Home", a.channels.to_string());
+        }
+        if a.running {
+            let r = rows.info("Status", "Open now");
+            r.tone = tone::SUCCESS;
+        }
+
+        let usage = self
+            .app_usage
+            .as_ref()
+            .filter(|(u, _)| u == id)
+            .map(|(_, u)| *u);
+        let size = |f: fn(&Usage) -> u64| {
+            usage.map_or("Measuring…".to_string(), |u| {
+                tvos_settings::labels::size(f(&u))
+            })
+        };
+        let r = rows.info("App", size(|u| u.program));
+        r.header = "STORAGE".into();
+        r.description = "The app itself.".into();
+        let r = rows.info("Local storage", size(|u| u.local));
+        r.description =
+            "What the app keeps: sign-ins, settings, where you stopped. Kept until the app is removed."
+                .into();
+        let r = rows.info("Cache", size(|u| u.cache));
+        r.description =
+            "What the app can fetch again. TV OS empties it by itself when space runs short."
+                .into();
+        rows.info("Total", size(Usage::total));
+
+        // An open app would find its files gone under it.
+        let close_first = |rows: &mut Rows, label: &str| {
+            let r = rows.info(label, "Close it first");
+            r.tone = tone::WARNING;
+            r.description =
+                format!("{} is open. Leave it (Home) to clear its data.", a.name).into();
+        };
+        if a.running {
+            close_first(&mut rows, "Clear cache");
+            close_first(&mut rows, "Clear local storage");
+            return rows.finish();
+        }
+        let r = rows.push(RowId::AppClearCache, "Clear cache", "");
+        r.kind = kind::ACTION;
+        r.description = format!(
+            "{} fetches or makes again what it needs, the next time it is opened.",
+            a.name
+        )
+        .into();
+        let armed = self.clear_armed.as_deref() == Some(id);
+        let r = rows.push(
+            RowId::AppClearLocal,
+            if armed {
+                "Press OK again to clear local storage"
+            } else {
+                "Clear local storage"
+            },
+            "",
+        );
+        r.kind = kind::ACTION;
+        r.tone = tone::DANGER;
+        r.description = format!(
+            "Removes everything {} kept: sign-ins, settings, where you stopped. It starts again as just installed.",
+            a.name
+        )
+        .into();
+        rows.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_apps_stores_are_measured_and_cleared_apart() {
+        let data = std::env::temp_dir().join(format!("tvos-settings-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let id = "org.example.a";
+        let (local_dir, cache_dir) = folders(&data, id);
+        let local = tvos_storage::LocalStorage::new(tvos_storage::local_dir(&local_dir));
+        let cache = tvos_storage::CacheStorage::new(&cache_dir);
+        local.set("token", vec![0u8; 40_000]).unwrap();
+        cache.set("poster", vec![0u8; 200_000]).unwrap();
+        let program = data.join("apps/a");
+        std::fs::create_dir_all(&program).unwrap();
+        std::fs::write(program.join("a"), vec![0u8; 10_000]).unwrap();
+
+        let u = measure(&data, id, &program);
+        assert!(u.local >= 40_000 && u.local < 100_000, "{u:?}");
+        assert!(u.cache >= 200_000 && u.cache < 300_000, "{u:?}");
+        assert!(u.program >= 10_000, "{u:?}");
+        assert_eq!(u.total(), u.program + u.local + u.cache);
+
+        clear(&data, id, Clear::Cache).unwrap();
+        assert!(!cache.contains("poster") && local.contains("token"));
+        clear(&data, id, Clear::Local).unwrap();
+        assert!(!local.contains("token"));
+        assert!(local_dir.is_dir() && cache_dir.is_dir(), "the folders stay");
+        // An app that never stored anything.
+        assert_eq!(
+            measure(&data, "org.example.none", &data.join("nope")),
+            Usage::default()
+        );
+        clear(&data, "org.example.none", Clear::Local).unwrap();
+        let _ = std::fs::remove_dir_all(&data);
+    }
+}

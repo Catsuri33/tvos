@@ -132,7 +132,7 @@ title's genres, people, chapters and poster first, for About and Chapters
 
 ## Resuming
 
-Keep `position_ms` per title in the app's data folder and give it back as
+Keep `position_ms` per title in the app's local storage ([storing data](storage.md)) and give it back as
 `start_ms`: the player seeks there before it starts. Files does this
 (`src/apps/files/src/progress.rs`): under 30 s nothing is kept, near the
 end the title counts as watched, and what is kept is also its Continue

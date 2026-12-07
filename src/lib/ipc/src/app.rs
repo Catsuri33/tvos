@@ -380,8 +380,14 @@ pub struct Welcome {
     pub scale: f32,
     /// How long the surface is, in bytes.
     pub surface_bytes: u64,
-    /// The app's own folder on the data partition, created for it.
+    /// The app's own folder on the data partition, created for it. Its
+    /// local storage is in it (decision 0031).
     pub data_dir: String,
+    /// The app's cache folder (`CacheStorage`, decision 0031), created for
+    /// it: the system may empty it. Empty from a shell older than it: the
+    /// app works it out from `data_dir` (`<data>/app-cache/<id>`).
+    #[serde(default)]
+    pub cache_dir: String,
     pub preferences: Preferences,
 }
 

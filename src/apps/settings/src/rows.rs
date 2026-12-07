@@ -55,8 +55,12 @@ pub(super) enum RowId {
     RestartService(String),
     Restart,
     Poweroff,
-    /// An app in Settings > Apps (its id): what it is, nothing to do yet.
+    /// An app in Settings > Apps (its id): opens its page.
     App(String),
+    /// On an app's page: empties its cache.
+    AppClearCache,
+    /// On an app's page: empties its local storage (a second OK does).
+    AppClearLocal,
 }
 
 /// A Bluetooth device's icon, by what it is.
@@ -718,7 +722,19 @@ impl Settings {
                 });
                 Ok(())
             }
-            RowId::App(_) => Ok(()),
+            RowId::App(id) => {
+                self.open_app_page(id);
+                Ok(())
+            }
+            RowId::AppClearCache => {
+                self.clear_app(crate::app_page::Clear::Cache);
+                Ok(())
+            }
+            // The first OK: the row asks for another (see `action`).
+            RowId::AppClearLocal => {
+                self.clear_armed = self.app_sub_page();
+                Ok(())
+            }
         };
         if let Err(e) = res {
             self.save_failed(e);
@@ -1559,27 +1575,8 @@ impl Settings {
                             &a.name,
                             format!("Version {}", a.version),
                         );
-                        r.kind = kind::INFO;
-                        let mut parts = vec![format!("{origin} · {}", a.id), a.dir.clone()];
-                        if !a.handles.is_empty() {
-                            let opens: Vec<String> = a
-                                .handles
-                                .iter()
-                                .map(|h| {
-                                    if a.default_for.contains(h) {
-                                        format!("{h} (chosen in apps.toml)")
-                                    } else {
-                                        h.clone()
-                                    }
-                                })
-                                .collect();
-                            parts.push(format!("Opens {} links", opens.join(", ")));
-                        }
-                        match a.channels {
-                            0 => {}
-                            1 => parts.push("1 row on Home".into()),
-                            n => parts.push(format!("{n} rows on Home")),
-                        }
+                        // The rest is on its page.
+                        let mut parts = vec![format!("{origin} · {}", a.id)];
                         if a.running {
                             parts.push("Open now".into());
                         }
@@ -1702,6 +1699,15 @@ impl Settings {
                 .map(|d| d.name.clone())
                 .unwrap_or(address),
             (_, Some(BtPage::Pair)) => "Pair a new device".into(),
+            _ if cat == CAT_APPS && self.app_sub_page().is_some() => self
+                .app_sub_page()
+                .and_then(|id| {
+                    self.apps
+                        .iter()
+                        .find(|a| a.id == id)
+                        .map(|a| a.name.clone())
+                })
+                .unwrap_or_default(),
             _ if cat == CAT_SOUND && self.disabled_list_open() => "Disabled devices".into(),
             _ => CATEGORIES[cat].0.to_string(),
         };
@@ -1750,7 +1756,10 @@ impl Settings {
                 rows.finish()
             }
             CAT_SYSTEM => self.system_rows(),
-            CAT_APPS => self.app_rows(&ui),
+            CAT_APPS => match self.app_sub_page() {
+                Some(id) => self.app_page_rows(&id),
+                None => self.app_rows(&ui),
+            },
             _ => (vec![], vec![]),
         };
         (title, rows, ids)

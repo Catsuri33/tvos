@@ -16,6 +16,7 @@ tvos-app.workspace = true
 tvos-http.workspace = true
 tvos-policy.workspace = true
 tvos-settings.workspace = true
+tvos-storage.workspace = true
 # Packages: tar.gz, checked with SHA-256 (ring is already there for TLS).
 tar = { version = "0.4", default-features = false }
 flate2 = "1"

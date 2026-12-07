@@ -46,6 +46,7 @@ pub use tvos_ipc::app::{
     Preferences, SystemEvent, SystemRequest, TextLayout, Tone, TrickplayImage, WireMode,
 };
 pub use tvos_ipc::Action;
+pub use tvos_storage::{CacheStorage, LocalStorage};
 
 /// What happens to the app.
 #[derive(Debug, Clone, PartialEq)]
@@ -118,6 +119,8 @@ struct Inner {
     link: platform::Link,
     app_id: String,
     data_dir: PathBuf,
+    local: tvos_storage::LocalStorage,
+    cache: tvos_storage::CacheStorage,
     preferences: RefCell<Preferences>,
     handler: RefCell<Option<Box<dyn FnMut(Event)>>>,
     script_steps: RefCell<Option<Box<dyn FnMut(&str) -> bool>>>,
@@ -146,11 +149,15 @@ pub fn start() -> Result<App, Error> {
         .unwrap_or_else(|| "app".into());
     tvos_ipc::logger::init(Box::leak(exe.clone().into_boxed_str()));
     let (link, welcome) = platform::install(&exe)?;
+    let data_dir = PathBuf::from(&welcome.data_dir);
+    let cache_dir = cache_dir(&welcome);
     let app = App {
         inner: Rc::new(Inner {
             link,
             app_id: welcome.app_id.clone(),
-            data_dir: PathBuf::from(&welcome.data_dir),
+            local: tvos_storage::LocalStorage::new(tvos_storage::local_dir(&data_dir)),
+            cache: tvos_storage::CacheStorage::new(cache_dir),
+            data_dir,
             preferences: RefCell::new(welcome.preferences.clone()),
             handler: RefCell::new(None),
             script_steps: RefCell::new(None),
@@ -159,6 +166,21 @@ pub fn start() -> Result<App, Error> {
     };
     CURRENT.with(|c| *c.borrow_mut() = Some(app.clone()));
     Ok(app)
+}
+
+/// The app's cache folder, as the shell says. A shell older than
+/// CacheStorage doesn't: `<data>/app-cache/<id>`, `data_dir` being
+/// `<data>/app-data/<id>`.
+fn cache_dir(welcome: &Welcome) -> PathBuf {
+    if !welcome.cache_dir.is_empty() {
+        return PathBuf::from(&welcome.cache_dir);
+    }
+    let data_dir = Path::new(&welcome.data_dir);
+    data_dir
+        .parent()
+        .and_then(Path::parent)
+        .map(|data| tvos_storage::cache_dir(data, &welcome.app_id))
+        .unwrap_or_else(|| data_dir.join("cache"))
 }
 
 /// A script step the SDK doesn't know, for the app's own test steps
@@ -204,6 +226,21 @@ impl App {
     /// and updates, removed with the app.
     pub fn data_dir(&self) -> &Path {
         &self.inner.data_dir
+    }
+
+    /// The LocalStorage API (docs/apps/storage.md): values the app keeps,
+    /// by key, until it is removed. Every write reaches the disk before it
+    /// returns.
+    pub fn local_storage(&self) -> &LocalStorage {
+        &self.inner.local
+    }
+
+    /// The CacheStorage API (docs/apps/storage.md): values the app can
+    /// fetch or make again. The system may take any of them away when it
+    /// needs the room, the least recently used first: be ready for a value
+    /// to be gone.
+    pub fn cache_storage(&self) -> &CacheStorage {
+        &self.inner.cache
     }
 
     pub fn preferences(&self) -> Preferences {
@@ -314,5 +351,30 @@ mod tests {
         assert_eq!(super::step(0, 3, 1), Some(1));
         assert_eq!(super::step(2, 3, 1), None);
         assert_eq!(super::step(0, 0, 1), None);
+    }
+
+    #[test]
+    fn the_cache_is_where_the_shell_says_else_next_to_the_data() {
+        let w = |data_dir: &str, cache_dir: &str| tvos_ipc::app::Welcome {
+            protocol: tvos_ipc::app::APP_PROTOCOL,
+            app_id: "org.example.a".into(),
+            width: 1920,
+            height: 1080,
+            scale: 1.0,
+            surface_bytes: 0,
+            data_dir: data_dir.into(),
+            cache_dir: cache_dir.into(),
+            preferences: Default::default(),
+        };
+        let p = |s: &str| std::path::PathBuf::from(s);
+        assert_eq!(
+            super::cache_dir(&w("/data/app-data/org.example.a", "/c")),
+            p("/c")
+        );
+        // From a shell older than CacheStorage.
+        assert_eq!(
+            super::cache_dir(&w("/data/app-data/org.example.a", "")),
+            p("/data/app-cache/org.example.a")
+        );
     }
 }

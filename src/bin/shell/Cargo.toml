@@ -24,6 +24,7 @@ fontique = { version = "0.12", default-features = false, features = ["fontconfig
 libc.workspace = true
 log.workspace = true
 tvos-ipc.workspace = true
+tvos-storage.workspace = true
 tvos-policy.workspace = true
 tvos-settings.workspace = true
 tvos-input.workspace = true

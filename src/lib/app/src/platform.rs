@@ -383,6 +383,8 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| std::env::temp_dir().join(format!("tvos-app-{app_id}")));
             std::fs::create_dir_all(&data_dir)?;
+            // The cache next to it: what a scripted run cached is its own.
+            let cache_dir = std::path::PathBuf::from(format!("{}-cache", data_dir.display()));
             let welcome = Welcome {
                 protocol: APP_PROTOCOL,
                 app_id,
@@ -391,6 +393,7 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
                 scale: 1.0,
                 surface_bytes: 0,
                 data_dir: data_dir.to_string_lossy().into_owned(),
+                cache_dir: cache_dir.to_string_lossy().into_owned(),
                 preferences: Preferences::default(),
             };
             let link = Link(Rc::new(None));
