@@ -25,7 +25,8 @@ Checks, in order:
      comes back; with its Auto connect off it doesn't, until Connect;
      disconnected, choosing it in Quick settings connects it. A Bluetooth-style
      evdev remote opens Keyboard layout with KEY_OK, a gamepad picks French
-     AZERTY with its hat and face button, and a keyboard types the speaker's name,
+     AZERTY with its hat and face button, a keyboard's battery runs down
+     (uhid) and the shell warns, and a keyboard types the speaker's name,
   8. a USB stick hot-plugged over QMP has its partitions mounted read-only
      and Files lists them, while the system disks (root, data) are never
      offered; a video on it plays to the end (frames on screen, sound on
@@ -703,6 +704,18 @@ try:
     check(wait_for("Smoke gamepad, Gamepad)", 10, at), "the shell opens a gamepad with a hat")
     check(wait_for("input fixture done", 10, at), "the guest sent remote and gamepad events through evdev")
     q.cmd("device_del", id="input0")
+    # A keyboard whose battery runs down: its level, then one warning for
+    # each limit (the fixture goes 50, 18, 21, 17, 5%).
+    at = mark()
+    qemu.stdin.write(b"/run/input-fixture battery && echo 'battery fixture' 'done'\n")
+    qemu.stdin.flush()
+    check(wait_for("battery: Smoke battery keyboard (Keyboard): Some(Percent(50))", 15, at), "devd reads the battery of a HID keyboard")
+    check(wait_for("battery warning: Smoke battery keyboard: battery almost empty (5%)", 25, at), "the shell warns that it is almost empty")
+    time.sleep(0.5)
+    q.shot("09k2-battery-warning")
+    check(wait_for("battery fixture done", 15, at), "the keyboard left")
+    log = serial_text()[at:]
+    check(log.count("battery warning: ") == 2 and "battery low (18%)" in log, "low and almost empty were each said once")
     at = mark()
     qemu.stdin.write(b"grep 'keyboard_layout' /data/settings.toml\n")
     qemu.stdin.flush()
