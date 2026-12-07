@@ -107,6 +107,12 @@ CONFIG_NEW_LEDS=y
 CONFIG_LEDS_CLASS=y
 CONFIG_LEDS_CLASS_MULTICOLOR=y
 CONFIG_POWER_SUPPLY=y
+# Batteries (decision 0033): keyboards, mice and controllers that report
+# theirs the standard HID way, and the wireless headsets with a driver
+# (Corsair Void, SteelSeries Arctis 1; Logitech's are in HIDPP above).
+CONFIG_HID_BATTERY_STRENGTH=y
+CONFIG_HID_CORSAIR=y
+CONFIG_HID_STEELSERIES=y
 
 # --- sound: the HD-Audio controller (HDMI and analog codecs per board) ---
 CONFIG_SOUND=y
@@ -205,6 +211,9 @@ CONFIG_BT_BREDR=y
 CONFIG_BT_LE=y
 CONFIG_BT_HCIBTUSB=y
 CONFIG_UHID=y
+# HFP runs over RFCOMM: headphones say their battery level there (decision
+# 0033).
+CONFIG_BT_RFCOMM=y
 # AVRCP: headphone media buttons become key events (uinput).
 CONFIG_INPUT_MISC=y
 CONFIG_INPUT_UINPUT=y

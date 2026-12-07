@@ -19,7 +19,9 @@ ldac_quality = "adaptive"
 #   a2dp-source  the box plays to headphones and speakers;
 #   a2dp-sink    a phone plays to the box, heard on the active output;
 #   hfp-ag       calls and microphone of a headset (and hsp-ag, older
-#                headsets): nothing on the box uses a microphone yet.
+#                headsets). On for the battery level: most headphones only
+#                give it here (decision 0033). Nothing on the box uses a
+#                microphone yet.
 # A device's page (Settings > Remotes & devices) can still turn a profile
 # off for that device.
-profiles = ["a2dp-source"]
+profiles = ["a2dp-source", "hfp-ag"]

@@ -37,13 +37,15 @@ bluealsa itself. Arguments after it go to bluealsa as they are (the QEMU
 testbed's speaker gives its own profile, and gets the box's codecs).
 
 **Profiles.** `a2dp-source` (the box plays to headphones) is required.
-Off by default:
+`hfp-ag` is on
+for the battery level of headphones (decision 0033); it also offers their
+microphone (CVSD; LC3-SWB with liblc3 for wideband), which nothing on the box
+uses yet. Off by default:
 - `a2dp-sink`: a phone plays to the box. audiod runs `bluealsa-aplay`
   toward the active output, and starts it again when the output changes.
   The output is opened only while the phone plays; while a video plays on
   the same output it is busy, and the phone isn't heard (no mixing).
-- `hfp-ag`, `hsp-ag`: headset microphones (CVSD; LC3-SWB with liblc3 for
-  wideband). Nothing on the box uses a microphone yet.
+- `hsp-ag`: the same for older headsets.
 
 Per device, a page lists the profiles the device offers (from its UUIDs):
 Audio (A2DP), Calls & microphone (HFP/HSP), Remote control (AVRCP). One
