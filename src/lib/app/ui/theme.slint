@@ -63,6 +63,8 @@ export global Theme {
     // Home's featured titles: one picture dissolves into the next. The one
     // fade in the system: a picture has no single colour to switch.
     out property <duration> featured-fade: reduce-motion ? 0ms : 900ms;
+    // Its title and text change quicker: words half-blended don't read.
+    out property <duration> featured-text-fade: reduce-motion ? 0ms : 300ms;
 }
 
 // Icon outlines on a 24x24 grid (stroke icons unless noted).

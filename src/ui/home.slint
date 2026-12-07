@@ -61,15 +61,16 @@ export component HomeScreen {
     property <bool> f-apps: root.active && root.zone == 1;
     property <bool> f-rows: root.active && root.zone == 2;
     property <bool> f-watch: root.active && root.zone == 3;
-    // Watch ends the featured title's block, at its bottom (720px): the
+    // Watch ends the featured title's block, at its bottom (685px, 40px
+    // above the apps): the
     // dots sit beside it, the same for every title.
     property <length> watch-width: 184px;
-    property <length> watch-y: 720px - 64px;
+    property <length> watch-y: 685px - 64px;
 
-    // The rows: the first starts just below the screen, so its title shows
-    // there is more. In the rows, the page moves up to put the focused one
+    // The rows: the top of the first one's pictures shows at the bottom of
+    // the screen, so there is more below. In the rows, the page moves up to put the focused one
     // in the middle of the screen; the featured title makes room.
-    property <length> rows-top: 1040px;
+    property <length> rows-top: 970px;
     property <length> row-pitch: 360px;
     property <length> page-y: root.zone == 2 ? 520px - root.rows-top - root.row-focus * root.row-pitch : 0px;
     animate page-y { duration: Theme.row-scroll; easing: Theme.ease; }
@@ -102,12 +103,12 @@ export component HomeScreen {
     // The featured title's name and details, bottom-left above the apps.
     for f[i] in root.featured: Rectangle {
         x: Theme.margin-x;
-        y: 160px;
+        y: 125px;
         width: 900px;
         height: 560px;
         opacity: (i == root.featured-index ? 1 : 0) * root.details;
         visible: self.opacity > 0;
-        animate opacity { duration: Theme.featured-fade; easing: ease-in-out; }
+        animate opacity { duration: Theme.featured-text-fade; easing: ease-in-out; }
         VerticalLayout {
             alignment: end;
             spacing: 16px;
@@ -164,7 +165,7 @@ export component HomeScreen {
             // Room for Watch, drawn once below so it stays while the
             // titles cross-fade.
             Rectangle {
-                height: 64px + 12px;
+                height: 64px;
             }
         }
     }
@@ -263,7 +264,7 @@ export component HomeScreen {
     // scrolls)
     Rectangle {
         x: Theme.margin-x;
-        y: 805px + root.page-y;
+        y: 725px + root.page-y;
         width: root.width - Theme.margin-x;
         height: 200px;
         Text {

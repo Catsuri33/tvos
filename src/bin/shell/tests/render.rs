@@ -53,13 +53,13 @@ fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
 fn home_has_ground_and_focus_ring_on_first_app() {
     let p = render("home", "boot");
     assert_eq!(pixel(&p, 10, 10), GROUND);
-    // Focused tile: 208x117 at (96, 861) grown 10%, ring 4px at 4px outside.
-    assert_eq!(pixel(&p, 81, 919), FOCUS, "focus ring left edge");
+    // Focused tile: 208x117 at (96, 781) grown 10%, ring 4px at 4px outside.
+    assert_eq!(pixel(&p, 81, 839), FOCUS, "focus ring left edge");
     // Second tile is idle: no ring around it (the gap only holds the
     // focused tile's shadow).
-    assert_ne!(pixel(&p, 330, 919), FOCUS);
+    assert_ne!(pixel(&p, 330, 839), FOCUS);
     assert_eq!(
-        pixel(&p, 440, 893),
+        pixel(&p, 440, 813),
         [0x3A, 0x40, 0x4A],
         "Settings tile colour"
     );
@@ -113,7 +113,7 @@ fn holding_home_opens_quick_settings_and_tapping_it_goes_home() {
     let p = render("home-tap", "boot right right right ok home-tap wait:400");
     assert_ne!(pixel(&p, 1900, 700), SURFACE_1, "no panel");
     assert_eq!(
-        pixel(&p, 801, 919),
+        pixel(&p, 801, 839),
         FOCUS,
         "focus ring on Home's All apps tile"
     );
@@ -163,7 +163,7 @@ fn holding_ok_on_a_tile_takes_it_off_home() {
     let saved = std::fs::read_to_string(dir.join("data-home-remove/settings.toml")).unwrap();
     assert!(saved.contains("home_hidden = [\"tvos.files\"]"), "{saved}");
     assert_eq!(
-        pixel(&p, 150, 893),
+        pixel(&p, 150, 813),
         [0x3A, 0x40, 0x4A],
         "Settings is first on Home now"
     );
