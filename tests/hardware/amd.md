@@ -10,3 +10,8 @@
 5. Pull the Ethernet cable: address removed, Settings shows "No cable";
    plug back: DHCP again.
 6. Kill the shell (`kill` from serial): init restarts it, splash shows.
+7. Batteries (decision 0033): a DualSense over Bluetooth, then over USB; a
+   wireless keyboard or mouse; Bluetooth headphones. Each shows its level in
+   Quick settings, once, and a toast when it connects. The controller on its
+   cable shows as charging. The headphones still play with the same codec
+   (Diagnostics).
