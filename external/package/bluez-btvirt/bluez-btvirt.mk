@@ -3,7 +3,8 @@
 # bluez-btvirt
 #
 # BlueZ's controller emulator, which BlueZ only builds with --enable-testing
-# and never installs. Same tarball as bluez5_utils; only emulator/btvirt is
+# and never installs. Same tarball as bluez5_utils (its hash file is a
+# link to theirs, so it follows Buildroot bumps); only emulator/btvirt is
 # built and installed. QEMU board only (the Bluetooth testbed).
 #
 ################################################################################
