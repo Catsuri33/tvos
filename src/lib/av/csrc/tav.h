@@ -130,6 +130,9 @@ struct tav_open_opts {
     const char *format;
     int fps_num, fps_den;
     int no_video, no_audio;
+    /* Opening a path (no `io`): the protocols it may use, comma-separated
+     * ("file"); NULL: FFmpeg's default. */
+    const char *protocols;
 };
 
 /* `hwaccel`: decode video on the GPU (VA-API) when it can. */
@@ -192,6 +195,9 @@ int tav_add_subtitle(tav *t, const char *url, const struct tav_io *io, const cha
 /* Take a track added so (or as a file) away: nothing lists it any more, its
  * id is not used again. Showing, it goes off. */
 int tav_remove_subtitle(tav *t, int id);
+/* The video has no timestamps (raw video): its frames are timed from the
+ * frame rate, and a seek goes back to the start. */
+int tav_no_timestamps(tav *t);
 /* Font for text subtitles that name none the file carries. */
 void tav_set_subtitle_font(tav *t, const char *path);
 

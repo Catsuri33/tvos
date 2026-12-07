@@ -72,6 +72,7 @@ struct RawOpenOpts {
     fps_den: c_int,
     no_video: c_int,
     no_audio: c_int,
+    protocols: *const c_char,
 }
 
 #[allow(non_camel_case_types)]
@@ -181,6 +182,7 @@ extern "C" {
         len: c_int,
     ) -> c_int;
     fn tav_remove_subtitle(t: *mut tav, id: c_int) -> c_int;
+    fn tav_no_timestamps(t: *mut tav) -> c_int;
     fn tav_set_subtitle_font(t: *mut tav, path: *const c_char);
     fn tav_strerror(e: c_int, buf: *mut c_char, len: c_int);
     fn tav_pcm_open(
@@ -377,6 +379,9 @@ pub struct OpenOptions {
     /// another source.
     pub video: bool,
     pub audio: bool,
+    /// Opening a path: the protocols FFmpeg may use for it, comma-separated
+    /// ("file": a playlist can't name a URL). None: FFmpeg's default.
+    pub protocols: Option<String>,
 }
 
 impl Default for OpenOptions {
@@ -387,6 +392,7 @@ impl Default for OpenOptions {
             frame_rate: None,
             video: true,
             audio: true,
+            protocols: None,
         }
     }
 }
@@ -532,6 +538,11 @@ impl Media {
             .as_deref()
             .map(|f| CString::new(f).map_err(|e| e.to_string()))
             .transpose()?;
+        let protocols = o
+            .protocols
+            .as_deref()
+            .map(|p| CString::new(p).map_err(|e| e.to_string()))
+            .transpose()?;
         let raw = RawOpenOpts {
             hwaccel: o.hwaccel as c_int,
             format: format.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
@@ -539,6 +550,7 @@ impl Media {
             fps_den: o.frame_rate.map_or(0, |f| f.1 as c_int),
             no_video: !o.video as c_int,
             no_audio: !o.audio as c_int,
+            protocols: protocols.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
         };
         let mut err = [0 as c_char; 256];
         let t = unsafe { tav_open_ex(url, io, &raw, err.as_mut_ptr(), err.len() as c_int) };
@@ -983,6 +995,12 @@ impl Media {
         } else {
             Ok(())
         }
+    }
+
+    /// Its video has no timestamps (raw video): frames are timed from the
+    /// frame rate, and a seek starts over from the beginning.
+    pub fn no_timestamps(&self) -> bool {
+        unsafe { tav_no_timestamps(self.t) != 0 }
     }
 
     /// The font for text subtitles (their files may carry their own).
@@ -1668,6 +1686,19 @@ mod tests {
         m.select_subtitle(Some(id)).unwrap();
         assert_eq!(text_pixels(&mut m, 700_000), 0, "not yet");
         assert!(text_pixels(&mut m, 1_800_000) > 50, "drawn once moved");
+        // Moved 1 s earlier, the cue (0.5-2.5 s) starts before the title:
+        // what is left of it shows from the start, until 1.5 s.
+        let early = SubtitleOptions {
+            url,
+            offset_us: -1_000_000,
+            ..Default::default()
+        };
+        let early = m.add_subtitle(early, None).unwrap();
+        m.select_subtitle(Some(early)).unwrap();
+        assert!(text_pixels(&mut m, 200_000) > 50, "the rest of it shown");
+        assert_eq!(text_pixels(&mut m, 1_800_000), 0, "over at 1.5 s");
+        m.remove_subtitle(early).unwrap();
+        m.select_subtitle(Some(id)).unwrap();
         // Another one through a source (the bytes aren't read from the path).
         struct Bytes(std::io::Cursor<Vec<u8>>);
         impl Source for Bytes {

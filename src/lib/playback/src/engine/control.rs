@@ -5,7 +5,7 @@
 //! title (a file, a server), finds the pipeline (GPU or software decoding,
 //! passthrough or PCM), keeps the clock and the sound, draws subtitles into
 //! the frames, follows the sound output and its volume, and says what the
-//! display should do for the video (`PlayerEvent::Display`). Whoever shows
+//! display should do for the video (`PlayerEvent::DisplayPlan`). Whoever shows
 //! the frames (`PlayerEvent::Video`) and owns the display does the rest.
 
 use super::*;
@@ -39,6 +39,7 @@ impl Inner {
             position_ms: s.position_ms(),
             duration_ms: s.info.duration_ms,
             paused,
+            title: s.title,
         });
     }
 }
@@ -225,9 +226,11 @@ fn command_loop(
 ) {
     for (title, cmd) in rx {
         match cmd {
-            PlayerCommand::Open { input, start_ms } => {
-                open(&inner, &titles, title, input, start_ms)
-            }
+            PlayerCommand::Open {
+                input,
+                start_ms,
+                title: id,
+            } => open(&inner, &titles, title, input, start_ms, id),
             PlayerCommand::Output {
                 width,
                 height,
@@ -239,7 +242,7 @@ fn command_loop(
                     *s.sh.out_size.lock().unwrap() = Some((width, height, signal, planes));
                 }
             }
-            PlayerCommand::Display { caps } => *inner.caps.lock().unwrap() = Some(caps),
+            PlayerCommand::DisplayCaps { caps } => *inner.caps.lock().unwrap() = Some(caps),
             PlayerCommand::Play => {
                 let mut g = inner.session.lock().unwrap();
                 if let Some(s) = g.as_mut() {
@@ -287,8 +290,24 @@ fn command_loop(
                 });
             }
             PlayerCommand::SelectAudio { index } => {
-                if let Some(s) = inner.session.lock().unwrap().as_mut() {
-                    s.select(TrackReq::Audio(index));
+                // A custom input's source is opened here, before anything
+                // is held: its server may be slow, and neither the decode
+                // thread nor the session should wait on it.
+                let source = inner
+                    .session
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(|s| s.audio_source(index));
+                let opened =
+                    source.map(|(spec, closed)| (pipeline::open_audio(&spec, &closed), closed));
+                let mut g = inner.session.lock().unwrap();
+                let Some(s) = g.as_mut() else { continue };
+                match opened {
+                    // Another title meanwhile: what was opened isn't its.
+                    Some((_, closed)) if closed() => {}
+                    Some((media, _)) => s.select(TrackReq::Audio(index, Some(media))),
+                    None => s.select(TrackReq::Audio(index, None)),
                 }
             }
             PlayerCommand::SelectSubtitle { index } => {
@@ -335,6 +354,7 @@ fn open(
     title: u64,
     input: PlayerInput,
     start_ms: u64,
+    id: u64,
 ) {
     let uri = input.uri();
     let closed: Cancel = {
@@ -348,7 +368,8 @@ fn open(
     });
     let emit = inner.emit.clone();
     match Session::open(&input, closed.clone(), emit) {
-        Ok(s) => {
+        Ok(mut s) => {
+            s.title = id;
             let i = &s.info;
             log::info!(
                 "opened {} ({}x{}, {:.3} fps, {} ms, {:?}, video {}, audio {:?})",
@@ -369,7 +390,10 @@ fn open(
             let info = s.info.clone();
             let (audio, subtitle) = s.selected;
             *inner.session.lock().unwrap() = Some(s);
-            inner.send(PlayerEvent::Opened { info: info.clone() });
+            inner.send(PlayerEvent::Opened {
+                info: info.clone(),
+                title: id,
+            });
             inner.send(PlayerEvent::Tracks { audio, subtitle });
             inner.send(PlayerEvent::State {
                 state: PlaybackState::Paused,
@@ -384,7 +408,13 @@ fn open(
                     position_ms: s.position_ms(),
                 });
             }
-            let policy = tvos_policy::DisplayPolicy::load().ok();
+            let policy = match tvos_policy::DisplayPolicy::load() {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    log::error!("display: {e}; no refresh rate matching");
+                    None
+                }
+            };
             let settings = crate::display::Settings::from(tvos_settings::Reader::new().get());
             let plan = crate::display::plan(
                 &info,
@@ -396,7 +426,7 @@ fn open(
             drop(g);
             // The display is switched before it plays: TVs blank while they
             // resync.
-            inner.send(PlayerEvent::Display { plan });
+            inner.send(PlayerEvent::DisplayPlan { plan, title: id });
         }
         Err(_) if closed() => log::info!("closed while opening {uri}"),
         Err(message) => {

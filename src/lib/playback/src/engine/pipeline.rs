@@ -6,12 +6,33 @@
 //! uses, so the loop doesn't know which it has. A container is one `Media`
 //! and everything goes to it. A custom input is up to two: the video source
 //! (which also draws the subtitles) and the source of the audio track in
-//! use; the other audio sources are only opened to be listed, and again
-//! when they are chosen. The sources are read in turn, whichever is behind,
-//! and their times are shifted by the consumer's offsets.
+//! use; the other audio sources are only probed to be listed (all at once),
+//! and opened again when they are chosen. The sources are read in turn,
+//! whichever is behind, and their times are shifted by the consumer's
+//! offsets.
+//!
+//! Nothing here waits on a server while the decode thread needs it: a
+//! subtitle from a server that `SetSubtitles` adds is fetched on its own
+//! thread and read into the video source once it is in
+//! (`poll_subtitles`), and the source of a chosen audio track can be opened
+//! by the caller beforehand (`select_audio`).
 
 use super::*;
 use tvos_av::{Info, OpenOptions, SubtitleOptions, Track as AvTrack};
+
+/// Raw video can only seek by starting over from its first frame. A target
+/// at most this far behind where it was read to (a track switch: the
+/// current position, with the frames ahead of it in the ring), or ahead of
+/// it, is reached by reading on instead: the picture holds on its last
+/// frame until the clock gets there.
+const RAW_SLACK_US: i64 = 2_000_000;
+
+/// The most a subtitle source may weigh: it is read whole into memory.
+const SUBTITLE_MAX_BYTES: u64 = 16 << 20;
+
+/// What a path given by the consumer may make FFmpeg open: files only (a
+/// playlist can't name a URL or a device).
+const LOCAL_PROTOCOLS: &str = "file";
 
 /// One source being read.
 struct Part {
@@ -20,27 +41,53 @@ struct Part {
     offset_us: i64,
     /// Nothing more to read.
     done: bool,
-    /// Time of the last frame it gave (µs), to read the one behind next.
+    /// Time of the last frame it gave (µs, on the timeline), to read the
+    /// one behind next.
     last_us: i64,
+    /// Raw video: a seek starts over (see `RAW_SLACK_US`).
+    no_timestamps: bool,
 }
 
 impl Part {
     fn new(media: Media, offset_us: i64) -> Self {
+        let no_timestamps = media.no_timestamps();
         Self {
             media,
             offset_us,
             done: false,
             last_us: 0,
+            no_timestamps,
         }
     }
 }
 
-/// A subtitle of the consumer's, read into the video source.
+/// Where a subtitle of the consumer's is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SubState {
+    /// Read into the video source, under this id.
+    Ready(usize),
+    /// Being fetched from its server (the fetch's token): not listed yet.
+    Loading(u64),
+}
+
+/// A subtitle of the consumer's.
 struct SubEntry {
     spec: SubtitleSpec,
-    /// The id the video source gave it.
-    id: usize,
+    state: SubState,
 }
+
+impl SubEntry {
+    /// The id the video source gave it, once read.
+    fn id(&self) -> Option<usize> {
+        match self.state {
+            SubState::Ready(id) => Some(id),
+            SubState::Loading(_) => None,
+        }
+    }
+}
+
+/// Fetches that ended: (token, the bytes or why not).
+type Fetched = Arc<Mutex<Vec<(u64, Result<Vec<u8>, String>)>>>;
 
 /// What the consumer said, and what is known of it.
 struct Custom {
@@ -53,6 +100,9 @@ struct Custom {
     subs: Vec<SubEntry>,
     /// The subtitle list as last told: (id, default).
     told: Vec<(usize, bool)>,
+    /// Subtitles fetched from servers, waiting to be read in.
+    fetched: Fetched,
+    next_token: u64,
 }
 
 pub(super) struct Pipeline {
@@ -78,6 +128,7 @@ fn open_part(
         frame_rate: spec.frame_rate,
         video,
         audio,
+        protocols: Some(LOCAL_PROTOCOLS.into()),
     };
     if is_remote(&spec.uri) {
         let stream = Stream::open(&spec.uri, spec.headers.clone(), closed.clone())?;
@@ -91,6 +142,13 @@ fn open_part(
     } else {
         Media::open_with(spec.uri.strip_prefix("file://").unwrap_or(&spec.uri), &o)
     }
+}
+
+/// The source of an audio track of a custom input, opened as it is when it
+/// is chosen: done by the caller before `select_audio`, so a server that
+/// is slow to answer doesn't hold up the decode thread.
+pub(super) fn open_audio(spec: &SourceSpec, closed: &Cancel) -> Result<Media, String> {
+    open_part(spec, closed, false, true)
 }
 
 fn offset_us(spec: &SourceSpec) -> i64 {
@@ -132,21 +190,42 @@ impl Pipeline {
     }
 
     /// Open what the consumer describes: the video, the first audio track
-    /// (the default one), and the subtitles. `closed`: the title was closed
-    /// meanwhile, give up.
+    /// (the default one), and the subtitles (all read before it returns,
+    /// so the default one can start shown). The sources are opened at once,
+    /// each on its own thread: each may be on a server. `closed`: the title
+    /// was closed meanwhile, give up.
     pub(super) fn custom(input: CustomInput, closed: Cancel) -> Result<Self, String> {
+        let (video_media, audio_media) = std::thread::scope(|scope| {
+            let closed = &closed;
+            let video = input
+                .video
+                .as_ref()
+                .map(|v| scope.spawn(move || open_part(v, closed, true, false)));
+            let audio: Vec<_> = input
+                .audio
+                .iter()
+                .map(|a| scope.spawn(move || open_part(&a.source, closed, false, true)))
+                .collect();
+            let join = |h: std::thread::ScopedJoinHandle<'_, Result<Media, String>>| {
+                h.join().unwrap_or_else(|_| Err("opening it failed".into()))
+            };
+            (
+                video.map(join),
+                audio.into_iter().map(join).collect::<Vec<_>>(),
+            )
+        });
         let mut parts = Vec::new();
         let mut video = None;
-        if let Some(v) = &input.video {
-            let media = open_part(v, &closed, true, false)?;
+        if let (Some(v), Some(media)) = (&input.video, video_media) {
+            let media = media?;
             if media.info().video.is_none() {
                 return Err(format!("no video in {}", v.uri));
             }
             video = Some(parts.len());
             parts.push(Part::new(media, offset_us(v)));
         }
-        // Every audio source is opened once, to be listed with its codec and
-        // channels; the one that plays first stays open.
+        // Every audio source is listed with its codec and channels; the one
+        // that plays first stays open.
         let first = input
             .audio
             .iter()
@@ -154,8 +233,8 @@ impl Pipeline {
             .or((!input.audio.is_empty()).then_some(0));
         let mut audio = None;
         let mut tracks = Vec::new();
-        for (n, spec) in input.audio.iter().enumerate() {
-            let media = match open_part(&spec.source, &closed, false, true) {
+        for (n, (spec, media)) in input.audio.iter().zip(audio_media).enumerate() {
+            let media = match media {
                 Ok(m) => Some(m),
                 // The one that plays first must work; the others are listed
                 // and fail when they are chosen.
@@ -183,6 +262,8 @@ impl Pipeline {
             audio_sel: first,
             subs: Vec::new(),
             told: Vec::new(),
+            fetched: Arc::default(),
+            next_token: 0,
         };
         let mut p = Self {
             parts,
@@ -191,7 +272,7 @@ impl Pipeline {
             custom: Some(custom),
             subtitles_changed: false,
         };
-        p.set_subtitles(&input.subtitles);
+        p.apply_subtitles(&input.subtitles, true);
         p.subtitles_changed = false;
         Ok(p)
     }
@@ -199,7 +280,11 @@ impl Pipeline {
     // ------------------------------------------------------------ tracks --
 
     /// The audio tracks, and the subtitles on offer: the video source's own
-    /// and the consumer's that go with the audio in use.
+    /// and the consumer's that go with the audio in use (once read).
+    ///
+    /// The audio tracks' ids are their places in the consumer's list, the
+    /// subtitles' are the video source's: two separate sets
+    /// (`SelectAudio`, `SelectSubtitle`), which may share numbers.
     pub(super) fn tracks(&self) -> Vec<AvTrack> {
         let Some(c) = &self.custom else {
             return self.parts[0].media.tracks();
@@ -209,7 +294,8 @@ impl Pipeline {
         let all = self.parts[v].media.tracks();
         out.extend(all.iter().filter(|t| !t.audio && !t.external).cloned());
         for e in c.subs.iter().filter(|e| self.fits(&e.spec)) {
-            if let Some(t) = all.iter().find(|t| t.id == e.id) {
+            let Some(id) = e.id() else { continue };
+            if let Some(t) = all.iter().find(|t| t.id == id) {
                 out.push(AvTrack {
                     default: e.spec.default,
                     ..t.clone()
@@ -231,8 +317,8 @@ impl Pipeline {
         let c = self.custom.as_ref()?;
         c.subs
             .iter()
-            .find(|e| e.spec.default && self.fits(&e.spec))
-            .map(|e| e.id)
+            .filter(|e| e.spec.default && self.fits(&e.spec))
+            .find_map(|e| e.id())
     }
 
     pub(super) fn selected(&self) -> (Option<usize>, Option<usize>) {
@@ -245,7 +331,14 @@ impl Pipeline {
         }
     }
 
-    pub(super) fn select_audio(&mut self, id: usize) -> Result<(), String> {
+    /// Play audio track `id`. For a custom input, `opened` is its source
+    /// opened beforehand (`open_audio`), so the decode thread doesn't wait
+    /// on its server; None opens it here.
+    pub(super) fn select_audio(
+        &mut self,
+        id: usize,
+        opened: Option<Result<Media, String>>,
+    ) -> Result<(), String> {
         let Some(c) = &self.custom else {
             return self.parts[0].media.select_audio(id);
         };
@@ -257,7 +350,10 @@ impl Pipeline {
         if c.audio_sel == Some(id) {
             return Ok(());
         }
-        let media = open_part(&spec.source, &c.closed, false, true)?;
+        let media = match opened {
+            Some(m) => m?,
+            None => open_part(&spec.source, &c.closed, false, true)?,
+        };
         let part = Part::new(media, offset_us(&spec.source));
         match self.audio {
             Some(a) => self.parts[a] = part,
@@ -281,8 +377,16 @@ impl Pipeline {
     }
 
     /// The subtitle tracks are now `list` (a custom input): those no longer
-    /// in it are taken away, the new ones are read, the others stay.
+    /// in it are taken away, the new ones are read, the others stay. One on
+    /// a server is fetched on its own thread and listed once it is in
+    /// (`poll_subtitles`): the decode thread doesn't wait for it.
     pub(super) fn set_subtitles(&mut self, list: &[SubtitleSpec]) {
+        self.apply_subtitles(list, false);
+    }
+
+    /// `set_subtitles`; `wait`: fetch those on servers here, before
+    /// returning (at open).
+    fn apply_subtitles(&mut self, list: &[SubtitleSpec], wait: bool) {
         let (Some(v), Some(c)) = (self.video, self.custom.as_mut()) else {
             if !list.is_empty() {
                 log::warn!("subtitles: nothing to draw them on, or not a custom input");
@@ -290,12 +394,14 @@ impl Pipeline {
             return;
         };
         c.input.subtitles = list.to_vec();
+        let shift = subtitle_shift(&self.parts[v]);
         let media = &mut self.parts[v].media;
-        // Gone: not in the new list as they were read.
+        // Gone: not in the new list as they were read (one still being
+        // fetched is dropped when it comes in).
         c.subs.retain(|old| {
             let kept = list.iter().any(|s| same_subtitle(s, &old.spec));
-            if !kept {
-                if let Err(e) = media.remove_subtitle(old.id) {
+            if let (false, Some(id)) = (kept, old.id()) {
+                if let Err(e) = media.remove_subtitle(id) {
                     log::warn!("subtitles: can't remove {}: {e}", old.spec.source.uri);
                 }
             }
@@ -311,16 +417,80 @@ impl Pipeline {
                 now.push(e);
                 continue;
             }
-            match add_subtitle(media, s, &c.closed) {
+            if is_remote(&s.source.uri) && !wait {
+                let token = c.next_token;
+                c.next_token += 1;
+                let (source, closed, fetched) =
+                    (s.source.clone(), c.closed.clone(), c.fetched.clone());
+                let spawned =
+                    std::thread::Builder::new()
+                        .name("subtitles".into())
+                        .spawn(move || {
+                            let r = fetch(&source, &closed);
+                            fetched.lock().unwrap().push((token, r));
+                        });
+                match spawned {
+                    Ok(_) => now.push(SubEntry {
+                        spec: s.clone(),
+                        state: SubState::Loading(token),
+                    }),
+                    Err(e) => log::warn!("subtitles: {}: {e}", s.source.uri),
+                }
+                continue;
+            }
+            match add_subtitle(media, s, shift, &c.closed) {
                 Ok(id) => now.push(SubEntry {
                     spec: s.clone(),
-                    id,
+                    state: SubState::Ready(id),
                 }),
                 Err(e) => log::warn!("subtitles: {}: {e}", s.source.uri),
             }
         }
         c.subs = now;
         self.reconcile_subtitles();
+    }
+
+    /// Read in the subtitles fetched since the last call. Whether any came
+    /// in (the list may have changed: see `take_subtitles`). Cheap when
+    /// none did: the decode loop calls it all the time.
+    pub(super) fn poll_subtitles(&mut self) -> bool {
+        let (Some(v), Some(c)) = (self.video, self.custom.as_mut()) else {
+            return false;
+        };
+        let done = std::mem::take(&mut *c.fetched.lock().unwrap());
+        if done.is_empty() {
+            return false;
+        }
+        let shift = subtitle_shift(&self.parts[v]);
+        let media = &mut self.parts[v].media;
+        for (token, r) in done {
+            // Taken away while it was fetched: nothing to do.
+            let Some(i) = c
+                .subs
+                .iter()
+                .position(|e| e.state == SubState::Loading(token))
+            else {
+                continue;
+            };
+            let spec = &c.subs[i].spec;
+            match r.and_then(|bytes| add_subtitle_bytes(media, spec, shift, bytes)) {
+                Ok(id) => c.subs[i].state = SubState::Ready(id),
+                Err(e) => {
+                    log::warn!("subtitles: {}: {e}", spec.source.uri);
+                    c.subs.remove(i);
+                }
+            }
+        }
+        self.reconcile_subtitles();
+        true
+    }
+
+    /// Subtitles are still being fetched.
+    #[cfg(test)]
+    fn subtitles_loading(&self) -> bool {
+        self.custom
+            .as_ref()
+            .is_some_and(|c| c.subs.iter().any(|e| e.id().is_none()))
     }
 
     /// The subtitle shown must still be on offer; the list is told again if
@@ -331,7 +501,11 @@ impl Pipeline {
         };
         let shown = self.parts[v].media.selected().1;
         let gone = shown.is_some_and(|id| {
-            id >= tvos_av::EXTERNAL && !c.subs.iter().any(|e| e.id == id && self.fits(&e.spec))
+            id >= tvos_av::EXTERNAL
+                && !c
+                    .subs
+                    .iter()
+                    .any(|e| e.id() == Some(id) && self.fits(&e.spec))
         });
         if gone {
             if let Err(e) = self.parts[v].media.select_subtitle(None) {
@@ -349,6 +523,13 @@ impl Pipeline {
             c.told = now;
             self.subtitles_changed = true;
         }
+    }
+
+    /// Track switches seek to where it is; raw video would start over from
+    /// its first frame for one, so those that read nothing again (turning
+    /// subtitles off, one read whole) don't seek it.
+    pub(super) fn video_has_no_timestamps(&self) -> bool {
+        self.video.is_some_and(|v| self.parts[v].no_timestamps)
     }
 
     /// The subtitle list, if it changed since this was last asked.
@@ -401,7 +582,22 @@ impl Pipeline {
     /// The next frame, from the source that is behind.
     pub(super) fn next_frame(&mut self) -> Result<Frame, String> {
         if self.parts.len() == 1 {
-            return self.parts[0].media.next_frame();
+            // One source (a container, or a custom input with only video or
+            // only sound): its offset still applies.
+            let p = &mut self.parts[0];
+            let shift = |t: Option<i64>| t.map(|t| t + p.offset_us);
+            return Ok(match p.media.next_frame()? {
+                Frame::Video(t) => {
+                    let t = shift(t);
+                    p.last_us = t.unwrap_or(p.last_us);
+                    Frame::Video(t)
+                }
+                Frame::Audio(t) => Frame::Audio(shift(t)),
+                Frame::End => {
+                    p.done = true;
+                    Frame::End
+                }
+            });
         }
         loop {
             let Some(k) = (0..self.parts.len())
@@ -430,11 +626,16 @@ impl Pipeline {
     }
 
     /// Every source goes to `us` (on the timeline). An audio source that
-    /// can't (past its end) has nothing more to give.
+    /// can't (past its end) has nothing more to give. Raw video near or
+    /// behind the target reads on to it rather than start over (see
+    /// `RAW_SLACK_US`); the decode loop drops what comes before it.
     pub(super) fn seek(&mut self, us: i64) -> Result<(), String> {
         let video = self.video;
         let only = self.parts.len() == 1;
         for (k, p) in self.parts.iter_mut().enumerate() {
+            if p.no_timestamps && !p.done && p.last_us > 0 && us >= p.last_us - RAW_SLACK_US {
+                continue;
+            }
             match p.media.seek((us - p.offset_us).max(0)) {
                 Ok(()) => (p.done, p.last_us) = (false, us),
                 Err(e) if Some(k) == video || only => return Err(e),
@@ -564,37 +765,105 @@ fn audio_track(n: usize, spec: &AudioSpec, probed: Option<Info>) -> AvTrack {
     }
 }
 
-/// Read a subtitle source into the video source: the id of its track.
-fn add_subtitle(media: &mut Media, s: &SubtitleSpec, closed: &Cancel) -> Result<usize, String> {
-    let (url, from): (String, Option<Box<dyn tvos_av::Source>>) = if is_remote(&s.source.uri) {
-        let stream = Stream::open(&s.source.uri, s.source.headers.clone(), closed.clone())?;
-        (
-            s.source.uri.clone(),
-            Some(Box::new(Remote {
-                stream,
-                error: None,
-            })),
-        )
-    } else {
-        (
-            s.source
-                .uri
-                .strip_prefix("file://")
-                .unwrap_or(&s.source.uri)
-                .to_string(),
-            None,
-        )
-    };
-    let opts = SubtitleOptions {
-        url: &url,
+/// What to add to a subtitle's times so the video source draws it right:
+/// its times are on the timeline, the video source draws on its own (the
+/// timeline minus the video's offset).
+fn subtitle_shift(video: &Part) -> i64 {
+    -video.offset_us
+}
+
+/// The options to read subtitle `s` with, `url` naming it.
+fn subtitle_options<'a>(s: &'a SubtitleSpec, url: &'a str, shift_us: i64) -> SubtitleOptions<'a> {
+    SubtitleOptions {
+        url,
         format: s.source.format.as_deref(),
-        offset_us: offset_us(&s.source),
+        offset_us: offset_us(&s.source) + shift_us,
         language: s.language.as_deref(),
         title: s.title.as_deref(),
         forced: s.forced,
         hearing_impaired: s.hearing_impaired,
-    };
-    media.add_subtitle(opts, from)
+    }
+}
+
+/// Read a subtitle source into the video source, here and now (a server's
+/// is fetched first): the id of its track.
+fn add_subtitle(
+    media: &mut Media,
+    s: &SubtitleSpec,
+    shift_us: i64,
+    closed: &Cancel,
+) -> Result<usize, String> {
+    if is_remote(&s.source.uri) {
+        let bytes = fetch(&s.source, closed)?;
+        return add_subtitle_bytes(media, s, shift_us, bytes);
+    }
+    let path = s
+        .source
+        .uri
+        .strip_prefix("file://")
+        .unwrap_or(&s.source.uri);
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > SUBTITLE_MAX_BYTES {
+        return Err(too_big());
+    }
+    media.add_subtitle(subtitle_options(s, path, shift_us), None)
+}
+
+/// Read a subtitle source already fetched (`bytes`) into the video source.
+fn add_subtitle_bytes(
+    media: &mut Media,
+    s: &SubtitleSpec,
+    shift_us: i64,
+    bytes: Vec<u8>,
+) -> Result<usize, String> {
+    let from = Box::new(Bytes(std::io::Cursor::new(bytes)));
+    media.add_subtitle(subtitle_options(s, &s.source.uri, shift_us), Some(from))
+}
+
+fn too_big() -> String {
+    format!("larger than {} MiB", SUBTITLE_MAX_BYTES >> 20)
+}
+
+/// The whole of a subtitle source on a server (`SUBTITLE_MAX_BYTES` at
+/// most).
+fn fetch(source: &SourceSpec, closed: &Cancel) -> Result<Vec<u8>, String> {
+    let mut stream = Stream::open(&source.uri, source.headers.clone(), closed.clone())?;
+    if stream.size().is_some_and(|n| n > SUBTITLE_MAX_BYTES) {
+        return Err(too_big());
+    }
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 64 << 10];
+    loop {
+        let n = stream.read(&mut buf)?;
+        if n == 0 {
+            return Ok(out);
+        }
+        out.extend_from_slice(&buf[..n]);
+        if out.len() as u64 > SUBTITLE_MAX_BYTES {
+            return Err(too_big());
+        }
+    }
+}
+
+/// Bytes in memory, read as a source.
+struct Bytes(std::io::Cursor<Vec<u8>>);
+
+impl tvos_av::Source for Bytes {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        std::io::Read::read(&mut self.0, buf).map_err(|e| e.to_string())
+    }
+    fn position(&self) -> u64 {
+        self.0.position()
+    }
+    fn seek(&mut self, pos: u64) {
+        self.0.set_position(pos)
+    }
+    fn size(&self) -> Option<u64> {
+        Some(self.0.get_ref().len() as u64)
+    }
+    fn error(&self) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -840,7 +1109,7 @@ mod tests {
         assert_eq!(p.selected().1, Some(shown));
         // The French sound: the list is another, and the one shown, which
         // doesn't go with it, goes off.
-        p.select_audio(1).unwrap();
+        p.select_audio(1, None).unwrap();
         assert_eq!(
             (langs(&p), p.selected()),
             (vec!["fra".to_string(), "und".to_string()], (Some(1), None))
@@ -893,7 +1162,7 @@ mod tests {
         assert!(p.tracks().iter().any(|t| t.id == id && t.default));
         // Not with the other sound.
         let mut p = p;
-        p.select_audio(1).unwrap();
+        p.select_audio(1, None).unwrap();
         assert_eq!(p.default_subtitle(), None);
     }
 
@@ -922,5 +1191,189 @@ mod tests {
             ..Default::default()
         };
         assert!(Pipeline::custom(bad, Arc::new(|| false)).is_err());
+    }
+
+    /// The first video frame from here on: its time.
+    fn next_video(p: &mut Pipeline) -> i64 {
+        loop {
+            match p.next_frame().unwrap() {
+                Frame::Video(Some(t)) => return t,
+                Frame::End => panic!("no more video"),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn raw_video_reads_on_to_a_target_near_where_it_is() {
+        let Some((v, a1, a2)) = clips() else { return };
+        let mut p = Pipeline::custom(input(&v, &a1, &a2, vec![]), Arc::new(|| false)).unwrap();
+        p.set_video_output(320, 240);
+        let mut last = 0;
+        while last < 2_000_000 {
+            last = next_video(&mut p);
+        }
+        // A track switch seeks to where it plays, a little behind what was
+        // read (the ring): the video reads on rather than start over.
+        p.seek(1_600_000).unwrap();
+        let t = next_video(&mut p);
+        assert!(t > last, "read on: {t} after {last}");
+        // Further on too.
+        p.seek(2_600_000).unwrap();
+        assert!(next_video(&mut p) > t);
+        // Further behind than RAW_SLACK_US: only starting over gets there.
+        p.seek(0).unwrap();
+        let back = next_video(&mut p);
+        assert!(back < 100_000, "started over: {back}");
+    }
+
+    #[test]
+    fn subtitles_follow_the_timeline_when_the_video_starts_late() {
+        let Some(v) = make(
+            "black.hevc",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:size=320x240:rate=25:duration=3",
+                "-c:v",
+                "libx265",
+                "-f",
+                "hevc",
+            ],
+        ) else {
+            return;
+        };
+        // The cue is at 0.5-2.5 s on the timeline; the video starts at 1 s.
+        let video = SourceSpec {
+            offset_ms: 1000,
+            ..raw(v, "hevc")
+        };
+        let input = CustomInput {
+            video: Some(video),
+            duration_ms: Some(4000),
+            subtitles: vec![sub(srt("late.srt", "LATE VIDEO"), "eng", vec![])],
+            ..Default::default()
+        };
+        let mut p = Pipeline::custom(input, Arc::new(|| false)).unwrap();
+        let id = p.tracks().iter().find(|t| !t.audio).unwrap().id;
+        p.select_subtitle(Some(id)).unwrap();
+        let (w, h) = (320usize, 240usize);
+        p.set_video_output(w as u32, h as u32);
+        // Its only source, moved by its offset.
+        let first = next_video(&mut p);
+        assert!((1_000_000..1_050_000).contains(&first), "{first}");
+        let mut lit = |at: i64| {
+            while next_video(&mut p) < at {}
+            let mut frame = vec![0u8; w * h * 4];
+            p.video(&mut frame, w * 4).unwrap();
+            frame
+                .chunks(4)
+                .filter(|px| px[0] > 200 && px[1] > 200 && px[2] > 200)
+                .count()
+        };
+        // Shown from the video's start (1.2 s on the timeline), gone after
+        // 2.5 s: not 1 s late, as the video source's own times would have it.
+        assert!(lit(1_200_000) > 50, "shown at 1.2 s");
+        assert_eq!(lit(2_800_000), 0, "gone at 2.8 s");
+    }
+
+    /// A server answering every request with `body`, after `delay`: its URL.
+    fn serve(body: String, delay: Duration) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for conn in listener.incoming().flatten() {
+                let body = body.clone();
+                std::thread::spawn(move || {
+                    let mut conn = conn;
+                    let mut req = Vec::new();
+                    let mut b = [0u8; 1024];
+                    while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match conn.read(&mut b) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => req.extend_from_slice(&b[..n]),
+                        }
+                    }
+                    std::thread::sleep(delay);
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        format!("http://{addr}/sub.srt")
+    }
+
+    #[test]
+    fn a_subtitle_on_a_server_is_fetched_without_holding_up_the_decode_thread() {
+        let Some((v, a1, a2)) = clips() else { return };
+        let mut p = Pipeline::custom(input(&v, &a1, &a2, vec![]), Arc::new(|| false)).unwrap();
+        let url = serve(
+            "1\n00:00:00,500 --> 00:00:02,500\nFROM A SERVER\n\n".into(),
+            Duration::from_millis(400),
+        );
+        let t = std::time::Instant::now();
+        p.set_subtitles(&[sub(url.clone(), "deu", vec![])]);
+        assert!(
+            t.elapsed() < Duration::from_millis(300),
+            "set_subtitles waited for the server"
+        );
+        // Not listed until it is in.
+        assert!(p.subtitles_loading() && p.take_subtitles().is_none());
+        let t = std::time::Instant::now();
+        while !p.poll_subtitles() {
+            assert!(t.elapsed() < Duration::from_secs(5), "never fetched");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let told = p.take_subtitles().expect("told once in");
+        assert_eq!(
+            told.iter()
+                .map(|t| t.language.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("deu")]
+        );
+        assert!(!p.subtitles_loading());
+        // The same list again: kept, not fetched again.
+        p.set_subtitles(&[sub(url.clone(), "deu", vec![])]);
+        assert!(!p.subtitles_loading() && p.take_subtitles().is_none());
+        // Taken away while it loads: dropped when it comes in.
+        let slow = serve(
+            "1\n00:00:01,000 --> 00:00:02,000\nX\n\n".into(),
+            Duration::from_millis(200),
+        );
+        p.set_subtitles(&[sub(slow, "ita", vec![])]);
+        p.set_subtitles(&[]);
+        std::thread::sleep(Duration::from_millis(500));
+        p.poll_subtitles();
+        assert!(p.tracks().iter().all(|t| t.audio));
+        // At open, a server's subtitle is read before it returns.
+        let input = input(&v, &a1, &a2, vec![sub(url, "deu", vec![])]);
+        let p = Pipeline::custom(input, Arc::new(|| false)).unwrap();
+        assert_eq!(p.tracks().iter().filter(|t| !t.audio).count(), 1);
+    }
+
+    #[test]
+    fn subtitle_sources_are_capped() {
+        let Some((v, a1, a2)) = clips() else { return };
+        let big =
+            std::env::temp_dir().join(format!("tvos-pipeline-big-{}.srt", std::process::id()));
+        let f = std::fs::File::create(&big).unwrap();
+        f.set_len(SUBTITLE_MAX_BYTES + 1).unwrap();
+        let p = Pipeline::custom(
+            input(
+                &v,
+                &a1,
+                &a2,
+                vec![sub(big.to_string_lossy().into_owned(), "eng", vec![])],
+            ),
+            Arc::new(|| false),
+        )
+        .unwrap();
+        let _ = std::fs::remove_file(&big);
+        assert!(p.tracks().iter().all(|t| t.audio), "too big: not read");
     }
 }

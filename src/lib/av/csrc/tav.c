@@ -369,6 +369,10 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
         snprintf(fr, sizeof fr, "%d/%d", o->fps_num, o->fps_den);
         av_dict_set(&dict, "framerate", fr, 0);
     }
+    /* A path must not lead the demuxer elsewhere (a playlist naming URLs or
+     * other files' protocols): only what the caller allows. */
+    if (!io && o->protocols && *o->protocols)
+        av_dict_set(&dict, "protocol_whitelist", o->protocols, 0);
     r = avformat_open_input(&t->fmt, io ? NULL : url, ifmt, &dict);
     av_dict_free(&dict);
     if (r < 0)
@@ -819,6 +823,10 @@ static int64_t dur_us(tav *t, int idx, int64_t d) {
  * failures in a row; 0, or the error to give up with. */
 static int decode_error(tav *t, int *run, int err) {
     t->decode_errors++;
+    /* Raw video is timed by counting frames: one the decoder lost still
+     * takes its place, or every frame after it would come early. */
+    if (t->synth && run == &t->verr_run)
+        t->synth_n++;
     if (++*run >= MAX_DECODE_ERRORS)
         return err;
     return 0;
@@ -2225,8 +2233,15 @@ int tav_add_subtitle(tav *t, const char *url, const struct tav_io *io, const cha
         r = AVERROR_DEMUXER_NOT_FOUND;
     if (r >= 0 && io)
         r = io_alloc(io, &f, &pb);
-    if (r >= 0)
-        r = avformat_open_input(&f, io ? NULL : url, ifmt, NULL);
+    if (r >= 0) {
+        /* A subtitle file names nothing else to read (`io` sources already
+         * allow no protocol at all). */
+        AVDictionary *dict = NULL;
+        if (!io)
+            av_dict_set(&dict, "protocol_whitelist", "file", 0);
+        r = avformat_open_input(&f, io ? NULL : url, ifmt, &dict);
+        av_dict_free(&dict);
+    }
     if (r < 0)
         goto done;
     if ((r = avformat_find_stream_info(f, NULL)) < 0)
@@ -2273,14 +2288,21 @@ int tav_add_subtitle(tav *t, const char *url, const struct tav_io *io, const cha
             long long dur = (long long)sub.end_display_time - sub.start_display_time;
             if (dur <= 0 && pkt->duration > 0)
                 dur = av_rescale_q(pkt->duration, st->time_base, (AVRational){1, 1000});
+            if (dur <= 0)
+                dur = 5000;
+            /* Moved before the start: what is left of it shows from 0. */
+            if (start < 0) {
+                dur += start;
+                start = 0;
+            }
             for (unsigned i = 0; i < sub.num_rects; i++) {
-                if (!sub.rects[i]->ass || start < 0)
+                if (!sub.rects[i]->ass || dur <= 0)
                     continue;
                 struct ext_event *ev = realloc(x.ev, sizeof *ev * (x.nev + 1));
                 if (!ev)
                     break;
                 x.ev = ev;
-                x.ev[x.nev++] = (struct ext_event){strdup(sub.rects[i]->ass), start, dur > 0 ? dur : 5000};
+                x.ev[x.nev++] = (struct ext_event){strdup(sub.rects[i]->ass), start, dur};
             }
             avsubtitle_free(&sub);
         }
@@ -2304,6 +2326,10 @@ done:
     io_free(&pb);
     av_packet_free(&pkt);
     return r;
+}
+
+int tav_no_timestamps(tav *t) {
+    return t->synth;
 }
 
 int tav_remove_subtitle(tav *t, int id) {

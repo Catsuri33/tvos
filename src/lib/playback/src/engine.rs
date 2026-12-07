@@ -214,14 +214,26 @@ fn volume_now(
     saved
 }
 
-#[derive(Debug, Clone)]
 enum TrackReq {
-    Audio(usize),
+    /// Play this audio track; for a custom input, its source opened
+    /// beforehand (`pipeline::open_audio`, off the decode thread).
+    Audio(usize, Option<Result<Media, String>>),
     Subtitle(Option<usize>),
     /// A custom input's subtitle list is now this one: no seek follows.
     Subtitles(Vec<SubtitleSpec>),
     /// The output or its settings changed: choose the sound's format again.
     Output,
+}
+
+impl std::fmt::Debug for TrackReq {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Audio(i, _) => write!(f, "Audio({i})"),
+            Self::Subtitle(i) => write!(f, "Subtitle({i:?})"),
+            Self::Subtitles(list) => write!(f, "Subtitles({} listed)", list.len()),
+            Self::Output => write!(f, "Output"),
+        }
+    }
 }
 
 impl Shared {
@@ -509,17 +521,20 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
             return;
         }
         let reqs = std::mem::take(&mut *sh.track_req.lock().unwrap());
-        if !reqs.is_empty() {
+        // Subtitles fetched from servers meanwhile (a custom input's).
+        let fetched = media.poll_subtitles();
+        if !reqs.is_empty() || fetched {
             let mut rechoose = false;
             for r in reqs {
+                let what = format!("{r:?}");
                 let res = match r {
-                    TrackReq::Audio(i) => {
+                    TrackReq::Audio(i, opened) => {
                         rechoose = true;
-                        media.select_audio(i)
+                        media.select_audio(i, opened)
                     }
                     TrackReq::Subtitle(i) => media.select_subtitle(i),
-                    TrackReq::Subtitles(ref list) => {
-                        media.set_subtitles(list);
+                    TrackReq::Subtitles(list) => {
+                        media.set_subtitles(&list);
                         Ok(())
                     }
                     TrackReq::Output => {
@@ -528,9 +543,9 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                     }
                 };
                 match res {
-                    Ok(()) => log::info!("tracks: {r:?}"),
+                    Ok(()) => log::info!("tracks: {what}"),
                     Err(e) => {
-                        log::warn!("tracks: {r:?} failed: {e}");
+                        log::warn!("tracks: {what} failed: {e}");
                         (sh.send)(PlayerEvent::Notice {
                             message: format!("Can't switch tracks: {e}"),
                         });
@@ -1550,6 +1565,13 @@ struct Session {
     ended: bool,
     /// Tracks in use at open (later changes come from the decode thread).
     selected: (Option<usize>, Option<usize>),
+    /// The consumer's id for it (`PlayerCommand::Open::title`).
+    title: u64,
+    /// A custom input's audio sources, by track: opened before a switch
+    /// is handed to the decode thread (`audio_source`).
+    audio_sources: Vec<SourceSpec>,
+    /// Raw video: a seek starts over from its first frame.
+    no_timestamps: bool,
 }
 
 impl Session {
@@ -1586,7 +1608,9 @@ impl Session {
         let audio_lang = media
             .selected()
             .0
-            .and_then(|a| tracks.iter().find(|t| t.id == a))
+            // Audio and subtitle ids are separate sets: look among the
+            // audio tracks only.
+            .and_then(|a| tracks.iter().find(|t| t.audio && t.id == a))
             .and_then(|t| t.language.clone())
             .unwrap_or_default();
         let forced = tracks
@@ -1730,6 +1754,11 @@ impl Session {
             track_req: Mutex::new(Vec::new()),
             sent_volume: Mutex::new(None),
         });
+        let no_timestamps = media.video_has_no_timestamps();
+        let audio_sources = match input {
+            PlayerInput::Custom(c) => c.audio.iter().map(|a| a.source.clone()).collect(),
+            PlayerInput::Container { .. } => Vec::new(),
+        };
         let mut threads = Vec::new();
         {
             let sh = sh.clone();
@@ -1756,7 +1785,18 @@ impl Session {
             duration_us,
             ended: false,
             selected,
+            title: 0,
+            audio_sources,
+            no_timestamps,
         })
+    }
+
+    /// The source of audio track `index` if it is a custom input's, and
+    /// what tells that the title was closed: for the caller to open it
+    /// (`pipeline::open_audio`) before `select`, without holding anything.
+    fn audio_source(&self, index: usize) -> Option<(SourceSpec, Cancel)> {
+        let spec = self.audio_sources.get(index)?.clone();
+        Some((spec, self.sh.closed.clone()))
     }
 
     fn position_ms(&self) -> u64 {
@@ -1806,10 +1846,23 @@ impl Session {
 
     /// Switch a track; the decode thread does it, then picks up the
     /// position again so sound and subtitles start from there.
+    ///
+    /// Raw video would start over from its first frame for a seek: a
+    /// switch that reads nothing again (subtitles off, or a subtitle read
+    /// whole) doesn't seek it; the frames already made carry the old
+    /// subtitles for a moment.
     fn select(&mut self, req: TrackReq) {
+        let reads_nothing = match req {
+            TrackReq::Subtitle(None) | TrackReq::Subtitles(_) => true,
+            TrackReq::Subtitle(Some(id)) => id >= tvos_av::EXTERNAL,
+            TrackReq::Audio(..) | TrackReq::Output => false,
+        };
+        let seek = !(self.no_timestamps && reads_nothing);
         self.sh.track_req.lock().unwrap().push(req);
-        let pos = self.position_ms();
-        self.seek(pos);
+        if seek {
+            let pos = self.position_ms();
+            self.seek(pos);
+        }
     }
 
     fn seek(&mut self, ms: u64) {
@@ -2514,7 +2567,7 @@ mod tests {
         );
         assert!(s.position_ms() < 5000 && sh.audio_clock.load(Ordering::Relaxed));
         // Another sound: it has its own list (none), and plays from here.
-        s.select(super::TrackReq::Audio(1));
+        s.select(super::TrackReq::Audio(1, None));
         assert!(
             wait(|| subtitles().len() == 2),
             "another sound, another list"

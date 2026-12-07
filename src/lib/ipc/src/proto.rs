@@ -125,9 +125,14 @@ pub enum PlayerCommand {
     Open {
         input: PlayerInput,
         /// Where to start (ms): the playback seeks there before it reports
-        /// `Display` and `Progress`, so `Play` starts from it.
+        /// `DisplayPlan` and `Progress`, so `Play` starts from it.
         #[serde(default, skip_serializing_if = "is_zero")]
         start_ms: u64,
+        /// The consumer's id for this title, echoed in `Opened`,
+        /// `DisplayPlan` and `Progress`: events of a title it already left
+        /// (still on their way when it opened another) are told apart.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        title: u64,
     },
     /// A custom input's subtitle list is now this one (see `CustomInput`):
     /// tracks no longer listed go, new ones are read, the one shown stays if
@@ -136,9 +141,9 @@ pub enum PlayerCommand {
     SetSubtitles {
         subtitles: Vec<SubtitleSpec>,
     },
-    /// What the display can do, for `PlayerEvent::Display`'s plan. Sent
+    /// What the display can do, for `PlayerEvent::DisplayPlan`. Sent
     /// before `Open`, and again whenever it changes.
-    Display {
+    DisplayCaps {
         caps: DisplayCaps,
     },
     /// The screen's size: video frames are scaled to it (letterboxed). Sent
@@ -237,8 +242,8 @@ pub struct CustomInput {
     #[serde(default)]
     pub video: Option<SourceSpec>,
     /// The audio tracks, in the order they are offered (the track's `index`
-    /// is its place here). The first one marked `default`, else the first,
-    /// plays first.
+    /// is its place here; subtitle indices are a set of their own). The
+    /// first one marked `default`, else the first, plays first.
     #[serde(default)]
     pub audio: Vec<AudioSpec>,
     /// The subtitle tracks, which `SetSubtitles` can change while it plays.
@@ -249,7 +254,8 @@ pub struct CustomInput {
 /// Where one stream comes from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SourceSpec {
-    /// A path, a `file://` URI, or an `http(s)` URL.
+    /// A path, a `file://` URI, or an `http(s)` URL. A path is only ever
+    /// read as a file (a playlist in it can't name a URL).
     pub uri: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<(String, String)>,
@@ -291,7 +297,8 @@ pub struct AudioSpec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SubtitleSpec {
     /// Text subtitles: SRT, ASS, WebVTT, or a container with such a stream.
-    /// Read whole, when it is added.
+    /// Read whole (16 MiB at most) when it is added; one on a server is
+    /// fetched in the background and listed once it is in.
     pub source: SourceSpec,
     #[serde(default)]
     pub language: Option<String>,
@@ -563,6 +570,9 @@ pub struct AudioStats {
 pub enum PlayerEvent {
     Opened {
         info: MediaInfo,
+        /// `PlayerCommand::Open::title`.
+        #[serde(default)]
+        title: u64,
     },
     /// The subtitle tracks on offer changed (`SetSubtitles`, or another
     /// audio track with subtitles of its own): the whole list, as
@@ -574,8 +584,11 @@ pub enum PlayerEvent {
     /// `Opened`, before anything plays): the shell does it, sends `Output`
     /// with the signal it got, then `Play`. Sent for sound-only titles too
     /// (an empty plan).
-    Display {
+    DisplayPlan {
         plan: DisplayPlan,
+        /// `PlayerCommand::Open::title`.
+        #[serde(default)]
+        title: u64,
     },
     /// Where it is, for whoever keeps the viewer's place: once it has
     /// opened (at `start_ms`), whenever it starts or pauses, and every 10 s
@@ -584,6 +597,9 @@ pub enum PlayerEvent {
         position_ms: u64,
         duration_ms: u64,
         paused: bool,
+        /// `PlayerCommand::Open::title`.
+        #[serde(default)]
+        title: u64,
     },
     /// Video frames are in the ring at `path` (tvos_media::video), at the
     /// size given by `Output`.
@@ -1208,6 +1224,7 @@ mod tests {
         let c = PlayerCommand::Open {
             input: PlayerInput::container("https://x/a.mkv", vec![("A".into(), "b".into())]),
             start_ms: 0,
+            title: 0,
         };
         let json = serde_json::to_string(&c).unwrap();
         assert_eq!(
@@ -1218,6 +1235,22 @@ mod tests {
             serde_json::from_str::<PlayerCommand>(&json).unwrap(),
             PlayerCommand::Open { start_ms: 0, .. }
         ));
+        // The title's id goes there and comes back with its events.
+        let json = serde_json::to_string(&PlayerCommand::Open {
+            input: PlayerInput::container("/a.mkv", vec![]),
+            start_ms: 0,
+            title: 7,
+        })
+        .unwrap();
+        assert!(json.ends_with(r#""title":7}"#), "{json}");
+        let ev: PlayerEvent = serde_json::from_str(
+            r#"{"type":"progress","position_ms":1,"duration_ms":2,"paused":true,"title":7}"#,
+        )
+        .unwrap();
+        assert!(matches!(ev, PlayerEvent::Progress { title: 7, .. }));
+        let ev: PlayerEvent =
+            serde_json::from_str(r#"{"type":"display-plan","plan":{},"title":7}"#).unwrap();
+        assert!(matches!(ev, PlayerEvent::DisplayPlan { title: 7, .. }));
         // Everything but the sources' places is optional.
         let json = r#"{"type":"open","start_ms":5,"input":{"kind":"custom","video":{"uri":"/v.hevc","format":"hevc","frame_rate":[24000,1001]},
             "audio":[{"source":{"uri":"/a.ac3","offset_ms":-40},"language":"eng","default":true}],
@@ -1225,6 +1258,7 @@ mod tests {
         let PlayerCommand::Open {
             input: PlayerInput::Custom(c),
             start_ms: 5,
+            ..
         } = serde_json::from_str(json).unwrap()
         else {
             panic!()
