@@ -105,8 +105,9 @@ traffic then does get out.
 - **OpenVPN, Tailscale**: each is a daemon more, with its own accounts and
   files (an `.ovpn` can ask to run scripts, which must stay impossible).
 - **IPv6**, several VPNs at once, choosing which apps use it.
-- **The clock.** A server refuses a handshake dated before the last one it
-  saw. The box has no NTP client: if its hardware clock goes back, the
-  server doesn't answer until the clock has caught up.
+- **The clock, behind the kill switch.** A server refuses a handshake dated
+  before the last one it saw. The network sets the box's clock (decision
+  0035), but with the kill switch on only a time server on the local network
+  can be reached before the VPN connects.
 - **Keeping the keys from installed apps**, which aren't sandboxed and run
   as the shell's user (decision 0022).

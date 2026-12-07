@@ -3,13 +3,15 @@
 
 Checks, in order:
   1. tvos-init starts and the shell puts its first frame on screen; netd
-     gets an address over DHCP (QEMU user networking: 10.0.2.15),
+     gets an address over DHCP (QEMU user networking: 10.0.2.15) and the
+     time from a server here (the box starts in 2001),
   2. Settings > Display: Resolution and Refresh rate switch the output
      (720p and 640x480 tried and not kept, 50 Hz kept, a change left
      unanswered goes back by itself), Match content frame rate set to Off,
   3. Wi-Fi: the test access point (services.d/wifi-testbed.toml) is joined
      through the UI, the password typed on the keyboard and never logged,
-  4. Settings > System and Diagnostics, Quick settings,
+  4. Settings > System (the hardware clock followed; Advanced > Time server)
+     and Diagnostics, Quick settings,
   5. any USB keyboard and mouse hot-plugged over QMP is accepted (no
      allowlist): the keyboard drives the shell, the mouse is ignored,
   6. audio: the analog output, a USB audio device with its own setting
@@ -55,8 +57,10 @@ import json
 import re
 import os
 import socket
+import struct
 import subprocess
 import sys
+import threading
 import time
 
 IMAGES, OUT = sys.argv[1], sys.argv[2]
@@ -134,6 +138,23 @@ def wait_for(text, timeout, since=0):
             return True
         time.sleep(0.2)
     return False
+
+
+class TimeServer:
+    """An SNTP server for the box, which starts in 2001: the host's clock.
+    The QEMU board's policy/time.toml asks it first."""
+    def __init__(self, port):
+        self.asked = 0
+        self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.s.bind(("127.0.0.1", port))
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            p, who = self.s.recvfrom(512)
+            self.asked += 1
+            now = struct.pack(">Q", int((time.time() + 2208988800) * 2**32) & (2**64 - 1))
+            self.s.sendto(bytes([0x24, 2, 0, 0]) + bytes(12) + now + p[40:48] + now + now, who)
 
 
 def wait_re(pattern, timeout, since=0):
@@ -284,7 +305,8 @@ subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", "-b",
 
 if os.path.exists(QMP):
     os.remove(QMP)
-env = dict(os.environ, QMP_SOCKET=QMP, DATA_DISK=DATA)
+env = dict(os.environ, QMP_SOCKET=QMP, DATA_DISK=DATA, RTC="2001-01-01T00:00:00")
+clock = TimeServer(11123)
 # Live TV's channels and guide, for the VM at 10.0.2.2:8099.
 testbed = subprocess.Popen(
     [os.path.join(os.path.dirname(__file__), "live-testbed.py"), os.path.join(OUT, "live")],
@@ -316,6 +338,7 @@ try:
     q.shot("01-splash")
     time.sleep(1.5)
     check(wait_for("eth0: 10.0.2.15", 20), "netd configured eth0 over DHCP")
+    check(wait_re(r"clock: set by 10\.0\.2\.2:11123, it was \d{9} s off", 15), "the clock, in 2001, was set from the network")
     time.sleep(1)
     q.shot("02-home")
 
@@ -413,11 +436,52 @@ try:
     check(wait_for("wlan0: 192.168.77.10", 30, at), "back on, it rejoined TVOS-Test and got its address")
     time.sleep(1.0)
     q.key("left")
-    for _ in range(5):  # Display, Sound, Remotes & devices, Accessibility, [System]
+    for _ in range(6):  # Display, Sound, Remotes & devices, Accessibility, Apps, [System]
         q.key("down")
     q.key("ret")
     time.sleep(0.5)
     q.shot("07-settings-system")
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    at = mark()
+    qemu.stdin.write(b"\necho sys=$(date -u +%F) rtc=$(cat /sys/class/rtc/rtc0/date)\n")
+    qemu.stdin.flush()
+    check(wait_for(f"sys={today} rtc={today}", 5, at), "the system's clock and the hardware's are right")
+
+    # Advanced (the last row) > Time server: one that doesn't answer is the
+    # only one asked, then the test's own, then Auto again.
+    def time_server(text, erase=0):
+        q.key("ret", *["backspace"] * erase)
+        for c in text:
+            if c == ":":
+                q.chord("shift", "semicolon")
+            else:
+                q.key({".": "dot"}.get(c, c))
+        # Nothing typed: Enter would press the focused key, so to Save.
+        q.key(*([] if text else ["down"] * 4 + ["right"] * 8), "ret")
+
+    q.key(*["down"] * 20, "ret")
+    time.sleep(0.5)
+    q.shot("07a1-advanced")
+    at, asked = mark(), clock.asked
+    time_server("10.0.2.2:11124")
+    check(wait_for("clock: 10.0.2.2:11124: no answer", 10, at), "the chosen time server is asked")
+    time.sleep(7)                  # and once more, 5 s later
+    q.shot("07a2-advanced-no-answer")
+    check(clock.asked == asked and "cloudflare" not in serial_text()[at:], "and no other, though it doesn't answer")
+    at = mark()
+    time_server("3", erase=1)
+    check(wait_for("clock: right by 10.0.2.2:11123", 10, at), "another one gives the time")
+    time.sleep(0.5)
+    q.shot("07a3-advanced-set")
+    at = mark()
+    time_server("", erase=14)
+    check(wait_for("clock: right by 10.0.2.2:11123", 10, at), "Auto again")
+    time.sleep(0.5)
+    q.shot("07a4-advanced-auto")
+    qemu.stdin.write(b"\ngrep -c time_server /data/settings.toml | sed 's/^/chosen servers: /'\n")
+    qemu.stdin.flush()
+    check(wait_for("chosen servers: 0", 5, at), "an empty name is Auto")
+    q.key("esc")
     # Diagnostics: the simulated TV's EDID and the HD-Audio line out.
     q.key("left", "down", "right")
     time.sleep(0.5)

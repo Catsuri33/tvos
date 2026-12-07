@@ -11,6 +11,9 @@
 # DATA_DISK=path boots with another data partition image (the smoke test
 # uses its own, so it never wipes this one).
 #
+# RTC=2001-01-01T00:00:00 starts with that (UTC) in the hardware clock, as
+# a box whose battery is dead: the network sets it (decision 0035).
+#
 # DISC=path.iso boots with a USB DVD/Blu-ray drive holding that disc
 # (tools/make-test-disc.py makes a Blu-ray).
 #
@@ -43,6 +46,7 @@ ACCEL="-accel tcg"
 
 exec qemu-system-x86_64 \
     -machine q35 $ACCEL -smp 2 -m 1024 \
+    -rtc base="${RTC:-utc}" \
     -kernel "$DIR/bzImage" \
     -append "root=/dev/vda ro rootfstype=squashfs console=ttyS0 quiet loglevel=3 init=/sbin/init tvos.console=all drm.edid_firmware=Virtual-1:edid/tvos-tv.bin" \
     -drive file="$DIR/rootfs.squashfs",if=virtio,format=raw,readonly=on \
