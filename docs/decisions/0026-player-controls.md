@@ -36,7 +36,7 @@ app can add them later.
 
 | Focus | Up / Down | Left / Right | OK | Back |
 |---|---|---|---|---|
-| Progress bar | Up: buttons (the first) · Down: controls up | seek −10 s / +30 s | play / pause | stop |
+| Progress bar | Up: buttons (the first) · Down: controls up | move the playhead −10 s / +30 s, seek 1 s later (decision 0030) | play / pause; seek now while moving | stop; stay where it plays while moving |
 | Buttons | Down: progress bar | next button | open its panel | progress bar |
 | Panel | choose a row / scroll | the next button's panel | pick (lists) | close (back to its button) |
 

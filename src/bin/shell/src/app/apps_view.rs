@@ -541,6 +541,7 @@ impl Shell {
                 subtitle: p.subtitle,
                 about: p.about,
                 chapters: p.chapters,
+                trickplay: trickplay::sorted(p.trickplay),
             },
         ) {
             self.playback_ended(false, Some("The player service isn't running".into()));

@@ -10,6 +10,8 @@ pub(super) struct NowPlaying {
     /// Its chapters: the Chapters button and panel, the progress bar in
     /// pieces.
     pub(super) chapters: Vec<tvos_ipc::app::Chapter>,
+    /// Its trickplay pictures, in time order: shown while seeking.
+    pub(super) trickplay: Vec<tvos_ipc::app::TrickplayImage>,
 }
 
 /// The About panel's poster: 2:3, at its size on the stage.
@@ -50,6 +52,8 @@ pub(super) struct PlayerView {
     /// The id of the title asked for last (`PlayerCommand::Open::title`):
     /// the playback's events for any other are of a title already left.
     pub(super) title: u64,
+    /// Seeking on the progress bar, and its pictures (decision 0030).
+    pub(super) seeking: super::trickplay::ScrubView,
 }
 
 /// One line of the player's information panel.
@@ -146,6 +150,7 @@ impl Shell {
         self.player.signal = DynamicRange::Sdr;
         self.player.plane_refused = String::new();
         self.player.linger_secs = None;
+        self.player.seeking.reset();
         // Never 0: events without an id aren't this title's.
         self.player.title = self.player.title.wrapping_add(1).max(1);
         // Frames are made at the screen's size, SDR until an HDR video opens.
@@ -196,6 +201,7 @@ impl Shell {
     /// Go to `to_ms` in what plays (not past its end).
     pub(super) fn seek_to(&mut self, to_ms: u64) {
         // Nothing to seek in until the title has opened.
+        self.player.seeking.scrub = None;
         if let Some(info) = &self.player.info {
             // A length of 0 is unknown (a stream): no end to stop at.
             let to = if info.duration_ms > 0 {
@@ -266,6 +272,7 @@ impl Shell {
         self.services.player(PlayerCommand::Stop);
         self.host.video(None);
         self.player.video = false;
+        self.player.seeking.reset();
         self.player.state = None;
         self.player.info = None;
         self.nav.leave_player();
@@ -490,6 +497,7 @@ impl Shell {
         subtitle: &str,
         about: Option<tvos_ipc::app::PlayAbout>,
         chapters: Vec<tvos_ipc::app::Chapter>,
+        trickplay: Vec<tvos_ipc::app::TrickplayImage>,
         info: MediaInfo,
         stats: PlaybackStats,
         display_note: &str,
@@ -500,7 +508,9 @@ impl Shell {
             subtitle: subtitle.into(),
             about,
             chapters,
+            trickplay: super::trickplay::sorted(trickplay),
         });
+        self.player.seeking.reset();
         self.player.state = Some(PlaybackState::Paused);
         self.player.position_ms = stats.position_ms;
         self.player.info = Some(info);

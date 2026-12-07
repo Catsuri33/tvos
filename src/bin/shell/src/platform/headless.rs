@@ -343,6 +343,17 @@ pub fn run(script: &str, connect: bool) {
                 advance(16);
             }
             advance(400);
+        } else if step == "trick-wait" {
+            // The trickplay picture is made on a thread, on the real clock;
+            // the seek waits less than a second of the simulated one.
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            while !with_shell(|s| s.trick_ready()).unwrap_or(true)
+                && std::time::Instant::now() < until
+            {
+                std::thread::sleep(Duration::from_millis(20));
+                advance(4);
+            }
+            advance(100);
         } else if step == "player-demo-bare" {
             // The same title from an app that gave no About nor chapters.
             demo_player(false);
@@ -813,6 +824,21 @@ fn demo_player(app_details: bool) {
     ))
     .ok()
     .map(|p| p.to_string_lossy().into_owned());
+    // Trickplay: a 16:9 picture every 10 s, cut out of the poster (416 x
+    // 624), sliding down it as the title goes on.
+    let trickplay = match (&poster, app_details) {
+        (Some(path), true) => {
+            let n = info.duration_ms / 10_000;
+            (0..n)
+                .map(|i| tvos_ipc::app::TrickplayImage {
+                    start_ms: i * 10_000,
+                    path: path.clone(),
+                    crop: Some([0, (i * (624 - 234) / n) as u32, 416, 234]),
+                })
+                .collect()
+        }
+        _ => vec![],
+    };
     let about = app_details.then(|| tvos_ipc::app::PlayAbout {
         year: Some(2026),
         runtime_min: Some(172),
@@ -847,6 +873,7 @@ fn demo_player(app_details: bool) {
             "",
             about,
             chapters,
+            trickplay,
             info,
             stats,
             "Switched to 23.976 Hz",

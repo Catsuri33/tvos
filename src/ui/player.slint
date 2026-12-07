@@ -301,6 +301,14 @@ export component PlayerScreen {
     in property <string> remaining;
     in property <string> ends-at;
     in property <float> progress;
+    // Seeking (decision 0030): the playhead and the time under it are where
+    // the viewer takes it (`head`), the bar's fill stays where it plays; the
+    // title's picture there, if the app gave pictures, shows above the
+    // playhead.
+    in property <bool> scrubbing;
+    in property <float> head;
+    in property <image> trick;
+    in property <bool> has-trick;
     // The bar's pieces: one per chapter, or one for the whole title.
     in property <[BarSegment]> segments;
     in property <bool> playing;
@@ -334,6 +342,9 @@ export component PlayerScreen {
     // The centre of the focused button, where its panel points to.
     property <length> focus-x: Layout.right - root.buttons-w + root.button-focus * Layout.button-step + Layout.button / 2;
     property <length> bar-w: Layout.right - Theme.margin-x;
+    property <length> head-x: Theme.margin-x + root.head * root.bar-w;
+    // The picture takes the place of the title and the buttons.
+    property <bool> picture: root.scrubbing && root.has-trick && root.button-focus < 0;
 
     Rectangle {
         opacity: root.controls ? 1 : 0;
@@ -349,6 +360,8 @@ export component PlayerScreen {
 
         // Badges, then the title and what it is.
         HorizontalLayout {
+            opacity: root.picture ? 0 : 1;
+            animate opacity { duration: Theme.panel-out; easing: Theme.ease; }
             x: Theme.margin-x;
             y: 780px;
             height: 40px;
@@ -357,6 +370,8 @@ export component PlayerScreen {
             for b in root.badges: Badge { text: b; }
         }
         HorizontalLayout {
+            opacity: root.picture ? 0 : 1;
+            animate opacity { duration: Theme.panel-out; easing: Theme.ease; }
             x: Theme.margin-x;
             y: 833px;
             width: Layout.right - root.buttons-w - 48px - Theme.margin-x;
@@ -385,6 +400,8 @@ export component PlayerScreen {
 
         // The buttons, right-aligned on the title's line.
         for k[i] in root.buttons: IconButton {
+            opacity: root.picture ? 0 : 1;
+            animate opacity { duration: Theme.panel-out; easing: Theme.ease; }
             x: Layout.right - root.buttons-w + i * Layout.button-step;
             y: Layout.buttons-y;
             size: Layout.button;
@@ -415,9 +432,44 @@ export component PlayerScreen {
                 }
             }
         }
+        // Seeking: where it plays now, a mark on the bar.
+        if root.scrubbing && root.button-focus < 0: Rectangle {
+            x: Theme.margin-x + root.progress * root.bar-w - 2px;
+            y: Layout.bar-y - 4px;
+            width: 4px;
+            height: 18px;
+            border-radius: 2px;
+            background: Theme.text.with-alpha(0.85);
+        }
+        // The title's picture where the playhead is, above it.
+        if root.picture: Rectangle {
+            property <length> w: root.trick.width * 1px;
+            property <length> h: root.trick.height * 1px;
+            x: clamp(root.head-x - self.w / 2 - 4px, Theme.margin-x, Layout.right - self.w - 8px);
+            y: Layout.bar-y - 28px - self.h - 8px;
+            width: self.w + 8px;
+            height: self.h + 8px;
+            border-radius: 12px;
+            background: Theme.focus;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #0008;
+            Rectangle {
+                x: 4px;
+                y: 4px;
+                width: parent.w;
+                height: parent.h;
+                border-radius: 8px;
+                clip: true;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.trick;
+                }
+            }
+        }
         // The playhead, and the time under it.
         Rectangle {
-            x: Theme.margin-x + root.progress * root.bar-w - 2px;
+            x: root.head-x - 2px;
             y: Layout.bar-y - 15px;
             width: 4px;
             height: 40px;
@@ -426,7 +478,7 @@ export component PlayerScreen {
             visible: root.button-focus < 0;
         }
         elapsed := HorizontalLayout {
-            x: clamp(Theme.margin-x + root.progress * root.bar-w - self.width / 2, Theme.margin-x, Layout.right - self.width);
+            x: clamp(root.head-x - self.width / 2, Theme.margin-x, Layout.right - self.width);
             y: 972px;
             width: self.preferred-width;
             height: 36px;

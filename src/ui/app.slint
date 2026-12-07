@@ -94,6 +94,10 @@ export component AppWindow inherits Window {
     in property <string> player-elapsed;
     in property <string> player-remaining;
     in property <float> player-progress;
+    in property <bool> player-scrubbing;
+    in property <float> player-head;
+    in property <image> player-trick;
+    in property <bool> player-has-trick;
     in property <bool> player-playing;
     in property <bool> player-controls: true;
     in property <bool> player-video;
@@ -234,6 +238,10 @@ export component AppWindow inherits Window {
                 elapsed: root.player-elapsed;
                 remaining: root.player-remaining;
                 progress: root.player-progress;
+                scrubbing: root.player-scrubbing;
+                head: root.player-head;
+                trick: root.player-trick;
+                has-trick: root.player-has-trick;
                 playing: root.player-playing;
                 controls: root.player-controls;
                 badges: root.player-badges;

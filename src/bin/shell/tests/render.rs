@@ -141,6 +141,21 @@ fn player_buttons_follow_what_the_app_gave() {
 }
 
 #[test]
+fn seeking_shows_the_apps_picture_above_the_playhead() {
+    // Right moves the playhead 30 s on: the demo's trickplay picture (cut
+    // out of its poster) shows above it, framed in white, kept on screen
+    // at the left edge; OK seeks there and the picture goes.
+    let p = render("player-scrub", "player-demo right trick-wait");
+    assert_eq!(pixel(&p, 300, 688), FOCUS, "the picture's frame");
+    assert_ne!(pixel(&p, 300, 800), GROUND, "the picture");
+    let p = render(
+        "player-scrub-ok",
+        "player-demo right trick-wait ok wait:400",
+    );
+    assert_ne!(pixel(&p, 300, 688), FOCUS, "no picture once it seeks");
+}
+
+#[test]
 fn holding_ok_on_a_tile_takes_it_off_home() {
     // Hold OK on Files: its options; Remove from Home.
     let p = render("home-remove", "boot hold down ok");

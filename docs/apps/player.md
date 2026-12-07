@@ -7,8 +7,8 @@ does the decoding, sound and display decisions; the player adds the screen.
 Apps play with the system's player: the same screen, controls, audio and
 subtitle tracks, Info panel, refresh rate and HDR switching as everywhere
 on TV OS ([decisions 0003, 0004, 0013, 0026](../decisions/)). The app says
-what to play, and optionally what it is (About) and its chapters; the
-player takes the screen until the viewer stops.
+what to play, and optionally what it is (About), its chapters and its
+trickplay pictures; the player takes the screen until the viewer stops.
 
 ```rust
 app.play(PlayRequest {
@@ -17,7 +17,7 @@ app.play(PlayRequest {
     subtitle: "MOVIES · 2024".into(),
     start_ms: 0,        // where the viewer stopped last time
     headers: vec![],    // sent to a server with every request (below)
-    ..Default::default()  // no About, no chapters
+    ..Default::default()  // no About, no chapters, no trickplay
 });
 ```
 
@@ -53,6 +53,31 @@ app.play(PlayRequest {
 Every About field is optional: what's missing isn't shown. The poster is
 read by the shell like Home's pictures (PNG, JPEG or WebP, an absolute
 path). Picking a chapter seeks there; the one playing is checked.
+
+## Trickplay
+
+While the viewer moves the playhead (Left and Right on the progress bar;
+the seek follows when they stop, [decision 0030](../decisions/0030-seeking-and-trickplay.md)),
+the player can show what the title looks like there. Give it pictures of
+the title over time; leave them out and only the time is shown.
+
+```rust
+app.play(PlayRequest {
+    url, title,
+    trickplay: vec![
+        // One file a picture…
+        TrickplayImage { start_ms: 0, path: "/…/trick/0.jpg".into(), crop: None },
+        // …or a sheet of tiles: the same file, each tile's [x, y, width, height].
+        TrickplayImage { start_ms: 10_000, path: "/…/trick/sheet0.jpg".into(), crop: Some([320, 0, 320, 180]) },
+    ],
+    ..Default::default()
+});
+```
+
+A picture shows from its `start_ms` until the next one's. Paths are
+absolute and read by the shell like the poster (PNG, JPEG or WebP), when
+the playhead gets there: the files can still be downloading when `play` is
+called. Shown in a 384 × 216 box, their shape kept.
 
 Only the app on screen can play. While the player is up the app gets
 `Visible(false)`; Back (or Stop) ends playback and the app is on screen

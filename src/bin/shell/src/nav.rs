@@ -147,6 +147,9 @@ pub struct Counts {
     pub player_buttons: Vec<PlayerButton>,
     /// Rows of the player's open list panel (audio, subtitles, chapters).
     pub player_rows: usize,
+    /// The viewer is moving the playhead (decision 0030): OK seeks there,
+    /// Back leaves it.
+    pub scrubbing: bool,
     /// The on-screen keyboard's current rows (they change with the page).
     pub keyboard: Vec<Vec<keyboard::Cap>>,
 }
@@ -189,7 +192,13 @@ pub enum Effect {
     Play,
     /// The Pause key: pause (never plays).
     Pause,
+    /// Left or Right on the progress bar: move the playhead by this much
+    /// (ms); the seek follows once the viewer stops (decision 0030).
     Seek(i64),
+    /// OK while moving the playhead: seek there now.
+    ScrubCommit,
+    /// Back while moving the playhead: stay where it plays.
+    ScrubCancel,
     StopPlayback,
     Sleep,
     Restart,
@@ -897,7 +906,8 @@ impl Nav {
     }
 
     /// The player (decision 0026). Three places: the progress bar (Left
-    /// and Right seek, OK plays or pauses), the buttons (Up from the bar;
+    /// and Right move the playhead, which seeks once they stop, decision
+    /// 0030; OK plays or pauses, or seeks now while moving), the buttons (Up from the bar;
     /// Left and Right move, OK opens a panel), and a button's panel (Up and
     /// Down choose or scroll, Left and Right go to the next button's panel,
     /// Back closes it). Play and pause keys work everywhere.
@@ -925,6 +935,8 @@ impl Nav {
                 Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => {
                     vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
                 }
+                Action::Ok if c.scrubbing => vec![Effect::ScrubCommit],
+                Action::Back if c.scrubbing => vec![Effect::ScrubCancel],
                 Action::Back | Action::Stop => vec![Effect::StopPlayback],
                 Action::Ok => vec![Effect::PlayPause],
                 Action::Left | Action::Rewind => vec![Effect::Seek(-10_000)],
@@ -1028,6 +1040,7 @@ mod tests {
                 PlayerButton::Info,
             ],
             player_rows: 4,
+            scrubbing: false,
             keyboard: keyboard::rows(keyboard::Page::Letters, false),
         }
     }
@@ -1197,6 +1210,26 @@ mod tests {
         n.open_player_panel(PlayerButton::Audio, 0);
         assert_eq!(n.handle(Action::Pause, &c), vec![Effect::Pause]);
         assert_eq!(n.handle(Action::Play, &c), vec![Effect::Play]);
+    }
+
+    #[test]
+    fn seeking_moves_the_playhead_then_ok_seeks_and_back_stays() {
+        let mut n = booted();
+        n.open_player();
+        let mut c = counts();
+        assert_eq!(n.handle(Action::Left, &c), vec![Effect::Seek(-10_000)]);
+        assert_eq!(n.handle(Action::Rewind, &c), vec![Effect::Seek(-10_000)]);
+        c.scrubbing = true;
+        assert_eq!(
+            n.handle(Action::FastForward, &c),
+            vec![Effect::Seek(30_000)]
+        );
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::ScrubCommit]);
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::ScrubCancel]);
+        assert_eq!(n.screen, Screen::Player, "Back while seeking doesn't stop");
+        // Stop still stops; play and pause still work.
+        assert_eq!(n.handle(Action::PlayPause, &c), vec![Effect::PlayPause]);
+        assert_eq!(n.handle(Action::Stop, &c), vec![Effect::StopPlayback]);
     }
 
     #[test]
