@@ -126,6 +126,10 @@ If the viewer opens the app meanwhile, that run comes on screen and gets
 - The system player: Channel +/− zap through the list the
   viewer tuned from, OK and Guide open a channel list over the picture,
   and the banner shows the channel, the programme and what is next.
+  Play/Pause pauses a channel; from then on the box keeps it (in memory,
+  or on disk where the box's policy says, up to 30 minutes), and Left and
+  Right rewind and fast-forward in it; Right past the end, or Go to live,
+  goes back to live. Providers have nothing to do for it.
 - Home's On now row, with what is on the channels watched last.
 - `tv://channel/<provider>/<channel>` links (`tvos_live::uri`) open the
   channel in Live TV: from Home, or from the app itself with

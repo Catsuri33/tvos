@@ -10,8 +10,8 @@ IPTV (`tvos.iptv`, `src/apps/iptv`), which reads M3U playlists and their
 XMLTV guide. The API is documented in [docs/apps/live-tv.md](../apps/live-tv.md).
 
 Live TV was built in phases: channel providers, the app and MPEG-TS
-streams first, then HLS, then the preview of the focused channel. Later
-phases are pausing live TV and DVB tuners (an Antenna app, another
+streams first, then HLS, then the preview of the focused channel, then
+pausing live TV. The last phase is DVB tuners (an Antenna app, another
 provider).
 
 ## Providers publish; the shell keeps
@@ -72,7 +72,8 @@ viewer did something: tuned to a channel, or opened Live TV.
   list. OK and Guide open the channel list over the picture. Left, Right
   and Info bring the banner. Up and Menu go to the buttons, as in any
   title (About is the programme, then Subtitles, Audio and Info), Down
-  brings the banner, and Back stops: Up and Down don't zap, a key pressed
+  brings the banner, and Back stops. Play/Pause, Left and Right pause and
+  move in what is kept ("Pausing live TV", below): Up and Down don't zap, a key pressed
   to reach the buttons mustn't change the channel. Channel
   +/− are `channel-up`/`channel-down` (remotes' `KEY_CHANNELUP`,
   `KEY_CHANNELDOWN`, CEC 0x30/0x31, Page Up/Down on a keyboard), and Guide
@@ -84,8 +85,6 @@ viewer did something: tuned to a channel, or opened Live TV.
   tuning, when the picture comes, and on a key.
 - **A channel that can't play** stays on screen with why, so the viewer
   zaps on rather than being dropped back in the app.
-- **No pause, no seek** yet: the playback refuses to seek a live stream,
-  and the keys bring the banner. Pausing live TV comes later.
 - When it stops, the app hears `PlaybackEnded` with the channel's `tv://`
   URI, and focuses that channel in the guide.
 
@@ -94,8 +93,9 @@ viewer did something: tuned to a channel, or opened Live TV.
 - **MPEG-TS over HTTP(S)**, endless. `PlayerInput::Container { live: true }` opens it with
   `Stream::open_live`. It sends no range requests, and a connection that
   drops is opened again on the stream as it is then: what aired meanwhile
-  is missed, and the demuxer picks up at the next packet. Seeking moves
-  within what is buffered only.
+  is missed, and the demuxer picks up at the next packet. What it sends
+  goes into the time-shift buffer ("Pausing live TV"), and seeking moves
+  within that only.
 - **Two seconds of pre-roll.** A server sends at the stream's own pace, so
   frames decoded as they come would always be late. They would be skipped
   by the rule that keeps a slow decoder from starving the sound. The
@@ -126,12 +126,13 @@ it open files or other hosts.
 - **Live.** Joined three segments from the end, as players do: close to
   live, with segments to spare. The playlist is reloaded once its target
   duration has passed (half of it when nothing was new, RFC 8216 6.3.4).
-  Segments are read in order, 32 MB ahead at most. One that fails is
+  Segments are read in order, into the time-shift buffer, as they come.
+  One that fails is
   skipped (a live segment can expire between the playlist and the
   request); segments that expired before they were read are skipped too,
   and said. It fails after 30 s without a new byte.
 - **A playlist that ends** (`EXT-X-ENDLIST`) is read from its start to its
-  end, without seeking: it plays as a live channel does.
+  end, 32 MB ahead at most: it plays as a live channel does.
 - **What is in a segment.** MPEG-TS, or fragmented MP4 after its
   initialisation section (`EXT-X-MAP`, sent again when it changes). Byte
   ranges are asked for. AES-128 segments are decrypted (`aes`, `cbc`),
@@ -141,6 +142,80 @@ it open files or other hosts.
 - **Discontinuities** (`EXT-X-DISCONTINUITY`: an ad, a programme spliced
   in) are passed on as they are; a channel whose timestamps start over
   there may stall until the next keyframe. Said in the log.
+
+## Pausing live TV
+
+**Decision.** A channel can be paused, rewound and fast-forwarded within
+what the box has kept of it, and sent back to live. What a channel sends
+is kept from the viewer's first pause (or first rewind) on, in memory by
+default, on disk when the policy says so (`policy/live.toml`). It goes
+with the channel: zapping, Back and Home let it go.
+
+- **A time-shift buffer** (`tvos_http::timeshift`) sits between the
+  network and FFmpeg, for both live readers (MPEG-TS and HLS). Its
+  fetching side never waits: a live source is drained at its pace (a
+  reader that stops no longer stops the connection, which the server
+  would drop). Until the first pause, it keeps 8 MB behind the reader, as
+  before. Armed, it keeps everything up to its limits, the oldest going
+  first.
+- **Limits** (`live.toml`): at most `max_minutes` (30), and in memory at
+  most `max_ram_mb` (512) and `max_ram_share` (a quarter) of the memory
+  available when the channel starts; memory wins over minutes. An HD
+  channel at 8 Mb/s is about 60 MB a minute: 512 MB keep about 8 minutes
+  of it, an SD channel the full 30. On disk (`store = "disk"`), one file
+  in `disk_dir` of at most `max_disk_mb`, leaving `min_free_mb` free,
+  written round and round; it is made at the first pause (what memory
+  held goes into it), removed when the channel stops, and files left by
+  a crash are removed with the next. Memory is the default: the box often
+  boots from a USB stick, which writes would wear. `store = "off"`: live
+  TV can't be paused.
+- **A time line.** Each part kept has a place on a time line: when it
+  arrived for an MPEG-TS stream (it comes at its pace), its segments'
+  durations for HLS. A seek by time becomes a byte offset with it, and
+  FFmpeg reads from there (`tav_seek_byte`): the picture starts again at
+  the next keyframe, the sound before it dropped, the clock jumping to
+  it, as when a channel is joined. Where the picture is on the line
+  follows from its timestamps since the first picture (they run on, on a
+  channel); where they jump, from where the demuxer reads.
+- **Live** is as far behind the newest part as a channel plays when
+  tuned: the 2 s pre-roll of an MPEG-TS stream, the three segments an HLS
+  playlist is joined from. A seek within a second of it is a seek to it.
+- **Paused longer than what is kept**, the oldest part goes past the
+  reader: on Play, it plays from 10 s after the oldest part kept (or a
+  quarter of what is kept) and says so.
+- **The player** says how far behind live it plays and how much is kept
+  (`PlayerEvent::Timeshift`), when it opens, pauses, plays and seeks, and
+  every second. It takes `PlayerCommand::SeekLive { behind_ms }` (0:
+  live). A channel that can't be paused (off, a preview) never says it,
+  and the shell keeps the keys of before.
+- **The keys** are a title's (decisions 0026, 0030): Play/Pause (and OK
+  while paused or behind live) pause and play; Left and Right move the
+  playhead 10 s back and 30 s on in what is kept, the seek following when
+  the viewer stops or presses OK; past the end is live. At live, OK still
+  opens the channel list.
+- **Going back to live**: Right past the end of what is kept, or Go to
+  live, the first of the player's buttons while behind live (as Google TV
+  shows one). It plays at once.
+- **The banner behind live**: the LIVE pill turns grey and says how far
+  behind ("−2:31"); the bar is what is kept, filled up to the playhead,
+  with the time it shows under it and how far behind live on the right;
+  the programme is the one on at the playhead. Paused, the controls stay
+  up, and the screen saver waits (what is kept would go meanwhile).
+- **Not kept:** previews, and the fragmented MP4 of some HLS channels
+  (FFmpeg can't read MP4 from a byte): they pause, but don't seek.
+
+**Why.**
+
+- **From the first pause**, not from the tune: nothing is kept for a
+  viewer who never pauses, which is most of the time on a box with
+  little memory. Rewinding before any pause has only the few seconds
+  kept behind the reader.
+- **Arrival time rather than timestamps**: a stream that comes at its
+  pace carries its own clock, and reading it costs nothing. Parsing PCRs
+  would tie the buffer to MPEG-TS.
+- **Memory by default, disk by policy**: a USB stick wears, and boxes
+  differ in what they have. Boards set it in their rootfs overlay
+  (`/etc/tvos/policy/live.toml`).
 
 ## The preview
 
@@ -234,7 +309,7 @@ As Google TV's Live tab, on one screen:
 
 DASH; HLS sound in renditions of their own, and choosing the variant
 from the network's speed; watching on from the preview without opening the
-channel again; pausing and
-rewinding live TV; DVB tuners; reminders and recordings; programme
+channel again; keeping a channel from the tune (rewind before any pause);
+seeking in what is kept of fMP4 HLS; DVB tuners; reminders and recordings; programme
 pictures from XMLTV; parental ratings that lock a channel; numbers typed
 on the remote to tune.

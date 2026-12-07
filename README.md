@@ -101,7 +101,7 @@ PC's boot menu, often F12, F10 or Esc.
 | **Input** | Remotes, keyboards and game controllers over USB ([0005](docs/decisions/0005-usb-devices.md), [0018](docs/decisions/0018-input-devices.md)) or Bluetooth ([0011](docs/decisions/0011-bluetooth.md)); the TV's own remote through HDMI-CEC |
 | **Network** | Ethernet, and, on the `intel` board, Wi-Fi with WPA2/WPA3 Personal ([0009](docs/decisions/0009-wifi.md)); WireGuard VPN, from a file on a USB drive or typed in, with a kill switch ([0032](docs/decisions/0032-wireguard.md)) |
 | **Interface** | Made for a D-pad at three metres; Home, Quick settings with notifications, and Diagnostics showing what the TV and audio devices report |
-| **Live TV** | A guide of every channel channel providers publish, as Google TV's Live tab: what is on now, filters, favourites, channels down and time across; the focused channel playing muted in a corner; zapping, a now/next banner and a channel list over the picture; On now on Home. IPTV, the first provider, reads M3U playlists (an address or a USB drive) and their XMLTV guide; MPEG-TS over HTTP and HLS (AES-128 too) play ([0034](docs/decisions/0034-live-tv.md), [docs/apps/live-tv.md](docs/apps/live-tv.md)) |
+| **Live TV** | A guide of every channel channel providers publish, as Google TV's Live tab: what is on now, filters, favourites, channels down and time across; the focused channel playing muted in a corner; zapping, a now/next banner and a channel list over the picture; pausing live TV, rewinding and going back to live (kept in memory, or on disk by policy); On now on Home. IPTV, the first provider, reads M3U playlists (an address or a USB drive) and their XMLTV guide; MPEG-TS over HTTP and HLS (AES-128 too) play ([0034](docs/decisions/0034-live-tv.md), [docs/apps/live-tv.md](docs/apps/live-tv.md)) |
 | **Apps** | Each app its own process drawing its own UI, with the system's player, rows on Home and links between apps; Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store come with the system, the others live in their own repositories; data kept in LocalStorage and CacheStorage, emptied when the disk runs short ([0022](docs/decisions/0022-apps.md), [0031](docs/decisions/0031-app-storage.md), [docs/apps](docs/apps/)) |
 | **App Store** | Installs, updates and removes apps from repositories: [tvos-repo.toml](tvos-repo.toml), the official one, and those the viewer adds; each app from its latest GitHub release, checked with its SHA-256 ([0028](docs/decisions/0028-app-store-repositories.md), [0029](docs/decisions/0029-app-packages.md)) |
 | **Jellyfin** | From the App Store: films and shows from a Jellyfin server, played directly by the system's player and resumed where they were left ([0024](docs/decisions/0024-jellyfin.md), [DimMarr/tvos-jellyfin](https://github.com/DimMarr/tvos-jellyfin)) |
@@ -113,8 +113,8 @@ PC's boot menu, often F12, F10 or Esc.
   ([0016](docs/decisions/0016-home-featured.md)).
 - **Playback:** picture subtitles in separate files (`.sup`, `.idx`/`.sub`);
   disc menus, and copy-protected discs (no descrambler is shipped).
-- **Live TV:** DASH, HLS sound in separate renditions, pausing live TV, DVB
-  tuners, reminders and recordings.
+- **Live TV:** DASH, HLS sound in separate renditions, DVB tuners,
+  reminders and recordings.
 - **Connectivity:** IPv6, OpenVPN, Tailscale, Enterprise Wi-Fi, anything
   that uses a Bluetooth headset's microphone (the profile is there, off),
   Bluetooth LE Audio.
@@ -129,7 +129,8 @@ PC's boot menu, often F12, F10 or Esc.
 | Esc or Backspace | Back |
 | H | Home |
 | M | Quick settings; audio and subtitles in the player |
-| Space | Play or pause |
+| Space | Play or pause (live TV too: it plays on from where it was paused) |
+| Left, Right in the player | 10 s back, 30 s on; in live TV, within what was kept since the pause, past the end back to live |
 | T | Audio and subtitles |
 | I | Playback information |
 | P | Power |
