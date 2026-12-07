@@ -13,14 +13,18 @@
 #
 # DISC=path.iso boots with a USB DVD/Blu-ray drive holding that disc
 # (tools/make-test-disc.py makes a Blu-ray).
+#
+# QEMU_AUDIO=driver picks the host audio backend (qemu-system-x86_64
+# -audiodev help lists them): pipewire in a window, none when headless.
+# Use pa on a PulseAudio host, or none to keep the window silent.
 set -eu
 DIR="$(cd "$(dirname "$0")" && pwd)"
 MODE="${1:-window}"
 QMP="${QMP_SOCKET:-$DIR/qmp.sock}"
 
 case "$MODE" in
-    headless) DISPLAY_OPTS="-display none" ;;
-    *)        DISPLAY_OPTS="-display gtk,zoom-to-fit=on" ;;
+    headless) DISPLAY_OPTS="-display none"; AUDIO_DRV="${QEMU_AUDIO:-none}" ;;
+    *)        DISPLAY_OPTS="-display gtk,zoom-to-fit=on"; AUDIO_DRV="${QEMU_AUDIO:-pipewire}" ;;
 esac
 
 BT_OPTS=""
@@ -46,7 +50,7 @@ exec qemu-system-x86_64 \
     -vga none -device virtio-gpu-pci,xres=1920,yres=1080,edid=on \
     -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
     -device qemu-xhci \
-    -audiodev none,id=snd0 \
+    -audiodev "$AUDIO_DRV",id=snd0 \
     -device ich9-intel-hda -device hda-output,audiodev=snd0 \
     $BT_OPTS \
     $DISC_OPTS \
