@@ -1582,16 +1582,13 @@ impl tvos_av::Source for Remote {
 /// network isn't one on screen (decision 0034).
 const LIVE_PREROLL: Duration = Duration::from_millis(2000);
 
-/// What a live stream refused for being HLS tells the viewer.
-pub const HLS_NOT_YET: &str = "This channel uses HLS, which TV OS can't play yet";
-
-/// A live address that answers with a playlist (HLS: `#EXTM3U`) rather
-/// than the stream: refused now, rather than read again and again (each
-/// answer ends, and a live stream reconnects when it ends).
-fn refuse_playlist(s: &mut Stream) -> Result<(), String> {
+/// Whether a live address answered an HLS playlist (`#EXTM3U`) rather
+/// than the stream itself. Read from the start of what it sent, then back
+/// there.
+fn answers_playlist(s: &mut Stream) -> Result<bool, String> {
     let mut head = [0u8; 16];
     let mut n = 0;
-    while n < 7 {
+    while n < head.len() {
         match s.read(&mut head[n..])? {
             0 => break,
             k => n += k,
@@ -1599,12 +1596,47 @@ fn refuse_playlist(s: &mut Stream) -> Result<(), String> {
     }
     // Back to the start: it is within the buffer.
     s.seek(0);
-    let text = String::from_utf8_lossy(&head[..n]);
-    if text.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U") {
-        log::warn!("live: the address answered an HLS playlist: not played yet");
-        return Err(HLS_NOT_YET.into());
+    Ok(tvos_http::hls::is_playlist(&head[..n]))
+}
+
+/// An HLS playlist's segments, as one stream (decision 0034).
+fn open_hls(
+    uri: &str,
+    headers: &[(String, String)],
+    closed: &Cancel,
+) -> Result<Box<dyn tvos_av::Source>, String> {
+    log::info!("live: HLS");
+    let stream = tvos_http::hls::Stream::open(uri, headers.to_vec(), closed.clone())?;
+    Ok(Box::new(RemoteHls {
+        stream,
+        error: None,
+    }))
+}
+
+struct RemoteHls {
+    stream: tvos_http::hls::Stream,
+    error: Option<String>,
+}
+
+impl tvos_av::Source for RemoteHls {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        let r = self.stream.read(buf);
+        self.error = r.as_ref().err().cloned();
+        r
     }
-    Ok(())
+    fn position(&self) -> u64 {
+        self.stream.position()
+    }
+    fn seek(&mut self, pos: u64) {
+        self.error = None;
+        self.stream.seek(pos);
+    }
+    fn size(&self) -> Option<u64> {
+        None
+    }
+    fn error(&self) -> Option<String> {
+        self.error.clone()
+    }
 }
 
 /// Let a live stream buffer (its thread reads meanwhile), unless the
@@ -1725,24 +1757,34 @@ impl Session {
         let uri = uri.as_str();
         let remote = is_remote(uri);
         let path = uri.strip_prefix("file://").unwrap_or(uri);
+        // HLS plays as live: no seeking, from its first picture.
+        let mut live = matches!(input, PlayerInput::Container { live: true, .. });
         let mut media = match input {
-            PlayerInput::Container { headers, live, .. } => {
+            PlayerInput::Container { headers, .. } => {
                 let media = if remote {
-                    let stream = if *live {
+                    let source: Box<dyn tvos_av::Source> = if tvos_http::hls::is_playlist_url(uri) {
+                        live = true;
+                        open_hls(uri, headers, &closed)?
+                    } else if live {
                         let mut s = Stream::open_live(uri, headers.clone(), closed.clone())?;
-                        refuse_playlist(&mut s)?;
-                        live_preroll(&closed)?;
-                        s
+                        if answers_playlist(&mut s)? {
+                            // A playlist at an address that doesn't say so.
+                            drop(s);
+                            open_hls(uri, headers, &closed)?
+                        } else {
+                            live_preroll(&closed)?;
+                            Box::new(Remote {
+                                stream: s,
+                                error: None,
+                            })
+                        }
                     } else {
-                        Stream::open(uri, headers.clone(), closed.clone())?
-                    };
-                    Media::open_source(
                         Box::new(Remote {
-                            stream,
+                            stream: Stream::open(uri, headers.clone(), closed.clone())?,
                             error: None,
-                        }),
-                        true,
-                    )?
+                        })
+                    };
+                    Media::open_source(source, true)?
                 } else if let Some(at) = tvos_disc::Location::parse(uri) {
                     open_disc(&at)?
                 } else {
@@ -1898,7 +1940,7 @@ impl Session {
             gain: AtomicU32::new(gain.to_bits()),
             output: Mutex::new(sink.clone()),
             has_video: i.video.is_some(),
-            live: matches!(input, PlayerInput::Container { live: true, .. }),
+            live,
             details: Mutex::new(None),
             pcm_delay_us: AtomicI64::new(0),
             pcm_open: AtomicBool::new(false),
@@ -2720,42 +2762,131 @@ mod tests {
         showing.stop(s);
     }
 
-    #[test]
-    fn a_live_address_that_answers_a_playlist_is_refused_at_once() {
+    /// A live HLS channel as IPTV services serve it: ffmpeg's segments
+    /// (AES-128, a second each) published one a second in a window of
+    /// five, behind a master playlist at an address that doesn't end in
+    /// .m3u8 and isn't sent as a playlist.
+    fn serve_hls(dir: &std::path::Path) -> String {
         use std::io::{BufRead, BufReader, Write};
+        let playlist = std::fs::read_to_string(dir.join("all.m3u8")).unwrap();
+        let mut key_line = String::new();
+        let mut segs: Vec<(String, String)> = Vec::new(); // (EXTINF line, file)
+        let mut inf = String::new();
+        for l in playlist.lines() {
+            if l.starts_with("#EXT-X-KEY") {
+                key_line = l.to_string();
+            } else if l.starts_with("#EXTINF") {
+                inf = l.to_string();
+            } else if !l.starts_with('#') && !l.is_empty() {
+                segs.push((inf.clone(), l.to_string()));
+            }
+        }
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/dir", l.local_addr().unwrap());
-        let hits = Arc::new(AtomicU64::new(0));
-        let h = hits.clone();
+        let url = format!("http://{}/live/dir", l.local_addr().unwrap());
+        let t0 = Instant::now();
+        let dir = dir.to_path_buf();
         std::thread::spawn(move || {
             for s in l.incoming() {
                 let Ok(mut s) = s else { return };
-                for line in BufReader::new(s.try_clone().unwrap()).lines() {
-                    if line.map_or(true, |l| l.is_empty()) {
+                let mut path = String::new();
+                for (i, line) in BufReader::new(s.try_clone().unwrap()).lines().enumerate() {
+                    let Ok(line) = line else { return };
+                    if line.is_empty() {
                         break;
                     }
+                    if i == 0 {
+                        path = line.split(' ').nth(1).unwrap_or("").to_string();
+                    }
                 }
-                h.fetch_add(1, Ordering::SeqCst);
-                // HLS with a non-standard type, as some servers send it.
-                let _ = s.write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg1.ts\n",
+                // Four segments out when joined, then one a second.
+                let out = (t0.elapsed().as_secs() as usize + 4).min(segs.len());
+                let first = out.saturating_sub(5);
+                let body: Vec<u8> = match path.as_str() {
+                    "/live/dir" => b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x240\nmedia/chunks\n".to_vec(),
+                    "/live/media/chunks" => {
+                        let mut p = format!(
+                            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{first}\n{key_line}\n"
+                        );
+                        for (inf, f) in &segs[first..out] {
+                            p.push_str(&format!("{inf}\n../{f}\n"));
+                        }
+                        p.into_bytes()
+                    }
+                    other => match std::fs::read(dir.join(other.trim_start_matches('/').trim_start_matches("live/"))) {
+                        Ok(b) => b,
+                        Err(_) => {
+                            let _ = s.write_all(b"HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n");
+                            continue;
+                        }
+                    },
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
                 );
+                let _ = s.write_all(&body);
             }
         });
-        let start = Instant::now();
-        let r = Session::open(
+        url
+    }
+
+    #[test]
+    fn a_live_hls_channel_plays_from_its_segments() {
+        let dir = std::env::temp_dir().join(format!("tvos-player-hls-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("key.bin"), [9u8; 16]).unwrap();
+        std::fs::write(
+            dir.join("keyinfo"),
+            format!("/live/key.bin\n{}\n", dir.join("key.bin").display()),
+        )
+        .unwrap();
+        let ok = std::process::Command::new("ffmpeg")
+            .current_dir(&dir)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=320x240:rate=25:duration=20")
+            // No sound: ALSA's null device would run the clock ahead of
+            // a live stream (see the test above).
+            .args(["-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p"])
+            .args(["-f", "hls", "-hls_time", "1", "-hls_list_size", "0"])
+            .args([
+                "-hls_key_info_file",
+                "keyinfo",
+                "-hls_segment_filename",
+                "s%03d.ts",
+            ])
+            .arg("all.m3u8")
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("no ffmpeg CLI with libx264: skipped");
+            return;
+        }
+        let url = serve_hls(&dir);
+        let s = Session::open(
             &tvos_ipc::PlayerInput::live(url, vec![]),
             Arc::new(|| false),
             Arc::new(|_| {}),
-        );
-        assert_eq!(r.err().as_deref(), Some(super::HLS_NOT_YET));
-        assert!(start.elapsed() < Duration::from_secs(2), "not after the pre-roll");
-        std::thread::sleep(Duration::from_millis(500));
+        )
+        .unwrap();
+        assert_eq!(s.info.duration_ms, 0, "live: no length");
+        assert!(s.sh.live);
+        assert_eq!(s.info.width, 320, "decrypted and demuxed");
+        let (s, showing) = start(s);
+        std::thread::sleep(Duration::from_millis(2000));
+        let early = showing.shown.load(Ordering::Relaxed);
+        assert!(early >= 25, "{early} frames shown in 2 s");
+        // Past the segments there were when it was joined: the playlist
+        // was reloaded, the new ones read.
+        std::thread::sleep(Duration::from_millis(4000));
+        let later = showing.shown.load(Ordering::Relaxed);
         assert!(
-            hits.load(Ordering::SeqCst) <= 2,
-            "asked {} times: it must not be read again and again",
-            hits.load(Ordering::SeqCst)
+            later >= early + 60,
+            "{later} frames shown after {early}: stuck"
         );
+        showing.stop(s);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

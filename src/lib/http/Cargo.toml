@@ -12,3 +12,8 @@ ureq = { version = "2.12", default-features = false, features = ["tls"] }
 # Only to tell a refused certificate from no answer; the version ureq uses.
 rustls = { version = "0.23", default-features = false }
 log.workspace = true
+# HLS (live TV, decision 0034): its playlists' relative addresses, and
+# AES-128 segments.
+url = "2"
+aes = "0.8"
+cbc = "0.1"
