@@ -25,7 +25,7 @@ i915/mtl_guc_70.bin
 # protected content; VA-API decoding works without it).
 # Lunar Lake and newer use the xe driver, not this board.
 
-# Wi-Fi (iwlwifi): the only firmware API version kernel 7.1 accepts for each
+# Wi-Fi (iwlwifi): the only firmware API version kernel 7.3 accepts for each
 # chip (IWL_*_UCODE_API_MIN = MAX), plus the PNVM files the 6E chips need.
 # AX200 (cc), AX201 on Tiger/Ice/Comet Lake (QuZ), AX210 (ty), AX211 on
 # Alder Lake and newer (so).

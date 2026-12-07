@@ -13,7 +13,7 @@ exactly the part we want to own.
 
 - **`tvos-av`** (`src/lib/av`): a small C layer (`csrc/tav.c`) over FFmpeg
   and alsa-lib, so Rust sees plain functions and buffers, never FFmpeg's
-  struct layouts (the image has FFmpeg 6.1, desktops newer). Mechanics
+  struct layouts (the image has FFmpeg 9.0, desktops as new or newer). Mechanics
   only: demux, decode, scale to the screen with black bars, convert audio
   to interleaved S16 in ALSA's channel order, seek, ALSA writes.
 - **The playback** (`src/lib/playback`, run by `src/bin/player`): a decode thread fills the video frame
