@@ -156,6 +156,7 @@ extern "C" {
     fn tav_video(t: *mut tav, dst: *mut u8, stride: c_int) -> c_int;
     fn tav_audio(t: *mut tav, data: *mut *const u8) -> c_int;
     fn tav_seek(t: *mut tav, us: i64) -> c_int;
+    fn tav_seek_byte(t: *mut tav, pos: i64) -> c_int;
     fn tav_tracks(t: *mut tav, out: *mut RawTrack, max: c_int) -> c_int;
     fn tav_selected(t: *mut tav, audio: *mut c_int, subtitle: *mut c_int);
     fn tav_select_audio(t: *mut tav, id: c_int) -> c_int;
@@ -1044,6 +1045,18 @@ impl Media {
 
     pub fn seek(&mut self, us: i64) -> Result<(), String> {
         let r = unsafe { tav_seek(self.t, us) };
+        if r < 0 {
+            Err(av_error(r))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Read from byte `pos` of the source on (a live channel's time-shift
+    /// buffer: no index, no times to seek by); decoding starts again at
+    /// the next keyframe.
+    pub fn seek_byte(&mut self, pos: u64) -> Result<(), String> {
+        let r = unsafe { tav_seek_byte(self.t, pos as i64) };
         if r < 0 {
             Err(av_error(r))
         } else {

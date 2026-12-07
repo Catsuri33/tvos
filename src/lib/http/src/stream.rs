@@ -6,10 +6,12 @@
 //! giving up (`cancel`) is immediate whatever the server does.
 //!
 //! A live stream ([`Stream::open_live`], an endless MPEG-TS) has no length
-//! and no ranges: it is read as it comes, and a connection that drops is
-//! opened again on the stream as it is then (what aired meanwhile is
-//! missed, the demuxer picks up at the next packet).
+//! and no ranges: it is read as it comes, into a time-shift buffer
+//! (`timeshift`) that never holds the connection up, and a connection that
+//! drops is opened again on the stream as it is then (what aired meanwhile
+//! is missed, the demuxer picks up at the next packet).
 
+use crate::timeshift::{Buffer, Config};
 use crate::{builder, with, Headers};
 use std::collections::VecDeque;
 use std::io::Read;
@@ -61,8 +63,9 @@ impl State {
 
 struct Inner {
     url: String,
-    /// An endless stream: no ranges, its end is a dropped connection.
-    live: bool,
+    /// An endless stream: no ranges, its end is a dropped connection. What
+    /// it sends goes there rather than in `State::buf`.
+    live: Option<Arc<Buffer>>,
     headers: Headers,
     agent: ureq::Agent,
     state: Mutex<State>,
@@ -81,16 +84,26 @@ impl Stream {
     /// Open and wait for the first bytes, so that a wrong address or an
     /// expired sign-in fails here, with its reason.
     pub fn open(url: &str, headers: Headers, cancel: Cancel) -> Result<Self, String> {
-        Self::start(url, headers, cancel, false)
+        Self::start(url, headers, cancel, None)
     }
 
-    /// A live stream: read as it comes, never by range; seeking only moves
-    /// within what is buffered.
-    pub fn open_live(url: &str, headers: Headers, cancel: Cancel) -> Result<Self, String> {
-        Self::start(url, headers, cancel, true)
+    /// A live stream: read as it comes, never by range, kept as `keep`
+    /// says; seeking only moves within what is kept.
+    pub fn open_live(
+        url: &str,
+        headers: Headers,
+        cancel: Cancel,
+        keep: Config,
+    ) -> Result<Self, String> {
+        Self::start(url, headers, cancel, Some(Arc::new(Buffer::new(keep)?)))
     }
 
-    fn start(url: &str, headers: Headers, cancel: Cancel, live: bool) -> Result<Self, String> {
+    fn start(
+        url: &str,
+        headers: Headers,
+        cancel: Cancel,
+        live: Option<Arc<Buffer>>,
+    ) -> Result<Self, String> {
         let inner = Arc::new(Inner {
             url: url.into(),
             live,
@@ -113,12 +126,23 @@ impl Stream {
         self.inner.state.lock().unwrap().len
     }
 
+    /// A live stream's time-shift buffer.
+    pub fn timeshift(&self) -> Option<Arc<Buffer>> {
+        self.inner.live.clone()
+    }
+
     pub fn position(&self) -> u64 {
-        self.inner.state.lock().unwrap().pos
+        match &self.inner.live {
+            Some(b) => b.position(),
+            None => self.inner.state.lock().unwrap().pos,
+        }
     }
 
     /// Read at the current position: 0 at the end of the file.
     pub fn read(&mut self, out: &mut [u8]) -> Result<usize, String> {
+        if let Some(b) = &self.inner.live {
+            return b.read(out, &*self.cancel);
+        }
         if out.is_empty() || !self.wait_for_data()? {
             return Ok(0);
         }
@@ -141,18 +165,14 @@ impl Stream {
 
     /// The next read is at `pos`.
     pub fn seek(&mut self, pos: u64) {
+        if let Some(b) = &self.inner.live {
+            // Nothing else of a live stream can be had: as near as it gets.
+            return b.seek(pos);
+        }
         let mut st = self.inner.state.lock().unwrap();
         let near = pos >= st.start && pos <= st.end() + SKIP && !matches!(st.done, Some(Err(_)));
         let past_end = st.len.is_some_and(|l| pos >= l);
-        if self.inner.live && !near {
-            // Nothing else of a live stream can be had: as near as it gets.
-            log::info!(
-                "http: live stream: a seek to {pos} kept within {}..{}",
-                st.start,
-                st.end()
-            );
-            st.pos = pos.clamp(st.start, st.end());
-        } else if near {
+        if near {
             st.pos = pos;
             st.trim();
         } else if past_end {
@@ -191,6 +211,9 @@ impl Stream {
 
     /// Wait until there are bytes at `pos` (true) or the file ends (false).
     fn wait_for_data(&self) -> Result<bool, String> {
+        if let Some(b) = &self.inner.live {
+            return b.wait_data(&*self.cancel);
+        }
         let mut st = self.inner.state.lock().unwrap();
         loop {
             if (self.cancel)() {
@@ -222,6 +245,9 @@ impl Drop for Stream {
     fn drop(&mut self) {
         self.inner.state.lock().unwrap().closed = true;
         self.inner.cv.notify_all();
+        if let Some(b) = &self.inner.live {
+            b.close();
+        }
     }
 }
 
@@ -259,6 +285,9 @@ impl Inner {
             };
             let mut st = self.state.lock().unwrap();
             if st.generation == generation {
+                if let Some(b) = &self.live {
+                    b.finish(done.clone());
+                }
                 st.done = Some(done);
             }
             drop(st);
@@ -276,7 +305,7 @@ impl Inner {
             st.end()
         };
         let req = with(self.agent.get(&self.url), &self.headers);
-        let req = if self.live {
+        let req = if self.live.is_some() {
             req
         } else {
             req.set("Range", &format!("bytes={from}-"))
@@ -300,7 +329,7 @@ impl Inner {
         };
         let total = match resp.status() {
             // Whatever it sends follows what was read before.
-            _ if self.live => None,
+            _ if self.live.is_some() => None,
             206 => {
                 let Some((start, total)) = resp.header("Content-Range").and_then(content_range)
                 else {
@@ -333,8 +362,15 @@ impl Inner {
             if st.generation != generation || st.closed {
                 return Stop::Replaced;
             }
-            if n == 0 && self.live {
+            if n == 0 && self.live.is_some() {
                 return Stop::Retry("the stream ended".into());
+            }
+            if let Some(b) = &self.live {
+                // Never held up: the stream must be drained at its pace.
+                drop(st);
+                b.push(&chunk[..n]);
+                *last_byte = Instant::now();
+                continue;
             }
             if n == 0 {
                 return match st.len {
@@ -557,7 +593,7 @@ mod tests {
                 let _ = s.write_all(&vec![n as u8; 100_000]);
             }
         });
-        let mut s = Stream::open_live(&url, vec![], never()).unwrap();
+        let mut s = Stream::open_live(&url, vec![], never(), Config::default()).unwrap();
         assert_eq!(s.size(), None);
         let got = read_n(&mut s, 350_000);
         assert_eq!(got.len(), 350_000, "not an end");
@@ -569,8 +605,54 @@ mod tests {
         assert_eq!(read_n(&mut s, 1)[0], 3);
         s.seek(1 << 40);
         let at = s.position();
-        let end = s.inner.state.lock().unwrap().end();
-        assert!(at > 300_001 && at <= end, "kept within what is buffered");
+        assert!(at > 300_001, "kept within what is buffered");
+        let ts = s.timeshift().unwrap();
+        assert!(
+            at <= ts.offset_at(f64::MAX),
+            "at its end (more may have come)"
+        );
+    }
+
+    #[test]
+    fn a_live_stream_paused_is_kept_without_holding_the_connection_up() {
+        // One connection sends 40 MB at once, more than was ever read
+        // ahead before; nobody reads.
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/live.ts", l.local_addr().unwrap());
+        let count = Arc::new(AtomicUsize::new(0));
+        let c = count.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                c.fetch_add(1, Ordering::SeqCst);
+                for line in BufReader::new(s.try_clone().unwrap()).lines() {
+                    if line.map_or(true, |l| l.is_empty()) {
+                        break;
+                    }
+                }
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+                for k in 0..40u8 {
+                    let _ = s.write_all(&vec![k; 1 << 20]);
+                }
+                std::thread::sleep(Duration::from_secs(30));
+            }
+        });
+        let keep = Config {
+            max_bytes: 256 << 20,
+            ..Config::default()
+        };
+        let mut s = Stream::open_live(&url, vec![], never(), keep).unwrap();
+        let ts = s.timeshift().unwrap();
+        ts.arm();
+        let at = Instant::now();
+        while ts.usage().0 < 40 << 20 && at.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(ts.usage().0, 40 << 20, "all of it kept");
+        assert_eq!(count.load(Ordering::SeqCst), 1, "one connection");
+        assert_eq!(read_n(&mut s, 1)[0], 0, "from where it was");
+        s.seek(39 << 20);
+        assert_eq!(read_n(&mut s, 1)[0], 39);
     }
 
     #[test]

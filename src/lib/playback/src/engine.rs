@@ -36,6 +36,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tvos_av::{Frame, Media, Pcm, Transfer};
 use tvos_http::stream::{Cancel, Stream};
+use tvos_http::timeshift::{self, Buffer as Timeshift};
 use tvos_ipc::*;
 use tvos_media::video::{
     mono_ns, ClockPoint, Encoding, Kind, PlaneFrame as RingPlaneFrame, Ring, SubtitleLayer,
@@ -163,6 +164,19 @@ struct Shared {
     has_video: bool,
     /// A live stream (decision 0034): it starts at its first picture.
     live: bool,
+    /// A live channel that can be paused: what it sends is kept there, and
+    /// a seek (`seek_to`) is a byte offset in it.
+    timeshift: Option<Arc<Timeshift>>,
+    /// Where the clock is on the time-shift buffer's time line: a media
+    /// time (µs) and its place on the line (ms). Set at the first picture
+    /// after it opens and after every seek.
+    anchor: Mutex<Option<(i64, f64)>>,
+    /// The first anchor (or the first after the times jumped): the others
+    /// follow from it by their times.
+    anchor_base: Mutex<Option<(i64, f64)>>,
+    /// Playing live: opened or sent back to live, and neither paused nor
+    /// moved since.
+    at_live: AtomicBool,
     /// The decoder's latest description (refreshed as it decodes: GPU or
     /// not is only known once frames come out).
     details: Mutex<Option<tvos_av::Info>>,
@@ -483,6 +497,11 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
     // picture: sound before it goes, and the clock starts there, rather
     // than show black over sound until the next keyframe.
     let mut wait_picture = sh.live && sh.has_video;
+    // Paused live TV: where the first picture (sound, without video) is on
+    // the time line, after it opens and after each seek, which starts
+    // there.
+    let mut anchor_due = sh.timeshift.is_some();
+    let mut after_seek = false;
     let mut gen = sh.generation.load(Ordering::Relaxed);
     let fps = media.info().fps;
     let frame_us = if fps.0 > 0 {
@@ -591,8 +610,19 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
         // alone) until the new generation is in place.
         let seek = *sh.seek_to.lock().unwrap();
         if let Some(to) = seek {
-            if let Err(e) = media.seek(to) {
-                log::warn!("seek to {} ms failed: {e}", to / 1000);
+            // Live: a byte of what is kept, with no time to seek by.
+            let live = sh.timeshift.is_some();
+            let r = if live {
+                media.seek_byte(to as u64)
+            } else {
+                media.seek(to)
+            };
+            if let Err(e) = r {
+                if live {
+                    log::warn!("live: a seek to byte {to} failed: {e}");
+                } else {
+                    log::warn!("seek to {} ms failed: {e}", to / 1000);
+                }
                 (sh.send)(PlayerEvent::Notice {
                     message: format!("Can't seek here: {e}"),
                 });
@@ -609,19 +639,36 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
             }
             merger.clear();
             sh.audio_cv.notify_all();
-            preroll_us = to;
             sh.eof.store(false, Ordering::Relaxed);
             sh.audio_done.store(false, Ordering::Relaxed);
-            sh.last_video_pts.store(to, Ordering::Relaxed);
             // The clock holds at the new position until sound moves it;
             // without a sound device, it runs from there.
             let rate =
                 (sh.playing.load(Ordering::Relaxed) && !sh.pcm_open.load(Ordering::Relaxed)) as i64;
-            sh.set_clock(ClockPoint {
-                media_ns: to * 1000,
-                mono_ns: mono_ns(),
-                rate,
-            });
+            if live {
+                // From the next picture on, whatever its time: the clock
+                // jumps there when it comes.
+                preroll_us = i64::MIN;
+                wait_picture = sh.has_video;
+                anchor_due = true;
+                after_seek = true;
+                let mut clock = sh.clock.lock().unwrap();
+                let now = mono_ns();
+                let c = ClockPoint {
+                    media_ns: clock.at(now),
+                    mono_ns: now,
+                    rate,
+                };
+                sh.publish_clock(&mut clock, c);
+            } else {
+                preroll_us = to;
+                sh.last_video_pts.store(to, Ordering::Relaxed);
+                sh.set_clock(ClockPoint {
+                    media_ns: to * 1000,
+                    mono_ns: mono_ns(),
+                    rate,
+                });
+            }
             let mut pending = sh.seek_to.lock().unwrap();
             // A newer request made meanwhile is handled next time round.
             if *pending == Some(to) {
@@ -664,9 +711,13 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                         "live: the first picture is at {} ms: starts there",
                         pts / 1000
                     );
+                    if anchor_due {
+                        anchor_due = false;
+                        set_anchor(&sh, pts);
+                    }
                     let mut clock = sh.clock.lock().unwrap();
                     let now = mono_ns();
-                    if clock.at(now) < pts * 1000 {
+                    if std::mem::take(&mut after_seek) || clock.at(now) < pts * 1000 {
                         let c = ClockPoint {
                             media_ns: pts * 1000,
                             mono_ns: now,
@@ -872,6 +923,22 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 }
                 let mut pts = pts.unwrap_or(preroll_us.max(0));
                 let mut samples = samples;
+                // Live sound alone: it starts at its first frame.
+                if anchor_due && !sh.has_video {
+                    anchor_due = false;
+                    set_anchor(&sh, pts);
+                    if std::mem::take(&mut after_seek) {
+                        preroll_us = pts;
+                        let mut clock = sh.clock.lock().unwrap();
+                        let now = mono_ns();
+                        let c = ClockPoint {
+                            media_ns: pts * 1000,
+                            mono_ns: now,
+                            rate: clock.rate,
+                        };
+                        sh.publish_clock(&mut clock, c);
+                    }
+                }
                 // What comes before the seek target goes.
                 if pts < preroll_us {
                     if f.passthrough.is_some() {
@@ -925,6 +992,36 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
             }
         }
     }
+}
+
+/// The first picture after the opening or a seek, at `pts`: where it is on
+/// the time-shift buffer's time line. The first is live by definition (as
+/// far behind the edge as live plays); the others are as far from it as
+/// their times say, a channel's times running on. Where they jump (a
+/// discontinuity), about where the demuxer reads, which is ahead of the
+/// picture by what it and the decoder hold.
+fn set_anchor(sh: &Shared, pts: i64) {
+    let Some(ts) = &sh.timeshift else { return };
+    let reader = ts.t_at_reader();
+    let mut base = sh.anchor_base.lock().unwrap();
+    let t = match *base {
+        None => {
+            let t = ts.window().edge_ms - ts.lag();
+            *base = Some((pts, t));
+            t
+        }
+        Some((p0, t0)) => {
+            let by_time = t0 + (pts - p0) as f64 / 1000.0;
+            if (by_time - reader).abs() <= ANCHOR_JUMP_MS {
+                by_time
+            } else {
+                log::info!("live: the times jumped; placed by what is read");
+                *base = Some((pts, reader));
+                reader
+            }
+        }
+    };
+    *sh.anchor.lock().unwrap() = Some((pts, t));
 }
 
 /// One line of what the information panel shows: position, clock, how the
@@ -1581,6 +1678,13 @@ impl tvos_av::Source for Remote {
 /// opens, so that frames aren't late from the start and a stall of the
 /// network isn't one on screen (decision 0034).
 const LIVE_PREROLL: Duration = Duration::from_millis(2000);
+/// The times of pictures this far from where they are read have jumped.
+const ANCHOR_JUMP_MS: f64 = 30_000.0;
+/// A seek this close to live is one to live.
+const LIVE_SNAP_MS: f64 = 1000.0;
+/// Paused longer than what is kept: it plays from this far after the
+/// oldest part kept (or a quarter of it), so as not to be pushed again.
+const PUSHED_MARGIN_MS: f64 = 10_000.0;
 
 /// Whether a live address answered an HLS playlist (`#EXTM3U`) rather
 /// than the stream itself. Read from the start of what it sent, then back
@@ -1599,18 +1703,89 @@ fn answers_playlist(s: &mut Stream) -> Result<bool, String> {
     Ok(tvos_http::hls::is_playlist(&head[..n]))
 }
 
-/// An HLS playlist's segments, as one stream (decision 0034).
+/// An HLS playlist's segments, as one stream (decision 0034), and the
+/// buffer they go into.
 fn open_hls(
     uri: &str,
     headers: &[(String, String)],
     closed: &Cancel,
-) -> Result<Box<dyn tvos_av::Source>, String> {
+    keep: timeshift::Config,
+) -> Result<(Box<dyn tvos_av::Source>, Arc<Timeshift>), String> {
     log::info!("live: HLS");
-    let stream = tvos_http::hls::Stream::open(uri, headers.to_vec(), closed.clone())?;
-    Ok(Box::new(RemoteHls {
-        stream,
-        error: None,
-    }))
+    let stream = tvos_http::hls::Stream::open(uri, headers.to_vec(), closed.clone(), keep)?;
+    let ts = stream.timeshift();
+    Ok((
+        Box::new(RemoteHls {
+            stream,
+            error: None,
+        }),
+        ts,
+    ))
+}
+
+/// How a live channel is kept for pausing (`live.toml`): None if it
+/// can't be paused (the policy says so, or there is no room).
+fn timeshift_config() -> Option<timeshift::Config> {
+    use tvos_policy::TimeshiftStore;
+    let p = match tvos_policy::LivePolicy::load() {
+        Ok(p) => p.timeshift,
+        Err(e) => {
+            log::warn!("live: {e}; live TV can't be paused");
+            return None;
+        }
+    };
+    let max_age = Duration::from_secs(p.max_minutes * 60);
+    let ram = || {
+        let b = mem_available().and_then(|m| p.ram_bytes(m));
+        if b.is_none() {
+            log::warn!("live: too little memory to pause live TV");
+        }
+        Some(timeshift::Config {
+            store: timeshift::Store::Ram,
+            max_bytes: b?,
+            max_age,
+        })
+    };
+    match p.store {
+        TimeshiftStore::Off => None,
+        TimeshiftStore::Ram => ram(),
+        TimeshiftStore::Disk => {
+            let _ = std::fs::create_dir_all(&p.disk_dir);
+            match free_bytes(&p.disk_dir).and_then(|f| p.disk_bytes(f)) {
+                Some(b) => Some(timeshift::Config {
+                    store: timeshift::Store::Disk(p.disk_dir.clone()),
+                    max_bytes: b,
+                    max_age,
+                }),
+                None => {
+                    log::warn!(
+                        "live: no room in {} to pause live TV; kept in memory",
+                        p.disk_dir.display()
+                    );
+                    ram()
+                }
+            }
+        }
+    }
+}
+
+/// The memory the kernel says is available.
+fn mem_available() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = text.lines().find(|l| l.starts_with("MemAvailable:"))?;
+    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb << 10)
+}
+
+/// The space free for us on `dir`'s partition.
+fn free_bytes(dir: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
 }
 
 struct RemoteHls {
@@ -1765,26 +1940,52 @@ impl Session {
         send: Emit,
         muted: bool,
     ) -> Result<Self, String> {
+        let keep = if muted { None } else { timeshift_config() };
+        Self::open_kept(input, closed, send, muted, keep)
+    }
+
+    /// `keep`: how a live channel is kept to be paused (None: it can't be).
+    fn open_kept(
+        input: &PlayerInput,
+        closed: Cancel,
+        send: Emit,
+        muted: bool,
+        keep: Option<timeshift::Config>,
+    ) -> Result<Self, String> {
         let uri = input.uri();
         let uri = uri.as_str();
         let remote = is_remote(uri);
         let path = uri.strip_prefix("file://").unwrap_or(uri);
-        // HLS plays as live: no seeking, from its first picture.
+        // HLS plays as live: from its first picture, seeking only in what
+        // is kept.
         let mut live = matches!(input, PlayerInput::Container { live: true, .. });
+        // How a live channel is kept: enough to be paused, unless it is a
+        // preview or the policy says no (then a little, as any stream).
+        let kept = keep.clone().unwrap_or_default();
+        let mut timeshift = None;
         let mut media = match input {
             PlayerInput::Container { headers, .. } => {
                 let media = if remote {
                     let source: Box<dyn tvos_av::Source> = if tvos_http::hls::is_playlist_url(uri) {
                         live = true;
-                        open_hls(uri, headers, &closed)?
+                        let (source, ts) = open_hls(uri, headers, &closed, kept)?;
+                        timeshift = Some(ts);
+                        source
                     } else if live {
-                        let mut s = Stream::open_live(uri, headers.clone(), closed.clone())?;
+                        let mut s =
+                            Stream::open_live(uri, headers.clone(), closed.clone(), kept.clone())?;
                         if answers_playlist(&mut s)? {
                             // A playlist at an address that doesn't say so.
                             drop(s);
-                            open_hls(uri, headers, &closed)?
+                            let (source, ts) = open_hls(uri, headers, &closed, kept)?;
+                            timeshift = Some(ts);
+                            source
                         } else {
                             live_preroll(&closed)?;
+                            timeshift = s.timeshift();
+                            if let Some(ts) = &timeshift {
+                                ts.set_lag(LIVE_PREROLL.as_millis() as f64);
+                            }
                             Box::new(Remote {
                                 stream: s,
                                 error: None,
@@ -1959,6 +2160,10 @@ impl Session {
             output: Mutex::new(sink.clone()),
             has_video: i.video.is_some(),
             live,
+            timeshift: timeshift.filter(|_| keep.is_some()),
+            anchor: Mutex::new(None),
+            anchor_base: Mutex::new(None),
+            at_live: AtomicBool::new(true),
             details: Mutex::new(None),
             pcm_delay_us: AtomicI64::new(0),
             pcm_open: AtomicBool::new(false),
@@ -2027,9 +2232,11 @@ impl Session {
     /// sound thread starts the clock from what it writes; else the system
     /// clock runs from where it stands.
     fn play(&mut self) {
-        if self.sh.playing.swap(true, Ordering::Release) {
+        if self.sh.playing.load(Ordering::Relaxed) {
             return;
         }
+        self.pushed_forward();
+        self.sh.playing.store(true, Ordering::Release);
         if self.ended {
             return;
         }
@@ -2043,9 +2250,20 @@ impl Session {
         self.sh.audio_cv.notify_all();
     }
 
+    /// Whether it can be paused: a live channel only with a time-shift
+    /// buffer.
+    fn can_pause(&self) -> bool {
+        !self.sh.live || self.sh.timeshift.is_some()
+    }
+
     /// Stop the clock where it is, under its lock so the sound thread
     /// can't start it again with what it was writing (see run_clock_if).
+    /// Live, what comes from then on is kept.
     fn pause(&mut self) {
+        if let Some(ts) = &self.sh.timeshift {
+            ts.arm();
+            self.sh.at_live.store(false, Ordering::Relaxed);
+        }
         let mut clock = self.sh.clock.lock().unwrap();
         self.sh.playing.store(false, Ordering::Release);
         self.sh.audio_clock.store(false, Ordering::Relaxed);
@@ -2083,7 +2301,7 @@ impl Session {
 
     fn seek(&mut self, ms: u64) {
         if self.sh.live {
-            log::info!("live: no seeking in a live stream");
+            log::info!("live: seeks by time behind live only");
             return;
         }
         let to = match self.duration_us {
@@ -2099,6 +2317,98 @@ impl Session {
             mono_ns: mono_ns(),
             rate: if self.sh.fmt().channels > 0 { 0 } else { rate },
         });
+    }
+
+    /// Live: play `behind_ms` behind live, within what is kept (0, or
+    /// near enough: live). What is sent from then on is kept.
+    fn seek_live(&mut self, behind_ms: u64) {
+        let Some(ts) = self.sh.timeshift.clone() else {
+            log::info!("live: this channel can't be paused");
+            return;
+        };
+        ts.arm();
+        let w = ts.window();
+        let live_t = w.edge_ms - ts.lag();
+        let want = live_t - behind_ms as f64;
+        let to_live = want >= live_t - LIVE_SNAP_MS;
+        let t = if to_live {
+            live_t
+        } else {
+            want.max(w.start_ms)
+        };
+        self.seek_line(&ts, t, to_live);
+    }
+
+    /// To `t` on the time line (`to_live`: that is live).
+    fn seek_line(&mut self, ts: &Timeshift, t: f64, to_live: bool) {
+        let offset = ts.offset_at(t);
+        log::info!(
+            "live: {} (byte {offset})",
+            if to_live {
+                "back to live".to_string()
+            } else {
+                format!(
+                    "to {:.1} s behind live",
+                    (ts.window().edge_ms - ts.lag() - t) / 1000.0
+                )
+            }
+        );
+        self.sh.at_live.store(to_live, Ordering::Relaxed);
+        self.sh.audio_clock.store(false, Ordering::Relaxed);
+        // Until the first picture there: where the clock holds.
+        *self.sh.anchor.lock().unwrap() = Some((self.sh.now_us(), t));
+        *self.sh.seek_to.lock().unwrap() = Some(offset as i64);
+        let playing = self.sh.playing.load(Ordering::Relaxed);
+        let mut clock = self.sh.clock.lock().unwrap();
+        let now = mono_ns();
+        let c = ClockPoint {
+            media_ns: clock.at(now),
+            mono_ns: now,
+            rate: if self.sh.fmt().channels > 0 {
+                0
+            } else {
+                playing as i64
+            },
+        };
+        self.sh.publish_clock(&mut clock, c);
+    }
+
+    /// Paused longer than what is kept, the reader was moved forward: it
+    /// plays from a little after the oldest part kept, and says so.
+    fn pushed_forward(&mut self) -> bool {
+        let Some(ts) = self.sh.timeshift.clone() else {
+            return false;
+        };
+        if !ts.take_pushed() {
+            return false;
+        }
+        let w = ts.window();
+        let span = (w.edge_ms - ts.lag() - w.start_ms).max(0.0);
+        let t = w.start_ms + (span / 4.0).min(PUSHED_MARGIN_MS);
+        log::info!("live: paused longer than what is kept");
+        self.seek_line(&ts, t, false);
+        (self.sh.send)(PlayerEvent::Notice {
+            message: "Paused longer than TV OS keeps: playing from the oldest part kept".into(),
+        });
+        true
+    }
+
+    /// Live with a time-shift buffer: how far behind live it plays, and
+    /// how much is kept to move in (ms).
+    fn timeshift_status(&self) -> Option<(u64, u64)> {
+        let ts = self.sh.timeshift.as_ref()?;
+        let w = ts.window();
+        let live_t = w.edge_ms - ts.lag();
+        let window = (live_t - w.start_ms).max(0.0);
+        let behind = match *self.sh.anchor.lock().unwrap() {
+            _ if self.sh.at_live.load(Ordering::Relaxed) => 0.0,
+            Some((pts, t)) => {
+                let playhead = t + (self.sh.now_us() - pts) as f64 / 1000.0;
+                (live_t - playhead).clamp(0.0, window)
+            }
+            None => 0.0,
+        };
+        Some((behind as u64, window as u64))
     }
 
     /// What the information panel shows from the player's side.
@@ -2228,12 +2538,13 @@ fn gpu_kernel_driver() -> String {
 mod tests {
     use super::{
         hw_device, output_bits, output_rate, passthrough_mode, scale, summary, take_back,
-        volume_now, AudioFormat, Merger, SentVolume, Session, Sink,
+        timeshift, volume_now, AudioFormat, Merger, SentVolume, Session, Sink,
     };
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
+    use tvos_ipc::PlayerEvent;
     use tvos_ipc::{DynamicRange, PlaybackStats, VideoStats};
     use tvos_media::video::{mono_ns, Pick};
 
@@ -2780,6 +3091,176 @@ mod tests {
         showing.stop(s);
     }
 
+    /// An endless-looking MPEG-TS of `secs` (video only, see below), its
+    /// timestamps far from 0 as a channel's are.
+    fn live_ts(name: &str, secs: u32) -> Option<Vec<u8>> {
+        let dir = std::env::temp_dir().join(format!("tvos-player-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("live.ts");
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg(format!("testsrc2=size=320x240:rate=25:duration={secs}"))
+            .args(["-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p"])
+            .args(["-x264-params", "repeat-headers=1"])
+            .args(["-output_ts_offset", "3600", "-f", "mpegts"])
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success());
+        let ts = std::fs::read(&path).ok();
+        let _ = std::fs::remove_dir_all(&dir);
+        if !ok {
+            eprintln!("no ffmpeg CLI with libx264: skipped");
+            return None;
+        }
+        ts
+    }
+
+    /// A live channel at `url`, kept as `keep` says; the notices it gives
+    /// are gathered.
+    fn open_kept(url: String, keep: timeshift::Config) -> (Session, Arc<Mutex<Vec<String>>>) {
+        let notices = Arc::new(Mutex::new(Vec::new()));
+        let n = notices.clone();
+        let s = Session::open_kept(
+            &tvos_ipc::PlayerInput::live(url, vec![]),
+            Arc::new(|| false),
+            Arc::new(move |ev| {
+                if let PlayerEvent::Notice { message } = ev {
+                    n.lock().unwrap().push(message);
+                }
+            }),
+            false,
+            Some(keep),
+        )
+        .unwrap();
+        (s, notices)
+    }
+
+    fn ram(max_bytes: u64, secs: u64) -> timeshift::Config {
+        timeshift::Config {
+            store: timeshift::Store::Ram,
+            max_bytes,
+            max_age: Duration::from_secs(secs),
+        }
+    }
+
+    /// How far behind live it plays, in seconds.
+    fn behind(s: &Session) -> f64 {
+        s.timeshift_status().unwrap().0 as f64 / 1000.0
+    }
+
+    /// Frames shown over `ms`.
+    fn shown_over(showing: &Showing, ms: u64) -> u64 {
+        let a = showing.shown.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(ms));
+        showing.shown.load(Ordering::Relaxed) - a
+    }
+
+    #[test]
+    fn live_tv_pauses_rewinds_and_goes_back_to_live() {
+        // Video only: see the test above about ALSA's null device.
+        let Some(ts) = live_ts("pause", 30) else {
+            return;
+        };
+        let url = serve_live(ts, 30.0, 0);
+        let (s, _) = open_kept(url, ram(256 << 20, 600));
+        let (mut s, showing) = start(s);
+        std::thread::sleep(Duration::from_millis(2000));
+        assert_eq!(behind(&s), 0.0, "live");
+        // Paused 3 s: nothing shown, the channel still kept.
+        s.pause();
+        assert!(s.sh.timeshift.as_ref().unwrap().armed());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(shown_over(&showing, 2700) <= 1, "paused");
+        s.play();
+        assert!(
+            shown_over(&showing, 1500) >= 25,
+            "goes on from where it was"
+        );
+        let b = behind(&s);
+        assert!((2.0..4.5).contains(&b), "about 3 s behind live: {b}");
+        // 5 s further back, then forward again.
+        s.seek_live(8000);
+        assert!(shown_over(&showing, 1500) >= 25, "plays after a seek back");
+        let b = behind(&s);
+        assert!((6.5..9.5).contains(&b), "about 8 s behind live: {b}");
+        s.seek_live(4000);
+        assert!(
+            shown_over(&showing, 1500) >= 25,
+            "plays after a seek forward"
+        );
+        let b = behind(&s);
+        assert!((2.5..5.5).contains(&b), "about 4 s behind live: {b}");
+        // Back to live.
+        s.seek_live(0);
+        assert!(shown_over(&showing, 1500) >= 25, "plays at live");
+        assert_eq!(behind(&s), 0.0);
+        assert!(
+            s.timeshift_status().unwrap().1 >= 8000,
+            "kept since the pause"
+        );
+        showing.stop(s);
+    }
+
+    #[test]
+    fn a_pause_longer_than_what_is_kept_plays_from_the_oldest_part() {
+        let Some(ts) = live_ts("pushed", 30) else {
+            return;
+        };
+        let url = serve_live(ts, 30.0, 0);
+        // Three seconds kept.
+        let (s, notices) = open_kept(url, ram(256 << 20, 3));
+        let (mut s, showing) = start(s);
+        std::thread::sleep(Duration::from_millis(1500));
+        s.pause();
+        std::thread::sleep(Duration::from_millis(6000));
+        s.play();
+        assert!(
+            notices
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|n| n.contains("Paused longer")),
+            "{:?}",
+            notices.lock().unwrap()
+        );
+        assert!(shown_over(&showing, 1500) >= 25, "plays on");
+        let (b, w) = s.timeshift_status().unwrap();
+        assert!(b <= w && w <= 4000, "within what is kept: {b} of {w}");
+        showing.stop(s);
+    }
+
+    #[test]
+    fn live_tv_paused_on_disk() {
+        let Some(ts) = live_ts("disk", 20) else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("tvos-player-ts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let url = serve_live(ts, 20.0, 0);
+        let (s, _) = open_kept(
+            url,
+            timeshift::Config {
+                store: timeshift::Store::Disk(dir.clone()),
+                max_bytes: 64 << 20,
+                max_age: Duration::from_secs(600),
+            },
+        );
+        let (mut s, showing) = start(s);
+        std::thread::sleep(Duration::from_millis(1500));
+        let files = || std::fs::read_dir(&dir).map_or(0, |d| d.count());
+        assert_eq!(files(), 0, "nothing on disk until paused");
+        s.pause();
+        std::thread::sleep(Duration::from_millis(2000));
+        assert_eq!(files(), 1);
+        s.play();
+        assert!(shown_over(&showing, 1500) >= 25, "plays from the file");
+        let b = behind(&s);
+        assert!((1.0..3.5).contains(&b), "about 2 s behind live: {b}");
+        showing.stop(s);
+        assert_eq!(files(), 0, "removed with the session");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_muted_title_plays_its_picture_without_a_sound_device() {
         let dir = std::env::temp_dir().join(format!("tvos-player-muted-{}", std::process::id()));
@@ -2938,6 +3419,16 @@ mod tests {
             later >= early + 60,
             "{later} frames shown after {early}: stuck"
         );
+        // Paused: the segments still come, and it goes on from there.
+        let mut s = s;
+        s.pause();
+        std::thread::sleep(Duration::from_millis(3000));
+        s.play();
+        assert!(shown_over(&showing, 1500) >= 25, "goes on after a pause");
+        let b = behind(&s);
+        assert!((1.5..5.0).contains(&b), "about 3 s behind live: {b}");
+        s.seek_live(0);
+        assert!(shown_over(&showing, 1500) >= 25, "plays at live");
         showing.stop(s);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -182,6 +182,11 @@ pub enum PlayerCommand {
     Seek {
         position_ms: u64,
     },
+    /// Live TV that can be paused (`PlayerEvent::Timeshift`): play this far
+    /// behind live, within what is kept; 0 (or near enough) is live.
+    SeekLive {
+        behind_ms: u64,
+    },
     Stop,
     SelectAudio {
         index: usize,
@@ -665,6 +670,14 @@ pub enum PlayerEvent {
     Tracks {
         audio: Option<usize>,
         subtitle: Option<usize>,
+    },
+    /// Live TV that can be paused (decision 0034): how far behind live it
+    /// plays (0: live) and how much is kept to move in (`SeekLive`), in ms.
+    /// Sent when it opens, pauses, plays and seeks, and every second.
+    /// Never sent for a channel that can't be paused.
+    Timeshift {
+        behind_ms: u64,
+        window_ms: u64,
     },
 }
 

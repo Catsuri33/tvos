@@ -160,6 +160,8 @@ int tav_audio(tav *t, const void **data);
 /* Seek to the keyframe at or before `us` (from the file's start); video
  * frames nothing refers to are skipped until near `us`. */
 int tav_seek(tav *t, int64_t us);
+/* Read from byte `pos` on: decoding starts again at the next keyframe. */
+int tav_seek_byte(tav *t, int64_t pos);
 /* How HDR frames are brought to SDR from the next one on: TONE_NATURAL,
  * TONE_BRIGHT, TONE_FILMIC or TONE_REFERENCE (tonemap.h). */
 void tav_set_tone_mapping(tav *t, int profile);

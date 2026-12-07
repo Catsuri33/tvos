@@ -1,0 +1,26 @@
+# Live TV (decision 0034).
+
+# Pausing live TV: what the channel sends is kept from the viewer's first
+# pause on, so that it can be resumed, rewound and fast-forwarded, up to
+# the live picture again. Zapping, Back or Home let it go.
+[timeshift]
+# "ram" (the default), "disk", or "off" (live TV can't be paused).
+# RAM wears nothing out: boxes that boot from a USB stick keep it there.
+# Boxes with a real drive (an SSD, a hard disk) can keep far more on disk.
+store = "ram"
+
+# The most kept, whatever the store. The oldest goes first.
+max_minutes = 30
+
+# RAM: at most this much (MiB), and never more than this share of the
+# memory available when a channel starts. An HD channel at 8 Mb/s is about
+# 60 MB a minute: 512 MB keeps about 8 minutes of it, an SD one 30.
+max_ram_mb = 512
+max_ram_share = 0.25
+
+# Disk: one file in this folder, of at most this size (MiB), made when a
+# channel is paused and removed when it stops; this much (MiB) is always
+# left free on its partition.
+disk_dir = "/data/timeshift"
+max_disk_mb = 8192
+min_free_mb = 2048

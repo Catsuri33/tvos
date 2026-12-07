@@ -648,6 +648,19 @@ impl Pipeline {
         Ok(())
     }
 
+    /// A container read from byte `pos` of its source on (a live channel's
+    /// time-shift buffer).
+    pub(super) fn seek_byte(&mut self, pos: u64) -> Result<(), String> {
+        match self.parts.as_mut_slice() {
+            [p] => {
+                p.media.seek_byte(pos)?;
+                p.done = false;
+                Ok(())
+            }
+            _ => Err("not a single stream".into()),
+        }
+    }
+
     // ------------------------------------------------------ video output --
 
     fn v(&mut self) -> Option<&mut Media> {

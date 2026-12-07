@@ -10,6 +10,7 @@
 
 pub mod hls;
 pub mod stream;
+pub mod timeshift;
 
 use std::io::Read;
 use std::time::Duration;

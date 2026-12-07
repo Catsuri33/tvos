@@ -255,6 +255,7 @@ fail:
 
 int tav_next(tav *t, int64_t *pts_us);
 int tav_seek(tav *t, int64_t us);
+static void after_seek(tav *t, int64_t us);
 
 /* HDR video whose container carries no mastering metadata (it is in the
  * HEVC SEI): decode the first frame for it, then go back to the start. */
@@ -2017,6 +2018,32 @@ int tav_seek(tav *t, int64_t us) {
         r = avformat_seek_file(t->fmt, -1, INT64_MIN, ts, ts, 0);
     if (r < 0)
         return r;
+    after_seek(t, us);
+    return 0;
+}
+
+/* Read from byte `pos` on (a live channel kept by the player, whose bytes
+ * have no index): decoding starts again at the next keyframe; nothing is
+ * skipped to reach a time. */
+int tav_seek_byte(tav *t, int64_t pos) {
+    /* Not avformat_seek_file: its byte seek stays within the size, which a
+     * live stream doesn't have. The same, done here. */
+    if (t->fmt->iformat->flags & AVFMT_NO_BYTE_SEEK)
+        return AVERROR(ENOSYS);
+    avformat_flush(t->fmt);
+    int64_t r = avio_seek(t->fmt->pb, pos, SEEK_SET);
+    if (r < 0)
+        return (int)r;
+    t->fmt->io_repositioned = 1;
+    after_seek(t, AV_NOPTS_VALUE);
+    if (t->vdec && !t->synth)
+        t->vdec->skip_frame = AVDISCARD_DEFAULT;
+    return 0;
+}
+
+/* The decoders start afresh after a seek to `us` (AV_NOPTS_VALUE: no
+ * target time). */
+static void after_seek(tav *t, int64_t us) {
     t->synth_n = 0;
     if (t->vdec && t->synth) {
         avcodec_flush_buffers(t->vdec);
@@ -2051,7 +2078,6 @@ int tav_seek(tav *t, int64_t us) {
     av_frame_unref(t->vlast);
     t->vpts_us = t->apts_us = AV_NOPTS_VALUE;
     t->eof_sent = 0;
-    return 0;
 }
 
 /* ----------------------------------------------------------- tracks ---- */

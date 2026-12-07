@@ -32,6 +32,16 @@ impl Inner {
 
     /// Tell where the title is (`paused`: it isn't playing), and again in
     /// `PROGRESS_EVERY` if it is.
+    /// Live TV that can be paused: where it is.
+    fn timeshift(&self, s: &Session) {
+        if let Some((behind_ms, window_ms)) = s.timeshift_status() {
+            self.send(PlayerEvent::Timeshift {
+                behind_ms,
+                window_ms,
+            });
+        }
+    }
+
     fn progress(&self, s: &Session, paused: bool) {
         *self.progress_at.lock().unwrap() =
             (!paused).then(|| std::time::Instant::now() + PROGRESS_EVERY);
@@ -182,6 +192,10 @@ fn tick_loop(inner: Arc<Inner>) {
             if s.sh.tone_mapping.swap(t, Ordering::Relaxed) != t {
                 log::info!("video: tone mapping now {:?}", tone_mapping_from(t));
             }
+            if s.sh.playing.load(Ordering::Relaxed) {
+                s.pushed_forward();
+            }
+            inner.timeshift(s);
             let stats = s.stats();
             // Development builds: what the information panel shows, every
             // 10 s of playback, for reading back afterwards.
@@ -251,7 +265,11 @@ fn command_loop(
                     s.play();
                     if !was {
                         inner.progress(s, false);
+                        if let Some((behind, _)) = s.timeshift_status().filter(|t| t.0 > 0) {
+                            log::info!("live: plays {:.1} s behind live", behind as f64 / 1000.0);
+                        }
                     }
+                    inner.timeshift(s);
                     drop(g);
                     inner.send(PlayerEvent::State {
                         state: PlaybackState::Playing,
@@ -261,12 +279,17 @@ fn command_loop(
             PlayerCommand::Pause => {
                 let mut g = inner.session.lock().unwrap();
                 if let Some(s) = g.as_mut() {
+                    if !s.can_pause() {
+                        log::info!("live: this channel can't be paused");
+                        continue;
+                    }
                     let was = s.sh.playing.load(Ordering::Relaxed);
                     s.pause();
                     let p = s.position_ms();
                     if was {
                         inner.progress(s, true);
                     }
+                    inner.timeshift(s);
                     drop(g);
                     inner.send(PlayerEvent::State {
                         state: PlaybackState::Paused,
@@ -281,6 +304,12 @@ fn command_loop(
                     let p = s.position_ms();
                     drop(g);
                     inner.send(PlayerEvent::Position { position_ms: p });
+                }
+            }
+            PlayerCommand::SeekLive { behind_ms } => {
+                if let Some(s) = inner.session.lock().unwrap().as_mut() {
+                    s.seek_live(behind_ms);
+                    inner.timeshift(s);
                 }
             }
             PlayerCommand::Stop => {
@@ -425,6 +454,7 @@ fn open(
                 settings,
             );
             inner.progress(s, true);
+            inner.timeshift(s);
             drop(g);
             // The display is switched before it plays: TVs blank while they
             // resync.

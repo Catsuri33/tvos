@@ -6,25 +6,25 @@
 //! no network of its own (decision 0024).
 //!
 //! A live playlist is joined three segments from its end, and reloaded
-//! once its target duration has passed. A playlist with an end (a
-//! recording) is read from its start to its end. Seeking only moves within
-//! what is buffered.
+//! once its target duration has passed; its segments go into a time-shift
+//! buffer (`timeshift`), on a time line made of their durations. A
+//! playlist with an end (a recording) is read from its start to its end,
+//! no faster than it is read. Seeking only moves within what is kept.
 //!
 //! Not yet: sound in a rendition of its own (`EXT-X-MEDIA` with a URI:
 //! the variant then plays without it), SAMPLE-AES, choosing the variant
 //! from the network's speed.
 
+use crate::timeshift::{Buffer, Config};
 use crate::{builder, with, Headers};
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::io::Read;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Read ahead of the player at most this far.
+/// A playlist that ends is fetched at most this far ahead of the player.
 const AHEAD: u64 = 32 << 20;
-/// Kept behind the player (demuxers probe back a little).
-const BEHIND: usize = 4 << 20;
 /// A playlist larger than this is refused.
 const PLAYLIST_LIMIT: u64 = 4 << 20;
 /// A segment larger than this is refused.
@@ -291,26 +291,10 @@ pub fn choose(variants: &[Variant]) -> Option<&Variant> {
 
 // ------------------------------------------------------------ reading ----
 
-#[derive(Default)]
-struct State {
-    buf: VecDeque<u8>,
-    start: u64,
-    pos: u64,
-    done: Option<Result<(), String>>,
-    closed: bool,
-}
-
-impl State {
-    fn end(&self) -> u64 {
-        self.start + self.buf.len() as u64
-    }
-}
-
 struct Inner {
     headers: Headers,
     agent: ureq::Agent,
-    state: Mutex<State>,
-    cv: Condvar,
+    buf: Arc<Buffer>,
 }
 
 /// An HLS playlist's segments, one after the other, as a stream.
@@ -327,7 +311,7 @@ enum Stop {
 
 impl Inner {
     fn closed(&self) -> bool {
-        self.state.lock().unwrap().closed
+        self.buf.is_closed()
     }
 
     /// GET `url` (a `range` of it), whole: (its bytes, where it ended up
@@ -374,28 +358,18 @@ impl Inner {
         }
     }
 
-    /// Queue `bytes`, waiting while the player is far enough behind.
-    fn push(&self, bytes: &[u8]) -> Result<(), Stop> {
-        let mut st = self.state.lock().unwrap();
-        while st.end().saturating_sub(st.pos) > AHEAD && !st.closed {
-            st = self
-                .cv
-                .wait_timeout(st, Duration::from_millis(200))
-                .unwrap()
-                .0;
-        }
-        if st.closed {
+    /// Queue `bytes`, which play for `secs`. A live playlist's never
+    /// wait (it comes at its pace); one that ends waits while the player
+    /// is far enough behind.
+    fn push(&self, bytes: &[u8], secs: f64, ended: bool) -> Result<(), Stop> {
+        if ended && !self.buf.wait_room(AHEAD) {
             return Err(Stop::Closed);
         }
-        st.buf.extend(bytes);
-        // What the player is far past goes.
-        let behind = (st.pos.saturating_sub(st.start) as usize).min(st.buf.len());
-        if behind > BEHIND {
-            st.buf.drain(..behind - BEHIND);
-            st.start += (behind - BEHIND) as u64;
+        if self.closed() {
+            return Err(Stop::Closed);
         }
-        drop(st);
-        self.cv.notify_all();
+        self.buf
+            .push_timed(bytes, Duration::from_secs_f64(secs.clamp(0.0, 3600.0)));
         Ok(())
     }
 
@@ -457,6 +431,15 @@ impl Inner {
                 (Some(n), _, _) => n,
                 (None, None, _) => 0,
             };
+            if next.is_none() {
+                // Live is as far behind the edge as it was joined.
+                let lag: f64 = segs
+                    .iter()
+                    .filter(|s| s.sequence >= start)
+                    .map(|s| s.duration)
+                    .sum();
+                self.buf.set_lag(lag * 1000.0);
+            }
             let mut got_new = false;
             for seg in segs.iter().filter(|s| s.sequence >= start) {
                 if seg.discontinuity && next.is_some() {
@@ -465,7 +448,7 @@ impl Inner {
                 if seg.map.is_some() && seg.map != last_map {
                     let (u, r) = seg.map.clone().unwrap();
                     let (init, _) = self.get(&u, r, SEGMENT_LIMIT)?;
-                    self.push(&init)?;
+                    self.push(&init, 0.0, media.ended)?;
                     last_map = seg.map.clone();
                 }
                 let bytes = match self.get(&seg.uri, seg.range, SEGMENT_LIMIT) {
@@ -514,7 +497,7 @@ impl Inner {
                         )))
                     }
                 };
-                self.push(&bytes)?;
+                self.push(&bytes, seg.duration, media.ended)?;
                 next = Some(seg.sequence + 1);
                 last_progress = Instant::now();
                 got_new = true;
@@ -547,6 +530,7 @@ impl Stream {
         url: &str,
         headers: Headers,
         cancel: crate::stream::Cancel,
+        keep: Config,
     ) -> Result<Self, String> {
         let inner = Arc::new(Inner {
             headers,
@@ -554,8 +538,7 @@ impl Stream {
                 .timeout_read(Duration::from_secs(10))
                 .timeout_write(Duration::from_secs(10))
                 .build(),
-            state: Mutex::default(),
-            cv: Condvar::new(),
+            buf: Arc::new(Buffer::new(keep)?),
         });
         // The variant, from a master playlist.
         let (bytes, at) = inner.get(url, None, PLAYLIST_LIMIT).map_err(|e| match e {
@@ -593,69 +576,40 @@ impl Stream {
                     Err(Stop::Closed) => return,
                     Err(Stop::Failed(e)) => Err(e),
                 };
-                inner.state.lock().unwrap().done = Some(r);
-                inner.cv.notify_all();
+                inner.buf.finish(r);
             })
             .map_err(|e| e.to_string())?;
         s.wait_for_data()?;
         Ok(s)
     }
 
+    /// The time-shift buffer the segments go into.
+    pub fn timeshift(&self) -> Arc<Buffer> {
+        self.inner.buf.clone()
+    }
+
     pub fn position(&self) -> u64 {
-        self.inner.state.lock().unwrap().pos
+        self.inner.buf.position()
     }
 
     /// Read at the current position: 0 at the end of a playlist that ends.
     pub fn read(&mut self, out: &mut [u8]) -> Result<usize, String> {
-        if out.is_empty() || !self.wait_for_data()? {
-            return Ok(0);
-        }
-        let mut st = self.inner.state.lock().unwrap();
-        let from = (st.pos - st.start) as usize;
-        let n = out.len().min(st.buf.len() - from);
-        for (o, b) in out[..n].iter_mut().zip(st.buf.range(from..from + n)) {
-            *o = *b;
-        }
-        st.pos += n as u64;
-        drop(st);
-        self.inner.cv.notify_all();
-        Ok(n)
+        self.inner.buf.read(out, &*self.cancel)
     }
 
-    /// The next read is at `pos`, within what is buffered.
+    /// The next read is at `pos`, within what is kept.
     pub fn seek(&mut self, pos: u64) {
-        let mut st = self.inner.state.lock().unwrap();
-        st.pos = pos.clamp(st.start, st.end());
+        self.inner.buf.seek(pos);
     }
 
     fn wait_for_data(&self) -> Result<bool, String> {
-        let mut st = self.inner.state.lock().unwrap();
-        loop {
-            if (self.cancel)() {
-                return Err("stopped".into());
-            }
-            if st.pos < st.end() {
-                return Ok(true);
-            }
-            match &st.done {
-                Some(Ok(())) => return Ok(false),
-                Some(Err(e)) => return Err(e.clone()),
-                None => {}
-            }
-            st = self
-                .inner
-                .cv
-                .wait_timeout(st, Duration::from_millis(50))
-                .unwrap()
-                .0;
-        }
+        self.inner.buf.wait_data(&*self.cancel)
     }
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        self.inner.state.lock().unwrap().closed = true;
-        self.inner.cv.notify_all();
+        self.inner.buf.close();
     }
 }
 
@@ -827,7 +781,7 @@ mod tests {
         let ranged = Arc::new(AtomicBool::new(false));
         let url = serve_live(ranged.clone());
         let headers = vec![("X-Key".to_string(), "k".to_string())];
-        let mut s = Stream::open(&url, headers, Arc::new(|| false)).unwrap();
+        let mut s = Stream::open(&url, headers, Arc::new(|| false), Config::default()).unwrap();
         // 20 segments' worth: the first is three from the end (the
         // playlist is 6..=10 when joined: it starts at 8, a little later
         // if the test is slow), then
@@ -854,9 +808,33 @@ mod tests {
     }
 
     #[test]
+    fn a_live_channel_paused_keeps_coming_on_its_time_line() {
+        let url = serve_live(Arc::new(AtomicBool::new(false)));
+        let headers = vec![("X-Key".to_string(), "k".to_string())];
+        let mut s = Stream::open(&url, headers, Arc::new(|| false), Config::default()).unwrap();
+        let ts = s.timeshift();
+        ts.arm();
+        // Joined three segments of 0.25 s from the end.
+        assert!((ts.lag() - 750.0).abs() < 1.0, "{}", ts.lag());
+        // Nobody reads for two seconds: the segments still come.
+        std::thread::sleep(Duration::from_secs(2));
+        let w = ts.window();
+        assert!(w.edge_ms - w.start_ms >= 2000.0, "{w:?}");
+        // Segment k (of 10 000 bytes) starts at k * 250 ms.
+        assert_eq!(ts.offset_at(w.start_ms + 500.0), 20_000);
+        let mut got = vec![0u8; 10_000];
+        let mut at = 0;
+        while at < got.len() {
+            at += s.read(&mut got[at..]).unwrap();
+        }
+        let first = (0u64..40).find(|n| got[..] == segment(*n)[..]);
+        assert!(first.is_some(), "from where it was");
+    }
+
+    #[test]
     fn refused_access_fails_at_open() {
         let url = serve_live(Arc::new(AtomicBool::new(false)));
-        let e = Stream::open(&url, vec![], Arc::new(|| false))
+        let e = Stream::open(&url, vec![], Arc::new(|| false), Config::default())
             .err()
             .unwrap();
         assert!(e.contains("refused"), "{e}");
@@ -897,7 +875,7 @@ mod tests {
                 let _ = s.write_all(&body);
             }
         });
-        let mut s = Stream::open(&url, vec![], Arc::new(|| false)).unwrap();
+        let mut s = Stream::open(&url, vec![], Arc::new(|| false), Config::default()).unwrap();
         let mut all = Vec::new();
         let mut buf = [0u8; 300];
         loop {
