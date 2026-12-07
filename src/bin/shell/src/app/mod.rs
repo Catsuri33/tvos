@@ -488,11 +488,17 @@ impl Shell {
             notifications: self.notifications.len(),
             player_buttons: self.player_buttons(),
             scrubbing: self.player.seeking.scrub.is_some(),
+            player_controls: self.player_controls_shown()
+                && matches!(
+                    self.player.state,
+                    Some(PlaybackState::Playing | PlaybackState::Paused)
+                ),
             player_rows: match self.nav.player_button {
                 Some(b) if self.nav.player_panel => self.panel_lines(b).len(),
                 _ => 0,
             },
             keyboard: self.keyboard.rows(),
+            keyboard_symbols: self.keyboard.symbols,
         }
     }
 
@@ -734,6 +740,7 @@ impl Shell {
             Effect::ScrubCommit => self.scrub_commit(),
             Effect::ScrubCancel => self.scrub_cancel(),
             Effect::PlayerControls => self.show_controls(),
+            Effect::HideControls => self.hide_controls(),
             Effect::PlayerPanel(b) => self.open_panel(b),
             Effect::PlayerPick(b, row) => self.pick(b, row),
             Effect::StopPlayback => self.stop_playback(),
@@ -759,6 +766,7 @@ impl Shell {
                     self.keyboard_edit(key);
                 }
             }
+            Effect::KeyboardLetters => self.keyboard_edit(Key::Page),
             // Leaving the screen drops the text: a password is never kept.
             Effect::KeyboardCancel => self.text_entered(None),
             Effect::ConfirmMode(keep) => self.confirm_mode(keep),
@@ -799,6 +807,8 @@ impl Shell {
     fn sleep(&mut self, cec_standby: bool) {
         if self.player.state == Some(PlaybackState::Playing) {
             self.services.player(PlayerCommand::Pause);
+            // Paused, with its controls, when the screen is on again.
+            self.show_controls();
         }
         self.flush_settings();
         self.asleep = true;
@@ -1292,13 +1302,13 @@ impl Shell {
         }
     }
 
-    /// The player controls are up: paused, just touched, or focus on its
-    /// buttons (and their panels).
+    /// The player controls are up: paused (unless Back hid them), just
+    /// touched, or focus on its buttons (and their panels).
     fn player_controls_shown(&self) -> bool {
         let p = &self.player;
         self.nav.player_button.is_some()
             || p.seeking.scrub.is_some()
-            || p.state != Some(PlaybackState::Playing)
+            || (p.state != Some(PlaybackState::Playing) && !p.controls_hidden)
             || p.controls_until.is_some_and(|t| Instant::now() < t)
     }
 

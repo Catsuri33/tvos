@@ -199,6 +199,8 @@ impl Shell {
             .position(|l| l.selected)
             .unwrap_or(0);
         self.nav.open_player_panel(b, row);
+        // Hidden before, they stay once the panel closes.
+        self.show_controls();
     }
 
     /// OK on a row of a list panel.

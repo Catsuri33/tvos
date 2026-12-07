@@ -36,14 +36,19 @@ app can add them later.
 
 | Focus | Up / Down | Left / Right | OK | Back |
 |---|---|---|---|---|
-| Progress bar | Up: buttons (the first) · Down: controls up | move the playhead −10 s / +30 s, seek 1 s later (decision 0030) | play / pause; seek now while moving | stop; stay where it plays while moving |
-| Buttons | Down: progress bar | next button | open its panel | progress bar |
+| Progress bar | Up: buttons (the first) · Down: controls up | move the playhead −10 s / +30 s, seek 1 s later (decision 0030) | play / pause; seek now while moving | hide the controls, stop once they are hidden; stay where it plays while moving |
+| Buttons | Down: progress bar | next button | open its panel | hide the controls |
 | Panel | choose a row / scroll | the next button's panel | pick (lists) | close (back to its button) |
 
 Play, Pause and Play/Pause work everywhere. Menu goes to the buttons (it
 used to open the audio and subtitle list); the remote's Info key opens
 Info and its Subtitle key opens Subtitles, from anywhere, and close them
 again. The controls stay up while a button or panel has the focus.
+
+Back closes what is open before it leaves: a panel, then the controls, then
+the title. Paused too: the picture stays alone on the screen until a key
+brings the controls up again. While a title opens, Back leaves at once. Stop
+always stops.
 
 **Why.** One list per kind of track is shorter to read than the former
 "Audio & subtitles" list, chapters need a place, and a panel next to its

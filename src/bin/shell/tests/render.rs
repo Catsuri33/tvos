@@ -191,3 +191,23 @@ fn a_tile_moved_along_home_stays_there() {
         "{saved}"
     );
 }
+
+#[test]
+fn back_hides_the_player_controls_while_paused() {
+    // The demo is paused. The playhead and the title are white: none left
+    // where the controls were, once Back hid them.
+    let controls = |name: &str, keys: &str| {
+        let p = render(name, &format!("player-demo {keys} wait:600"));
+        (860..1000)
+            .step_by(4)
+            .any(|y| pixel(&p, 100, y) != pixel(&p, 4, 4))
+    };
+    assert!(controls("player-paused", ""));
+    assert!(!controls("player-hidden", "back"));
+    assert!(controls("player-shown-again", "back down"));
+    // Info from there: its controls stay once its panel closes.
+    assert!(controls(
+        "player-info-after-hidden",
+        "back info back down wait:5000"
+    ));
+}

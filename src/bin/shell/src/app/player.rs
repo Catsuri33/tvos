@@ -34,6 +34,9 @@ pub(super) struct PlayerView {
     pub(super) state: Option<PlaybackState>,
     pub(super) position_ms: u64,
     pub(super) controls_until: Option<Instant>,
+    /// Back hid them: they stay away while paused too, until a key brings
+    /// them up.
+    pub(super) controls_hidden: bool,
     pub(super) connected: bool,
     /// Tracks in use (`Track::index`): audio, subtitles.
     pub(super) tracks: (Option<usize>, Option<usize>),
@@ -122,6 +125,12 @@ pub(super) fn kbps_text(k: u32) -> String {
 impl Shell {
     pub(super) fn show_controls(&mut self) {
         self.player.controls_until = Some(Instant::now() + Duration::from_secs(4));
+        self.player.controls_hidden = false;
+    }
+
+    pub(super) fn hide_controls(&mut self) {
+        self.player.controls_until = None;
+        self.player.controls_hidden = true;
     }
 
     /// Everything that plays goes through here: one player, one screen.
