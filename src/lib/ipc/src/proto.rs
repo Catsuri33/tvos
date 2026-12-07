@@ -744,6 +744,19 @@ pub struct NetStatus {
     /// `None` where netd doesn't manage the network (desktop development).
     #[serde(default)]
     pub vpn: Option<VpnStatus>,
+    /// `None` where netd doesn't set the clock (desktop development).
+    #[serde(default)]
+    pub clock: Option<ClockStatus>,
+}
+
+/// The time from the network (decision 0035).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClockStatus {
+    /// The server that gave it; `None` until one did.
+    pub server: Option<String>,
+    /// Why the last attempt failed, for the viewer.
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

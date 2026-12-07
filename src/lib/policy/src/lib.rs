@@ -885,6 +885,26 @@ impl LivePolicy {
     }
 }
 
+// ------------------------------------------------------------------ time ---
+
+/// time.toml: the servers asked for the time (decision 0035), in order,
+/// "host" or "host:port".
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimePolicy {
+    pub servers: Vec<String>,
+}
+
+impl TimePolicy {
+    pub fn load() -> Result<Self> {
+        Self::load_from(&policy_dir().join("time.toml"))
+    }
+
+    pub fn load_from(path: &Path) -> Result<Self> {
+        load(path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -927,6 +947,15 @@ mod tests {
     fn store_from_the_repository() {
         let s = StorePolicy::load_from(&repo_policy().join("store.toml")).unwrap();
         assert_eq!(s.repositories, vec!["RichardDorian/tvos".to_string()]);
+    }
+
+    #[test]
+    fn time_policies_from_the_repository() {
+        let qemu = "../external/board/qemu/rootfs-overlay/etc/tvos/policy/time.toml";
+        for f in ["time.toml", qemu] {
+            let p = TimePolicy::load_from(&repo_policy().join(f)).unwrap();
+            assert!(p.servers.contains(&"time.cloudflare.com".to_string()));
+        }
     }
 
     #[test]

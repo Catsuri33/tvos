@@ -310,6 +310,10 @@ pub struct Settings {
     /// not connected, what should go through it is blocked.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub vpn_kill_switch: Vec<String>,
+    /// The only server asked for the time, "host" or "host:port"; `None`:
+    /// the router's, then policy/time.toml's (decision 0035).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_server: Option<String>,
     /// Bluetooth on. Off powers the adapter down (btd tells BlueZ): devices
     /// disconnect and can't reconnect, paired devices are kept.
     pub bluetooth_enabled: bool,
@@ -359,6 +363,7 @@ impl Default for Settings {
             vpn_active: None,
             vpn_at_startup: None,
             vpn_kill_switch: Vec::new(),
+            time_server: None,
             bluetooth_enabled: true,
             bt_auto_connect_off: Vec::new(),
             bt_profiles_off: Default::default(),
@@ -732,6 +737,26 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A time server's name or IPv4 address, and its port (NTP's, 123, if not
+/// given); `None` if `s` can't be one.
+pub fn parse_time_server(s: &str) -> Option<(String, u16)> {
+    let (host, port) = match s.split_once(':') {
+        Some((h, p)) => (h, p.parse().ok().filter(|p| *p > 0)?),
+        None => (s, 123),
+    };
+    let label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+    };
+    let name = host.len() <= 253 && host.split('.').all(label);
+    // All digits: an address, and then a whole one.
+    let digits = host.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    (name && (!digits || host.parse::<std::net::Ipv4Addr>().is_ok()))
+        .then(|| (host.to_string(), port))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1014,5 +1039,33 @@ mod tests {
         let s = Store::open_at(path);
         assert_eq!(s.get().hdr, HdrMode::Off);
         assert_eq!(s.get().match_frame_rate, FrameRateMatching::Always);
+    }
+
+    #[test]
+    fn time_servers() {
+        let ok = |s: &str| parse_time_server(s).map(|(h, p)| format!("{h} {p}"));
+        assert_eq!(
+            ok("time.cloudflare.com").as_deref(),
+            Some("time.cloudflare.com 123")
+        );
+        assert_eq!(ok("192.168.1.1:1123").as_deref(), Some("192.168.1.1 1123"));
+        assert_eq!(ok("nas").as_deref(), Some("nas 123"));
+        for bad in [
+            "",
+            ":123",
+            "a b",
+            "a..b",
+            "-a",
+            "a:",
+            "a:0",
+            "a:99999",
+            "1.2.3",
+            "1.2.3.400",
+            "https://a",
+            "a/b",
+            "::1",
+        ] {
+            assert_eq!(ok(bad), None, "{bad}");
+        }
     }
 }

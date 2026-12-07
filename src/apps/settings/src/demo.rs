@@ -325,6 +325,10 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
                 last_error: None,
             }),
             vpn: None,
+            clock: Some(ClockStatus {
+                server: Some("time.cloudflare.com".into()),
+                error: None,
+            }),
         };
         s.update(Update::Net(Some(status)));
     } else if step == "input-demo" {
@@ -376,6 +380,10 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
                 last_error: None,
             }),
             vpn: None,
+            clock: Some(ClockStatus {
+                server: Some("time.cloudflare.com".into()),
+                error: None,
+            }),
         };
         s.update(Update::Net(Some(status)));
     } else if step == "vpn-demo" {
