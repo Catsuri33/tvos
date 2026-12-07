@@ -661,6 +661,25 @@ pub enum NetRequest {
     WifiForget {
         ssid: String,
     },
+    /// Save a WireGuard configuration (a `.conf` file's text). Answered
+    /// with `VpnAdded`, or an error for the viewer. Holds keys: never logged.
+    VpnImport {
+        name: String,
+        config: String,
+    },
+    /// Change a saved one; its tunnel is made again if it is the one in use.
+    /// May hold keys: never logged.
+    VpnEdit {
+        id: String,
+        changes: VpnChanges,
+    },
+    /// What the VPN in use has carried, now. Answered with `VpnStats`, or an
+    /// error while it isn't connected.
+    VpnStats,
+    /// Delete a saved one; its tunnel closes if it is the one in use.
+    VpnRemove {
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -668,6 +687,8 @@ pub enum NetRequest {
 pub enum NetResponse {
     Status(NetStatus),
     Ok,
+    VpnAdded { id: String },
+    VpnStats(VpnStats),
     Error { message: String },
 }
 
@@ -677,6 +698,102 @@ pub struct NetStatus {
     /// `None` without a Wi-Fi adapter (or before iwd is up).
     #[serde(default)]
     pub wifi: Option<WifiStatus>,
+    /// `None` where netd doesn't manage the network (desktop development).
+    #[serde(default)]
+    pub vpn: Option<VpnStatus>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VpnStatus {
+    /// Saved configurations, by name.
+    pub profiles: Vec<VpnProfile>,
+    /// The one in use (the `vpn_active` setting, as netd applied it).
+    pub active: Option<String>,
+    pub state: VpnState,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum VpnState {
+    #[default]
+    Off,
+    /// No Ethernet or Wi-Fi connection to go through.
+    NoNetwork,
+    Connecting,
+    /// The server answered, and goes on doing so.
+    Connected,
+    /// It doesn't work; netd goes on trying.
+    Failed {
+        message: String,
+    },
+}
+
+/// The VPN's tunnel, since it was last made.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VpnStats {
+    pub id: String,
+    /// How long it has been connected.
+    pub connected_secs: u64,
+    /// How long ago the server last answered a handshake.
+    pub handshake_secs: u64,
+    /// Bytes, with WireGuard's own.
+    pub received: u64,
+    pub sent: u64,
+    /// The server's address, its name resolved.
+    pub server: String,
+}
+
+/// What to change in a saved configuration; `None`: as it is. Its keys
+/// never leave netd, so they are replaced without being read.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VpnChanges {
+    pub name: Option<String>,
+    pub private_key: Option<String>,
+    pub address: Option<String>,
+    pub public_key: Option<String>,
+    pub endpoint: Option<String>,
+    /// The server's own networks (`server_routes`).
+    pub allowed_ips: Option<String>,
+    /// Empty: none.
+    pub dns: Option<String>,
+    /// Empty: none.
+    pub preshared_key: Option<String>,
+    /// Empty for these: netd's own choice.
+    pub mtu: Option<String>,
+    pub listen_port: Option<String>,
+    pub keepalive: Option<String>,
+}
+
+/// A saved configuration, without its secrets.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VpnProfile {
+    pub id: String,
+    pub name: String,
+    /// The box's address in the VPN.
+    pub address: String,
+    /// The server's address and public key.
+    pub endpoint: String,
+    pub public_key: String,
+    /// Whether it has a preshared key.
+    #[serde(default)]
+    pub preshared_key: bool,
+    /// What goes through it.
+    pub routes: Vec<String>,
+    /// Of these, what goes to the server: the others are for further peers.
+    #[serde(default)]
+    pub server_routes: Vec<String>,
+    pub dns: Vec<String>,
+    /// `None` for these: netd's own choice.
+    #[serde(default)]
+    pub mtu: Option<u16>,
+    #[serde(default)]
+    pub listen_port: Option<u16>,
+    /// The server's, in seconds.
+    #[serde(default)]
+    pub keepalive: Option<u16>,
+    /// What the file asks for and the box doesn't do.
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

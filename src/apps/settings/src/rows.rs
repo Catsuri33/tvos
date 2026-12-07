@@ -38,6 +38,32 @@ pub(super) enum RowId {
     DeviceRename,
     WifiNetwork(String),
     WifiScan,
+    /// A saved VPN (its id): opens its page.
+    Vpn(String),
+    /// Opens Add a VPN.
+    VpnAdd,
+    /// On it: one of the ways to add one.
+    VpnOpen(vpn::VpnPage),
+    /// Uses this VPN, or stops using it.
+    VpnSwitch(String),
+    /// Uses it each time the box starts, or not.
+    VpnAtStartup(String),
+    /// A configuration on a USB drive: reads it.
+    VpnFile(std::path::PathBuf),
+    /// A field to type.
+    VpnField(vpn::Field),
+    /// The fields are typed: shows what they do.
+    VpnTyped,
+    /// On a saved one's page: opens its fields.
+    VpnEdit(String),
+    /// On them: no preshared key any more, or the one it has after all.
+    VpnDropPreshared,
+    /// Saves what was changed.
+    VpnSaveEdit(String),
+    /// Saves the one shown.
+    VpnSave {
+        connect: bool,
+    },
     /// A paired Bluetooth device (its address): opens its page.
     BtDevice(String),
     /// On the open device's page.
@@ -668,6 +694,18 @@ impl Settings {
                 self.net_request(NetRequest::WifiScan);
                 Ok(())
             }
+            id @ (RowId::Vpn(_)
+            | RowId::VpnAdd
+            | RowId::VpnOpen(_)
+            | RowId::VpnSwitch(_)
+            | RowId::VpnAtStartup(_)
+            | RowId::VpnFile(_)
+            | RowId::VpnField(_)
+            | RowId::VpnTyped
+            | RowId::VpnEdit(_)
+            | RowId::VpnDropPreshared
+            | RowId::VpnSaveEdit(_)
+            | RowId::VpnSave { .. }) => self.vpn_activate(id),
             RowId::BtDevice(address) => {
                 self.bt_page = Some(BtPage::Device(address));
                 self.nav.open_sub_page();
@@ -926,6 +964,7 @@ impl Settings {
             }
             details(&mut rows, iface);
         }
+        self.vpn_row(&mut rows, ui);
         rows.finish()
     }
 
@@ -1714,6 +1753,9 @@ impl Settings {
                         .map(|a| a.name.clone())
                 })
                 .unwrap_or_default(),
+            _ if cat == CAT_NETWORK && self.vpn_page().is_some() => {
+                self.vpn_title(self.vpn_page().expect("open"))
+            }
             _ if cat == CAT_SOUND && self.disabled_list_open() => "Disabled devices".into(),
             _ => CATEGORIES[cat].0.to_string(),
         };
@@ -1721,7 +1763,10 @@ impl Settings {
             return (title, vec![], vec![]);
         };
         let (rows, ids) = match cat {
-            CAT_NETWORK => self.net_rows(&ui),
+            CAT_NETWORK => match self.vpn_page() {
+                Some(p) => self.vpn_rows(p, &ui),
+                None => self.net_rows(&ui),
+            },
             CAT_DISPLAY => self.display_rows(),
             CAT_SOUND => match self.sub_page_device() {
                 Some(id) => self.audio_device_rows(&id),

@@ -4537,6 +4537,7 @@ dependencies = [
  "tvos-dbus",
  "tvos-ipc",
  "tvos-settings",
+ "tvos-wireguard",
  "zbus",
 ]
 
@@ -4613,6 +4614,7 @@ dependencies = [
  "tvos-settings",
  "tvos-storage",
  "tvos-watch",
+ "tvos-wireguard",
 ]
 
 [[package]]
@@ -4682,6 +4684,10 @@ dependencies = [
  "libc",
  "log",
 ]
+
+[[package]]
+name = "tvos-wireguard"
+version = "0.1.0"
 
 [[package]]
 name = "typed-index-collections"

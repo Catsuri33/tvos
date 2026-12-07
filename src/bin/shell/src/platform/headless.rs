@@ -587,8 +587,8 @@ pub fn run(script: &str, connect: bool) {
             };
             with_shell(|s| s.update(services::Update::Bt(Some(status))));
             advance(300);
-        } else if step == "net-demo" {
-            // Ethernet and Wi-Fi both connected.
+        } else if matches!(step, "net-demo" | "vpn-demo") {
+            // Ethernet and Wi-Fi both connected; `vpn-demo`: and a VPN.
             use tvos_ipc::*;
             let iface = |name: &str, kind, mac: &str, address: &str| Interface {
                 name: name.into(),
@@ -637,6 +637,10 @@ pub fn run(script: &str, connect: bool) {
                         },
                     ],
                     last_error: None,
+                }),
+                vpn: (step == "vpn-demo").then(|| VpnStatus {
+                    state: VpnState::Connected,
+                    ..Default::default()
                 }),
             };
             with_shell(|s| s.update(services::Update::Net(Some(status))));
