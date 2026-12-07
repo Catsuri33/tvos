@@ -192,6 +192,11 @@ impl Client {
             limit,
         )
     }
+
+    /// DELETE; at most `limit` bytes of answer.
+    pub fn delete(&self, url: &str, headers: &Headers, limit: u64) -> Result<Vec<u8>, Error> {
+        read(with(self.agent.delete(url), headers).call()?, limit)
+    }
 }
 
 /// Redirects keep the credentials on the same host only.
@@ -224,7 +229,51 @@ fn read(r: ureq::Response, limit: u64) -> Result<Vec<u8>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Error as Io, ErrorKind};
+    use std::io::{BufRead, BufReader, Error as Io, ErrorKind, Write};
+    use std::net::TcpListener;
+
+    /// A server that answers one request with `status`: the request line
+    /// and headers it got.
+    fn serve_once(status: &str) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/Items/1", l.local_addr().unwrap());
+        let status = status.to_string();
+        let t = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut lines = Vec::new();
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                lines.push(line.trim().to_string());
+            }
+            write!(
+                &s,
+                "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+            )
+            .unwrap();
+            lines
+        });
+        (url, t)
+    }
+
+    #[test]
+    fn delete_sends_the_method_and_the_headers() {
+        let c = Client::default();
+        let h: Headers = vec![("Authorization".into(), "Token t".into())];
+        let (url, t) = serve_once("200 OK");
+        assert_eq!(c.delete(&url, &h, 10).unwrap(), b"ok");
+        let got = t.join().unwrap();
+        assert_eq!(got[0], "DELETE /Items/1 HTTP/1.1");
+        assert!(got.iter().any(|l| l == "Authorization: Token t"), "{got:?}");
+        let (url, _) = serve_once("404 Not Found");
+        assert_eq!(c.delete(&url, &h, 10), Err(Error::Status(404)));
+        let (url, _) = serve_once("200 OK");
+        assert_eq!(c.delete(&url, &h, 1), Err(Error::TooLarge));
+    }
 
     #[test]
     fn a_refused_certificate_is_told_from_no_answer() {
