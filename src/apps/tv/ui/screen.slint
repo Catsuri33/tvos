@@ -223,10 +223,33 @@ export component TvScreen {
         font-weight: 600;
         letter-spacing: -0.5px;
     }
+    // The preview's place: the shell draws the channel's picture over it
+    // (decision 0034); until it comes, or if it can't, the channel.
+    if root.hero-shown: Rectangle {
+        x: root.width - Theme.margin-x - 480px;
+        y: 96px;
+        width: 480px;
+        height: 270px;
+        border-radius: Theme.radius-tile;
+        background: Theme.surface-1;
+        border-width: 1px;
+        border-color: Theme.line;
+        LogoPlate {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 192px;
+            height: 108px;
+            background: transparent;
+            has-logo: root.hero-has-logo;
+            logo: root.hero-logo;
+            name: root.hero-channel;
+            font: 24px;
+        }
+    }
     if root.hero-shown: Rectangle {
         x: Theme.margin-x;
         y: 96px;
-        width: 1300px;
+        width: 1180px;
         height: 250px;
         // The channel.
         HorizontalLayout {

@@ -30,6 +30,7 @@ mod home_apps;
 mod keyboard_view;
 mod live_view;
 mod player;
+mod preview;
 mod system;
 mod tracks;
 mod trickplay;
@@ -41,6 +42,7 @@ use home_apps::*;
 use keyboard_view::*;
 use live_view::*;
 use player::*;
+use preview::*;
 use system::*;
 use volume::*;
 
@@ -1101,6 +1103,7 @@ impl Shell {
         let now = Instant::now();
         self.featured_tick(now);
         self.sync_apps();
+        self.sync_preview();
         self.arm_tick();
     }
 

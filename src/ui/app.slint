@@ -78,6 +78,14 @@ export component AppWindow inherits Window {
     in property <bool> app-has-frame;
     in property <string> app-name;
     in property <color> app-color;
+    // Live TV's preview (decision 0034): a channel's picture over the app's
+    // frame, where the app asked (on the 1920x1080 stage).
+    in property <bool> preview-shown;
+    in property <image> preview-image;
+    in property <float> preview-x;
+    in property <float> preview-y;
+    in property <float> preview-w;
+    in property <float> preview-h;
 
     in property <[AppEntry]> all-apps;
     in property <int> all-apps-focus;
@@ -245,6 +253,21 @@ export component AppWindow inherits Window {
                     height: parent.height;
                     source: root.app-frame;
                     image-fit: fill;
+                }
+                if root.preview-shown && root.app-has-frame: Rectangle {
+                    x: root.preview-x * 1px;
+                    y: root.preview-y * 1px;
+                    width: root.preview-w * 1px;
+                    height: root.preview-h * 1px;
+                    border-radius: Theme.radius-tile;
+                    clip: true;
+                    background: black;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.preview-image;
+                        image-fit: fill;
+                    }
                 }
             }
         }

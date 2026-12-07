@@ -36,6 +36,15 @@ const LOGO: (f32, f32) = (128.0, 72.0);
 const CARD: (f32, f32) = (360.0, 203.0);
 /// The IPTV app: where to go when there are no channels yet.
 const IPTV: &str = "tvos.iptv";
+/// The preview: where on the stage (screen.slint's), and how long focus
+/// rests on a channel before it plays (scrolling past opens no stream).
+const PREVIEW: tvos_app::Rect = tvos_app::Rect {
+    x: 1344,
+    y: 96,
+    w: 480,
+    h: 270,
+};
+const PREVIEW_AFTER: Duration = Duration::from_millis(700);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Zone {
@@ -94,6 +103,10 @@ struct Tv {
     pictures: HashMap<String, Option<slint::Image>>,
     /// Scripted runs: the time it is.
     fixed_now: Option<i64>,
+    /// The channel the shell was last asked to preview, and the timer
+    /// that asks for the one focused once focus rests.
+    preview_sent: Option<ChannelRef>,
+    preview_timer: slint::Timer,
     m_filters: Rc<VecModel<FilterChip>>,
     m_cards: Rc<VecModel<NowCard>>,
     m_rows: Rc<VecModel<GuideRow>>,
@@ -169,6 +182,8 @@ fn main() {
         logos: HashMap::new(),
         pictures: HashMap::new(),
         fixed_now: None,
+        preview_sent: None,
+        preview_timer: slint::Timer::default(),
         m_filters: Rc::new(VecModel::default()),
         m_cards: Rc::new(VecModel::default()),
         m_rows: Rc::new(VecModel::default()),
@@ -681,8 +696,39 @@ impl Tv {
         self.pictures.get(path).cloned().flatten()
     }
 
+    /// The channel to preview: the one the top describes.
+    fn preview_wanted(&self) -> Option<ChannelRef> {
+        if self.channels.is_empty() {
+            return None;
+        }
+        self.focused_channel().map(|c| c.r.clone())
+    }
+
+    /// Ask for the preview of the focused channel once focus rests on it.
+    fn follow_preview(&mut self) {
+        let want = self.preview_wanted();
+        if want == self.preview_sent {
+            self.preview_timer.stop();
+            return;
+        }
+        self.preview_timer
+            .start(slint::TimerMode::SingleShot, PREVIEW_AFTER, || {
+                with(|t| {
+                    let want = t.preview_wanted();
+                    if want != t.preview_sent {
+                        t.app.system(SystemRequest::Preview {
+                            channel: want.clone(),
+                            rect: PREVIEW,
+                        });
+                        t.preview_sent = want;
+                    }
+                })
+            });
+    }
+
     /// Push the state to the window.
     fn sync(&mut self) {
+        self.follow_preview();
         let Some(ui) = self.ui.upgrade() else { return };
         let now = self.now();
         let icons = ui.global::<Icons>();

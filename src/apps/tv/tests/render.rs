@@ -63,3 +63,44 @@ fn the_filters_then_on_now_then_the_guide() {
     assert_eq!(pixel(&p, 110, 440), FOCUS, "the channel, focused");
     assert_ne!(pixel(&p, 430, 440), FOCUS);
 }
+
+#[test]
+fn the_preview_is_asked_for_where_focus_rests_not_on_the_way() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tv-render");
+    std::fs::create_dir_all(&dir).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let out = Command::new(env!("CARGO_BIN_EXE_tvos-tv"))
+        .args([
+            "--headless",
+            "--data",
+            &dir.join("data-preview").to_string_lossy(),
+        ])
+        // On now's card, then three channels down the guide, a key every
+        // 200 ms, then a rest.
+        .args([
+            "--script",
+            &format!("{NOW} live-demo down down down down wait:1500"),
+        ])
+        .env("TVOS_POLICY_DIR", repo.join("policy"))
+        .env("TZ", "UTC")
+        .output()
+        .expect("run tvos-tv");
+    assert!(out.status.success());
+    let log =
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    let asked: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains(r#""call":"preview""#))
+        .collect();
+    assert_eq!(asked.len(), 1, "once, where focus rested: {asked:?}");
+    assert!(
+        asked[0].contains(r#""channel":"copper-sport""#),
+        "{}",
+        asked[0]
+    );
+    assert!(
+        asked[0].contains(r#""rect":{"x":1344,"y":96,"w":480,"h":270}"#),
+        "{}",
+        asked[0]
+    );
+}

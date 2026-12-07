@@ -36,9 +36,10 @@ struct Call {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum CallKind {
-    /// For tune number `tune` of the session.
+    /// For tune number `tune` of the session, or of the preview.
     Resolve {
         tune: u64,
+        preview: bool,
     },
     Refresh,
 }
@@ -74,6 +75,8 @@ pub(super) struct LiveView {
     /// Providers to ask to publish again, one after the other.
     refresh_queue: VecDeque<String>,
     pub(super) session: Option<Session>,
+    /// The TV app's preview (`preview.rs`).
+    pub(super) preview: PreviewView,
     /// Logos, decoded, by path (`None`: it didn't load, or is loading).
     logos: HashMap<String, Option<slint::Image>>,
     /// The minute Home's On now row was made at (its progress bars move
@@ -91,6 +94,7 @@ impl Default for LiveView {
             next_call: 0,
             refresh_queue: VecDeque::new(),
             session: None,
+            preview: PreviewView::default(),
             logos: HashMap::new(),
             on_now_minute: 0,
         }
@@ -318,11 +322,18 @@ impl Shell {
         };
         let call = self.live.calls.remove(k);
         match (call.kind, req) {
-            (CallKind::Resolve { tune }, AppRequest::ChannelResolved { stream, error, .. }) => {
+            (
+                CallKind::Resolve { tune, preview },
+                AppRequest::ChannelResolved { stream, error, .. },
+            ) => {
                 let r = stream.ok_or_else(|| {
                     error.unwrap_or_else(|| "The channel's app gave no stream".into())
                 });
-                self.resolved(tune, r);
+                if preview {
+                    self.preview_resolved(tune, r);
+                } else {
+                    self.resolved(tune, r);
+                }
             }
             (CallKind::Refresh, AppRequest::LineupRefreshed { error, .. }) => {
                 if let Some(e) = error {
@@ -348,7 +359,11 @@ impl Shell {
         for c in &late {
             log::warn!("live: {} didn't answer {:?} in time", c.provider, c.kind);
             match c.kind {
-                CallKind::Resolve { tune } => {
+                CallKind::Resolve {
+                    tune,
+                    preview: true,
+                } => self.preview_resolved(tune, Err("The channel's app didn't answer".into())),
+                CallKind::Resolve { tune, .. } => {
                     self.resolved(tune, Err("The channel's app didn't answer".into()))
                 }
                 CallKind::Refresh => self.next_refresh(),
@@ -405,7 +420,11 @@ impl Shell {
             self.live.calls = keep;
             for c in gone {
                 match c.kind {
-                    CallKind::Resolve { tune } => {
+                    CallKind::Resolve {
+                        tune,
+                        preview: true,
+                    } => self.preview_resolved(tune, Err("The channel's app stopped".into())),
+                    CallKind::Resolve { tune, .. } => {
                         self.resolved(tune, Err("The channel's app stopped".into()))
                     }
                     CallKind::Refresh => self.next_refresh(),
@@ -472,8 +491,27 @@ impl Shell {
 
     // ---------------------------------------------------- watching ----
 
+    /// Ask provider `id` where `channel` plays, for preview `tune`.
+    pub(super) fn ask_provider_for_preview(
+        &mut self,
+        id: &str,
+        tune: u64,
+        channel: String,
+    ) -> bool {
+        self.call_provider(
+            id,
+            CallKind::Resolve {
+                tune,
+                preview: true,
+            },
+            |id| AppEvent::ResolveChannel { id, channel },
+        )
+    }
+
     /// `SystemRequest::Watch`, from the app of run `owner`.
     pub(super) fn watch(&mut self, owner: u64, channel: ChannelRef, mut zap: Vec<ChannelRef>) {
+        // Full screen now: the preview gives up the player.
+        self.preview_yield();
         zap.dedup();
         let at = match zap.iter().position(|c| *c == channel) {
             Some(i) => i,
@@ -566,9 +604,14 @@ impl Shell {
                     s.resolving = true;
                 }
                 let channel = c.channel.clone();
-                if !self.call_provider(&c.provider, CallKind::Resolve { tune }, |id| {
-                    AppEvent::ResolveChannel { id, channel }
-                }) {
+                if !self.call_provider(
+                    &c.provider,
+                    CallKind::Resolve {
+                        tune,
+                        preview: false,
+                    },
+                    |id| AppEvent::ResolveChannel { id, channel },
+                ) {
                     self.live_failed(tune, "The channel's app can't be started".into());
                 }
             }

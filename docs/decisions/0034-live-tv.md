@@ -10,9 +10,9 @@ IPTV (`tvos.iptv`, `src/apps/iptv`), which reads M3U playlists and their
 XMLTV guide. The API is documented in [docs/apps/live-tv.md](../apps/live-tv.md).
 
 Live TV was built in phases: channel providers, the app and MPEG-TS
-streams first, then HLS. Later phases are a preview of the focused
-channel in the guide, pausing live TV and DVB tuners (an Antenna app,
-another provider).
+streams first, then HLS, then the preview of the focused channel. Later
+phases are pausing live TV and DVB tuners (an Antenna app, another
+provider).
 
 ## Providers publish; the shell keeps
 
@@ -142,6 +142,38 @@ it open files or other hosts.
   in) are passed on as they are; a channel whose timestamps start over
   there may stall until the next keyframe. Said in the log.
 
+## The preview
+
+The channel focused in Live TV plays, muted, in a window at the top right
+of its screen, beside what is on it, as on Google TV.
+
+- **The app asks, the shell plays.** `SystemRequest::Preview { channel,
+  rect }`: a channel and a rectangle of the app's stage. The app asks once
+  focus has rested on a channel for 0.7 s, so that scrolling through the
+  guide opens no stream per row.
+- **When.** While that app is on screen (not under the player, the
+  keyboard, another app), the box awake, and nothing else plays. Watching
+  takes the player; back in the app, the preview plays again by itself.
+  Home, or the app closing, ends it.
+- **Muted.** `PlayerCommand::Open { muted: true }`: no sound decoded nor
+  played, no sound device opened (a receiver doesn't switch for a
+  preview), the clock is the system's.
+- **Small frames, read by the shell.** The player makes its frames at the
+  window's size (`Output`), in SDR, never on a display plane, and the
+  display doesn't switch mode or go HDR. A thread of the shell reads the
+  frame due by the media clock from the player's frame ring and draws it
+  as an image over the app's frame, its corners rounded. So it works the
+  same on every backend (KMS, a desktop window, headless), and the full
+  screen video path (decisions 0007, 0017) isn't involved. At 480x270 a
+  frame is half a megabyte to convert, 25 times a second.
+- **The same channel, the same way.** It is resolved as watching it is:
+  its stream, or its provider asked (`ResolveChannel`), without a screen
+  if need be. A channel that can't play shows its logo in the window, and
+  says nothing.
+- **One player.** The preview and watching share the player's session
+  (one title at a time). Watching a channel opens it anew, full screen
+  with sound, rather than taking over the preview's.
+
 ## The app
 
 As Google TV's Live tab, on one screen:
@@ -201,7 +233,8 @@ As Google TV's Live tab, on one screen:
 ## Not yet
 
 DASH; HLS sound in renditions of their own, and choosing the variant
-from the network's speed; a preview of the focused channel in the guide; pausing and
+from the network's speed; watching on from the preview without opening the
+channel again; pausing and
 rewinding live TV; DVB tuners; reminders and recordings; programme
 pictures from XMLTV; parental ratings that lock a channel; numbers typed
 on the remote to tune.

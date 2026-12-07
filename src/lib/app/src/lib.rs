@@ -43,7 +43,7 @@ use tvos_ipc::app::*;
 pub use tvos_ipc::app::{
     AppInfo, AppSource, Channel, ChannelKind, ChannelRef, ChannelSource, Chapter, ContentItem,
     DisplayInfo, FeaturedDetails, InputDeviceInfo, LiveChannel, LiveStream, PlayAbout, PlayRequest,
-    PlaybackProgress, PlaybackResult, PowerAction, Preferences, Programme, SystemEvent,
+    PlaybackProgress, PlaybackResult, PowerAction, Preferences, Programme, Rect, SystemEvent,
     SystemRequest, TextLayout, Tone, TrickplayImage, WireMode,
 };
 pub use tvos_ipc::Action;

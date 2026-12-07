@@ -1752,7 +1752,19 @@ struct Session {
 
 impl Session {
     /// `closed`: the title was closed meanwhile, give up.
+    #[cfg(test)]
     fn open(input: &PlayerInput, closed: Cancel, send: Emit) -> Result<Self, String> {
+        Self::open_muted(input, closed, send, false)
+    }
+
+    /// `muted`: no sound decoded nor played, no device opened; the clock
+    /// is the system's (a preview, decision 0034).
+    fn open_muted(
+        input: &PlayerInput,
+        closed: Cancel,
+        send: Emit,
+        muted: bool,
+    ) -> Result<Self, String> {
         let uri = input.uri();
         let uri = uri.as_str();
         let remote = is_remote(uri);
@@ -1837,13 +1849,19 @@ impl Session {
         let volume_policy = policy.as_ref().map(|p| p.volume.clone());
         let pcm_rates = policy.map(|p| p.pcm_rates);
         let sink = match active_sink() {
+            _ if muted => None,
             Ok(s) => s,
             Err(e) => {
                 log::warn!("sound: audiod unavailable ({e})");
                 None
             }
         };
-        let audio_format = choose_audio(&mut media, sink.as_ref(), pcm_rates.as_deref())?;
+        let audio_format = if muted {
+            log::info!("sound: muted");
+            AudioFormat::default()
+        } else {
+            choose_audio(&mut media, sink.as_ref(), pcm_rates.as_deref())?
+        };
         if audio_format.channels > 0 && sink.is_none() {
             send(PlayerEvent::Notice {
                 message: "No audio output: playing without sound".into(),
@@ -2759,6 +2777,41 @@ mod tests {
             later >= early + 40,
             "{later} frames shown after {early}: stuck after the connection dropped"
         );
+        showing.stop(s);
+    }
+
+    #[test]
+    fn a_muted_title_plays_its_picture_without_a_sound_device() {
+        let dir = std::env::temp_dir().join(format!("tvos-player-muted-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("muted.mkv");
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=320x240:rate=25:duration=4")
+            .args(["-f", "lavfi", "-i", "sine=duration=4"])
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("no ffmpeg CLI: skipped");
+            return;
+        }
+        let s = Session::open_muted(
+            &tvos_ipc::PlayerInput::container(path.to_string_lossy(), vec![]),
+            Arc::new(|| false),
+            Arc::new(|_| {}),
+            true,
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!s.info.audio_tracks.is_empty(), "the file has sound");
+        assert_eq!(s.sh.fmt().channels, 0, "none decoded for a device");
+        assert!(s.sh.sink.lock().unwrap().is_none(), "no device");
+        let (s, showing) = start(s);
+        std::thread::sleep(Duration::from_millis(1500));
+        let shown = showing.shown.load(Ordering::Relaxed);
+        assert!(shown >= 25, "{shown} frames in 1.5 s, on the system clock");
+        assert!(!s.sh.pcm_open.load(Ordering::Relaxed));
         showing.stop(s);
     }
 

@@ -230,7 +230,8 @@ fn command_loop(
                 input,
                 start_ms,
                 title: id,
-            } => open(&inner, &titles, title, input, start_ms, id),
+                muted,
+            } => open(&inner, &titles, title, input, start_ms, id, muted),
             PlayerCommand::Output {
                 width,
                 height,
@@ -355,6 +356,7 @@ fn open(
     input: PlayerInput,
     start_ms: u64,
     id: u64,
+    muted: bool,
 ) {
     let uri = input.uri();
     let closed: Cancel = {
@@ -367,7 +369,7 @@ fn open(
         state: PlaybackState::Opening,
     });
     let emit = inner.emit.clone();
-    match Session::open(&input, closed.clone(), emit) {
+    match Session::open_muted(&input, closed.clone(), emit, muted) {
         Ok(mut s) => {
             s.title = id;
             let i = &s.info;

@@ -723,6 +723,16 @@ impl Shell {
                 }
             }
             SystemRequest::RefreshLive => self.refresh_live(),
+            SystemRequest::Preview { channel, rect } => {
+                let top = self
+                    .apps
+                    .running
+                    .last()
+                    .is_some_and(|t| t.generation == generation);
+                if top {
+                    self.preview_request(generation, channel, rect);
+                }
+            }
         }
     }
 }

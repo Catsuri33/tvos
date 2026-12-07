@@ -157,6 +157,8 @@ impl Shell {
             self.toast("The player service isn't running", 2);
             return false;
         }
+        // Full screen now: the preview gives up the player.
+        self.preview_yield();
         self.load_poster(now.about.as_ref().and_then(|a| a.poster.clone()));
         self.player.now = Some(now);
         self.player.stats = None;
@@ -178,6 +180,7 @@ impl Shell {
             input,
             start_ms,
             title: self.player.title,
+            muted: false,
         });
         self.revert_mode_at = None;
         // Zapping: the player is up already, its buttons and panels close.
@@ -339,6 +342,9 @@ impl Shell {
     }
 
     pub(super) fn player_event(&mut self, ev: PlayerEvent) {
+        if self.preview_event(&ev) {
+            return;
+        }
         match ev {
             PlayerEvent::Video { path, .. } => {
                 if self.nav.screen == Screen::Player {

@@ -18,6 +18,7 @@ app.system(SystemRequest::Subscribe);
 | `Watch { channel, zap }` | Live TV ([decision 0034](../decisions/0034-live-tv.md)): play a channel with the system player, from the app on screen. Channel up and down go through `zap`, in its order. `PlaybackEnded` says when it stops, its `url` the `tv://` URI of the channel watched last. |
 | `SetFavourite { channel, favourite }` | Make a channel a favourite, or not (`viewer.json`, read with `tvos_live::Store`). |
 | `RefreshLive` | Ask the channel providers whose lineup is 12 h old or more to publish again, one after the other, without a screen. |
+| `Preview { channel, rect }` | Play a channel muted in `rect` of the app's 1920x1080 stage, over what the app draws, while the app is on screen and nothing else plays; again by itself after watching. `channel: None` ends it. |
 
 | News (`Event::System`) | |
 |---|---|

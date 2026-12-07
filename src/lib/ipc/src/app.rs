@@ -566,6 +566,14 @@ pub enum SystemRequest {
     /// Ask the channel providers whose lineup or guide is getting old to
     /// publish them again, one after the other, without a screen.
     RefreshLive,
+    /// Play `channel` muted in `rect` of the app's stage (1920x1080), over
+    /// what the app draws, while the app is on screen and nothing else
+    /// plays (`None`: no preview). Live TV's guide.
+    Preview {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<ChannelRef>,
+        rect: Rect,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -934,6 +942,15 @@ mod tests {
                 favourite: true,
             }),
             AppRequest::System(SystemRequest::RefreshLive),
+            AppRequest::System(SystemRequest::Preview {
+                channel: None,
+                rect: Rect {
+                    x: 1344,
+                    y: 96,
+                    w: 480,
+                    h: 270,
+                },
+            }),
         ];
         for r in requests {
             let line = serde_json::to_string(&r).unwrap();

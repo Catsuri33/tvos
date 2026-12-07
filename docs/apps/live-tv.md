@@ -133,6 +133,7 @@ If the viewer opens the app meanwhile, that run comes on screen and gets
 
 ## For system apps
 
-Live TV itself uses the [system API](system.md): `Watch`, `SetFavourite`
+Live TV itself uses the [system API](system.md): `Watch`, `SetFavourite`,
+`Preview`
 and `RefreshLive`, and the `LiveTv` news. It reads what was published
 with `tvos_live::Store`.

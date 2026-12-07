@@ -1419,7 +1419,11 @@ mod tests {
         n.open_player();
         assert_eq!(n.handle(Action::ChannelUp, &c), vec![Effect::Zap(1)]);
         assert_eq!(n.handle(Action::ChannelDown, &c), vec![Effect::Zap(-1)]);
-        assert_eq!(n.handle(Action::Down, &c), vec![Effect::PlayerControls], "Down doesn't zap");
+        assert_eq!(
+            n.handle(Action::Down, &c),
+            vec![Effect::PlayerControls],
+            "Down doesn't zap"
+        );
         assert_eq!(n.handle(Action::Right, &c), vec![Effect::PlayerControls]);
         assert_eq!(
             n.handle(Action::PlayPause, &c),
@@ -1439,7 +1443,11 @@ mod tests {
         assert_eq!(n.live_guide, None);
         assert_eq!(n.screen, Screen::Player, "Back closes the list only");
         // Up: the buttons, where the channel keys still zap.
-        assert_eq!(n.handle(Action::Up, &c), vec![Effect::PlayerControls], "Up doesn't zap");
+        assert_eq!(
+            n.handle(Action::Up, &c),
+            vec![Effect::PlayerControls],
+            "Up doesn't zap"
+        );
         assert!(n.player_button.is_some());
         assert_eq!(n.handle(Action::ChannelUp, &c), vec![Effect::Zap(1)]);
         assert_eq!(n.handle(Action::Down, &c), vec![Effect::Moved]);

@@ -145,6 +145,10 @@ pub enum PlayerCommand {
         /// (still on their way when it opened another) are told apart.
         #[serde(default, skip_serializing_if = "is_zero")]
         title: u64,
+        /// No sound: none decoded, no device opened (live TV's preview,
+        /// decision 0034).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        muted: bool,
     },
     /// A custom input's subtitle list is now this one (see `CustomInput`):
     /// tracks no longer listed go, new ones are read, the one shown stays if
@@ -1400,6 +1404,7 @@ mod tests {
             input: PlayerInput::container("https://x/a.mkv", vec![("A".into(), "b".into())]),
             start_ms: 0,
             title: 0,
+            muted: false,
         };
         let json = serde_json::to_string(&c).unwrap();
         assert_eq!(
@@ -1415,9 +1420,18 @@ mod tests {
             input: PlayerInput::container("/a.mkv", vec![]),
             start_ms: 0,
             title: 7,
+            muted: false,
         })
         .unwrap();
         assert!(json.ends_with(r#""title":7}"#), "{json}");
+        let json = serde_json::to_string(&PlayerCommand::Open {
+            input: PlayerInput::live("http://x/live.ts", vec![]),
+            start_ms: 0,
+            title: 8,
+            muted: true,
+        })
+        .unwrap();
+        assert!(json.ends_with(r#""title":8,"muted":true}"#), "{json}");
         let ev: PlayerEvent = serde_json::from_str(
             r#"{"type":"progress","position_ms":1,"duration_ms":2,"paused":true,"title":7}"#,
         )
