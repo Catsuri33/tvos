@@ -4,6 +4,11 @@
 //!
 //! Reading never blocks on the network itself, only on the buffer, so
 //! giving up (`cancel`) is immediate whatever the server does.
+//!
+//! A live stream ([`Stream::open_live`], an endless MPEG-TS) has no length
+//! and no ranges: it is read as it comes, and a connection that drops is
+//! opened again on the stream as it is then (what aired meanwhile is
+//! missed, the demuxer picks up at the next packet).
 
 use crate::{builder, with, Headers};
 use std::collections::VecDeque;
@@ -56,6 +61,8 @@ impl State {
 
 struct Inner {
     url: String,
+    /// An endless stream: no ranges, its end is a dropped connection.
+    live: bool,
     headers: Headers,
     agent: ureq::Agent,
     state: Mutex<State>,
@@ -74,8 +81,19 @@ impl Stream {
     /// Open and wait for the first bytes, so that a wrong address or an
     /// expired sign-in fails here, with its reason.
     pub fn open(url: &str, headers: Headers, cancel: Cancel) -> Result<Self, String> {
+        Self::start(url, headers, cancel, false)
+    }
+
+    /// A live stream: read as it comes, never by range; seeking only moves
+    /// within what is buffered.
+    pub fn open_live(url: &str, headers: Headers, cancel: Cancel) -> Result<Self, String> {
+        Self::start(url, headers, cancel, true)
+    }
+
+    fn start(url: &str, headers: Headers, cancel: Cancel, live: bool) -> Result<Self, String> {
         let inner = Arc::new(Inner {
             url: url.into(),
+            live,
             headers,
             agent: builder(Duration::from_secs(5))
                 .timeout_read(STALL)
@@ -126,7 +144,15 @@ impl Stream {
         let mut st = self.inner.state.lock().unwrap();
         let near = pos >= st.start && pos <= st.end() + SKIP && !matches!(st.done, Some(Err(_)));
         let past_end = st.len.is_some_and(|l| pos >= l);
-        if near {
+        if self.inner.live && !near {
+            // Nothing else of a live stream can be had: as near as it gets.
+            log::info!(
+                "http: live stream: a seek to {pos} kept within {}..{}",
+                st.start,
+                st.end()
+            );
+            st.pos = pos.clamp(st.start, st.end());
+        } else if near {
             st.pos = pos;
             st.trim();
         } else if past_end {
@@ -249,10 +275,13 @@ impl Inner {
             }
             st.end()
         };
-        let resp = match with(self.agent.get(&self.url), &self.headers)
-            .set("Range", &format!("bytes={from}-"))
-            .call()
-        {
+        let req = with(self.agent.get(&self.url), &self.headers);
+        let req = if self.live {
+            req
+        } else {
+            req.set("Range", &format!("bytes={from}-"))
+        };
+        let resp = match req.call() {
             Ok(r) => r,
             Err(ureq::Error::Status(416, _)) => return Stop::End,
             Err(ureq::Error::Status(401 | 403, _)) => {
@@ -270,6 +299,8 @@ impl Inner {
             Err(e) => return Stop::Retry(crate::Error::from(e).to_string()),
         };
         let total = match resp.status() {
+            // Whatever it sends follows what was read before.
+            _ if self.live => None,
             206 => {
                 let Some((start, total)) = resp.header("Content-Range").and_then(content_range)
                 else {
@@ -301,6 +332,9 @@ impl Inner {
             let mut st = self.state.lock().unwrap();
             if st.generation != generation || st.closed {
                 return Stop::Replaced;
+            }
+            if n == 0 && self.live {
+                return Stop::Retry("the stream ended".into());
             }
             if n == 0 {
                 return match st.len {
@@ -497,6 +531,46 @@ mod tests {
         stop.store(true, Ordering::SeqCst);
         assert_eq!(t.join().unwrap().as_deref(), Some("stopped"));
         assert!(at.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_live_stream_goes_on_over_dropped_connections() {
+        // Each connection sends the next 100 kB of an endless stream, no
+        // length, then closes. Asked by range, it fails the test.
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/live.ts", l.local_addr().unwrap());
+        let ranged = Arc::new(AtomicBool::new(false));
+        let r = ranged.clone();
+        std::thread::spawn(move || {
+            for (n, s) in l.incoming().enumerate() {
+                let mut s = s.unwrap();
+                for line in BufReader::new(s.try_clone().unwrap()).lines() {
+                    let Ok(line) = line else { return };
+                    if line.is_empty() {
+                        break;
+                    }
+                    if line.to_ascii_lowercase().starts_with("range:") {
+                        r.store(true, Ordering::SeqCst);
+                    }
+                }
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+                let _ = s.write_all(&vec![n as u8; 100_000]);
+            }
+        });
+        let mut s = Stream::open_live(&url, vec![], never()).unwrap();
+        assert_eq!(s.size(), None);
+        let got = read_n(&mut s, 350_000);
+        assert_eq!(got.len(), 350_000, "not an end");
+        assert_eq!(got[0], 0);
+        assert_eq!(got[349_999], 3, "the fourth connection");
+        assert!(!ranged.load(Ordering::SeqCst), "never by range");
+        // Back within the buffer works; far ahead stays at its end.
+        s.seek(300_000);
+        assert_eq!(read_n(&mut s, 1)[0], 3);
+        s.seek(1 << 40);
+        let at = s.position();
+        let end = s.inner.state.lock().unwrap().end();
+        assert!(at > 300_001 && at <= end, "kept within what is buffered");
     }
 
     #[test]

@@ -35,6 +35,12 @@ KEY_INFO = "info"
 KEY_SUBTITLE = "tracks"
 KEY_AUDIO = "tracks"
 KEY_LANGUAGE = "tracks"
+KEY_CHANNELUP = "channel-up"
+KEY_CHANNELDOWN = "channel-down"
+KEY_PAGEUP = "channel-up"
+KEY_PAGEDOWN = "channel-down"
+KEY_EPG = "guide"
+KEY_PROGRAM = "guide"
 
 [repeat]
 # Held keys repeat at 8 steps per second after this delay.

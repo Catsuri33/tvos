@@ -32,10 +32,16 @@ pub enum Action {
     /// The remote's Subtitle or Audio key: the player's audio and
     /// subtitle tracks.
     Tracks,
+    /// The remote's Channel + and Channel − keys (Page Up and Page Down on
+    /// a keyboard): the next and the previous channel while live TV plays.
+    ChannelUp,
+    ChannelDown,
+    /// The remote's Guide (EPG) key: the channel list over live TV.
+    Guide,
 }
 
 impl Action {
-    pub const ALL: [Action; 20] = [
+    pub const ALL: [Action; 23] = [
         Action::Up,
         Action::Down,
         Action::Left,
@@ -56,6 +62,9 @@ impl Action {
         Action::Power,
         Action::Info,
         Action::Tracks,
+        Action::ChannelUp,
+        Action::ChannelDown,
+        Action::Guide,
     ];
 
     pub fn name(self) -> &'static str {
@@ -80,6 +89,9 @@ impl Action {
             Action::Power => "power",
             Action::Info => "info",
             Action::Tracks => "tracks",
+            Action::ChannelUp => "channel-up",
+            Action::ChannelDown => "channel-down",
+            Action::Guide => "guide",
         }
     }
 
@@ -198,6 +210,10 @@ pub enum PlayerInput {
         uri: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         headers: Vec<(String, String)>,
+        /// A live stream (live TV, decision 0034): read as it comes, with
+        /// no end and no seeking back further than what is buffered.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        live: bool,
     },
     /// The consumer says where the video, each audio track and each
     /// subtitle track come from, and which is what.
@@ -209,6 +225,16 @@ impl PlayerInput {
         Self::Container {
             uri: uri.into(),
             headers,
+            live: false,
+        }
+    }
+
+    /// A live stream at `uri` (an endless MPEG-TS over HTTP).
+    pub fn live(uri: impl Into<String>, headers: Vec<(String, String)>) -> Self {
+        Self::Container {
+            uri: uri.into(),
+            headers,
+            live: true,
         }
     }
 

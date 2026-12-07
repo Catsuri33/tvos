@@ -129,6 +129,12 @@ const KEY_NAMES: &[(u16, &str)] = &[
     (0x172, "KEY_SUBTITLE"),
     (0x188, "KEY_AUDIO"),
     (0x161, "KEY_SELECT"),
+    (104, "KEY_PAGEUP"),
+    (109, "KEY_PAGEDOWN"),
+    (0x16a, "KEY_PROGRAM"),
+    (0x16d, "KEY_EPG"),
+    (0x192, "KEY_CHANNELUP"),
+    (0x193, "KEY_CHANNELDOWN"),
     // Game controllers. Positional names: SOUTH is the bottom face button
     // (A on Xbox, Cross on PlayStation). Generic HID joysticks number
     // their buttons from TRIGGER instead.

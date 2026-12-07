@@ -161,6 +161,8 @@ struct Shared {
     /// volume, 1.0 when the receiver or TV has the volume.
     gain: AtomicU32,
     has_video: bool,
+    /// A live stream (decision 0034): it starts at its first picture.
+    live: bool,
     /// The decoder's latest description (refreshed as it decodes: GPU or
     /// not is only known once frames come out).
     details: Mutex<Option<tvos_av::Info>>,
@@ -477,6 +479,10 @@ fn make_ring(
 fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
     let mut out_size: Option<OutSize> = None;
     let mut preroll_us = i64::MIN;
+    // A live stream joined between two keyframes starts at the first
+    // picture: sound before it goes, and the clock starts there, rather
+    // than show black over sound until the next keyframe.
+    let mut wait_picture = sh.live && sh.has_video;
     let mut gen = sh.generation.load(Ordering::Relaxed);
     let fps = media.info().fps;
     let frame_us = if fps.0 > 0 {
@@ -650,6 +656,24 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 let pts = pts.unwrap_or(preroll_us.max(0));
                 if pts + frame_us / 2 < preroll_us {
                     continue; // before the seek target: decoded only to get there
+                }
+                if wait_picture {
+                    wait_picture = false;
+                    preroll_us = pts;
+                    let mut clock = sh.clock.lock().unwrap();
+                    let now = mono_ns();
+                    if clock.at(now) < pts * 1000 {
+                        log::info!(
+                            "live: the first picture is at {} ms: starts there",
+                            pts / 1000
+                        );
+                        let c = ClockPoint {
+                            media_ns: pts * 1000,
+                            mono_ns: now,
+                            rate: clock.rate,
+                        };
+                        sh.publish_clock(&mut clock, c);
+                    }
                 }
                 // Already late while playing: converting it would only make
                 // the next ones later and starve the sound (the same thread
@@ -843,7 +867,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
             Ok(Frame::Audio(pts)) => {
                 let f = sh.fmt();
                 let Ok(samples) = media.audio() else { continue };
-                if f.channels == 0 || samples.is_empty() {
+                if f.channels == 0 || samples.is_empty() || wait_picture {
                     continue;
                 }
                 let mut pts = pts.unwrap_or(preroll_us.max(0));
@@ -1553,6 +1577,49 @@ impl tvos_av::Source for Remote {
     }
 }
 
+/// A live stream comes at its own pace: buffered this long before it
+/// opens, so that frames aren't late from the start and a stall of the
+/// network isn't one on screen (decision 0034).
+const LIVE_PREROLL: Duration = Duration::from_millis(2000);
+
+/// What a live stream refused for being HLS tells the viewer.
+pub const HLS_NOT_YET: &str = "This channel uses HLS, which TV OS can't play yet";
+
+/// A live address that answers with a playlist (HLS: `#EXTM3U`) rather
+/// than the stream: refused now, rather than read again and again (each
+/// answer ends, and a live stream reconnects when it ends).
+fn refuse_playlist(s: &mut Stream) -> Result<(), String> {
+    let mut head = [0u8; 16];
+    let mut n = 0;
+    while n < 7 {
+        match s.read(&mut head[n..])? {
+            0 => break,
+            k => n += k,
+        }
+    }
+    // Back to the start: it is within the buffer.
+    s.seek(0);
+    let text = String::from_utf8_lossy(&head[..n]);
+    if text.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U") {
+        log::warn!("live: the address answered an HLS playlist: not played yet");
+        return Err(HLS_NOT_YET.into());
+    }
+    Ok(())
+}
+
+/// Let a live stream buffer (its thread reads meanwhile), unless the
+/// title is closed.
+fn live_preroll(closed: &Cancel) -> Result<(), String> {
+    let until = std::time::Instant::now() + LIVE_PREROLL;
+    while std::time::Instant::now() < until {
+        if closed() {
+            return Err("stopped".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
 fn is_remote(uri: &str) -> bool {
     uri.starts_with("http://") || uri.starts_with("https://")
 }
@@ -1659,9 +1726,16 @@ impl Session {
         let remote = is_remote(uri);
         let path = uri.strip_prefix("file://").unwrap_or(uri);
         let mut media = match input {
-            PlayerInput::Container { headers, .. } => {
+            PlayerInput::Container { headers, live, .. } => {
                 let media = if remote {
-                    let stream = Stream::open(uri, headers.clone(), closed.clone())?;
+                    let stream = if *live {
+                        let mut s = Stream::open_live(uri, headers.clone(), closed.clone())?;
+                        refuse_playlist(&mut s)?;
+                        live_preroll(&closed)?;
+                        s
+                    } else {
+                        Stream::open(uri, headers.clone(), closed.clone())?
+                    };
                     Media::open_source(
                         Box::new(Remote {
                             stream,
@@ -1824,6 +1898,7 @@ impl Session {
             gain: AtomicU32::new(gain.to_bits()),
             output: Mutex::new(sink.clone()),
             has_video: i.video.is_some(),
+            live: matches!(input, PlayerInput::Container { live: true, .. }),
             details: Mutex::new(None),
             pcm_delay_us: AtomicI64::new(0),
             pcm_open: AtomicBool::new(false),
@@ -1936,7 +2011,9 @@ impl Session {
             TrackReq::Subtitle(Some(id)) => id >= tvos_av::EXTERNAL,
             TrackReq::Audio(..) | TrackReq::Output => false,
         };
-        let seek = !(self.no_timestamps && reads_nothing);
+        // Live: nothing to seek back to; the new track follows from what is
+        // decoded next.
+        let seek = !(self.no_timestamps && reads_nothing) && !self.sh.live;
         self.sh.track_req.lock().unwrap().push(req);
         if seek {
             let pos = self.position_ms();
@@ -1945,6 +2022,10 @@ impl Session {
     }
 
     fn seek(&mut self, ms: u64) {
+        if self.sh.live {
+            log::info!("live: no seeking in a live stream");
+            return;
+        }
         let to = match self.duration_us {
             Some(d) => (ms as i64 * 1000).min(d),
             None => ms as i64 * 1000,
@@ -2408,9 +2489,10 @@ mod tests {
             delay_ms: 0,
         });
         *sh.out_size.lock().unwrap() = Some((320, 240, DynamicRange::Sdr, false));
-        assert!(wait(
-            || sh.pcm_open.load(Ordering::Relaxed) && sh.ring.lock().unwrap().is_some()
-        ));
+        // A device for the sound, if there is any.
+        assert!(wait(|| (sh.pcm_open.load(Ordering::Relaxed)
+            || sh.fmt().channels == 0)
+            && sh.ring.lock().unwrap().is_some()));
         // The ring and the sound queue fill before Play.
         std::thread::sleep(Duration::from_millis(300));
         let shown = Arc::new(AtomicU64::new(0));
@@ -2539,6 +2621,141 @@ mod tests {
         assert!(wait(|| s.sh.audio_clock.load(Ordering::Relaxed)));
         assert!(start.elapsed().as_millis() as u64 + p >= 1400);
         showing.stop(s);
+    }
+
+    /// Serve `ts` as a live channel does: at its pace, no length, joined
+    /// mid-stream. The first connection drops after `drop_after` bytes;
+    /// the next goes on a second of the stream later (what aired meanwhile
+    /// is missed).
+    fn serve_live(ts: Vec<u8>, secs: f64, drop_after: usize) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/live.ts", l.local_addr().unwrap());
+        let rate = (ts.len() as f64 / secs) as usize;
+        std::thread::spawn(move || {
+            // Joined a little after a keyframe, on a packet boundary.
+            let mut at = 188 * 50;
+            for (n, s) in l.incoming().enumerate() {
+                let Ok(mut s) = s else { return };
+                for line in BufReader::new(s.try_clone().unwrap()).lines() {
+                    if line.map_or(true, |l| l.is_empty()) {
+                        break;
+                    }
+                }
+                if n > 0 {
+                    at += rate / 188 * 188;
+                }
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n\r\n");
+                let mut sent = 0;
+                // A burst first, as a server's own buffer gives, then
+                // tenths of a second at its pace.
+                let chunk = rate / 10 / 188 * 188;
+                while at < ts.len() {
+                    let n = if sent == 0 { chunk * 5 } else { chunk };
+                    let end = (at + n).min(ts.len());
+                    if s.write_all(&ts[at..end]).is_err() {
+                        return;
+                    }
+                    sent += end - at;
+                    at = end;
+                    if n > 0 && sent >= drop_after && drop_after > 0 && at < ts.len() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if at >= ts.len() {
+                    return;
+                }
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_live_stream_plays_as_it_comes_and_over_a_dropped_connection() {
+        let dir = std::env::temp_dir().join(format!("tvos-player-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("live.ts");
+        // Timestamps far from 0, as a channel's are. Video only: ALSA's
+        // null device takes all the sound queued at once and says none is
+        // left to play, which runs the clock ahead of a stream that comes
+        // at its own pace (a real device says how much it holds).
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=320x240:rate=25:duration=8")
+            // Its headers at every keyframe, as a broadcast has them: the
+            // stream is joined in the middle.
+            .args(["-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p"])
+            .args(["-x264-params", "repeat-headers=1"])
+            .args(["-output_ts_offset", "3600", "-f", "mpegts"])
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("no ffmpeg CLI with libx264: skipped");
+            return;
+        }
+        let ts = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        // Dropped about 2.5 s in.
+        let url = serve_live(ts.clone(), 8.0, ts.len() * 25 / 80);
+        let s = Session::open(
+            &tvos_ipc::PlayerInput::live(url, vec![]),
+            Arc::new(|| false),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        assert_eq!(s.info.duration_ms, 0, "a stream has no length");
+        let (s, showing) = start(s);
+        std::thread::sleep(Duration::from_millis(1500));
+        let early = showing.shown.load(Ordering::Relaxed);
+        assert!(early >= 20, "{early} frames shown in 1.5 s");
+        // Past the dropped connection: it goes on.
+        std::thread::sleep(Duration::from_millis(3000));
+        let later = showing.shown.load(Ordering::Relaxed);
+        assert!(
+            later >= early + 40,
+            "{later} frames shown after {early}: stuck after the connection dropped"
+        );
+        showing.stop(s);
+    }
+
+    #[test]
+    fn a_live_address_that_answers_a_playlist_is_refused_at_once() {
+        use std::io::{BufRead, BufReader, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/dir", l.local_addr().unwrap());
+        let hits = Arc::new(AtomicU64::new(0));
+        let h = hits.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { return };
+                for line in BufReader::new(s.try_clone().unwrap()).lines() {
+                    if line.map_or(true, |l| l.is_empty()) {
+                        break;
+                    }
+                }
+                h.fetch_add(1, Ordering::SeqCst);
+                // HLS with a non-standard type, as some servers send it.
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg1.ts\n",
+                );
+            }
+        });
+        let start = Instant::now();
+        let r = Session::open(
+            &tvos_ipc::PlayerInput::live(url, vec![]),
+            Arc::new(|| false),
+            Arc::new(|_| {}),
+        );
+        assert_eq!(r.err().as_deref(), Some(super::HLS_NOT_YET));
+        assert!(start.elapsed() < Duration::from_secs(2), "not after the pre-roll");
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            hits.load(Ordering::SeqCst) <= 2,
+            "asked {} times: it must not be read again and again",
+            hits.load(Ordering::SeqCst)
+        );
     }
 
     #[test]

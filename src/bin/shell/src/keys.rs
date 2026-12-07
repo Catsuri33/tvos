@@ -34,6 +34,10 @@ pub fn desktop_key(
         Some(Action::Home)
     } else if is(Key::Menu) {
         Some(Action::Menu)
+    } else if is(Key::PageUp) {
+        Some(Action::ChannelUp)
+    } else if is(Key::PageDown) {
+        Some(Action::ChannelDown)
     } else {
         glyph.and_then(|ch| match ch {
             ' ' => Some(Action::PlayPause),

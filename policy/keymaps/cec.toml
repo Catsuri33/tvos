@@ -14,6 +14,8 @@
 "10" = "menu"        # Media Top Menu
 "11" = "menu"        # Media Context Sensitive Menu
 "2b" = "ok"          # Enter
+"30" = "channel-up"  # Channel Up
+"31" = "channel-down" # Channel Down
 "35" = "info"        # Display Information
 "41" = "volume-up"
 "42" = "volume-down"
@@ -24,6 +26,7 @@
 "48" = "rewind"
 "49" = "fast-forward"
 "51" = "tracks"      # Sub Picture
+"53" = "guide"       # Electronic Program Guide
 "60" = "play"        # Play Function
 "61" = "play-pause"  # Pause-Play Function
 "64" = "stop"        # Stop Function
