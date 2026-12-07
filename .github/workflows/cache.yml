@@ -1,0 +1,39 @@
+# Keep the build caches warm on main, where every tag can restore them
+# (GitHub doesn't let a tag restore another tag's caches): Buildroot's
+# downloads and each board's compiler cache. See build.yml.
+#
+# Runs when something the images are built from changes, once a week so
+# GitHub doesn't evict caches unused for 7 days, and by hand (Actions >
+# Warm build caches > Run workflow), e.g. right before tagging.
+name: Warm build caches
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - buildroot
+      - external/**
+      - src/Cargo.lock
+      - tools/configure.sh
+      - .github/workflows/build.yml
+      - .github/workflows/cache.yml
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+
+# One at a time on main; a newer push waits rather than cancelling a build
+# that is about to save its cache.
+concurrency:
+  group: cache-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  # To delete the caches each run replaces.
+  actions: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      warm-caches: true

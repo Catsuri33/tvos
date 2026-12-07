@@ -5,6 +5,8 @@
 # plus external/configs/dev.fragment (boot logs on screen and on the data
 # partition, a root shell on the serial port), built in its own
 # output/<board>-dev. TVOS_OUT overrides the output directory.
+# TVOS_FRAGMENTS adds fragments of its own, last (space-separated paths,
+# relative to the repository): CI sets external/configs/ccache.fragment.
 #   tools/configure.sh <board>
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,7 +21,12 @@ if [ "$BOARD" != "$BASE" ]; then
     [ "$BASE" = qemu ] && { echo "qemu has no -dev variant: it already has a serial shell and shows everything there (just run-qemu)"; exit 1; }
     DEV="$CONFIGS/dev.fragment"
 fi
+EXTRA=""
+for f in ${TVOS_FRAGMENTS:-}; do
+    [ -f "$ROOT/$f" ] || { echo "no fragment '$f'"; exit 1; }
+    EXTRA="$EXTRA $ROOT/$f"
+done
 mkdir -p "$OUT"
 # shellcheck disable=SC2086
-cat "$CONFIGS/common.fragment" "$DEFCONFIG" $DEV > "$OUT/tvos.defconfig"
+cat "$CONFIGS/common.fragment" "$DEFCONFIG" $DEV $EXTRA > "$OUT/tvos.defconfig"
 exec make -C "$ROOT/buildroot" BR2_EXTERNAL="$ROOT/external" O="$OUT" BR2_DEFCONFIG="$OUT/tvos.defconfig" defconfig

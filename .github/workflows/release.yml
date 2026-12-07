@@ -24,83 +24,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The images, from build.yml, with main's download and compiler caches
+  # (a tag can't save caches another tag could use: cache.yml keeps them).
   build:
-    name: Build ${{ matrix.board }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        board: [intel, amd, qemu]
-    env:
-      BR2_DL_DIR: ${{ github.workspace }}/dl
-    steps:
-      # A Buildroot output is ~12 GB plus the downloads; the runner's
-      # preinstalled SDKs take most of its disk.
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /usr/local/share/boost /opt/hostedtoolcache/CodeQL "$AGENT_TOOLSDIRECTORY"
-          sudo docker image prune --all --force >/dev/null || true
-          df -h /
-
-      - name: Check out (with Buildroot)
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      # Buildroot's host requirements (manual, "System requirements").
-      - name: Install host packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential bc bzip2 cpio diffutils file findutils gzip \
-            patch perl python3 rsync sed tar unzip wget xz-utils zstd
-
-      # Source tarballs (FFmpeg, the kernel, Rust, ...) shared across tags.
-      - name: Cache downloads
-        uses: actions/cache@v4
-        with:
-          path: dl
-          key: dl-${{ matrix.board }}-${{ hashFiles('.gitmodules', 'external/configs/**', 'external/package/**') }}
-          restore-keys: |
-            dl-${{ matrix.board }}-
-            dl-
-
-      - name: Configure
-        run: tools/configure.sh ${{ matrix.board }}
-
-      - name: Build
-        run: make -C output/${{ matrix.board }}
-
-      - name: Package
-        run: |
-          set -eu
-          board=${{ matrix.board }}
-          tag=${{ github.ref_name }}
-          images=output/$board/images
-          mkdir -p dist
-          if [ "$board" = qemu ]; then
-            # The simulated TV's EDID and the firmware are built into the
-            # kernel: these four files are the whole box.
-            name="tvos-$tag-qemu.tar.zst"
-            tar -C "$images" --zstd -cf "dist/$name" \
-              --transform "s|^|tvos-$tag-qemu/|" \
-              bzImage rootfs.squashfs data.ext4 run-qemu.sh
-          else
-            name="tvos-$tag-$board.img.xz"
-            xz -T0 -9 -c "$images/disk.img" > "dist/$name"
-          fi
-          (cd dist && sha256sum "$name" > "$name.sha256")
-          ls -lh dist
-
-      - name: Keep the image for the release job
-        uses: actions/upload-artifact@v4
-        with:
-          name: image-${{ matrix.board }}
-          path: dist/*
-          retention-days: 7
-          compression-level: 0
+    uses: ./.github/workflows/build.yml
+    with:
+      upload: true
 
   release:
     name: Publish release

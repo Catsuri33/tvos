@@ -1,0 +1,246 @@
+# Build every board's release image with Buildroot. Called by release.yml
+# (on a tag) and cache.yml (on main).
+#
+# Two caches make a build fast:
+#
+#   dl-<buildroot>-<inputs>   Buildroot's downloads for every board, the
+#                             crates of src/Cargo.lock included (cargo
+#                             fetches them into dl/br-cargo-home).
+#   ccache-<board>-<run>      the compiler cache: every C and C++ compile,
+#                             the kernel's included.
+#
+# GitHub lets a run restore caches made on its own branch or tag, or on
+# the default branch, never another tag's. So only runs on main save
+# them (cache.yml, `warm-caches`), and every tag restores main's. A run
+# that finds nothing still builds; it just downloads and compiles it all.
+name: Build images
+
+on:
+  workflow_call:
+    inputs:
+      warm-caches:
+        description: Save the download and compiler caches (main only).
+        type: boolean
+        default: false
+      upload:
+        description: Keep the images as artifacts for a release job.
+        type: boolean
+        default: false
+
+jobs:
+  keys:
+    name: Cache keys
+    runs-on: ubuntu-24.04
+    outputs:
+      dl: ${{ steps.keys.outputs.dl }}
+      dl-prefix: ${{ steps.keys.outputs.dl-prefix }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Buildroot commit is the submodule's entry in the tree; a new
+      # Buildroot starts a new download cache, so old tarballs don't pile up.
+      - name: Compute
+        id: keys
+        run: |
+          set -eu
+          br=$(git rev-parse --short=12 HEAD:buildroot)
+          echo "dl-prefix=dl-$br-" >> "$GITHUB_OUTPUT"
+          echo "dl=dl-$br-${{ hashFiles('external/configs/**', 'external/package/**', 'external/board/*/firmware.list', 'src/Cargo.lock') }}" >> "$GITHUB_OUTPUT"
+
+  # One download for the three boards (they share most of it: the
+  # toolchain, the kernel, linux-firmware, Rust, the crates), so the cache
+  # holds one copy. Runs on main only, and only when the inputs changed.
+  download:
+    name: Download sources
+    needs: keys
+    if: inputs.warm-caches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BR2_DL_DIR: ${{ github.workspace }}/dl
+    steps:
+      - name: Look for this exact cache
+        id: exact
+        uses: actions/cache/restore@v4
+        with:
+          path: dl
+          key: ${{ needs.keys.outputs.dl }}
+          lookup-only: true
+
+      - name: Check out (with Buildroot)
+        if: steps.exact.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Restore the previous downloads of this Buildroot
+        if: steps.exact.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: dl
+          key: ${{ needs.keys.outputs.dl }}
+          restore-keys: ${{ needs.keys.outputs.dl-prefix }}
+
+      - name: Install host packages
+        if: steps.exact.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bzip2 cpio diffutils file findutils gzip \
+            patch perl python3 rsync sed tar unzip wget xz-utils zstd
+
+      # `make source` fetches every package's sources but not the crates:
+      # the tvos package is a local tree, and cargo fetches them when it
+      # builds. Buildroot's own cargo fetches them here, into the cargo home
+      # its builds use (dl/br-cargo-home), so they find them.
+      - name: Download
+        if: steps.exact.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          for board in intel amd qemu; do
+            tools/configure.sh "$board"
+            make -C "output/$board" source
+          done
+          make -C output/qemu host-rustc
+          CARGO_HOME="$BR2_DL_DIR/br-cargo-home" output/qemu/host/bin/cargo \
+            fetch --locked --manifest-path src/Cargo.toml
+          du -sh dl
+
+      - name: Save
+        if: steps.exact.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: dl
+          key: ${{ needs.keys.outputs.dl }}
+
+      # Keep only the new one: the older ones would only push the compiler
+      # caches out of the repository's cache space.
+      - name: Delete older download caches
+        if: steps.exact.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEEP: ${{ needs.keys.outputs.dl }}
+        run: |
+          gh cache list --key dl- --limit 100 --json key --jq ".[].key | select(. != \"$KEEP\")" \
+            | xargs -r -n1 gh cache delete || true
+
+  build:
+    name: Build ${{ matrix.board }}
+    needs: [keys, download]
+    # `download` is skipped outside main.
+    if: ${{ !cancelled() && needs.keys.result == 'success' && needs.download.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [intel, amd, qemu]
+    env:
+      BR2_DL_DIR: ${{ github.workspace }}/dl
+      BR2_CCACHE_DIR: ${{ github.workspace }}/ccache
+      TVOS_FRAGMENTS: external/configs/ccache.fragment
+    steps:
+      # A Buildroot output is ~12 GB plus the downloads and the compiler
+      # cache; the runner's preinstalled SDKs take most of its disk.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL "$AGENT_TOOLSDIRECTORY"
+          sudo docker image prune --all --force >/dev/null || true
+          df -h /
+
+      - name: Check out (with Buildroot)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # Buildroot's host requirements (manual, "System requirements").
+      - name: Install host packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bzip2 cpio diffutils file findutils gzip \
+            patch perl python3 rsync sed tar unzip wget xz-utils zstd
+
+      # Read-only here: anything missing is downloaded by the build.
+      - name: Restore downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: dl
+          key: ${{ needs.keys.outputs.dl }}
+          restore-keys: ${{ needs.keys.outputs.dl-prefix }}
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ccache
+          key: ccache-${{ matrix.board }}-${{ github.run_id }}
+          restore-keys: ccache-${{ matrix.board }}-
+
+      - name: Configure
+        run: |
+          mkdir -p "$BR2_CCACHE_DIR"
+          tools/configure.sh ${{ matrix.board }}
+
+      - name: Build
+        run: make -C output/${{ matrix.board }}
+
+      - name: Compiler cache statistics
+        if: always()
+        run: |
+          ccache=output/${{ matrix.board }}/host/bin/ccache
+          [ -x "$ccache" ] && CCACHE_DIR="$BR2_CCACHE_DIR" "$ccache" --show-stats || true
+          du -sh "$BR2_CCACHE_DIR" || true
+
+      # Saved even when the build failed or timed out: what it compiled
+      # makes the next run shorter.
+      - name: Save the compiler cache
+        id: save-ccache
+        if: ${{ always() && inputs.warm-caches }}
+        uses: actions/cache/save@v4
+        with:
+          path: ccache
+          key: ccache-${{ matrix.board }}-${{ github.run_id }}
+
+      # Only once the new one is saved: never leave a board without one.
+      - name: Delete this board's older compiler caches
+        if: ${{ always() && steps.save-ccache.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEEP: ccache-${{ matrix.board }}-${{ github.run_id }}
+        run: |
+          gh cache list --key "ccache-${{ matrix.board }}-" --limit 100 --json key --jq ".[].key | select(. != \"$KEEP\")" \
+            | xargs -r -n1 gh cache delete || true
+
+      - name: Package
+        if: inputs.upload
+        run: |
+          set -eu
+          board=${{ matrix.board }}
+          tag=${{ github.ref_name }}
+          images=output/$board/images
+          mkdir -p dist
+          if [ "$board" = qemu ]; then
+            # The simulated TV's EDID and the firmware are built into the
+            # kernel: these four files are the whole box.
+            name="tvos-$tag-qemu.tar.zst"
+            tar -C "$images" --zstd -cf "dist/$name" \
+              --transform "s|^|tvos-$tag-qemu/|" \
+              bzImage rootfs.squashfs data.ext4 run-qemu.sh
+          else
+            name="tvos-$tag-$board.img.xz"
+            xz -T0 -9 -c "$images/disk.img" > "dist/$name"
+          fi
+          (cd dist && sha256sum "$name" > "$name.sha256")
+          ls -lh dist
+
+      - name: Keep the image for the release job
+        if: inputs.upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.board }}
+          path: dist/*
+          retention-days: 7
+          compression-level: 0
