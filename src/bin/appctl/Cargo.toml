@@ -17,6 +17,7 @@ tvos-app-manifest.workspace = true
 tvos-app-trust.workspace = true
 tvos-oci.workspace = true
 tvos-appstore.workspace = true
+tvos-api.workspace = true
 
 [dev-dependencies]
 tvos-oci.workspace = true

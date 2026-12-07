@@ -40,6 +40,9 @@ method List() -> (apps: []App)
 # Start the app. The reply's fds are the listening sockets of the APIs the
 # caller (the shell) serves, in the order of apis.
 method Launch(id: string) -> (pid: int, apis: []string)
+# The app said Ready on its lifecycle socket (the shell tells appd): an
+# update's first launch passed, the version before it can go.
+method Ready(id: string) -> ()
 method Stop(id: string) -> ()
 method Suspend(id: string) -> ()
 method Resume(id: string) -> ()

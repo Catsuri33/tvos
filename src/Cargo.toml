@@ -41,6 +41,7 @@ members = [
     "bin/netd",
     "bin/btd",
     "bin/appctl",
+    "bin/appd",
 ]
 
 [workspace.package]

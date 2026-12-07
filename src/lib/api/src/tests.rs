@@ -293,6 +293,7 @@ fn appd_matches_its_idl() {
             apis: vec![],
         },
     );
+    check_method(&i, READY, &id, &Empty {});
     check_method(&i, STOP, &id, &Empty {});
     check_method(&i, SUSPEND, &id, &Empty {});
     check_method(&i, RESUME, &id, &Empty {});
@@ -327,7 +328,7 @@ fn appd_matches_its_idl() {
     ] {
         check_error(&i, e);
     }
-    assert_eq!(i.methods.len(), 12);
+    assert_eq!(i.methods.len(), 13);
 }
 
 fn pair() -> (Connection, Connection) {

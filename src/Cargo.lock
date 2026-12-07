@@ -5537,10 +5537,29 @@ version = "0.1.0"
 dependencies = [
  "log",
  "serde_json",
+ "tvos-api",
  "tvos-app-manifest",
  "tvos-app-trust",
  "tvos-appstore",
  "tvos-oci",
+]
+
+[[package]]
+name = "tvos-appd"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+ "tvos-api",
+ "tvos-app-manifest",
+ "tvos-app-trust",
+ "tvos-appstore",
+ "tvos-ipc",
+ "tvos-oci",
+ "tvos-sandbox",
 ]
 
 [[package]]

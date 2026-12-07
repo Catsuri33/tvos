@@ -10,6 +10,7 @@ pub const CLEAR_DATA: &str = "org.tvos.appd.v1.ClearData";
 pub const ROLLBACK: &str = "org.tvos.appd.v1.Rollback";
 pub const LIST: &str = "org.tvos.appd.v1.List";
 pub const LAUNCH: &str = "org.tvos.appd.v1.Launch";
+pub const READY: &str = "org.tvos.appd.v1.Ready";
 pub const STOP: &str = "org.tvos.appd.v1.Stop";
 pub const SUSPEND: &str = "org.tvos.appd.v1.Suspend";
 pub const RESUME: &str = "org.tvos.appd.v1.Resume";

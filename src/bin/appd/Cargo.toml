@@ -1,0 +1,24 @@
+[package]
+name = "tvos-appd"
+description = "Installs, checks and runs sandboxed OCI apps (decisions 0035 to 0039)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+log.workspace = true
+toml.workspace = true
+tvos-ipc.workspace = true
+tvos-api.workspace = true
+tvos-app-manifest.workspace = true
+tvos-app-trust.workspace = true
+tvos-oci.workspace = true
+tvos-appstore.workspace = true
+tvos-sandbox.workspace = true
+
+[dev-dependencies]
+tvos-appstore = { workspace = true, features = ["signing"] }
+tvos-app-trust = { workspace = true, features = ["signing"] }

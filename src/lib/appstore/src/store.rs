@@ -509,6 +509,17 @@ impl Store {
         db::sync_dir(&app)
     }
 
+    /// Remember which repository's keys check this app from now on.
+    pub fn set_repository(&mut self, id: &str, repository: &str) -> Result<(), Error> {
+        if let Some(rec) = self.db.apps.get_mut(id) {
+            if rec.repository.as_deref() != Some(repository) {
+                rec.repository = Some(repository.to_string());
+                self.save()?;
+            }
+        }
+        Ok(())
+    }
+
     /// The update passed its first launch: the version before it goes.
     pub fn mark_ready(&mut self, id: &str) -> Result<(), Error> {
         let Some(rec) = self.db.apps.get_mut(id) else {
