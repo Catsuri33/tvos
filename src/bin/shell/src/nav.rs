@@ -964,12 +964,12 @@ impl Nav {
         }
     }
 
-    /// Live TV in the player (decision 0034): Up and Down (and the
-    /// channel keys) zap, OK and Guide open the channel list, Left, Right
-    /// and Info bring the banner (the controls: what is on, what is next).
-    /// There is no pausing or seeking live yet. Menu still goes to the
-    /// buttons (subtitles, audio, info), Back still stops. `None`: the
-    /// player's own keys decide.
+    /// Live TV in the player (decision 0034): the channel keys zap, OK and
+    /// Guide open the channel list, Left, Right and Info bring the banner
+    /// (the controls: what is on, what is next). There is no pausing or
+    /// seeking live yet. Up and Down are the player's (Up to its buttons:
+    /// subtitles, audio, info), Back still stops. `None`: the player's own
+    /// keys decide.
     fn handle_live(
         &mut self,
         action: Action,
@@ -1019,8 +1019,6 @@ impl Nav {
             return None;
         }
         Some(match action {
-            Action::Up => vec![Effect::Zap(1)],
-            Action::Down => vec![Effect::Zap(-1)],
             Action::Ok if channels > 0 => open_guide(self),
             Action::Left
             | Action::Right
@@ -1419,8 +1417,9 @@ mod tests {
         };
         n.splash_done();
         n.open_player();
-        assert_eq!(n.handle(Action::Up, &c), vec![Effect::Zap(1)]);
+        assert_eq!(n.handle(Action::ChannelUp, &c), vec![Effect::Zap(1)]);
         assert_eq!(n.handle(Action::ChannelDown, &c), vec![Effect::Zap(-1)]);
+        assert_eq!(n.handle(Action::Down, &c), vec![Effect::PlayerControls], "Down doesn't zap");
         assert_eq!(n.handle(Action::Right, &c), vec![Effect::PlayerControls]);
         assert_eq!(
             n.handle(Action::PlayPause, &c),
@@ -1439,8 +1438,8 @@ mod tests {
         assert_eq!(n.handle(Action::Back, &c), vec![Effect::Moved]);
         assert_eq!(n.live_guide, None);
         assert_eq!(n.screen, Screen::Player, "Back closes the list only");
-        // Menu: the buttons, where the channel keys still zap.
-        n.handle(Action::Menu, &c);
+        // Up: the buttons, where the channel keys still zap.
+        assert_eq!(n.handle(Action::Up, &c), vec![Effect::PlayerControls], "Up doesn't zap");
         assert!(n.player_button.is_some());
         assert_eq!(n.handle(Action::ChannelUp, &c), vec![Effect::Zap(1)]);
         assert_eq!(n.handle(Action::Down, &c), vec![Effect::Moved]);

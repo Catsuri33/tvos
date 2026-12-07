@@ -123,7 +123,7 @@ If the viewer opens the app meanwhile, that run comes on screen and gets
 
 - Live TV's guide, its filters (each provider when there are several,
   each of the channels' `groups`), favourites, On now.
-- The system player: Up/Down and Channel +/− zap through the list the
+- The system player: Channel +/− zap through the list the
   viewer tuned from, OK and Guide open a channel list over the picture,
   and the banner shows the channel, the programme and what is next.
 - Home's On now row, with what is on the channels watched last.

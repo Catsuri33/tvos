@@ -67,11 +67,13 @@ viewer did something: tuned to a channel, or opened Live TV.
   as everything else (decision 0026). Zapping, the banner and the channel
   list are the player's, because the app is under the player and can't
   draw over it.
-- **Keys.** Up/Down and Channel +/− zap through `zap` (the list the viewer
+- **Keys.** Channel +/− zap through `zap` (the list the viewer
   tuned from: All channels, Favourites, a provider, a kind), round the
   list. OK and Guide open the channel list over the picture. Left, Right
-  and Info bring the banner. Menu still goes to the buttons (About is the
-  programme, then Subtitles, Audio and Info), and Back stops. Channel
+  and Info bring the banner. Up and Menu go to the buttons, as in any
+  title (About is the programme, then Subtitles, Audio and Info), Down
+  brings the banner, and Back stops: Up and Down don't zap, a key pressed
+  to reach the buttons mustn't change the channel. Channel
   +/− are `channel-up`/`channel-down` (remotes' `KEY_CHANNELUP`,
   `KEY_CHANNELDOWN`, CEC 0x30/0x31, Page Up/Down on a keyboard), and Guide
   is `guide` (`KEY_EPG`, `KEY_PROGRAM`, CEC 0x53, G). They don't repeat
