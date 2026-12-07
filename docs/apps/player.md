@@ -86,7 +86,8 @@ the playhead gets there: the files can still be downloading when `play` is
 called. Shown in a 384 × 216 box, their shape kept.
 
 Only the app on screen can play. While the player is up the app gets
-`Visible(false)`; Back (or Stop) ends playback and the app is on screen
+`Visible(false)`; Stop, or Back once the player's controls are hidden, ends
+playback and the app is on screen
 again, with:
 
 ```rust

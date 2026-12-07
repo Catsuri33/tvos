@@ -156,8 +156,13 @@ pub struct Counts {
     /// The viewer is moving the playhead (decision 0030): OK seeks there,
     /// Back leaves it.
     pub scrubbing: bool,
+    /// The player's controls are up and Back hides them (a title still
+    /// opening has none to hide: Back leaves it).
+    pub player_controls: bool,
     /// The on-screen keyboard's current rows (they change with the page).
     pub keyboard: Vec<Vec<keyboard::Cap>>,
+    /// It shows the symbols: Back goes to the letters first.
+    pub keyboard_symbols: bool,
 }
 
 /// Side effects requested by navigation.
@@ -230,6 +235,10 @@ pub enum Effect {
     KeyPress(usize, usize),
     /// Back on the keyboard screen: leave without using the text.
     KeyboardCancel,
+    /// Back on the on-screen keyboard's symbols: the letters again.
+    KeyboardLetters,
+    /// Back with the player's controls up: hide them, playing or paused.
+    HideControls,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -552,6 +561,7 @@ impl Nav {
                     self.keyboard_focus.1,
                 )]
             }
+            Action::Back if c.keyboard_symbols => return vec![Effect::KeyboardLetters],
             Action::Back => {
                 self.go_back();
                 return vec![Effect::KeyboardCancel];
@@ -966,6 +976,7 @@ impl Nav {
                 }
                 Action::Ok if c.scrubbing => vec![Effect::ScrubCommit],
                 Action::Back if c.scrubbing => vec![Effect::ScrubCancel],
+                Action::Back if c.player_controls => vec![Effect::HideControls],
                 Action::Back | Action::Stop => vec![Effect::StopPlayback],
                 Action::Ok => vec![Effect::PlayPause],
                 Action::Left | Action::Rewind => vec![Effect::Seek(-10_000)],
@@ -990,6 +1001,10 @@ impl Nav {
                 }
                 Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => {
                     vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
+                }
+                Action::Back if c.player_controls => {
+                    self.player_button = None;
+                    vec![Effect::HideControls]
                 }
                 Action::Down | Action::Back | Action::Menu => {
                     self.player_button = None;
@@ -1071,7 +1086,9 @@ mod tests {
             ],
             player_rows: 4,
             scrubbing: false,
+            player_controls: false,
             keyboard: keyboard::rows(keyboard::Page::Letters, false),
+            keyboard_symbols: false,
         }
     }
 
@@ -1328,13 +1345,36 @@ mod tests {
             n.handle(Action::Right, &c),
             vec![Effect::PlayerPanel(PlayerButton::Chapters)]
         );
-        // Back closes the panel, then leaves the buttons; then stops.
+        // Back closes the panel, then hides the controls; then stops.
         n.handle(Action::Back, &c);
         assert!(!n.player_panel);
         assert_eq!(n.player_button, Some(PlayerButton::Audio));
-        n.handle(Action::Back, &c);
+        let mut c = c;
+        c.player_controls = true;
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::HideControls]);
         assert_eq!(n.player_button, None);
+        c.player_controls = false;
         assert_eq!(n.handle(Action::Back, &c), vec![Effect::StopPlayback]);
+    }
+
+    #[test]
+    fn back_hides_the_player_controls_before_it_stops() {
+        let mut c = counts();
+        c.player_controls = true;
+        let mut n = booted();
+        n.open_player();
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::HideControls]);
+        assert_eq!(n.screen, Screen::Player);
+        // Moving the playhead: Back leaves that first.
+        c.scrubbing = true;
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::ScrubCancel]);
+        c.scrubbing = false;
+        // Stop stops, controls or not.
+        assert_eq!(n.handle(Action::Stop, &c), vec![Effect::StopPlayback]);
+        // From the buttons, Down only goes to the progress bar.
+        n.handle(Action::Up, &c);
+        assert_eq!(n.handle(Action::Down, &c), vec![Effect::Moved]);
+        assert_eq!(n.player_button, None);
     }
 
     #[test]
@@ -1514,6 +1554,12 @@ mod tests {
         n.handle(Action::Right, &c);
         n.handle(Action::Down, &c);
         assert_eq!(n.keyboard_focus, (2, 1), "'w' down is 's'");
+        // Back: from the symbols to the letters, then out.
+        let mut c = c;
+        c.keyboard_symbols = true;
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::KeyboardLetters]);
+        assert_eq!(n.screen, Screen::Keyboard);
+        c.keyboard_symbols = false;
         assert_eq!(n.handle(Action::Back, &c), vec![Effect::KeyboardCancel]);
         assert_eq!(n.screen, Screen::App, "back to the app that asked");
     }

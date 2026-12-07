@@ -209,11 +209,11 @@ def jellyfin(q, address, user, password, search=None):
     q.key("up", "ret")             # the first button: About
     time.sleep(1.5)
     q.shot("08i2-jellyfin-about")
-    q.key("esc", "esc")            # the panel, the buttons
+    q.key("esc", "esc")            # the panel, the controls
     time.sleep(0.5)
     q.key("ret")                   # pause
     time.sleep(1)
-    q.key("esc")                   # the controls are up: stops
+    q.key("esc", "esc")            # hides the controls, still paused; stops
     check(wait_for("jellyfin: told Stopped", 15, at), "Jellyfin: told where it stopped")
     m = re.findall(r"told Stopped at (\d+) ms", serial_text()[at:])
     stopped = int(m[0]) if m else 0
@@ -457,7 +457,10 @@ try:
     # Its name: typed on the keyboard, saved with Enter; shown everywhere.
     q.key("down", "ret")  # Connection, [Name]: the keyboard screen
     time.sleep(0.4)
-    q.key(*list("kitchen"), "ret")
+    # Halfway, the symbols and Back: the letters again, the text kept.
+    q.key(*list("kitc"), "down", "down", "down", "ret")  # q, [?123]
+    q.shot("09d1-keyboard-symbols")
+    q.key("esc", *list("hen"), "ret")
     time.sleep(0.4)
     q.shot("09d2-sound-device-renamed")
     q.key("down", "ret", "down", "down", "ret")  # Name, [Surround sound]: Auto, PCM, [Stereo]
@@ -681,7 +684,7 @@ try:
     sub = mark()
     q.key("down", "ret")  # Off, [English], French file
     check(wait_for("tracks: Subtitle(Some(", 5, sub), "the subtitles were switched on")
-    q.key("esc", "esc")  # the panel, then the buttons
+    q.key("esc", "esc")  # the panel, then the controls
     time.sleep(1.0)
     q.shot("17e-player-subtitles")
     # Audio, then Info: what plays and how, from the player's reports.
@@ -694,7 +697,8 @@ try:
     q.key("down", "down")
     time.sleep(0.4)
     q.shot("17c-player-info-scrolled")
-    q.key("esc", "esc")  # the panel, the buttons; playback goes on
+    q.key("esc", "esc")  # the panel, the controls
+    q.key("down", "esc")  # the controls up, and hidden again: playback goes on
     check(wait_for("decoded to the end", 15, at), "the file decoded to its end")
     time.sleep(2.0)
     q.shot("18-files-after-video")

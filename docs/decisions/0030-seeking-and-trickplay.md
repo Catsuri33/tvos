@@ -6,7 +6,7 @@ a press from where it was taken last, not past the title's ends; the time
 under it and "Ends at" follow it, while the bar's fill (with a mark at its
 end) stays where the title plays. The seek happens once the viewer stops,
 1 s after the last press, or at once with OK; Back leaves the title where
-it plays (a second Back then stops it, as before). The controls stay up
+it plays (the next ones hide the controls, then stop it: decision 0026). The controls stay up
 while the playhead is being moved. This is the same for every title.
 
 **Trickplay.** An app may give pictures of the title over time
