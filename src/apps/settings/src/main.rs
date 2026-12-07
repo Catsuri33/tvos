@@ -178,6 +178,9 @@ pub struct Settings {
     /// Clear local storage was pressed once on this app's page: the next
     /// OK on it clears. Any other key disarms it.
     clear_armed: Option<String>,
+    /// Apps' icons, by file and size in physical pixels (`None`: being
+    /// decoded, or it didn't load).
+    app_icons: std::collections::HashMap<(String, (u32, u32)), Option<slint::Image>>,
     /// Setting shown on the Choice screen.
     choice: Option<ChoiceKind>,
     /// btd's view; `None` while btd isn't reachable.
@@ -326,6 +329,7 @@ fn main() {
         app_page: None,
         app_usage: None,
         clear_armed: None,
+        app_icons: Default::default(),
         choice: None,
         bt: None,
         bt_scan: None,
@@ -653,6 +657,7 @@ impl Settings {
     /// Push the state to the window.
     fn sync(&mut self) {
         self.bt_scan_check(Instant::now());
+        self.want_app_icons();
         let Some(ui) = self.ui.upgrade() else { return };
         let n = &self.nav;
         ui.set_screen(if n.screen == Screen::Choice { 1 } else { 0 });

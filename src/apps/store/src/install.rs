@@ -313,7 +313,7 @@ mod tests {
     }
 
     fn manifest(id: &str, version: &str) -> String {
-        format!("id = \"{id}\"\nname = \"Movies\"\nversion = \"{version}\"\nexec = \"bin/movies\"\ncolor = \"#336699\"\n")
+        format!("id = \"{id}\"\nname = \"Movies\"\nversion = \"{version}\"\nexec = \"bin/movies\"\ncolor = \"#336699\"\nbanner = \"banner.png\"\nicon = \"icon.png\"\n")
     }
 
     fn announced(id: Option<&str>, version: Option<&str>, bytes: &[u8]) -> Package {

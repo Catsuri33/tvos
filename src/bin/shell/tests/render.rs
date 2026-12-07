@@ -39,6 +39,14 @@ fn render(name: &str, script: &str) -> PathBuf {
     out
 }
 
+/// Settings' colour: its banner is that, a little lighter at the top left.
+const SETTINGS: [u8; 3] = [0x3A, 0x40, 0x4A];
+
+/// Within a few shades of `want`.
+fn near(got: [u8; 3], want: [u8; 3]) -> bool {
+    got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 24)
+}
+
 fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
     let decoder = png::Decoder::new(std::fs::File::open(png_path).unwrap());
     let mut reader = decoder.read_info().unwrap();
@@ -58,10 +66,10 @@ fn home_has_ground_and_focus_ring_on_first_app() {
     // Second tile is idle: no ring around it (the gap only holds the
     // focused tile's shadow).
     assert_ne!(pixel(&p, 330, 839), FOCUS);
-    assert_eq!(
-        pixel(&p, 440, 813),
-        [0x3A, 0x40, 0x4A],
-        "Settings tile colour"
+    assert!(
+        near(pixel(&p, 440, 813), SETTINGS),
+        "Settings' banner: {:?}",
+        pixel(&p, 440, 813)
     );
 }
 
@@ -162,10 +170,10 @@ fn holding_ok_on_a_tile_takes_it_off_home() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render");
     let saved = std::fs::read_to_string(dir.join("data-home-remove/settings.toml")).unwrap();
     assert!(saved.contains("home_hidden = [\"tvos.files\"]"), "{saved}");
-    assert_eq!(
-        pixel(&p, 150, 813),
-        [0x3A, 0x40, 0x4A],
-        "Settings is first on Home now"
+    assert!(
+        near(pixel(&p, 150, 813), SETTINGS),
+        "Settings is first on Home now: {:?}",
+        pixel(&p, 150, 813)
     );
 }
 

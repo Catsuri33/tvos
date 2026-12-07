@@ -5,6 +5,7 @@ version = "0.1.0"
 exec = "tvos-settings"
 color = "#3A404A"
 mono = "Se"
-icon = "gear"
+banner = "banner.png"
+icon = "icon.png"
 # settings:network, settings:display, ... open that category.
 handles = ["settings"]

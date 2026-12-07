@@ -26,6 +26,25 @@ export component Icon {
     }
 }
 
+// An app's icon, its square picture: 36px, rounded. The picture is made
+// at its size in physical pixels.
+export component AppIcon {
+    in property <image> source;
+    in property <length> size: 36px;
+    width: root.size;
+    height: root.size;
+    Rectangle {
+        border-radius: root.size * 0.22;
+        clip: true;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.source;
+            image-fit: cover;
+        }
+    }
+}
+
 // Round icon-only button (64x64).
 export component IconButton {
     in property <string> icon;
@@ -194,6 +213,10 @@ export component ListRow {
     in property <string> value;
     in property <string> description;
     in property <string> icon;
+    // An app's icon in place of `icon`: 40px, 56px on a card, in physical
+    // pixels.
+    in property <bool> has-picture;
+    in property <image> picture;
     in property <int> kind;
     in property <bool> on;
     in property <int> tone; // 0 normal, 1 success, 2 warning, 3 danger
@@ -226,7 +249,12 @@ export component ListRow {
         padding-top: 18px;
         padding-bottom: 18px;
         spacing: 24px;
-        if root.icon != "" && root.card: Rectangle {
+        if root.has-picture: AppIcon {
+            y: (parent.height - self.height) / 2;
+            size: root.card ? 56px : 40px;
+            source: root.picture;
+        }
+        if root.icon != "" && root.card && !root.has-picture: Rectangle {
             y: (parent.height - self.height) / 2;
             width: 56px;
             height: 56px;
@@ -239,7 +267,7 @@ export component ListRow {
                 color: root.tone-color;
             }
         }
-        if root.icon != "" && !root.card: Icon {
+        if root.icon != "" && !root.card && !root.has-picture: Icon {
             y: (parent.height - self.height) / 2;
             data: root.icon;
             color: root.focused ? Theme.ground : root.tone == 3 ? Theme.danger : Theme.text-2;
@@ -513,13 +541,21 @@ export component Toast {
     in property <string> text;
     in property <string> icon: Icons.check-circle;
     in property <color> icon-color: Theme.success;
+    // The icon of the app that sent it (36px square, in physical pixels),
+    // in place of `icon`.
+    in property <bool> has-picture;
+    in property <image> picture;
     HorizontalLayout {
-        padding-left: 28px;
+        padding-left: root.has-picture ? 20px : 28px;
         padding-right: 28px;
-        padding-top: 20px;
-        padding-bottom: 20px;
+        padding-top: root.has-picture ? 16px : 20px;
+        padding-bottom: root.has-picture ? 16px : 20px;
         spacing: 20px;
-        Icon {
+        if root.has-picture: AppIcon {
+            y: (parent.height - self.height) / 2;
+            source: root.picture;
+        }
+        if !root.has-picture: Icon {
             y: (parent.height - self.height) / 2;
             data: root.icon;
             color: root.icon-color;

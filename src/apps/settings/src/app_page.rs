@@ -9,6 +9,11 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
+/// An app's icon in the Apps list, and on the card at the top of its page
+/// (ListRow).
+pub const ROW_ICON: (f32, f32) = (40.0, 40.0);
+pub const CARD_ICON: (f32, f32) = (56.0, 56.0);
+
 /// What an app takes on the disk, in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Usage {
@@ -62,6 +67,60 @@ pub fn clear(data: &Path, id: &str, store: Clear) -> std::io::Result<()> {
 }
 
 impl Settings {
+    fn scale(&self) -> f32 {
+        self.ui
+            .upgrade()
+            .map_or(1.0, |ui| ui.window().scale_factor())
+    }
+
+    /// App icon `path` at `size` (logical pixels), once decoded.
+    pub(super) fn app_icon(&self, path: Option<&str>, size: (f32, f32)) -> Option<slint::Image> {
+        let key = (path?.to_string(), tvos_picture::px(size, self.scale()));
+        self.app_icons.get(&key).cloned().flatten()
+    }
+
+    /// Decode, on a thread, the apps' icons not decoded yet at this scale,
+    /// for the list and for the pages. They show once ready.
+    pub(super) fn want_app_icons(&mut self) {
+        let scale = self.scale();
+        let mut want = Vec::new();
+        for path in self.apps.iter().filter_map(|a| a.icon.clone()) {
+            for size in [ROW_ICON, CARD_ICON] {
+                let key = (path.clone(), tvos_picture::px(size, scale));
+                if !self.app_icons.contains_key(&key) {
+                    self.app_icons.insert(key.clone(), None);
+                    want.push(key);
+                }
+            }
+        }
+        if want.is_empty() {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("app-icons".into())
+            .spawn(move || {
+                let decoded: Vec<_> = want
+                    .into_iter()
+                    .filter_map(|(path, px)| {
+                        let img = tvos_picture::open(Path::new(&path))
+                            .map_err(|e| log::warn!("apps: {path}: {e}"))
+                            .ok()?
+                            .into_rgba8();
+                        let img = tvos_picture::cover_rgba(&img, px);
+                        Some(((path, px), tvos_picture::rgba_buffer(&img)))
+                    })
+                    .collect();
+                later(move |s| {
+                    for (key, buf) in decoded {
+                        s.app_icons.insert(key, Some(tvos_picture::rgba_image(buf)));
+                    }
+                });
+            });
+        if let Err(e) = spawned {
+            log::warn!("apps: {e}");
+        }
+    }
+
     /// The app whose page is open, while it is.
     pub(super) fn app_sub_page(&self) -> Option<String> {
         self.app_page
@@ -152,8 +211,18 @@ impl Settings {
             r.description = "This app was removed.".into();
             return rows.finish();
         };
-        let r = rows.info("Version", a.version.as_str());
+        // Its icon and name, at the top.
+        let picture = self.app_icon(a.icon.as_deref(), CARD_ICON);
+        let r = rows.info(&a.name, format!("Version {}", a.version));
         r.header = "ABOUT".into();
+        r.kind = kind::CARD;
+        r.has_picture = picture.is_some();
+        r.picture = picture.unwrap_or_default();
+        if !r.has_picture {
+            if let Some(ui) = self.ui.upgrade() {
+                r.icon = icon("grid", &ui);
+            }
+        }
         let r = rows.info(
             "Source",
             match a.source {

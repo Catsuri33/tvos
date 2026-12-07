@@ -134,6 +134,9 @@ export component AppWindow inherits Window {
     in property <bool> toast-visible;
     in property <string> toast-text;
     in property <int> toast-tone; // 0 success, 1 info, 2 warning
+    // The icon of the app that sent it, if an app did.
+    in property <bool> toast-has-icon;
+    in property <image> toast-icon;
 
     property <bool> overlay: root.quick-open || root.dialog-open;
 
@@ -359,6 +362,8 @@ export component AppWindow inherits Window {
                 text: root.toast-text;
                 icon: root.toast-tone == 0 ? Icons.check-circle : root.toast-tone == 2 ? Icons.alert : Icons.info;
                 icon-color: root.toast-tone == 0 ? Theme.success : root.toast-tone == 2 ? Theme.warning : Theme.accent;
+                has-picture: root.toast-has-icon;
+                picture: root.toast-icon;
             }
         }
 

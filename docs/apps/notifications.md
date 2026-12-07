@@ -13,8 +13,9 @@ app.notify("Couldn't reach the server", Tone::Warning);   // also kept
   viewer may have missed (failures, something finished while they were
   away).
 
-`Tone::Success`, `Tone::Info` and `Tone::Warning` choose the icon and its
-colour.
+Both show the app's icon (`icon` in its [manifest](manifest.md)) beside
+the text. If it can't be read, the tone's shows instead: `Tone::Success`,
+`Tone::Info` and `Tone::Warning` choose that icon and its colour.
 
 The system already tells the viewer what devices, networks, drives and
 the player do: an app doesn't repeat it.

@@ -7,6 +7,10 @@ export struct SettingRow {
     value: string,
     description: string, // revealed when focused
     icon: string,
+    // A picture in place of `icon` (an app's icon), made at its size in
+    // physical pixels: 40px, 56px on a card.
+    has-picture: bool,
+    picture: image,
     kind: int,           // see ListRow
     on: bool,
     tone: int,

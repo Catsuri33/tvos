@@ -48,7 +48,7 @@ then empty.
 | `color` | required | The tile's colour, `#RRGGBB`; the same as `app.toml`'s so the store's tile matches Home's. |
 | `description` | | The detail screen's text. |
 | `mono` | | Two letters on the tile when there's no icon; the name's first two by default. |
-| `icon` | | A picture (PNG, JPEG, WebP) filling the tile, 16:9. |
+| `icon` | | A picture (PNG, JPEG, WebP) filling the tile, 16:9: the app's banner. |
 | `screenshots` | | Pictures for the detail screen. |
 | `categories` | | From the fixed list: `video`, `music`, `games`, `tools`, `other`. |
 | `channel` | | `stable` (default): the latest release. `prerelease`: the latest, prereleases included. |

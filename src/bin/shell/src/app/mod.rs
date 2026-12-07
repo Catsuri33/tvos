@@ -168,6 +168,8 @@ struct Notification {
     /// Unix time it was shown.
     at: i64,
     read: bool,
+    /// The icon of the app that sent it.
+    icon: Option<slint::Image>,
 }
 
 /// Local time (UTC on a box without tzdata).
@@ -253,6 +255,8 @@ pub struct Shell {
     bt_error_seq: u32,
 
     toast: Option<(String, i32, Instant)>,
+    /// The icon of the app that sent the toast shown, if an app did.
+    toast_icon: Option<slint::Image>,
     /// Everything shown as a toast, newest first (this boot only).
     notifications: std::collections::VecDeque<Notification>,
     /// Bumped on every change to `notifications`; the list in the window is
@@ -403,6 +407,7 @@ impl Shell {
             bt: None,
             bt_error_seq: 0,
             toast: None,
+            toast_icon: None,
             notifications: Default::default(),
             notifications_version: 0,
             notifications_shown: None,
@@ -532,23 +537,45 @@ impl Shell {
     /// Show a toast and keep it in the notification history: failures,
     /// and what happened while the viewer may not have been watching.
     pub fn toast(&mut self, text: impl Into<String>, tone: i32) {
-        let text = text.into();
+        self.toast_with(text.into(), tone, None);
+    }
+
+    /// `toast`, with the icon of the app that sent it.
+    fn toast_with(&mut self, text: String, tone: i32, icon: Option<slint::Image>) {
         self.notifications.push_front(Notification {
             text: text.clone(),
             tone,
             at: unix_now(),
             read: false,
+            icon: icon.clone(),
         });
         self.notifications.truncate(NOTIFICATIONS_KEPT);
         self.notifications_version += 1;
-        self.flash(text, tone);
+        self.flash_with(text, tone, icon);
     }
 
     /// Show a toast only, not kept in the history: routine news the
     /// screen already reflects (connected, plugged in, sound moved) and
     /// answers to the key just pressed.
     pub fn flash(&mut self, text: impl Into<String>, tone: i32) {
-        self.toast = Some((text.into(), tone, Instant::now() + Duration::from_secs(4)));
+        self.flash_with(text.into(), tone, None);
+    }
+
+    /// `flash`, with the icon of the app that sent it.
+    fn flash_with(&mut self, text: String, tone: i32, icon: Option<slint::Image>) {
+        self.toast = Some((text, tone, Instant::now() + Duration::from_secs(4)));
+        self.toast_icon = icon;
+    }
+
+    /// A toast app `id` sent (kept in the history if `history`), beside its
+    /// icon if it has one.
+    pub fn app_toast(&mut self, id: &str, text: String, tone: i32, history: bool) {
+        let icon = self.apps.icons.get(id).cloned();
+        if history {
+            self.toast_with(text, tone, icon)
+        } else {
+            self.flash_with(text, tone, icon)
+        }
     }
 
     fn unread_notifications(&self) -> usize {
@@ -1231,6 +1258,8 @@ impl Shell {
                     time: notification_time(x.at, &tm).into(),
                     tone: x.tone,
                     unread: !x.read,
+                    has_icon: x.icon.is_some(),
+                    icon: x.icon.clone().unwrap_or_default(),
                 })
                 .collect();
             update_model(&self.m_notifications, rows);
@@ -1526,6 +1555,8 @@ impl Shell {
             Some((text, tone, _)) => {
                 ui.set_toast_text(text.as_str().into());
                 ui.set_toast_tone(*tone);
+                ui.set_toast_has_icon(self.toast_icon.is_some());
+                ui.set_toast_icon(self.toast_icon.clone().unwrap_or_default());
                 ui.set_toast_visible(true);
             }
             None => ui.set_toast_visible(false),

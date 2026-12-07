@@ -4608,6 +4608,7 @@ dependencies = [
  "tvos-display",
  "tvos-input",
  "tvos-ipc",
+ "tvos-picture",
  "tvos-policy",
  "tvos-settings",
  "tvos-storage",

@@ -5,6 +5,7 @@ version = "0.1.0"
 exec = "tvos-files"
 color = "#1E7A50"
 mono = "Fi"
-icon = "folder"
+banner = "banner.png"
+icon = "icon.png"
 # Videos and songs on drives: Home's Continue watching opens them here.
 handles = ["file"]

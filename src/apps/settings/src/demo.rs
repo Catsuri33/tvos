@@ -20,6 +20,10 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
             version: "0.1.0".into(),
             source,
             dir: dir.into(),
+            // The system's apps' own icons, from the source tree.
+            icon: dir
+                .strip_prefix("/usr/share/tvos/apps/")
+                .map(|a| format!("{}/../{a}/icon.png", env!("CARGO_MANIFEST_DIR"))),
             handles: handles.iter().map(|h| h.to_string()).collect(),
             default_for: vec![],
             running: false,

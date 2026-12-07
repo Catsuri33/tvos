@@ -34,8 +34,9 @@ TVOS_BINS = init shell player netd btd devd audiod cecd files settings store
 # others (Jellyfin, ...) are installed from the App Store into /data/apps
 # (decision 0028).
 TVOS_APPS = files settings store
-# Files of theirs next to the manifest (a tile's picture), from src/apps.
-TVOS_APP_FILES =
+# Files of theirs next to the manifest (their banner and icon), from
+# src/apps.
+TVOS_APP_FILES = $(foreach a,$(TVOS_APPS),$(a)/banner.png $(a)/icon.png)
 
 define TVOS_BUILD_CMDS
 	cd $(@D)/src && \

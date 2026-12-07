@@ -351,6 +351,7 @@ fn info(id: &str, version: &str) -> AppInfo {
         version: version.into(),
         source: AppSource::Installed,
         dir: format!("/data/apps/{id}"),
+        icon: None,
         handles: vec![],
         default_for: vec![],
         running: false,
@@ -1050,27 +1051,23 @@ impl Store {
     }
 
     /// The tile an installed app draws on Home: its manifest's, its
-    /// picture made for `size` (logical pixels).
-    fn installed_tile(
-        &self,
-        a: &AppInfo,
-        icon: &dyn Fn(Option<&str>) -> SharedString,
-        size: (f32, f32),
-    ) -> Option<CardData> {
+    /// banner made for `size` (logical pixels).
+    fn installed_tile(&self, a: &AppInfo, size: (f32, f32)) -> Option<CardData> {
         let px = tvos_picture::px(size, self.scale());
         self.tiles
             .borrow_mut()
             .entry((a.dir.clone(), px))
             .or_insert_with(|| {
                 let m = tvos_app::manifest::load(Path::new(&a.dir)).ok()?;
-                let picture = m
-                    .icon_file
-                    .and_then(|p| std::fs::read(p).ok())
+                // Its banner.
+                let picture = std::fs::read(&m.banner)
+                    .ok()
                     .and_then(|b| fetch::picture(&b, px).ok())
                     .map(tvos_picture::rgba_image);
                 Some(CardData {
                     color: slint::Color::from_argb_encoded(0xFF00_0000 | m.color),
-                    icon: icon(m.icon.as_deref()),
+                    // Its banner, else its colour and two letters.
+                    icon: SharedString::default(),
                     mono: m.mono.into(),
                     has_picture: picture.is_some(),
                     picture: picture.unwrap_or_default(),
@@ -1081,13 +1078,8 @@ impl Store {
     }
 
     /// An app's tile: the repository's picture, or the installed app's
-    /// own, or its colour and icon. Pictures made for `size`.
-    fn tile(
-        &self,
-        a: &StoreApp,
-        icon: &dyn Fn(Option<&str>) -> SharedString,
-        size: (f32, f32),
-    ) -> CardData {
+    /// banner, or its colour and two letters. Pictures made for `size`.
+    fn tile(&self, a: &StoreApp, size: (f32, f32)) -> CardData {
         if let Some(p) = self.picture(a.icon.as_deref(), size) {
             return CardData {
                 color: rgb(&a.color),
@@ -1098,7 +1090,7 @@ impl Store {
         }
         if let Some(t) = self
             .installed(&a.id)
-            .and_then(|i| self.installed_tile(i, icon, size))
+            .and_then(|i| self.installed_tile(i, size))
         {
             return t;
         }
@@ -1165,17 +1157,6 @@ impl Store {
         }
         let Some(ui) = self.ui.upgrade() else { return };
         let icons = ui.global::<Icons>();
-        let icon = |name: Option<&str>| match name {
-            Some("film") => icons.get_film(),
-            Some("tv") => icons.get_tv(),
-            Some("music") => icons.get_music(),
-            Some("photos") => icons.get_photos(),
-            Some("gamepad") => icons.get_gamepad(),
-            Some("folder") => icons.get_folder(),
-            Some("search") => icons.get_search(),
-            Some("grid") => icons.get_grid(),
-            _ => SharedString::default(),
-        };
         let items = self.items();
         // The same app in two repositories: say which is which.
         let twice = |id: &str| {
@@ -1202,7 +1183,7 @@ impl Store {
                         badge: badge.into(),
                         badge_tone,
                         progress: self.progress(&a.id),
-                        ..self.tile(a, &icon, GRID_TILE)
+                        ..self.tile(a, GRID_TILE)
                     }
                 }
                 Item::Unlisted(id) => {
@@ -1213,7 +1194,7 @@ impl Store {
                         badge: "Installed".into(),
                         badge_tone: 1,
                         progress: -1.0,
-                        ..i.and_then(|i| self.installed_tile(i, &icon, GRID_TILE))
+                        ..i.and_then(|i| self.installed_tile(i, GRID_TILE))
                             .unwrap_or_default()
                     }
                 }
@@ -1420,7 +1401,7 @@ impl Store {
                     a.summary.clone(),
                     a.description.clone(),
                     format!("github.com/{}/{}", a.source.0, a.source.1),
-                    self.tile(&a, &icon, PAGE_TILE),
+                    self.tile(&a, PAGE_TILE),
                     id,
                     offered,
                 )
@@ -1435,7 +1416,7 @@ impl Store {
                 }
                 let tile = i
                     .as_ref()
-                    .and_then(|i| self.installed_tile(i, &icon, PAGE_TILE))
+                    .and_then(|i| self.installed_tile(i, PAGE_TILE))
                     .unwrap_or_default();
                 (
                     i.map(|i| i.name).unwrap_or(id.clone()),

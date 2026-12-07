@@ -655,6 +655,14 @@ pub fn run(script: &str, connect: bool) {
             advance(ms.parse().unwrap_or(500));
         } else if let Some(path) = step.strip_prefix("shot:") {
             shoot(&window, &mut buf, path);
+        } else if let Some(rest) = step.strip_prefix("app-toast:") {
+            // "app-toast:tvos.store:Hello_there": as if that app sent it.
+            let (id, text) = rest.split_once(':').unwrap_or((rest, ""));
+            with_shell(|s| {
+                s.app_toast(id, text.replace('_', " "), 0, true);
+                s.sync();
+            });
+            advance(400);
         } else if let Some(text) = step.strip_prefix("toast:") {
             with_shell(|s| {
                 s.toast(text.replace('_', " "), 1);

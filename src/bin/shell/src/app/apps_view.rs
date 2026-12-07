@@ -20,6 +20,8 @@ const CARD: (f32, f32) = (420.0, 237.0);
 /// of them unfocused): on Home 208x117 grown 10%; in All apps a sixth of
 /// the row less the gaps, 16:9, grown 8% (allapps.slint).
 const HOME_TILE: (f32, f32) = (208.0 * 1.1, 117.0 * 1.1);
+/// App icons beside a toast or a notification (`Toast`, quick.slint).
+const TOAST_ICON: (f32, f32) = (36.0, 36.0);
 const GRID_TILE: (f32, f32) = (
     (1920.0 - 2.0 * 96.0 - 5.0 * 32.0) / 6.0 * 1.08,
     (1920.0 - 2.0 * 96.0 - 5.0 * 32.0) / 6.0 * 9.0 / 16.0 * 1.08,
@@ -42,6 +44,9 @@ pub(super) struct AppsView {
     visible: Option<(u64, bool)>,
     /// Every app's tile, by id (Home shows some of them, in its order).
     pub(super) tiles: Vec<(String, AppEntry)>,
+    /// Every app's icon that loaded, by id, at its size beside a toast or
+    /// a notification.
+    pub(super) icons: std::collections::HashMap<String, slint::Image>,
     /// The preferences apps were last told.
     preferences: Option<Preferences>,
     /// The size apps draw at, as last told.
@@ -93,16 +98,13 @@ impl Shell {
             .iter()
             .map(|a| {
                 let m = &a.manifest;
-                let img = m
-                    .icon_file
-                    .as_ref()
-                    .and_then(|p| match tvos_picture::open(p) {
-                        Ok(img) => Some(img.into_rgba8()),
-                        Err(e) => {
-                            log::warn!("apps: {}: {e}", p.display());
-                            None
-                        }
-                    });
+                let img = match tvos_picture::open(&m.banner) {
+                    Ok(img) => Some(img.into_rgba8()),
+                    Err(e) => {
+                        log::warn!("apps: {}: {e}", m.banner.display());
+                        None
+                    }
+                };
                 let at = |size| {
                     img.as_ref()
                         .map(|i| {
@@ -114,7 +116,8 @@ impl Shell {
                 AppEntry {
                     name: m.name.as_str().into(),
                     color: data::rgb(m.color),
-                    icon: m.icon.as_deref().map(|i| icon(i, ui)).unwrap_or_default(),
+                    // Its banner, else its colour and two letters.
+                    icon: Default::default(),
                     mono: m.mono.as_str().into(),
                     has_picture: img.is_some(),
                     picture: at(HOME_TILE),
@@ -129,6 +132,25 @@ impl Shell {
             .iter()
             .map(|a| a.manifest.id.clone())
             .zip(tiles.iter().cloned())
+            .collect();
+        self.apps.icons = self
+            .apps
+            .registry
+            .apps
+            .iter()
+            .filter_map(|a| {
+                let m = &a.manifest;
+                let path = &m.icon;
+                let img = tvos_picture::open(path)
+                    .map_err(|e| log::warn!("apps: {}: {e}", path.display()))
+                    .ok()?
+                    .into_rgba8();
+                let img = tvos_picture::cover_rgba(&img, tvos_picture::px(TOAST_ICON, scale));
+                Some((
+                    m.id.clone(),
+                    tvos_picture::rgba_image(tvos_picture::rgba_buffer(&img)),
+                ))
+            })
             .collect();
         ui.set_all_apps(ModelRc::new(VecModel::from(tiles)));
     }
@@ -197,6 +219,7 @@ impl Shell {
                     version: m.version.clone(),
                     source: a.source,
                     dir: m.dir.to_string_lossy().into_owned(),
+                    icon: Some(m.icon.to_string_lossy().into_owned()),
                     handles: m.handles.iter().map(|p| p.to_string()).collect(),
                     default_for: r.defaults_of(&m.id),
                     running: self.apps.running.iter().any(|x| x.id == m.id),
@@ -216,6 +239,7 @@ impl Shell {
                 version: String::new(),
                 source: b.source,
                 dir: b.dir.to_string_lossy().into_owned(),
+                icon: None,
                 handles: vec![],
                 default_for: vec![],
                 running: false,
@@ -522,11 +546,7 @@ impl Shell {
                     Tone::Info => 1,
                     Tone::Warning => 2,
                 };
-                if history {
-                    self.toast(text, tone)
-                } else {
-                    self.flash(text, tone)
-                }
+                self.app_toast(&id, text, tone, history);
             }
             AppRequest::TextInput(t) if top => self.open_text_input(generation, t),
             AppRequest::TextInput(t) => {

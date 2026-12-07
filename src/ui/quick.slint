@@ -1,6 +1,6 @@
 import { Theme, Icons } from "@tvos/theme.slint";
 import { QuickTileData, ChoiceRow, NotificationRow } from "types.slint";
-import { Icon, IconButton, OptionRow, QuickTile } from "@tvos/components.slint";
+import { AppIcon, Icon, IconButton, OptionRow, QuickTile } from "@tvos/components.slint";
 
 // Side panel over the current screen. Opens with Menu or from Home's top bar.
 // The Audio output tile opens its list of devices in the panel itself.
@@ -157,7 +157,11 @@ export component QuickSettingsPanel {
                             padding-top: 14px;
                             padding-bottom: 14px;
                             spacing: 16px;
-                            Icon {
+                            if n.has-icon: AppIcon {
+                                y: (parent.height - self.height) / 2;
+                                source: n.icon;
+                            }
+                            if !n.has-icon: Icon {
                                 y: (parent.height - self.height) / 2;
                                 size: 24px;
                                 data: n.tone == 0 ? Icons.check-circle : n.tone == 2 ? Icons.alert : Icons.info;

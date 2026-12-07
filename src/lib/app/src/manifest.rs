@@ -7,8 +7,8 @@
 //! version = "0.1.0"
 //! exec = "tvos-files"
 //! color = "#1E7A50"
-//! mono = "Fi"
-//! icon = "folder"
+//! banner = "banner.png"
+//! icon = "icon.png"
 //! handles = ["file"]
 //! ```
 
@@ -29,8 +29,12 @@ struct Raw {
     color: String,
     #[serde(default)]
     mono: Option<String>,
+    /// The square picture.
     #[serde(default)]
     icon: Option<String>,
+    #[serde(default)]
+    banner: Option<String>,
+    /// `banner`'s old name.
     #[serde(default)]
     icon_file: Option<String>,
     #[serde(default)]
@@ -51,12 +55,15 @@ pub struct Manifest {
     pub args: Vec<String>,
     /// The tile's colour, 0xRRGGBB.
     pub color: u32,
-    /// Two letters on the tile when it has no icon ("Fi").
+    /// Two letters on the tile, on its colour, when its banner can't be
+    /// shown ("Fi").
     pub mono: String,
-    /// One of the design system's icons, by name ("folder").
-    pub icon: Option<String>,
-    /// A picture for the tile, next to the manifest (PNG).
-    pub icon_file: Option<PathBuf>,
+    /// Its banner: a 16:9 picture filling its tile (Home, All apps, the App
+    /// Store), next to the manifest.
+    pub banner: PathBuf,
+    /// Its icon: a square picture, next to the manifest. Beside its toasts
+    /// and notifications, and in Settings > Apps.
+    pub icon: PathBuf,
     /// The URIs it opens.
     pub handles: Vec<Pattern>,
     /// The folder the manifest is in.
@@ -114,12 +121,30 @@ pub fn parse(dir: &Path, text: &str) -> Result<Manifest, String> {
     } else {
         PathBuf::from(&raw.exec)
     };
-    let icon_file = match raw.icon_file {
-        Some(f) if f.contains("..") || Path::new(&f).is_absolute() => {
-            return Err(format!("icon_file `{f}`: a file in the app's folder"));
+    let file = |key: &str, f: &str| {
+        if f.is_empty() || f.contains("..") || Path::new(f).is_absolute() {
+            Err(format!("{key} `{f}`: a file in the app's folder"))
+        } else {
+            Ok(dir.join(f))
         }
-        Some(f) => Some(dir.join(f)),
-        None => None,
+    };
+    let banner = match (raw.banner, raw.icon_file) {
+        (Some(_), Some(_)) => return Err("banner and icon_file: give banner only".into()),
+        (Some(f), None) => file("banner", &f)?,
+        (None, Some(f)) => file("icon_file", &f)?,
+        (None, None) => {
+            return Err("banner: required, a 16:9 picture in the app's folder".into());
+        }
+    };
+    let icon = match raw.icon {
+        // Before icons, `icon` named one of the design system's ("folder").
+        Some(i) if !i.contains(['.', '/']) && !i.is_empty() => {
+            return Err(format!(
+                "icon `{i}`: a square picture in the app's folder (\"icon.png\")"
+            ));
+        }
+        Some(i) => file("icon", &i)?,
+        None => return Err("icon: required, a square picture in the app's folder".into()),
     };
     let handles = raw
         .handles
@@ -137,8 +162,8 @@ pub fn parse(dir: &Path, text: &str) -> Result<Manifest, String> {
         args: raw.args,
         color,
         mono,
-        icon: raw.icon,
-        icon_file,
+        banner,
+        icon,
         handles,
         dir: dir.to_path_buf(),
     })
@@ -155,7 +180,8 @@ version = "0.1.0"
 exec = "tvos-files"
 color = "#1E7A50"
 mono = "Fi"
-icon = "folder"
+banner = "banner.png"
+icon = "icon.png"
 handles = ["file"]
 "##;
 
@@ -166,6 +192,45 @@ handles = ["file"]
         assert_eq!(m.exec, Path::new("tvos-files"), "looked up in PATH");
         assert_eq!(m.color, 0x1E7A50);
         assert_eq!(m.handles, vec![Pattern::parse("file").unwrap()]);
+        let dir = Path::new("/usr/share/tvos/apps/files");
+        assert_eq!(m.banner, dir.join("banner.png"));
+        assert_eq!(m.icon, dir.join("icon.png"));
+    }
+
+    #[test]
+    fn a_banner_and_an_icon_are_required() {
+        let dir = Path::new("/a");
+        let e = parse(dir, &FILES.replace("banner = \"banner.png\"\n", "")).unwrap_err();
+        assert!(e.contains("banner"), "{e}");
+        for bad in ["../x.png", "/etc/x.png", ""] {
+            let text = FILES.replace("\"banner.png\"", &format!("\"{bad}\""));
+            assert!(parse(dir, &text).is_err(), "{bad}");
+            let text = FILES.replace("\"icon.png\"", &format!("\"{bad}\""));
+            assert!(parse(dir, &text).is_err(), "icon {bad}");
+        }
+        let e = parse(dir, &FILES.replace("icon = \"icon.png\"\n", "")).unwrap_err();
+        assert!(e.contains("icon"), "{e}");
+        // A design-system icon's name, as icons were before.
+        let e = parse(dir, &FILES.replace("\"icon.png\"", "\"folder\"")).unwrap_err();
+        assert!(e.contains("square picture"), "{e}");
+    }
+
+    #[test]
+    fn manifests_written_before_banners_still_load() {
+        // `icon_file` was the banner.
+        let old = r##"
+id = "dev.example.player"
+name = "Player"
+version = "1.0.0"
+exec = "bin/player"
+color = "#101010"
+icon = "icon.png"
+icon_file = "tile.png"
+"##;
+        let m = parse(Path::new("/data/apps/player"), old).unwrap();
+        assert_eq!(m.banner, Path::new("/data/apps/player/tile.png"));
+        let both = old.replace("icon_file", "banner = \"b.png\"\nicon_file");
+        assert!(parse(Path::new("/a"), &both).is_err(), "banner twice");
     }
 
     #[test]

@@ -243,7 +243,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(
             d.join("app.toml"),
-            format!("id = \"{id}\"\nname = \"{folder}\"\nversion = \"1\"\nexec = \"x\"\ncolor = \"#000000\"\nhandles = [{handles}]\n"),
+            format!("id = \"{id}\"\nname = \"{folder}\"\nversion = \"1\"\nexec = \"x\"\ncolor = \"#000000\"\nbanner = \"banner.png\"\nicon = \"icon.png\"\nhandles = [{handles}]\n"),
         )
         .unwrap();
     }

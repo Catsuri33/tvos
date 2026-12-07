@@ -14,7 +14,7 @@ A `.tar.gz` holding, at its root, what goes into `/data/apps/<id>/`:
 ```
 app.toml             id and version as in tvos-package.toml, exec = "bin/<program>"
 bin/<program>        built for the box: x86_64-unknown-linux-gnu
-<files>              its tile's picture (icon_file), anything else it reads
+<files>              its banner and icon (app.toml), anything else it reads
 ```
 
 - Folders and regular files only: no links. Files are installed 0644, or

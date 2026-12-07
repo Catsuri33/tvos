@@ -1581,7 +1581,13 @@ impl Settings {
                             parts.push("Open now".into());
                         }
                         r.description = parts.join(" · ").into();
-                        r.icon = icon("grid", ui);
+                        match self.app_icon(a.icon.as_deref(), crate::app_page::ROW_ICON) {
+                            Some(p) => {
+                                r.has_picture = true;
+                                r.picture = p;
+                            }
+                            None => r.icon = icon("grid", ui),
+                        }
                         r
                     }
                 };

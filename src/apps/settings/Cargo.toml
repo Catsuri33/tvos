@@ -19,6 +19,7 @@ tvos-ipc.workspace = true
 tvos-policy.workspace = true
 tvos-settings.workspace = true
 tvos-storage.workspace = true
+tvos-picture.workspace = true
 tvos-display.workspace = true
 tvos-input.workspace = true
 tvos-watch.workspace = true

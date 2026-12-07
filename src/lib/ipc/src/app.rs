@@ -505,6 +505,9 @@ pub struct AppInfo {
     pub source: AppSource,
     /// The folder its manifest is in.
     pub dir: String,
+    /// Its icon: a square picture (absolute path), if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// The URIs it opens, as written in its manifest ("file", "tmdb://movie").
     pub handles: Vec<String>,
     /// The URI patterns it is the one to open (others may handle them too).
