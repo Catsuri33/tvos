@@ -1,0 +1,82 @@
+# 0037: The app sandbox: crun, started by appd, no systemd
+
+**Decision.** Every app installed from an OCI artifact (decision 0035) runs
+in a container: an OCI runtime spec generated from its manifest by a pure
+function (`tvos-sandbox`, `src/lib/sandbox`, golden-tested), run with
+`crun`. System apps (Files, Settings, the App Store, Discs, Live TV, IPTV)
+are not containerized; they are registered in appd with `class: system`
+and keep running as they do (decision 0022).
+
+**No systemd** (decision 0006 stands; the plan asked for transient units).
+`tvos-appd` is a service of `services.toml`, and it is crun's parent:
+it starts `crun run` for an app, waits for it, kills it with `crun kill`,
+freezes it with `crun pause`. What systemd would have given is done by
+hand, and is small: crun creates the app's cgroup itself
+(`linux.cgroupsPath = /tvos/apps/<id>`), init mounts cgroup2 on
+`/sys/fs/cgroup` and enables the `memory pids cpu` controllers for
+`/tvos`. Logs go to `/run/log/app-<id>.log`, rotated like a service's.
+
+**The container** (from section 4.3 of the plan, unchanged unless said):
+
+- Namespaces: user, mount, pid, ipc, uts, cgroup. **Not network**: apps
+  share the host's (open question O1, decided for v1).
+- User namespace with one mapping: uid/gid 1000 inside is the app's own
+  host uid outside, allocated by appd from 200000 up, stored, never given
+  to another id. The payload's files (owned by root in the image) show as
+  `nobody` inside, readable, never writable.
+- `noNewPrivileges`, no capability in any set, `oomScoreAdj` set by appd.
+- Mounts and only these: `/` the payload's erofs, read-only; `/data` and
+  `/cache` bound from the app's folders (decision 0038); `/run` a small
+  tmpfs holding `/run/tvos/<api>.sock` for each granted API (bound from
+  appd's per-app socket folder); `/proc`; `/dev` a tmpfs with `null`,
+  `zero`, `urandom` (and `random`, its alias) only; `/tmp` a 64 MiB tmpfs.
+- Masked: the OCI defaults (`/proc/kcore`, `/proc/keys`, ...) plus
+  `/proc/net`, `/proc/sys/net`, `/sys/class/net`. `/sys` itself is not
+  mounted at all.
+- Seccomp: an allowlist derived from crun/podman's default, without the
+  syscalls that need capabilities we never grant, and without `ptrace`,
+  `process_vm_*`, `personality` except the default persona, `userfaultfd`,
+  `bpf`, `perf_event_open`, keyring calls, `mount` family, `unshare`/
+  `setns`/`clone` with namespace flags. `socket()` is allowed for
+  `AF_UNIX` only; with `network`, also `AF_INET`/`AF_INET6` with
+  `SOCK_STREAM`/`SOCK_DGRAM` (flags masked). `AF_NETLINK`, `AF_PACKET`,
+  `AF_VSOCK`, `AF_BLUETOOTH`, raw sockets: always `EACCES`. Default action
+  `ERRNO(EPERM)`, so a library probing a syscall gets an error, not a kill.
+- cgroup v2: `memory.max` = `limits.memory_mib`, `memory.swap.max` = 0,
+  `pids.max` = `limits.pids`, `cpu.weight` 100 on screen, 20 frozen.
+- Suspend is `crun pause` (cgroup freezer); a frozen app gets the highest
+  `oom_score_adj` so the kernel kills it before the app on screen.
+
+**Abstract Unix sockets.** With the host network namespace an app can
+connect to any `@name` socket. TV OS's own services use paths in
+`/run/tvos` only; `tools/audit-sockets.sh` lists listening sockets in a
+booted image and fails on an abstract or a TCP/UDP listener not in its
+list. Landlock's `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` (ABI 6, kernel 6.12)
+is applied by `tvos-app-init`, the container's first process (below), when
+the kernel has it.
+
+**tvos-app-init.** crun runs `/.tvos/init` — a small static binary appd
+adds to every image at conversion — which applies Landlock scoping, then
+`execve`s the manifest's entrypoint. (crun has no Landlock support.) It is
+the only thing in the container the app didn't ship.
+
+**Kernel.** The images had none of it. `external/board/common/linux.fragment`
+now turns on: `NAMESPACES` (`USER_NS`, `PID_NS`, `IPC_NS`, `UTS_NS`,
+`CGROUPS` + `MEMCG`, `CGROUP_PIDS`, `CGROUP_FREEZER` (v2 freezer is in
+core), `CGROUP_SCHED`), `SECCOMP` + `SECCOMP_FILTER`, `EROFS_FS`,
+`BLK_DEV_LOOP`, `FS_VERITY`, `QUOTA` + `QFMT_V2`, `SECURITY_LANDLOCK`
+with `LSM="landlock"`, `BPF_SYSCALL` and `CGROUP_BPF` (later network
+hardening). `tools/check-kernel.sh <.config>` fails on any required one
+missing, prints the optional ones.
+
+| Feature | Without it |
+|---|---|
+| user namespaces, seccomp, cgroup v2, erofs, loop | No sandboxed app runs: appd refuses to launch, says why |
+| fs-verity | Refused too: the payload can't be trusted at rest |
+| Landlock ABI 6 | Runs; abstract sockets are not scoped (audit still applies). Logged once |
+| project quotas | Runs without a disk limit; logged once (decision 0038) |
+| cgroup BPF | Nothing yet (later hardening) |
+
+**Why crun.** C, small (one binary, ~400 KB), in Buildroot, cgroup v2
+and seccomp through libseccomp, `pause`/`resume`. youki would be Rust but
+isn't in Buildroot and brings more weight.
