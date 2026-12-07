@@ -161,7 +161,7 @@ pub enum Update {
     Cec(Option<CecStatus>),
     /// The drives plugged in.
     Volumes(Vec<Volume>),
-    /// The batteries devd reads (decision 0033).
+    /// The batteries devd reads (decision 0036).
     Batteries(Vec<Battery>),
     /// devd stopped.
     DevLost,
