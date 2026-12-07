@@ -15,7 +15,7 @@ pub(super) struct NowPlaying {
 }
 
 /// The About panel's poster: 2:3, at its size on the stage.
-const POSTER: (u32, u32) = (208, 312);
+const POSTER: (f32, f32) = (208.0, 312.0);
 
 #[derive(Debug, Default)]
 pub(super) struct PlayerView {
@@ -166,14 +166,29 @@ impl Shell {
         true
     }
 
+    /// The window's scale changed: the poster shown is made again for it.
+    pub(super) fn reload_poster(&mut self) {
+        if self.player.poster.is_none() {
+            return;
+        }
+        let path = self
+            .player
+            .now
+            .as_ref()
+            .and_then(|n| n.about.as_ref())
+            .and_then(|a| a.poster.clone());
+        self.load_poster(path);
+    }
+
     /// Decode the About panel's poster on a thread; it shows once ready.
     fn load_poster(&mut self, path: Option<String>) {
         self.player.poster = None;
         let Some(path) = path else { return };
+        let scale = self.picture_scale();
         std::thread::Builder::new()
             .name("poster".into())
             .spawn(move || {
-                let Some(img) = fill_picture(&path, POSTER) else {
+                let Some(img) = fill_picture(&path, POSTER, scale) else {
                     return;
                 };
                 on_ui(move |s| {

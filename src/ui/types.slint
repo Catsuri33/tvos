@@ -18,9 +18,11 @@ export struct AppEntry {
     color: color,
     icon: string,
     mono: string,
-    // The app's own picture for its tile (its manifest's icon_file).
+    // The app's own picture for its tile (its manifest's icon_file), made
+    // for the size of a focused tile: on Home, and in All apps.
     has-picture: bool,
     picture: image,
+    grid-picture: image,
 }
 
 // A card in one of Home's rows: a title an app published.

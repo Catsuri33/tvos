@@ -12,8 +12,18 @@ use tvos_ipc::app::{
     TextRequest, Tone,
 };
 
-/// Card pictures on Home: 16:9, at their size on the stage.
-const CARD: (u32, u32) = (400, 225);
+/// Card pictures on Home: 16:9, at the size of a focused card (400x225
+/// grown 5%; home.slint): smaller unfocused, the card shows less of it
+/// rather than scale it.
+const CARD: (f32, f32) = (420.0, 237.0);
+/// App tile pictures, at the size of a focused tile (`AppTile` shows less
+/// of them unfocused): on Home 208x117 grown 10%; in All apps a sixth of
+/// the row less the gaps, 16:9, grown 8% (allapps.slint).
+const HOME_TILE: (f32, f32) = (208.0 * 1.1, 117.0 * 1.1);
+const GRID_TILE: (f32, f32) = (
+    (1920.0 - 2.0 * 96.0 - 5.0 * 32.0) / 6.0 * 1.08,
+    (1920.0 - 2.0 * 96.0 - 5.0 * 32.0) / 6.0 * 9.0 / 16.0 * 1.08,
+);
 
 #[derive(Default)]
 pub(super) struct AppsView {
@@ -39,6 +49,9 @@ pub(super) struct AppsView {
     /// What system apps were last told: the display, the input devices,
     /// the apps (`None`: tell them again).
     pub(super) news: Option<SystemNews>,
+    /// The window's scale the pictures were made for (`tvos_picture`):
+    /// another, and they are made again.
+    pictures_scale: f32,
 }
 
 pub(super) type SystemNews = (
@@ -63,6 +76,16 @@ impl Shell {
         // Their caches, emptied when the disk needs the room.
         crate::apps::cache::start(policy.map(|p| p.cache).unwrap_or_default());
         self.apps.content = Content::load(&Content::dir());
+        self.make_tiles(ui);
+        ui.set_home_apps(ModelRc::from(self.m_home_apps.clone()));
+        self.home_changed();
+        self.home_rows_changed();
+    }
+
+    /// Every app's tile, its picture made for the window's scale.
+    fn make_tiles(&mut self, ui: &AppWindow) {
+        let scale = self.picture_scale();
+        self.apps.pictures_scale = scale;
         let tiles: Vec<AppEntry> = self
             .apps
             .registry
@@ -70,26 +93,32 @@ impl Shell {
             .iter()
             .map(|a| {
                 let m = &a.manifest;
-                let picture = m.icon_file.as_ref().and_then(|p| match image::open(p) {
-                    Ok(img) => {
-                        let img = img.into_rgba8();
-                        let (w, h) = img.dimensions();
-                        Some(slint::Image::from_rgba8(
-                            slint::SharedPixelBuffer::clone_from_slice(img.as_raw(), w, h),
-                        ))
-                    }
-                    Err(e) => {
-                        log::warn!("apps: {}: {e}", p.display());
-                        None
-                    }
-                });
+                let img = m
+                    .icon_file
+                    .as_ref()
+                    .and_then(|p| match tvos_picture::open(p) {
+                        Ok(img) => Some(img.into_rgba8()),
+                        Err(e) => {
+                            log::warn!("apps: {}: {e}", p.display());
+                            None
+                        }
+                    });
+                let at = |size| {
+                    img.as_ref()
+                        .map(|i| {
+                            let i = tvos_picture::cover_rgba(i, tvos_picture::px(size, scale));
+                            tvos_picture::rgba_image(tvos_picture::rgba_buffer(&i))
+                        })
+                        .unwrap_or_default()
+                };
                 AppEntry {
                     name: m.name.as_str().into(),
                     color: data::rgb(m.color),
                     icon: m.icon.as_deref().map(|i| icon(i, ui)).unwrap_or_default(),
                     mono: m.mono.as_str().into(),
-                    has_picture: picture.is_some(),
-                    picture: picture.unwrap_or_default(),
+                    has_picture: img.is_some(),
+                    picture: at(HOME_TILE),
+                    grid_picture: at(GRID_TILE),
                 }
             })
             .collect();
@@ -102,9 +131,29 @@ impl Shell {
             .zip(tiles.iter().cloned())
             .collect();
         ui.set_all_apps(ModelRc::new(VecModel::from(tiles)));
-        ui.set_home_apps(ModelRc::from(self.m_home_apps.clone()));
-        self.home_changed();
+    }
+
+    /// The window's scale: pictures are made at their size times it, so
+    /// that the renderer copies them pixel for pixel (`tvos_picture`).
+    pub(super) fn picture_scale(&self) -> f32 {
+        self.ui
+            .upgrade()
+            .map_or(1.0, |ui| ui.window().scale_factor())
+    }
+
+    /// The scale changed (another display mode): every picture is made
+    /// again for it.
+    fn rescale_pictures(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        log::info!("pictures: made again at scale {}", self.picture_scale());
+        self.make_tiles(&ui);
+        self.home_tiles();
+        self.apps.pictures.clear();
         self.home_rows_changed();
+        self.load_featured();
+        self.reload_poster();
+        self.player.seeking.shown = None;
+        self.player.seeking.asked = None;
     }
 
     /// The installed apps changed (the App Store): read the folders again
@@ -677,6 +726,7 @@ impl Shell {
                 // Decoding: not asked for again meanwhile.
                 self.apps.pictures.insert(p.clone(), None);
             }
+            let scale = self.picture_scale();
             std::thread::Builder::new()
                 .name("cards".into())
                 .spawn(move || {
@@ -684,7 +734,7 @@ impl Shell {
                         missing
                             .into_iter()
                             .map(|p| {
-                                let img = card_picture(&p);
+                                let img = fill_picture(&p, CARD, scale);
                                 (p, img)
                             })
                             .collect();
@@ -735,6 +785,9 @@ impl Shell {
             self.apps.preferences = Some(prefs);
         }
         self.apps_resized();
+        if self.picture_scale() != self.apps.pictures_scale {
+            self.rescale_pictures();
+        }
         self.send_system_news();
     }
 
@@ -758,41 +811,20 @@ impl Shell {
     }
 }
 
-/// A card picture: scaled to fill 16:9 and cropped in the middle.
-fn card_picture(path: &str) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>> {
-    fill_picture(path, CARD)
-}
-
-/// The picture at `path` filling `(cw, ch)`, cropped in the middle.
+/// The picture at `path` filling `size` (logical pixels) at `scale`,
+/// cropped in the middle.
 pub(super) fn fill_picture(
     path: &str,
-    (cw, ch): (u32, u32),
+    size: (f32, f32),
+    scale: f32,
 ) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>> {
-    let img = match image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) {
-        Ok(r) => match r.decode() {
-            Ok(i) => i.into_rgb8(),
-            Err(e) => {
-                log::warn!("apps: {path}: {e}");
-                return None;
-            }
-        },
+    let img = match tvos_picture::open(std::path::Path::new(path)) {
+        Ok(i) => i.into_rgb8(),
         Err(e) => {
             log::warn!("apps: {path}: {e}");
             return None;
         }
     };
-    let (w, h) = img.dimensions();
-    let scale = (cw as f64 / w as f64).max(ch as f64 / h as f64);
-    let (tw, th) = (
-        ((w as f64 * scale).round() as u32).max(cw),
-        ((h as f64 * scale).round() as u32).max(ch),
-    );
-    let scaled = image::imageops::thumbnail(&img, tw, th);
-    let cropped =
-        image::imageops::crop_imm(&scaled, (tw - cw) / 2, (th - ch) / 2, cw, ch).to_image();
-    Some(slint::SharedPixelBuffer::clone_from_slice(
-        cropped.as_raw(),
-        cw,
-        ch,
-    ))
+    let img = tvos_picture::cover_rgb(&img, tvos_picture::px(size, scale));
+    Some(tvos_picture::rgb_buffer(&img))
 }

@@ -73,7 +73,10 @@ export component FocusRing {
 }
 
 // 16:9 app tile with an icon, a picture or a monogram. Grows 10% when
-// focused.
+// focused. Its picture is the size of the focused tile, in physical pixels
+// (`pic-w` x `pic-h`, the app makes it so): the tile shows less of it when
+// it isn't, rather than scale it, since the renderer scales by picking
+// pixels.
 export component AppTile {
     in property <string> label;
     in property <color> color;
@@ -87,6 +90,8 @@ export component AppTile {
     in property <bool> outline: false; // "All apps" style tile
     property <float> s: root.focused ? root.grow-factor : 1.0;
     animate s { duration: Theme.focus-move; easing: Theme.ease; }
+    out property <length> pic-w: round(root.width * root.grow-factor / 1phx) * 1phx;
+    out property <length> pic-h: round(root.height * root.grow-factor / 1phx) * 1phx;
 
     tile := Rectangle {
         width: root.width * root.s;
@@ -103,8 +108,10 @@ export component AppTile {
         clip: root.has-picture;
 
         if root.has-picture && !root.outline: Image {
-            width: parent.width;
-            height: parent.height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: root.pic-w;
+            height: root.pic-h;
             source: root.picture;
             image-fit: cover;
         }

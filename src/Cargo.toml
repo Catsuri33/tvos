@@ -14,6 +14,7 @@ members = [
     "lib/watch",
     "lib/http",
     "lib/storage",
+    "lib/picture",
     "lib/app",
     "lib/app-build",
     "apps/files",
@@ -49,6 +50,7 @@ tvos-dbus = { path = "lib/dbus" }
 tvos-watch = { path = "lib/watch" }
 tvos-http = { path = "lib/http" }
 tvos-storage = { path = "lib/storage" }
+tvos-picture = { path = "lib/picture" }
 tvos-app = { path = "lib/app" }
 tvos-app-build = { path = "lib/app-build" }
 

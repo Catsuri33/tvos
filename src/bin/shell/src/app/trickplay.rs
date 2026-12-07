@@ -39,11 +39,13 @@ pub(super) fn index_at(images: &[TrickplayImage], ms: u64) -> Option<usize> {
     images.partition_point(|i| i.start_ms <= ms).checked_sub(1)
 }
 
-/// Picture `img` made to fit `TRICK_BOX`: its file read (or taken from
-/// `cache`), cut to its crop (a crop past the file's edges stops at them).
+/// Picture `img` made to fit `TRICK_BOX` at `scale`: its file read (or
+/// taken from `cache`), cut to its crop (a crop past the file's edges
+/// stops at them).
 pub(super) fn picture(
     img: &TrickplayImage,
     cache: &SheetCache,
+    scale: f32,
 ) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>> {
     let sheet = {
         // Held while a file is read: another picture of the same sheet
@@ -52,10 +54,7 @@ pub(super) fn picture(
         match c.as_ref() {
             Some((path, sheet)) if *path == img.path => sheet.clone(),
             _ => {
-                let decoded = image::ImageReader::open(&img.path)
-                    .and_then(|r| r.with_guessed_format())
-                    .map_err(|e| e.to_string())
-                    .and_then(|r| r.decode().map_err(|e| e.to_string()));
+                let decoded = tvos_picture::open(std::path::Path::new(&img.path));
                 let sheet = match decoded {
                     Ok(i) => Arc::new(i.into_rgb8()),
                     Err(e) => {
@@ -77,17 +76,10 @@ pub(super) fn picture(
         return None;
     }
     let tile = image::imageops::crop_imm(&*sheet, x, y, cw, ch).to_image();
-    let scale = (TRICK_BOX.0 as f64 / cw as f64).min(TRICK_BOX.1 as f64 / ch as f64);
-    let (tw, th) = (
-        ((cw as f64 * scale).round() as u32).clamp(1, TRICK_BOX.0),
-        ((ch as f64 * scale).round() as u32).clamp(1, TRICK_BOX.1),
-    );
-    let out = image::imageops::resize(&tile, tw, th, image::imageops::FilterType::Triangle);
-    Some(slint::SharedPixelBuffer::clone_from_slice(
-        out.as_raw(),
-        tw,
-        th,
-    ))
+    // Its size on the stage, then in the window's pixels.
+    let (tw, th) = tvos_picture::contain_size((cw, ch), TRICK_BOX, true);
+    let out = tvos_picture::resize_rgb(&tile, tvos_picture::px((tw as f32, th as f32), scale));
+    Some(tvos_picture::rgb_buffer(&out))
 }
 
 /// What the player screen keeps for seeking.
@@ -177,6 +169,7 @@ impl Shell {
         let request = v.request;
         v.latest.store(request, Ordering::Relaxed);
         let (img, cache, latest) = (now.trickplay[i].clone(), v.sheet.clone(), v.latest.clone());
+        let scale = self.picture_scale();
         let spawned = std::thread::Builder::new()
             .name("trickplay".into())
             .spawn(move || {
@@ -184,7 +177,7 @@ impl Shell {
                 if latest.load(Ordering::Relaxed) != request {
                     return;
                 }
-                let Some(buf) = picture(&img, &cache) else {
+                let Some(buf) = picture(&img, &cache, scale) else {
                     return;
                 };
                 on_ui(move |s| {
@@ -256,23 +249,23 @@ mod tests {
         sheet.save(&path).unwrap();
         let path = path.to_string_lossy().into_owned();
         let cache = SheetCache::default();
-        let blue = picture(&img(10_000, &path, Some([160, 0, 160, 90])), &cache).unwrap();
+        let blue = picture(&img(10_000, &path, Some([160, 0, 160, 90])), &cache, 1.0).unwrap();
         assert_eq!((blue.width(), blue.height()), TRICK_BOX);
         let px = blue.as_slice()[blue.as_slice().len() / 2];
         assert!(px.b > 200 && px.r < 50, "{px:?}");
         // The file was read once: the next tile comes from the cache even
         // once the file is gone.
         std::fs::remove_file(&path).unwrap();
-        let red = picture(&img(0, &path, Some([0, 0, 160, 90])), &cache).unwrap();
+        let red = picture(&img(0, &path, Some([0, 0, 160, 90])), &cache, 1.0).unwrap();
         assert!(red.as_slice()[0].r > 200);
         // A crop past the edges stops at them; one outside has nothing.
-        let edge = picture(&img(0, &path, Some([300, 0, 160, 90])), &cache).unwrap();
+        let edge = picture(&img(0, &path, Some([300, 0, 160, 90])), &cache, 1.0).unwrap();
         assert_eq!((edge.width(), edge.height()), (48, 216));
-        assert!(picture(&img(0, &path, Some([400, 0, 10, 10])), &cache).is_none());
+        assert!(picture(&img(0, &path, Some([400, 0, 10, 10])), &cache, 1.0).is_none());
         // A whole picture of another shape keeps it.
-        let tall = picture(&img(0, &path, None), &cache).unwrap();
+        let tall = picture(&img(0, &path, None), &cache, 1.0).unwrap();
         assert_eq!((tall.width(), tall.height()), (384, 108));
         // No such file: none.
-        assert!(picture(&img(0, "/nope/none.jpg", None), &SheetCache::default()).is_none());
+        assert!(picture(&img(0, "/nope/none.jpg", None), &SheetCache::default(), 1.0).is_none());
     }
 }

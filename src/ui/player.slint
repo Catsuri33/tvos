@@ -443,8 +443,9 @@ export component PlayerScreen {
         }
         // The title's picture where the playhead is, above it.
         if root.picture: Rectangle {
-            property <length> w: root.trick.width * 1px;
-            property <length> h: root.trick.height * 1px;
+            // Made at the window's scale: one picture pixel a screen pixel.
+            property <length> w: root.trick.width * 1phx;
+            property <length> h: root.trick.height * 1phx;
             x: clamp(root.head-x - self.w / 2 - 4px, Theme.margin-x, Layout.right - self.w - 8px);
             y: Layout.bar-y - 28px - self.h - 8px;
             width: self.w + 8px;

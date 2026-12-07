@@ -42,9 +42,20 @@ const OS_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Grid columns (as screen.slint).
 const COLS: usize = 4;
 
-/// Pictures are scaled down to these (a tile, a screenshot).
-const TILE_PX: (u32, u32) = (624, 351);
-const SHOT_PX: (u32, u32) = (800, 450);
+/// Pictures are made at the size they're drawn at, in logical pixels (as
+/// screen.slint), times the window's scale (`tvos_picture`): an app's tile
+/// in the grid, focused (a quarter of the row less the gaps, 16:9, grown
+/// 6%; it shows less of it unfocused), on its page, and a screenshot.
+const GRID_TILE: (f32, f32) = (
+    (1920.0 - 2.0 * 96.0 - 3.0 * 40.0) / 4.0 * 1.06,
+    (1920.0 - 2.0 * 96.0 - 3.0 * 40.0) / 4.0 * 9.0 / 16.0 * 1.06,
+);
+const PAGE_TILE: (f32, f32) = (560.0, 315.0);
+const SHOT: (f32, f32) = (400.0, 225.0);
+
+/// A picture made for one size: its URL (or an installed app's folder),
+/// and the size in physical pixels.
+type PictureKey = (String, (u32, u32));
 
 /// A repository the store reads.
 #[derive(Debug, Clone)]
@@ -144,9 +155,12 @@ struct Store {
     /// Latest releases, by (repository, id).
     releases: HashMap<(String, String), Lookup>,
     /// Pictures by URL: `None` while fetched or if it failed.
-    pictures: HashMap<String, Option<slint::Image>>,
+    pictures: HashMap<PictureKey, Option<slint::Image>>,
+    /// The window's scale the pictures were made for: another, and they
+    /// are made again.
+    pictures_scale: f32,
     /// Installed apps' tiles, by folder.
-    tiles: RefCell<HashMap<String, Option<CardData>>>,
+    tiles: RefCell<HashMap<PictureKey, Option<CardData>>>,
     screen: Screen,
     focus: usize,
     button: usize,
@@ -286,6 +300,7 @@ fn main() {
         origin: read_json(&data.join("installed.json")),
         releases: HashMap::new(),
         pictures: HashMap::new(),
+        pictures_scale: 1.0,
         tiles: RefCell::new(HashMap::new()),
         screen: Screen::Grid,
         focus: 0,
@@ -448,7 +463,7 @@ impl Store {
         };
         for a in &index.apps {
             if let Some(icon) = &a.icon {
-                self.want_picture(icon, TILE_PX);
+                self.want_picture(icon, GRID_TILE);
             }
             if self.installed(&a.id).is_some() && self.from(&a.id, location) {
                 self.look_up(location, a);
@@ -456,30 +471,67 @@ impl Store {
         }
     }
 
-    /// Fetch a picture, once.
-    fn want_picture(&mut self, url: &str, px: (u32, u32)) {
-        if self.pictures.contains_key(url) || tvos_app::headless() {
+    /// The window's scale: pictures are made at their size times it, so
+    /// that the renderer copies them pixel for pixel.
+    fn scale(&self) -> f32 {
+        self.ui
+            .upgrade()
+            .map_or(1.0, |ui| ui.window().scale_factor())
+    }
+
+    /// The scale changed (the shell's display mode): every picture is made
+    /// again, from the files kept on disk.
+    fn rescale_pictures(&mut self) {
+        self.pictures_scale = self.scale();
+        self.pictures.clear();
+        self.tiles.borrow_mut().clear();
+        let mut want: Vec<(String, (f32, f32))> = self
+            .repos
+            .iter()
+            .filter_map(|r| r.index.as_ref())
+            .flat_map(|i| i.apps.iter())
+            .filter_map(|a| a.icon.clone())
+            .map(|icon| (icon, GRID_TILE))
+            .collect();
+        if let Screen::App(loc, id) = &self.screen {
+            if let Some(a) = self.store_app(loc, id) {
+                want.extend(a.icon.iter().map(|i| (i.clone(), PAGE_TILE)));
+                want.extend(a.screenshots.iter().take(2).map(|s| (s.clone(), SHOT)));
+            }
+        }
+        for (url, size) in want {
+            self.want_picture(&url, size);
+        }
+    }
+
+    /// Fetch a picture for `size` (logical pixels), once.
+    fn want_picture(&mut self, url: &str, size: (f32, f32)) {
+        let px = tvos_picture::px(size, self.scale());
+        let key = (url.to_string(), px);
+        if self.pictures.contains_key(&key) || tvos_app::headless() {
             return;
         }
-        self.pictures.insert(url.into(), None);
-        let (cache, url) = (self.cache.clone(), url.to_string());
+        self.pictures.insert(key.clone(), None);
+        let cache = self.cache.clone();
         spawn("picture", move || {
             let r = cache
-                .fetch(&url, 8 << 20)
+                .fetch(&key.0, 8 << 20)
                 .and_then(|b| fetch::picture(&b, px));
             if let Err(e) = &r {
-                log::warn!("store: picture {url}: {e}");
+                log::warn!("store: picture {}: {e}", key.0);
             }
             if let Ok(buf) = r {
                 later(move |s| {
-                    s.pictures.insert(url, Some(slint::Image::from_rgba8(buf)));
+                    s.pictures.insert(key, Some(tvos_picture::rgba_image(buf)));
                 });
             }
         });
     }
 
-    fn picture(&self, url: Option<&str>) -> Option<slint::Image> {
-        self.pictures.get(url?).cloned().flatten()
+    /// The picture at `url` made for `size` (logical pixels), once there.
+    fn picture(&self, url: Option<&str>, size: (f32, f32)) -> Option<slint::Image> {
+        let key = (url?.to_string(), tvos_picture::px(size, self.scale()));
+        self.pictures.get(&key).cloned().flatten()
     }
 
     /// Look for app `a`'s latest release.
@@ -781,8 +833,11 @@ impl Store {
                 if !matches!(self.release(&loc, &a.id), Some(Lookup::Found(_))) {
                     self.look_up(&loc, &a);
                 }
+                if let Some(icon) = &a.icon {
+                    self.want_picture(icon, PAGE_TILE);
+                }
                 for shot in a.screenshots.iter().take(2) {
-                    self.want_picture(shot, SHOT_PX);
+                    self.want_picture(shot, SHOT);
                 }
                 self.screen = Screen::App(loc, a.id);
             }
@@ -994,22 +1049,25 @@ impl Store {
         );
     }
 
-    /// The tile an installed app draws on Home: its manifest's.
+    /// The tile an installed app draws on Home: its manifest's, its
+    /// picture made for `size` (logical pixels).
     fn installed_tile(
         &self,
         a: &AppInfo,
         icon: &dyn Fn(Option<&str>) -> SharedString,
+        size: (f32, f32),
     ) -> Option<CardData> {
+        let px = tvos_picture::px(size, self.scale());
         self.tiles
             .borrow_mut()
-            .entry(a.dir.clone())
+            .entry((a.dir.clone(), px))
             .or_insert_with(|| {
                 let m = tvos_app::manifest::load(Path::new(&a.dir)).ok()?;
                 let picture = m
                     .icon_file
                     .and_then(|p| std::fs::read(p).ok())
-                    .and_then(|b| fetch::picture(&b, TILE_PX).ok())
-                    .map(slint::Image::from_rgba8);
+                    .and_then(|b| fetch::picture(&b, px).ok())
+                    .map(tvos_picture::rgba_image);
                 Some(CardData {
                     color: slint::Color::from_argb_encoded(0xFF00_0000 | m.color),
                     icon: icon(m.icon.as_deref()),
@@ -1023,9 +1081,14 @@ impl Store {
     }
 
     /// An app's tile: the repository's picture, or the installed app's
-    /// own, or its colour and icon.
-    fn tile(&self, a: &StoreApp, icon: &dyn Fn(Option<&str>) -> SharedString) -> CardData {
-        if let Some(p) = self.picture(a.icon.as_deref()) {
+    /// own, or its colour and icon. Pictures made for `size`.
+    fn tile(
+        &self,
+        a: &StoreApp,
+        icon: &dyn Fn(Option<&str>) -> SharedString,
+        size: (f32, f32),
+    ) -> CardData {
+        if let Some(p) = self.picture(a.icon.as_deref(), size) {
             return CardData {
                 color: rgb(&a.color),
                 picture: p,
@@ -1035,7 +1098,7 @@ impl Store {
         }
         if let Some(t) = self
             .installed(&a.id)
-            .and_then(|i| self.installed_tile(i, icon))
+            .and_then(|i| self.installed_tile(i, icon, size))
         {
             return t;
         }
@@ -1097,6 +1160,9 @@ impl Store {
 
     /// Push the state to the window.
     fn sync(&mut self) {
+        if self.scale() != self.pictures_scale {
+            self.rescale_pictures();
+        }
         let Some(ui) = self.ui.upgrade() else { return };
         let icons = ui.global::<Icons>();
         let icon = |name: Option<&str>| match name {
@@ -1136,7 +1202,7 @@ impl Store {
                         badge: badge.into(),
                         badge_tone,
                         progress: self.progress(&a.id),
-                        ..self.tile(a, &icon)
+                        ..self.tile(a, &icon, GRID_TILE)
                     }
                 }
                 Item::Unlisted(id) => {
@@ -1147,7 +1213,7 @@ impl Store {
                         badge: "Installed".into(),
                         badge_tone: 1,
                         progress: -1.0,
-                        ..i.and_then(|i| self.installed_tile(i, &icon))
+                        ..i.and_then(|i| self.installed_tile(i, &icon, GRID_TILE))
                             .unwrap_or_default()
                     }
                 }
@@ -1346,7 +1412,7 @@ impl Store {
                     .screenshots
                     .iter()
                     .take(2)
-                    .filter_map(|u| self.picture(Some(u)))
+                    .filter_map(|u| self.picture(Some(u), SHOT))
                     .collect();
                 let offered = self.found(&loc, &id).map_or(0, |r| r.package.size);
                 (
@@ -1354,7 +1420,7 @@ impl Store {
                     a.summary.clone(),
                     a.description.clone(),
                     format!("github.com/{}/{}", a.source.0, a.source.1),
-                    self.tile(&a, &icon),
+                    self.tile(&a, &icon, PAGE_TILE),
                     id,
                     offered,
                 )
@@ -1369,7 +1435,7 @@ impl Store {
                 }
                 let tile = i
                     .as_ref()
-                    .and_then(|i| self.installed_tile(i, &icon))
+                    .and_then(|i| self.installed_tile(i, &icon, PAGE_TILE))
                     .unwrap_or_default();
                 (
                     i.map(|i| i.name).unwrap_or(id.clone()),

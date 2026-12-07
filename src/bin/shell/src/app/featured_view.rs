@@ -45,6 +45,7 @@ impl Shell {
             .filter_map(|(_, i)| Some(featured::from_app(&i.title, &i.uri, i.featured.as_ref()?)))
             .collect();
         let dir = featured::dir();
+        let scale = self.picture_scale();
         let show = move |f: Featured| {
             on_ui(move |s| {
                 if s.featured.generation == generation {
@@ -59,11 +60,11 @@ impl Shell {
                 // the first while the others are still decoding.
                 let apps = from_apps.len();
                 for item in from_apps {
-                    if let Some(f) = featured::prepare(item, std::path::Path::new("/")) {
+                    if let Some(f) = featured::prepare(item, std::path::Path::new("/"), scale) {
                         show(f);
                     }
                 }
-                let n = featured::load_each(&dir, show);
+                let n = featured::load_each(&dir, scale, show);
                 log::info!("featured: {apps} from apps, {n} from {}", dir.display());
             })
             .ok();
@@ -110,7 +111,7 @@ impl Shell {
         let row = FeaturedItem {
             title: f.item.title.as_str().into(),
             has_logo: f.logo.is_some(),
-            logo: f.logo.map(slint::Image::from_rgba8).unwrap_or_default(),
+            logo: f.logo.map(tvos_picture::rgba_image).unwrap_or_default(),
             details: featured::details(&f.item).into(),
             overview: f.item.overview.as_str().into(),
             backdrop: slint::Image::from_rgb8(f.backdrop),

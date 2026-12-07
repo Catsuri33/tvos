@@ -8,20 +8,19 @@
 //!
 //! Pictures are decoded once, off the UI thread: backdrops scaled to fill
 //! the 1920x1080 stage, logos trimmed of their transparent margins and
-//! scaled to fit where the title goes. Drawing them is then a copy.
+//! scaled to fit where the title goes, both at the window's scale
+//! (`tvos_picture`). Drawing them is then a copy.
 
 use serde::Deserialize;
 use slint::{Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 use std::path::{Path, PathBuf};
+use tvos_picture::px;
 
 /// The stage the UI is drawn on (the platform scales it to the screen).
 const STAGE: (u32, u32) = (1920, 1080);
 /// The most room a logo takes, in place of the title: every title about
 /// as wide, a tall logo (Blade Runner 2099's) limited by the height.
 const LOGO_BOX: (u32, u32) = (540, 240);
-/// Memory one picture may take while decoding: a huge file is refused (a
-/// logo then falls back to the text title) rather than starve the box.
-const MAX_DECODE_BYTES: u64 = 96 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -65,11 +64,13 @@ struct File {
     item: Vec<Item>,
 }
 
-/// A title ready to show: its details and its backdrop at stage size.
+/// A title ready to show: its details and its backdrop at stage size, in
+/// physical pixels.
 pub struct Featured {
     pub item: Item,
     pub backdrop: SharedPixelBuffer<Rgb8Pixel>,
-    /// At its size on the stage, at most `LOGO_BOX`.
+    /// At its size on the stage, at most `LOGO_BOX`; premultiplied
+    /// (`tvos_picture::rgba_image`).
     pub logo: Option<SharedPixelBuffer<Rgba8Pixel>>,
 }
 
@@ -84,14 +85,14 @@ pub fn dir() -> PathBuf {
 #[cfg(test)]
 pub fn load(dir: &Path) -> Vec<Featured> {
     let mut all = Vec::new();
-    load_each(dir, |f| all.push(f));
+    load_each(dir, 1.0, |f| all.push(f));
     all
 }
 
 /// Like `load`, handing each title to `f` as soon as its pictures are
 /// decoded (Home shows the first one without waiting for the others).
-/// How many there were.
-pub fn load_each(dir: &Path, mut f: impl FnMut(Featured)) -> usize {
+/// How many there were. Pictures are made for a window at `scale`.
+pub fn load_each(dir: &Path, scale: f32, mut f: impl FnMut(Featured)) -> usize {
     let path = dir.join("featured.toml");
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
@@ -108,7 +109,11 @@ pub fn load_each(dir: &Path, mut f: impl FnMut(Featured)) -> usize {
         }
     };
     let mut count = 0;
-    for t in file.item.into_iter().filter_map(|item| prepare(item, dir)) {
+    for t in file
+        .item
+        .into_iter()
+        .filter_map(|item| prepare(item, dir, scale))
+    {
         count += 1;
         f(t);
     }
@@ -116,22 +121,25 @@ pub fn load_each(dir: &Path, mut f: impl FnMut(Featured)) -> usize {
 }
 
 /// Decode a title's pictures (paths relative to `dir`, or absolute): none
-/// if its backdrop doesn't load.
-pub fn prepare(item: Item, dir: &Path) -> Option<Featured> {
-    let backdrop = match backdrop(&dir.join(&item.backdrop)) {
+/// if its backdrop doesn't load. For a window at `scale`.
+pub fn prepare(item: Item, dir: &Path, scale: f32) -> Option<Featured> {
+    let backdrop = match backdrop(&dir.join(&item.backdrop), scale) {
         Ok(b) => b,
         Err(e) => {
             log::warn!("featured: {}: {}: {e}", item.title, item.backdrop);
             return None;
         }
     };
-    let logo = item.logo.as_ref().and_then(|l| match logo(&dir.join(l)) {
-        Ok(l) => Some(l),
-        Err(e) => {
-            log::warn!("featured: {}: {l}: {e}; the text title instead", item.title);
-            None
-        }
-    });
+    let logo = item
+        .logo
+        .as_ref()
+        .and_then(|l| match logo(&dir.join(l), scale) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                log::warn!("featured: {}: {l}: {e}; the text title instead", item.title);
+                None
+            }
+        });
     Some(Featured {
         item,
         backdrop,
@@ -161,21 +169,10 @@ pub fn from_app(title: &str, uri: &str, d: &tvos_ipc::app::FeaturedDetails) -> I
     }
 }
 
-fn decode(path: &Path) -> Result<image::DynamicImage, String> {
-    let mut reader = image::ImageReader::open(path)
-        .map_err(|e| e.to_string())?
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_DECODE_BYTES);
-    reader.limits(limits);
-    reader.decode().map_err(|e| e.to_string())
-}
-
 /// Decode a logo, cut its transparent margins and scale it down to fit
-/// `LOGO_BOX` (never up).
-fn logo(path: &Path) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
-    let img = decode(path)?.into_rgba8();
+/// `LOGO_BOX` (never up), at `scale`.
+fn logo(path: &Path, scale: f32) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
+    let img = tvos_picture::open(path)?.into_rgba8();
     let (w, h) = img.dimensions();
     // The smallest rectangle holding every pixel that isn't (almost) clear.
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
@@ -188,46 +185,19 @@ fn logo(path: &Path) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
         return Err("fully transparent".into());
     }
     let img = image::imageops::crop_imm(&img, x0, y0, x1 - x0, y1 - y0).to_image();
-    let (w, h) = img.dimensions();
-    let scale = (LOGO_BOX.0 as f64 / w as f64)
-        .min(LOGO_BOX.1 as f64 / h as f64)
-        .min(1.0);
-    let (tw, th) = (
-        ((w as f64 * scale).round() as u32).max(1),
-        ((h as f64 * scale).round() as u32).max(1),
-    );
-    let img = if (tw, th) == (w, h) {
-        img
-    } else {
-        image::imageops::resize(&img, tw, th, image::imageops::FilterType::Triangle)
-    };
-    Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), tw, th))
+    // Its size on the stage, then in the window's pixels.
+    let (w, h) = tvos_picture::contain_size(img.dimensions(), LOGO_BOX, false);
+    let img = tvos_picture::resize_rgba(&img, px((w as f32, h as f32), scale));
+    Ok(tvos_picture::rgba_buffer(&img))
 }
 
-/// Decode an image and scale it to fill the stage, cropped in the middle.
-fn backdrop(path: &Path) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
-    let img = decode(path)?.into_rgb8();
-    let (w, h) = img.dimensions();
-    let (sw, sh) = STAGE;
-    // Scale so it covers the stage, then cut the overflow off both sides.
-    let scale = (sw as f64 / w as f64).max(sh as f64 / h as f64);
-    let (tw, th) = (
-        ((w as f64 * scale).round() as u32).max(sw),
-        ((h as f64 * scale).round() as u32).max(sh),
-    );
-    let scaled = if (tw, th) == (w, h) {
-        img
-    } else {
-        image::imageops::thumbnail(&img, tw, th)
-    };
-    let mut cropped =
-        image::imageops::crop_imm(&scaled, (tw - sw) / 2, (th - sh) / 2, sw, sh).to_image();
-    shade(&mut cropped);
-    Ok(SharedPixelBuffer::clone_from_slice(
-        cropped.as_raw(),
-        sw,
-        sh,
-    ))
+/// Decode an image and scale it to fill the stage at `scale`, cropped in
+/// the middle.
+fn backdrop(path: &Path, scale: f32) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
+    let img = tvos_picture::open(path)?.into_rgb8();
+    let mut img = tvos_picture::cover_rgb(&img, px((STAGE.0 as f32, STAGE.1 as f32), scale));
+    shade(&mut img, scale);
+    Ok(tvos_picture::rgb_buffer(&img))
 }
 
 /// The shades Home draws over a backdrop so its text and apps read on any
@@ -285,22 +255,22 @@ impl Shade {
     }
 }
 
-/// Lay the shades into a stage-sized backdrop, in drawing order: the
+/// Lay the shades into a stage-sized backdrop at `scale`, in drawing order: the
 /// ground over the picture with the shade's alpha, then the next shade
 /// over that. Over is linear in the colour under it, so together they come
 /// to `ground * (1 - keep) + pixel * keep`, where `keep` is the product of
 /// each shade's `1 - alpha`: a factor per column (the horizontal shade)
 /// times a factor per row (the other two).
-fn shade(img: &mut image::RgbImage) {
+fn shade(img: &mut image::RgbImage, scale: f32) {
     let (w, h) = img.dimensions();
-    let at = |s: &Shade, i: u32| s.alpha((i as f32 + 0.5) / s.length as f32);
+    let at = |s: &Shade, i: u32| s.alpha((i as f32 + 0.5) / (s.length as f32 * scale));
     let cols: Vec<f32> = (0..w).map(|x| 1.0 - at(&SHADES[0], x)).collect();
     let rows: Vec<f32> = (0..h)
         .map(|y| {
             // 0deg: from the bottom edge up; 180deg: from the top down,
             // over its own height only.
             let bottom = 1.0 - at(&SHADES[1], h - 1 - y);
-            let top = if y < SHADES[2].length {
+            let top = if (y as f32) < SHADES[2].length as f32 * scale {
                 1.0 - at(&SHADES[2], y)
             } else {
                 1.0
@@ -380,22 +350,37 @@ mod tests {
         }
         let path = dir.join("logo.png");
         img.save(&path).unwrap();
-        let l = logo(&path).unwrap();
+        let l = logo(&path, 1.0).unwrap();
         assert_eq!(
             (l.width(), l.height()),
             (540, 135),
             "trimmed to 1600x400, then fit 540 wide"
         );
+        // On a 4K screen: the same size on the stage, twice the pixels.
+        let l = logo(&path, 2.0).unwrap();
+        assert_eq!((l.width(), l.height()), (1080, 270));
         let clear = dir.join("clear.png");
         image::RgbaImage::new(10, 10).save(&clear).unwrap();
-        assert!(logo(&clear).is_err());
+        assert!(logo(&clear, 1.0).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn shades_are_laid_into_the_backdrop() {
         let mut img = image::RgbImage::from_pixel(STAGE.0, STAGE.1, image::Rgb([200, 100, 50]));
-        shade(&mut img);
+        shade(&mut img, 1.0);
+        // At 4K, the same shades over twice the pixels.
+        let mut big =
+            image::RgbImage::from_pixel(STAGE.0 * 2, STAGE.1 * 2, image::Rgb([200, 100, 50]));
+        shade(&mut big, 2.0);
+        assert_eq!(big.get_pixel(3800, 800).0, [200, 100, 50]);
+        assert_eq!(
+            big.get_pixel(3800, 400).0,
+            [200, 100, 50],
+            "below the top shade"
+        );
+        let (a, b) = (big.get_pixel(1, 800).0[0], img.get_pixel(0, 400).0[0]);
+        assert!(a.abs_diff(b) <= 1, "{a} {b}");
         // The bottom row is all ground; right of the left shade and between
         // the top and bottom ones, the picture is as it was.
         assert_eq!(img.get_pixel(1900, STAGE.1 - 1).0, [11, 13, 16]);

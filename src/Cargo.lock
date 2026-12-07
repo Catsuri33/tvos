@@ -4541,6 +4541,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-picture"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "slint",
+]
+
+[[package]]
 name = "tvos-playback"
 version = "0.1.0"
 dependencies = [
@@ -4627,6 +4635,7 @@ dependencies = [
  "tvos-input",
  "tvos-ipc",
  "tvos-media",
+ "tvos-picture",
  "tvos-policy",
  "tvos-settings",
  "tvos-storage",
@@ -4648,7 +4657,6 @@ name = "tvos-store"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "image",
  "log",
  "png 0.17.16",
  "ring",
@@ -4660,6 +4668,7 @@ dependencies = [
  "tvos-app",
  "tvos-app-build",
  "tvos-http",
+ "tvos-picture",
  "tvos-policy",
  "tvos-settings",
  "tvos-storage",

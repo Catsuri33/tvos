@@ -118,10 +118,12 @@ export component HomeScreen {
                 alignment: start;
                 // A logo has no line spacing of its own.
                 padding-bottom: 12px;
+                // Made at the window's scale: one picture pixel a screen
+                // pixel.
                 Image {
                     source: f.logo;
-                    width: self.source.width * 1px;
-                    height: self.source.height * 1px;
+                    width: self.source.width * 1phx;
+                    height: self.source.height * 1phx;
                 }
             }
             // As wide as a logo at most, wrapping onto more lines.
@@ -373,9 +375,13 @@ export component HomeScreen {
                 drop-shadow-offset-y: parent.f ? 16px : 0px;
                 drop-shadow-blur: parent.f ? 40px : 0px;
                 drop-shadow-color: parent.f ? #00000099 : transparent;
+                // The size of the focused card (CARD in apps_view.rs): less
+                // of it shows unfocused, rather than scale it.
                 if card.has-picture: Image {
-                    width: parent.width;
-                    height: parent.height;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 420px;
+                    height: 237px;
                     source: card.picture;
                     image-fit: cover;
                 }

@@ -62,36 +62,15 @@ impl Cache {
     }
 }
 
-/// The largest picture decoded, in bytes once decoded.
-const MAX_DECODE: u64 = 96 << 20;
-
-/// Decode a picture (PNG, JPEG, WebP) and scale it down to cover `w`×`h`
-/// at most, for the UI thread to show.
+/// Decode a picture (PNG, JPEG, WebP) and make it fill exactly `px`
+/// (physical pixels), cut in the middle, for the UI thread to show with
+/// `tvos_picture::rgba_image` (premultiplied).
 pub fn picture(
     bytes: &[u8],
-    (w, h): (u32, u32),
+    px: (u32, u32),
 ) -> Result<slint::SharedPixelBuffer<slint::Rgba8Pixel>, String> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_DECODE);
-    reader.limits(limits);
-    let img = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
-    let (iw, ih) = img.dimensions();
-    let scale = (w as f64 / iw as f64).max(h as f64 / ih as f64).min(1.0);
-    let (tw, th) = (
-        ((iw as f64 * scale).round() as u32).max(1),
-        ((ih as f64 * scale).round() as u32).max(1),
-    );
-    let img = if (tw, th) == (iw, ih) {
-        img
-    } else {
-        image::imageops::thumbnail(&img, tw, th)
-    };
-    Ok(slint::SharedPixelBuffer::clone_from_slice(
-        img.as_raw(),
-        tw,
-        th,
-    ))
+    let img = tvos_picture::from_bytes(bytes)?.into_rgba8();
+    Ok(tvos_picture::rgba_buffer(&tvos_picture::cover_rgba(
+        &img, px,
+    )))
 }

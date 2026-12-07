@@ -42,8 +42,22 @@ impl Platform for Headless {
     }
 }
 
-const W: u32 = 1920;
-const H: u32 = 1080;
+/// The screen headless runs draw: 1920x1080 unless `TVOS_HEADLESS_SIZE`
+/// says otherwise ("3840x2160": the UI at 2x, as on a 4K TV), scaled to
+/// fit as on a real screen (kms.rs).
+fn screen() -> (u32, u32) {
+    static SIZE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+    *SIZE.get_or_init(|| {
+        std::env::var("TVOS_HEADLESS_SIZE")
+            .ok()
+            .and_then(|v| {
+                let (w, h) = v.split_once('x')?;
+                Some((w.parse().ok()?, h.parse().ok()?))
+            })
+            .filter(|&(w, h): &(u32, u32)| w > 0 && h > 0)
+            .unwrap_or((1920, 1080))
+    })
+}
 
 fn advance(ms: u64) {
     // Step in frames so timers and animations see intermediate times.
@@ -66,15 +80,16 @@ fn advance(ms: u64) {
 
 fn shoot(window: &MinimalSoftwareWindow, buf: &mut [Xrgb], path: &str) {
     window.request_redraw();
+    let (sw, sh) = screen();
     window.draw_if_needed(|r| {
-        r.render(buf, W as usize);
+        r.render(buf, sw as usize);
     });
     let file = std::fs::File::create(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), W, H);
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), sw, sh);
     enc.set_color(png::ColorType::Rgb);
     enc.set_depth(png::BitDepth::Eight);
     let mut w = enc.write_header().expect("png header");
-    let mut rgb = Vec::with_capacity((W * H * 3) as usize);
+    let mut rgb = Vec::with_capacity((sw * sh * 3) as usize);
     for p in buf.iter() {
         rgb.extend_from_slice(&[(p.0 >> 16) as u8, (p.0 >> 8) as u8, p.0 as u8]);
     }
@@ -210,6 +225,7 @@ fn bench(window: &MinimalSoftwareWindow, heap: &mut [Xrgb], card: &str) {
     impl drm::Device for Card {}
     impl drm::control::Device for Card {}
     const N: u32 = 10;
+    let (sw, sh) = screen();
     let time = |f: &mut dyn FnMut()| {
         let t = std::time::Instant::now();
         for _ in 0..N {
@@ -221,7 +237,7 @@ fn bench(window: &MinimalSoftwareWindow, heap: &mut [Xrgb], card: &str) {
     let ram = time(&mut || {
         window.draw_if_needed(|r| {
             r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
-            r.render(heap, W as usize);
+            r.render(heap, sw as usize);
         });
     });
     let card = match std::fs::OpenOptions::new()
@@ -233,7 +249,7 @@ fn bench(window: &MinimalSoftwareWindow, heap: &mut [Xrgb], card: &str) {
         Err(e) => return log::error!("bench: {card}: {e}"),
     };
     let mut db = card
-        .create_dumb_buffer((W, H), drm::buffer::DrmFourcc::Xrgb8888, 32)
+        .create_dumb_buffer(screen(), drm::buffer::DrmFourcc::Xrgb8888, 32)
         .expect("dumb buffer");
     let pitch = {
         use drm::buffer::Buffer;
@@ -255,11 +271,11 @@ fn bench(window: &MinimalSoftwareWindow, heap: &mut [Xrgb], card: &str) {
     let copied = time(&mut || {
         window.draw_if_needed(|r| {
             r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
-            r.render(heap, W as usize);
+            r.render(heap, sw as usize);
         });
-        for row in 0..H as usize {
-            px[row * pitch..row * pitch + W as usize]
-                .copy_from_slice(&heap[row * W as usize..(row + 1) * W as usize]);
+        for row in 0..sh as usize {
+            px[row * pitch..row * pitch + sw as usize]
+                .copy_from_slice(&heap[row * sw as usize..(row + 1) * sw as usize]);
         }
     });
     log::info!("bench (full 1080p frame, avg of {N}): RAM {ram:?} | straight into the dumb buffer {direct:?} | RAM + copy {copied:?}");
@@ -279,7 +295,11 @@ pub fn run(script: &str, connect: bool) {
         window: window.clone(),
     }))
     .expect("platform");
-    window.set_size(PhysicalSize::new(W, H));
+    let (w, h) = screen();
+    window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+        scale_factor: (w as f32 / 1920.0).min(h as f32 / 1080.0),
+    });
+    window.set_size(PhysicalSize::new(w, h));
 
     let ui = AppWindow::new().expect("create window");
     ui.show().expect("show");
@@ -294,7 +314,7 @@ pub fn run(script: &str, connect: bool) {
         let _ = t.join();
     }
     let mut volumes: Vec<tvos_ipc::Volume> = Vec::new();
-    let mut buf = vec![Xrgb(0); (W * H) as usize];
+    let mut buf = vec![Xrgb(0); (w * h) as usize];
     advance(50);
 
     for step in script.split_whitespace() {

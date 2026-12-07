@@ -359,6 +359,8 @@ export component StoreScreen {
             picture: root.tile.picture;
             has-picture: root.tile.has-picture;
             focused: false;
+            // Never focused: its picture is its size (PAGE_TILE).
+            grow-factor: 1.0;
         }
 
         VerticalLayout {
