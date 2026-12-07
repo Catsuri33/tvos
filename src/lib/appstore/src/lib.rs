@@ -1,9 +1,13 @@
 //! appd's store (decision 0038): verifying OCI apps (decision 0036),
 //! installing, updating, rolling back and removing them.
 
+pub mod db;
+pub mod fsx;
 pub mod head;
 #[cfg(any(test, feature = "signing"))]
 pub mod pack;
+pub mod store;
+pub mod unpack;
 
 use std::fmt;
 
@@ -43,5 +47,7 @@ impl From<std::io::Error> for Error {
     }
 }
 
+#[cfg(test)]
+mod store_tests;
 #[cfg(test)]
 mod tests;

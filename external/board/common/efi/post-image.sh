@@ -7,7 +7,7 @@ BINARIES_DIR="${BINARIES_DIR:?}"
 cp "$BINARIES_DIR/bzImage" "$BINARIES_DIR/tvos.efi"
 if [ ! -f "$BINARIES_DIR/data.ext4" ]; then
     dd if=/dev/zero of="$BINARIES_DIR/data.ext4" bs=1M count=256 status=none
-    "$HOST_DIR/sbin/mkfs.ext4" -q -L data "$BINARIES_DIR/data.ext4"
+    "$HOST_DIR/sbin/mkfs.ext4" -q -L data -O verity,quota,project "$BINARIES_DIR/data.ext4"
 fi
 # Post-image scripts run from Buildroot's top directory.
 exec support/scripts/genimage.sh -c "$BR2_EXTERNAL_TVOS_PATH/board/common/efi/genimage.cfg"

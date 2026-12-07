@@ -37,6 +37,14 @@ BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
 BR2_PACKAGE_HOST_E2FSPROGS=y
 
 BR2_PACKAGE_TVOS=y
+# The app sandbox (decisions 0037, 0038): crun runs sandboxed apps,
+# mkfs.erofs turns their payloads into images. The data partition is made
+# with fs-verity and project quotas.
+BR2_PACKAGE_CRUN=y
+BR2_PACKAGE_LIBSECCOMP=y
+BR2_PACKAGE_LIBCAP=y
+BR2_PACKAGE_EROFS_UTILS=y
+BR2_PACKAGE_HOST_EROFS_UTILS=y
 
 # Wi-Fi: iwd (and the D-Bus system bus it needs).
 BR2_PACKAGE_IWD=y

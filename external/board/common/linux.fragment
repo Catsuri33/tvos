@@ -208,3 +208,39 @@ CONFIG_UHID=y
 # AVRCP: headphone media buttons become key events (uinput).
 CONFIG_INPUT_MISC=y
 CONFIG_INPUT_UINPUT=y
+
+# --- The app sandbox (decision 0037): sandboxed apps run in crun
+# containers. tools/check-kernel.sh lists which of these are required. ---
+CONFIG_NAMESPACES=y
+CONFIG_USER_NS=y
+CONFIG_PID_NS=y
+CONFIG_IPC_NS=y
+CONFIG_UTS_NS=y
+CONFIG_SYSVIPC=y
+CONFIG_POSIX_MQUEUE=y
+CONFIG_CGROUPS=y
+CONFIG_MEMCG=y
+CONFIG_CGROUP_PIDS=y
+CONFIG_CGROUP_FREEZER=y
+CONFIG_CGROUP_SCHED=y
+CONFIG_FAIR_GROUP_SCHED=y
+CONFIG_CGROUP_DEVICE=y
+CONFIG_SECCOMP=y
+CONFIG_SECCOMP_FILTER=y
+# Payloads are erofs images (decision 0038), loop-mounted, integrity by
+# fs-verity on the data partition, quotas per app.
+CONFIG_EROFS_FS=y
+CONFIG_EROFS_FS_XATTR=y
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_BLK_DEV_LOOP_MIN_COUNT=0
+CONFIG_FS_VERITY=y
+CONFIG_QUOTA=y
+CONFIG_QFMT_V2=y
+CONFIG_QUOTACTL=y
+# Abstract Unix sockets scoped per app (Landlock ABI 6).
+CONFIG_SECURITY=y
+CONFIG_SECURITY_LANDLOCK=y
+CONFIG_LSM="landlock"
+# Later network hardening (cgroup socket hooks); cheap to have now.
+CONFIG_BPF_SYSCALL=y
+CONFIG_CGROUP_BPF=y
