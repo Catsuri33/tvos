@@ -333,6 +333,8 @@ fn event(e: AppEvent) {
         AppEvent::TextEntered { id, text } => Event::TextEntered { id, text },
         AppEvent::System(s) => Event::System(s),
         AppEvent::Stop => Event::Stop,
+        AppEvent::ResolveChannel { id, channel } => Event::ResolveChannel { id, channel },
+        AppEvent::RefreshLineup { id } => Event::RefreshLineup { id },
         AppEvent::Welcome(_) | AppEvent::FrameDone | AppEvent::Resize { .. } => return,
     };
     deliver(e);

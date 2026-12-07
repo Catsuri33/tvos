@@ -1,0 +1,665 @@
+// Live TV (decision 0034), as Google TV's Live tab: what is focused at the
+// top, the filters, what is on now, and the guide: channels down, time
+// across. Focus is in one zone at a time; in the guide, the filters and
+// On now scroll away and the guide takes the screen under the top.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { Icon, FocusRing } from "@tvos/components.slint";
+
+export struct FilterChip {
+    label: string,
+    icon: string,
+}
+
+export struct NowCard {
+    title: string,
+    channel: string,
+    // "12 min left".
+    left: string,
+    // How far into it, 0 to 1; below 0: no bar.
+    progress: float,
+    has-picture: bool,
+    picture: image,
+    has-logo: bool,
+    logo: image,
+}
+
+// A programme (or a stretch without information) on a guide row: where it
+// is on the time line, in fractions of it.
+export struct Cell {
+    x: float,
+    w: float,
+    title: string,
+    time: string,
+    focused: bool,
+    // On now.
+    on: bool,
+    // Nothing known of this stretch.
+    gap: bool,
+}
+
+export struct GuideRow {
+    number: string,
+    name: string,
+    has-logo: bool,
+    logo: image,
+    favourite: bool,
+    channel-focused: bool,
+    cells: [Cell],
+}
+
+// A half hour on the time line, where it is (0 to 1).
+export struct Tick {
+    x: float,
+    label: string,
+}
+
+// A channel's logo on a plate, or its name when it has none.
+component LogoPlate inherits Rectangle {
+    in property <bool> has-logo;
+    in property <image> logo;
+    in property <string> name;
+    in property <length> font: 16px;
+    border-radius: 12px;
+    background: Theme.surface-2;
+    if root.has-logo: Image {
+        x: root.width * 0.08;
+        y: root.height * 0.1;
+        width: root.width * 0.84;
+        height: root.height * 0.8;
+        source: root.logo;
+        image-fit: contain;
+    }
+    if !root.has-logo: Text {
+        x: 8px;
+        width: root.width - 16px;
+        height: root.height;
+        text: root.name;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+        color: Theme.text;
+        font-family: Theme.ui-font;
+        font-size: root.font;
+        font-weight: 600;
+    }
+}
+
+component LivePill inherits Rectangle {
+    width: label.preferred-width + 40px;
+    height: 32px;
+    border-radius: 8px;
+    background: #E5484D;
+    Rectangle {
+        x: 13px;
+        y: (parent.height - self.height) / 2;
+        width: 9px;
+        height: 9px;
+        border-radius: 4.5px;
+        background: white;
+    }
+    label := Text {
+        x: 29px;
+        height: parent.height;
+        text: "LIVE";
+        vertical-alignment: center;
+        color: white;
+        font-family: Theme.ui-font;
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: 1.5px;
+    }
+}
+
+export component TvScreen {
+    in property <bool> active: true;
+    in property <[FilterChip]> filters;
+    in property <int> filter;
+    // 0 the filters, 1 On now, 2 the guide.
+    in property <int> zone;
+    in property <[NowCard]> cards;
+    in property <int> card;
+    in property <[GuideRow]> rows;
+    // The focused row among those given, the first row's place in the
+    // list, and how many there are.
+    in property <int> row-index;
+    in property <int> first-row;
+    in property <int> channel-count;
+    in property <[Tick]> ticks;
+    in property <float> now-x;
+    in property <string> clock;
+    in property <bool> refreshing;
+
+    in property <bool> hero-shown;
+    in property <string> hero-number;
+    in property <string> hero-channel;
+    in property <image> hero-logo;
+    in property <bool> hero-has-logo;
+    in property <bool> hero-favourite;
+    in property <bool> hero-live;
+    in property <string> hero-title;
+    in property <string> hero-subtitle;
+    in property <string> hero-meta;
+    in property <string> hero-description;
+    in property <float> hero-progress: -1;
+    in property <string> hero-hint;
+
+    in property <bool> empty;
+    in property <string> empty-text;
+    in property <string> empty-action;
+    in property <bool> list-empty;
+
+    width: 1920px;
+    height: 1080px;
+
+    property <length> content-top: 372px;
+    property <length> card-w: 360px;
+    property <length> card-h: 203px;
+    property <length> card-step: 384px;
+    property <length> on-now-y: 88px;
+    property <length> guide-y: root.cards.length > 0 ? 440px : 88px;
+    property <length> row-h: 84px;
+    property <length> row-step: 92px;
+    property <length> column-w: 300px;
+    property <length> grid-x: Theme.margin-x + root.column-w + 16px;
+    property <length> grid-w: root.width - Theme.margin-x - root.grid-x;
+    property <length> scroll: root.zone == 2 ? root.guide-y : 0px;
+    animate scroll { duration: Theme.row-scroll; easing: Theme.ease; }
+
+    // ---------------------------------------------------------- top ----
+    HorizontalLayout {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        width: 600px;
+        height: 30px;
+        spacing: 8px;
+        alignment: start;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            data: Icons.chevron-left;
+            size: 22px;
+            color: Theme.text-2;
+        }
+        Text {
+            text: "Home";
+            vertical-alignment: center;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+            font-weight: 500;
+        }
+    }
+    HorizontalLayout {
+        x: root.width - Theme.margin-x - self.width;
+        y: Theme.margin-y;
+        width: self.preferred-width;
+        height: 30px;
+        spacing: 24px;
+        if root.refreshing: Text {
+            text: "Updating channels…";
+            vertical-alignment: center;
+            color: Theme.text-3;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+        }
+        Text {
+            text: root.clock;
+            vertical-alignment: center;
+            color: Theme.text;
+            font-family: Theme.ui-font;
+            font-size: 26px;
+            font-weight: 600;
+        }
+    }
+    // The heading, until something is focused that says more.
+    if !root.hero-shown: Text {
+        x: Theme.margin-x;
+        y: 100px;
+        text: "Live TV";
+        color: Theme.text;
+        font-family: Theme.display-font;
+        font-size: 56px;
+        font-weight: 600;
+        letter-spacing: -0.5px;
+    }
+    if root.hero-shown: Rectangle {
+        x: Theme.margin-x;
+        y: 96px;
+        width: 1300px;
+        height: 250px;
+        // The channel.
+        HorizontalLayout {
+            y: 0;
+            height: 54px;
+            spacing: 16px;
+            alignment: start;
+            if root.hero-has-logo: LogoPlate {
+                width: 96px;
+                has-logo: true;
+                logo: root.hero-logo;
+            }
+            if root.hero-number != "": Text {
+                text: root.hero-number;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-size: 28px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.hero-channel;
+                vertical-alignment: center;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+                font-weight: 500;
+            }
+            if root.hero-favourite: Icon {
+                y: (parent.height - self.height) / 2;
+                data: Icons.star;
+                filled: true;
+                color: Theme.warning;
+                size: 24px;
+            }
+            if root.hero-live: LivePill {
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        HorizontalLayout {
+            y: 70px;
+            height: 60px;
+            spacing: 20px;
+            alignment: start;
+            Text {
+                text: root.hero-title;
+                vertical-alignment: center;
+                overflow: elide;
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-size: 48px;
+                font-weight: 600;
+            }
+            if root.hero-subtitle != "": Text {
+                text: root.hero-subtitle;
+                vertical-alignment: center;
+                overflow: elide;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+            }
+        }
+        HorizontalLayout {
+            y: 140px;
+            height: 32px;
+            spacing: 24px;
+            alignment: start;
+            if root.hero-progress >= 0: Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 120px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.text.with-alpha(0.2);
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.hero-progress;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                }
+            }
+            Text {
+                text: root.hero-meta;
+                vertical-alignment: center;
+                overflow: elide;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+            }
+            if root.hero-hint != "" && root.zone > 0: Text {
+                text: root.hero-hint;
+                vertical-alignment: center;
+                color: Theme.text-3;
+                font-family: Theme.ui-font;
+                font-size: 22px;
+                font-weight: 600;
+            }
+        }
+        Text {
+            x: 0;
+            y: 186px;
+            width: 1100px;
+            height: 64px;
+            text: root.hero-description;
+            wrap: word-wrap;
+            overflow: elide;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+        }
+    }
+
+    // -------------------------------------------------------- content ----
+    Rectangle {
+        y: root.content-top;
+        height: root.height - self.y;
+        clip: true;
+
+        Rectangle {
+            y: -root.scroll;
+            height: 4000px;
+
+            // The filters.
+            HorizontalLayout {
+                x: Theme.margin-x;
+                y: 0;
+                height: 56px;
+                spacing: 14px;
+                alignment: start;
+                for f[i] in root.filters: Rectangle {
+                    property <bool> focused: root.active && root.zone == 0 && root.filter == i;
+                    property <bool> chosen: root.filter == i;
+                    width: chip.preferred-width + 48px;
+                    border-radius: 28px;
+                    background: self.focused ? Theme.focus : self.chosen ? Theme.surface-3 : Theme.surface-1;
+                    border-width: self.chosen && !self.focused ? 2px : 0px;
+                    border-color: Theme.text.with-alpha(0.5);
+                    chip := HorizontalLayout {
+                        x: 24px;
+                        width: self.preferred-width;
+                        spacing: 10px;
+                        if f.icon != "": Icon {
+                            y: (parent.height - self.height) / 2;
+                            data: f.icon;
+                            filled: true;
+                            size: 20px;
+                            color: focused ? Theme.ground : Theme.warning;
+                        }
+                        Text {
+                            text: f.label;
+                            vertical-alignment: center;
+                            color: focused ? Theme.ground : Theme.text;
+                            font-family: Theme.ui-font;
+                            font-size: 22px;
+                            font-weight: 600;
+                        }
+                    }
+                }
+            }
+
+            // On now.
+            if root.cards.length > 0: Rectangle {
+                y: root.on-now-y;
+                height: 340px;
+                property <length> cards-x: root.zone == 1 ? max(0px, (root.card - 3) * root.card-step) : 0px;
+                animate cards-x { duration: Theme.row-scroll; easing: Theme.ease; }
+                Text {
+                    x: Theme.margin-x;
+                    y: 0;
+                    height: 32px;
+                    text: "On now";
+                    color: Theme.text;
+                    font-family: Theme.ui-font;
+                    font-size: 24px;
+                    font-weight: 600;
+                }
+                for c[i] in root.cards: Rectangle {
+                    property <bool> f: root.active && root.zone == 1 && root.card == i;
+                    x: Theme.margin-x + i * root.card-step - parent.cards-x;
+                    y: 44px;
+                    width: root.card-w;
+                    height: root.card-h + 72px;
+                    property <float> s: self.f ? 1.05 : 1.0;
+                    animate s { duration: Theme.focus-move; easing: Theme.ease; }
+                    tile := Rectangle {
+                        width: root.card-w * parent.s;
+                        height: root.card-h * parent.s;
+                        x: (root.card-w - self.width) / 2;
+                        y: (root.card-h - self.height) / 2;
+                        border-radius: Theme.radius-tile;
+                        background: Theme.surface-2;
+                        clip: true;
+                        drop-shadow-offset-y: parent.f ? 16px : 0px;
+                        drop-shadow-blur: parent.f ? 40px : 0px;
+                        drop-shadow-color: parent.f ? #00000099 : transparent;
+                        if c.has-picture: Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: c.picture;
+                            image-fit: cover;
+                        }
+                        // Without a picture of the programme: the channel's
+                        // logo, large.
+                        if !c.has-picture: LogoPlate {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2 - 10px;
+                            width: 200px;
+                            height: 112px;
+                            background: transparent;
+                            has-logo: c.has-logo;
+                            logo: c.logo;
+                            name: c.channel;
+                            font: 26px;
+                        }
+                        // The channel's logo in the corner, over a picture.
+                        if c.has-picture && c.has-logo: LogoPlate {
+                            x: 12px;
+                            y: 12px;
+                            width: 80px;
+                            height: 45px;
+                            background: #0B0D10B0;
+                            has-logo: true;
+                            logo: c.logo;
+                        }
+                        if c.progress >= 0: Rectangle {
+                            x: 16px;
+                            y: parent.height - 20px;
+                            width: parent.width - 32px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: #FFFFFF40;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * c.progress;
+                                border-radius: 3px;
+                                background: Theme.accent;
+                            }
+                        }
+                    }
+                    FocusRing {
+                        x: tile.x;
+                        y: tile.y;
+                        width: tile.width;
+                        height: tile.height;
+                        focused: parent.f;
+                    }
+                    Text {
+                        y: root.card-h + 18px;
+                        width: root.card-w;
+                        text: c.title;
+                        overflow: elide;
+                        color: parent.f ? Theme.text : Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 22px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        y: root.card-h + 48px;
+                        width: root.card-w;
+                        text: c.left != "" ? c.channel + " · " + c.left : c.channel;
+                        overflow: elide;
+                        color: Theme.text-3;
+                        font-family: Theme.ui-font;
+                        font-size: 20px;
+                    }
+                }
+            }
+
+            // The guide.
+            if root.rows.length > 0: Rectangle {
+                y: root.guide-y;
+                height: 52px + 8 * root.row-step;
+                // The time line.
+                for t in root.ticks: Text {
+                    x: root.grid-x + t.x * root.grid-w + 4px;
+                    y: 0;
+                    height: 40px;
+                    text: t.label;
+                    vertical-alignment: center;
+                    color: Theme.text-2;
+                    font-family: Theme.ui-font;
+                    font-size: 20px;
+                    font-weight: 500;
+                }
+                for t in root.ticks: Rectangle {
+                    x: root.grid-x + t.x * root.grid-w;
+                    y: 10px;
+                    width: 1px;
+                    height: 22px;
+                    background: Theme.line;
+                }
+                for r[i] in root.rows: Rectangle {
+                    y: 52px + i * root.row-step;
+                    height: root.row-h;
+                    // The channel.
+                    Rectangle {
+                        x: Theme.margin-x;
+                        width: root.column-w;
+                        border-radius: 16px;
+                        background: r.channel-focused && root.active ? Theme.focus : Theme.surface-1;
+                        Text {
+                            x: 12px;
+                            width: 44px;
+                            height: parent.height;
+                            text: r.number;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            color: r.channel-focused && root.active ? Theme.ground : Theme.text-2;
+                            font-family: Theme.display-font;
+                            font-size: 24px;
+                            font-weight: 600;
+                        }
+                        if r.has-logo: LogoPlate {
+                            x: 68px;
+                            y: (parent.height - self.height) / 2;
+                            width: 96px;
+                            height: 54px;
+                            has-logo: true;
+                            logo: r.logo;
+                        }
+                        Text {
+                            x: r.has-logo ? 176px : 72px;
+                            width: parent.width - self.x - (r.favourite ? 40px : 12px);
+                            height: parent.height;
+                            text: r.name;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: elide;
+                            color: r.channel-focused && root.active ? Theme.ground : Theme.text;
+                            font-family: Theme.ui-font;
+                            font-size: 19px;
+                            font-weight: 600;
+                        }
+                        if r.favourite: Icon {
+                            x: parent.width - 34px;
+                            y: (parent.height - self.height) / 2;
+                            data: Icons.star;
+                            filled: true;
+                            size: 20px;
+                            color: r.channel-focused && root.active ? Theme.ground : Theme.warning;
+                        }
+                    }
+                    // Its programmes.
+                    for c in r.cells: Rectangle {
+                        property <bool> f: c.focused && root.active;
+                        x: root.grid-x + c.x * root.grid-w + 3px;
+                        width: max(0px, c.w * root.grid-w - 6px);
+                        border-radius: 14px;
+                        background: self.f ? Theme.focus : c.gap ? transparent : c.on ? Theme.surface-2 : Theme.surface-1;
+                        border-width: c.gap && !self.f ? 1px : 0px;
+                        border-color: Theme.line;
+                        clip: true;
+                        VerticalLayout {
+                            padding-left: 16px;
+                            padding-right: 12px;
+                            alignment: center;
+                            spacing: 4px;
+                            Text {
+                                text: c.title;
+                                overflow: elide;
+                                color: f ? Theme.ground : c.gap ? Theme.text-3 : Theme.text;
+                                font-family: Theme.ui-font;
+                                font-size: 21px;
+                                font-weight: c.gap ? 400 : 600;
+                            }
+                            if c.time != "" && c.w * root.grid-w > 150px: Text {
+                                text: c.time;
+                                overflow: elide;
+                                color: f ? Theme.on-focus-2 : Theme.text-3;
+                                font-family: Theme.ui-font;
+                                font-size: 17px;
+                            }
+                        }
+                    }
+                }
+                // Now, across the rows.
+                Rectangle {
+                    x: root.grid-x + root.now-x * root.grid-w - 1px;
+                    y: 36px;
+                    width: 2px;
+                    height: 16px + root.rows.length * root.row-step;
+                    background: Theme.accent;
+                }
+                Rectangle {
+                    x: root.grid-x + root.now-x * root.grid-w - 6px;
+                    y: 30px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: Theme.accent;
+                }
+            }
+            if root.list-empty: Text {
+                x: Theme.margin-x;
+                y: root.guide-y;
+                text: "No channels here.";
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+            }
+        }
+    }
+
+    // No channels at all.
+    if root.empty: VerticalLayout {
+        x: Theme.margin-x;
+        y: 360px;
+        width: 1100px;
+        spacing: 32px;
+        alignment: start;
+        Text {
+            text: root.empty-text;
+            wrap: word-wrap;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 28px;
+        }
+        if root.empty-action != "": HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                width: action.preferred-width + 64px;
+                height: 64px;
+                border-radius: 32px;
+                background: root.active && root.zone == 0 ? Theme.focus : Theme.surface-2;
+                action := Text {
+                    text: root.empty-action;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    color: root.active && root.zone == 0 ? Theme.ground : Theme.text;
+                    font-family: Theme.ui-font;
+                    font-size: 24px;
+                    font-weight: 600;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,11 @@
+# Live TV: a system app (decision 0022) that shows what is on the channels
+# channel providers publish, and plays them (decision 0034).
+id = "tvos.tv"
+name = "Live TV"
+version = "0.1.0"
+exec = "tvos-tv"
+color = "#B8432F"
+mono = "TV"
+banner = "banner.png"
+icon = "icon.png"
+handles = ["tv"]

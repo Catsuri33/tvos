@@ -22,6 +22,10 @@ GLYPHS = {
     "bag": "M5 7h14v12a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2zM8.5 10.5V6.5a3.5 3.5 0 0 1 7 0v4",
     # A disc: the DVD/Blu-ray app.
     "disc": "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M6.5 12a5.5 5.5 0 0 1 5.5 -5.5",
+    # A screen: the TV app.
+    "tv": "M4 7h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2zM17 2l-5 5-5-5",
+    # Waves from a point: IPTV, channels from a playlist.
+    "broadcast": "M4.9 19.1a10 10 0 0 1 0 -14.2M7.8 16.2a6 6 0 0 1 0 -8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
     "smile": "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M8 14.5c1 1.33 2.33 2 4 2s3 -.67 4 -2M9 9.5h.01M15 9.5h.01",
 }
 
@@ -31,6 +35,8 @@ APPS = [
     ("src/apps/settings", "#3A404A", "gear"),
     ("src/apps/store", "#2B6CB0", "bag"),
     ("src/apps/discs", "#8C3A55", "disc"),
+    ("src/apps/tv", "#B8432F", "tv"),
+    ("src/apps/iptv", "#2C7484", "broadcast"),
     ("examples/hello", "#6A4BC4", "smile"),
 ]
 

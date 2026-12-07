@@ -1,0 +1,11 @@
+# IPTV: a system app (decision 0022) and a channel provider (decision
+# 0034): Live TV channels from M3U playlists, with their XMLTV guide.
+id = "tvos.iptv"
+name = "IPTV"
+version = "0.1.0"
+exec = "tvos-iptv"
+color = "#2C7484"
+mono = "IP"
+banner = "banner.png"
+icon = "icon.png"
+provides = ["live-tv"]

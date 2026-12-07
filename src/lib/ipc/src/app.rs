@@ -65,6 +65,34 @@ pub enum AppRequest {
     TextInput(TextRequest),
     /// The system API: allowed to system apps only (decision 0022).
     System(SystemRequest),
+    /// A channel provider's channels (decision 0034), in place of all it
+    /// published before: those no longer listed go, with their guide.
+    /// Kept by the shell like Home's channels. Only for apps whose
+    /// manifest `provides` "live-tv".
+    PublishLineup { channels: Vec<LiveChannel> },
+    /// What is on one of the provider's channels, in place of what it
+    /// published for it before. Programmes that have ended are dropped by
+    /// the shell.
+    PublishGuide {
+        channel: String,
+        programmes: Vec<Programme>,
+    },
+    /// The answer to `ResolveChannel` with the same `id`: where the
+    /// channel plays now, or why it can't.
+    ChannelResolved {
+        id: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stream: Option<LiveStream>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// The answer to `RefreshLineup` with the same `id`: what had to be
+    /// published was (`error`: why not).
+    LineupRefreshed {
+        id: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 /// A rectangle of the surface, in pixels.
@@ -332,6 +360,88 @@ pub struct FeaturedDetails {
     pub logo: Option<String>,
 }
 
+// ------------------------------------------------------------ live TV ----
+
+/// A live channel, as a channel provider publishes it (decision 0034).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct LiveChannel {
+    /// Unique within the provider, and stable: favourites and the guide
+    /// are kept by it.
+    pub id: String,
+    /// Its number on the provider's list ("1", "5.1"); the channels are
+    /// listed by it. Empty: after the numbered ones, by name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub number: String,
+    pub name: String,
+    /// The channel's logo: an absolute path the shell can read (PNG, JPEG
+    /// or WebP), in the app's data folder or its own files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
+    /// What kind of channel it is ("News", "Sports"): the TV app filters
+    /// by them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
+    pub source: ChannelSource,
+}
+
+/// Where a channel plays from.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ChannelSource {
+    /// Always this stream.
+    Stream(LiveStream),
+    /// Ask the provider each time it is tuned to (`ResolveChannel`): a
+    /// token that expires, an address that changes. The provider is
+    /// started without a screen for it if it isn't running.
+    #[default]
+    Resolve,
+}
+
+/// A live stream: an endless MPEG-TS over HTTP(S) for now.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct LiveStream {
+    pub url: String,
+    /// Sent with every request for it (credentials), as `PlayRequest`'s:
+    /// never logged nor shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<(String, String)>,
+}
+
+/// One programme on a channel.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Programme {
+    /// When it starts and ends, in seconds since 1970 (UTC).
+    pub start: i64,
+    pub end: i64,
+    pub title: String,
+    /// The episode's own name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subtitle: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// "Film", "News", "Sports".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    /// "S2 E4".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub episode: String,
+    /// Age rating ("12", "TV-PG").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rating: String,
+    /// A picture of it, 16:9: an absolute path, as the channel's logo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+}
+
+/// A channel of a provider, anywhere on the system.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ChannelRef {
+    /// The provider's app id.
+    pub provider: String,
+    /// The channel's id within it.
+    pub channel: String,
+}
+
 // ------------------------------------------------------------ shell → app
 
 #[allow(clippy::large_enum_variant)]
@@ -368,6 +478,16 @@ pub enum AppEvent {
     Stop,
     /// The system API's events (system apps only).
     System(SystemEvent),
+    /// Channel providers: where `channel` plays now. Answer with
+    /// `ChannelResolved` and the same `id`, within 10 s. A run started for
+    /// it has no screen: it gets this instead of `Open`, and is stopped
+    /// once it has answered.
+    ResolveChannel { id: u32, channel: String },
+    /// Channel providers: publish the lineup and the guide again (the TV
+    /// app is open and what the provider published is getting old), then
+    /// answer with `LineupRefreshed` and the same `id`, within 60 s. A run
+    /// started for it has no screen, as for `ResolveChannel`.
+    RefreshLineup { id: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -428,6 +548,24 @@ pub enum SystemRequest {
     /// Open app `id` at its start screen, over this one (Back comes back
     /// here), as Home would: the App Store's Open.
     OpenApp { id: String },
+    /// Live TV (decision 0034): play `channel` with the system player.
+    /// Channel up and down go through `zap`, in its order (the list the
+    /// viewer tuned from); `channel` should be in it. `PlaybackEnded`
+    /// says when it stops, its `url` the `tv://` URI of the channel last
+    /// watched.
+    Watch {
+        channel: ChannelRef,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        zap: Vec<ChannelRef>,
+    },
+    /// Mark a channel as a favourite, or not.
+    SetFavourite {
+        channel: ChannelRef,
+        favourite: bool,
+    },
+    /// Ask the channel providers whose lineup or guide is getting old to
+    /// publish them again, one after the other, without a screen.
+    RefreshLive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -455,6 +593,14 @@ pub enum SystemEvent {
     /// How `SetUiMode` went: `kept` if the viewer kept it; `message` says
     /// what happened, for a toast.
     ModeResult { kept: bool, message: String },
+    /// Live TV: what the channel providers published, the favourites or
+    /// the channels watched changed (read them with `tvos_live::Store`);
+    /// `refreshing`, the providers publishing again right now.
+    LiveTv {
+        revision: u64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refreshing: Vec<String>,
+    },
 }
 
 /// A display mode on the wire.
@@ -516,9 +662,19 @@ pub struct AppInfo {
     pub running: bool,
     /// Channels it shows on Home.
     pub channels: usize,
+    /// It is a channel provider (its manifest `provides` "live-tv").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live_tv: bool,
+    /// Live channels it published.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub live_channels: usize,
     /// What's wrong with its manifest, if it couldn't be loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -718,6 +874,103 @@ mod tests {
         assert!(serde_json::to_string(&a)
             .unwrap()
             .contains(r#""layout":"address""#));
+    }
+
+    #[test]
+    fn live_tv_messages_round_trip() {
+        let tf1 = ChannelRef {
+            provider: "tvos.iptv".into(),
+            channel: "tf1".into(),
+        };
+        let requests = [
+            AppRequest::PublishLineup {
+                channels: vec![
+                    LiveChannel {
+                        id: "tf1".into(),
+                        number: "1".into(),
+                        name: "TF1".into(),
+                        logo: Some("/data/app-data/tvos.iptv/logos/tf1.png".into()),
+                        groups: vec!["General".into()],
+                        source: ChannelSource::Stream(LiveStream {
+                            url: "http://tuner/auto/v1".into(),
+                            headers: vec![("X-Key".into(), "k".into())],
+                        }),
+                    },
+                    LiveChannel {
+                        id: "news".into(),
+                        name: "News".into(),
+                        ..Default::default()
+                    },
+                ],
+            },
+            AppRequest::PublishGuide {
+                channel: "tf1".into(),
+                programmes: vec![Programme {
+                    start: 1_765_000_000,
+                    end: 1_765_003_600,
+                    title: "Le 20h".into(),
+                    categories: vec!["News".into()],
+                    ..Default::default()
+                }],
+            },
+            AppRequest::ChannelResolved {
+                id: 7,
+                stream: Some(LiveStream {
+                    url: "https://x/live.ts".into(),
+                    headers: vec![],
+                }),
+                error: None,
+            },
+            AppRequest::LineupRefreshed {
+                id: 8,
+                error: Some("offline".into()),
+            },
+            AppRequest::System(SystemRequest::Watch {
+                channel: tf1.clone(),
+                zap: vec![tf1.clone()],
+            }),
+            AppRequest::System(SystemRequest::SetFavourite {
+                channel: tf1,
+                favourite: true,
+            }),
+            AppRequest::System(SystemRequest::RefreshLive),
+        ];
+        for r in requests {
+            let line = serde_json::to_string(&r).unwrap();
+            assert_eq!(
+                serde_json::from_str::<AppRequest>(&line).unwrap(),
+                r,
+                "{line}"
+            );
+        }
+        let events = [
+            AppEvent::ResolveChannel {
+                id: 1,
+                channel: "tf1".into(),
+            },
+            AppEvent::RefreshLineup { id: 2 },
+            AppEvent::System(SystemEvent::LiveTv {
+                revision: 3,
+                refreshing: vec!["tvos.iptv".into()],
+            }),
+        ];
+        for e in events {
+            let line = serde_json::to_string(&e).unwrap();
+            assert_eq!(
+                serde_json::from_str::<AppEvent>(&line).unwrap(),
+                e,
+                "{line}"
+            );
+        }
+        // The source says what it is.
+        let s = serde_json::to_string(&ChannelSource::Resolve).unwrap();
+        assert_eq!(s, r#"{"kind":"resolve"}"#);
+        let s = serde_json::to_string(&ChannelSource::Stream(LiveStream {
+            url: "u".into(),
+            headers: vec![],
+        }))
+        .unwrap();
+        assert_eq!(s, r#"{"kind":"stream","url":"u"}"#);
     }
 
     #[test]

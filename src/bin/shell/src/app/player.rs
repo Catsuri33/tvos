@@ -143,6 +143,16 @@ impl Shell {
         start_ms: u64,
         now: NowPlaying,
     ) -> bool {
+        self.start_playback_input(PlayerInput::container(uri, headers), start_ms, now)
+    }
+
+    /// `start_playback`, for any input (live TV's).
+    pub(super) fn start_playback_input(
+        &mut self,
+        input: PlayerInput,
+        start_ms: u64,
+        now: NowPlaying,
+    ) -> bool {
         if !self.player.connected && !self.try_player() {
             self.toast("The player service isn't running", 2);
             return false;
@@ -165,12 +175,18 @@ impl Shell {
         // Frames are made at the screen's size, SDR until an HDR video opens.
         self.send_output();
         self.services.player(PlayerCommand::Open {
-            input: PlayerInput::container(uri, headers),
+            input,
             start_ms,
             title: self.player.title,
         });
         self.revert_mode_at = None;
-        self.nav.open_player();
+        // Zapping: the player is up already, its buttons and panels close.
+        if self.nav.screen == Screen::Player {
+            self.nav.player_button = None;
+            self.nav.close_player_panel();
+        } else {
+            self.nav.open_player();
+        }
         self.show_controls();
         true
     }
@@ -299,6 +315,7 @@ impl Shell {
         self.player.seeking.reset();
         self.player.state = None;
         self.player.info = None;
+        self.live_stopped();
         self.nav.leave_player();
         if self.hdr_on {
             // Menus are SDR: the TV goes back at once.
@@ -350,6 +367,11 @@ impl Shell {
                     return;
                 }
                 self.player.info = Some(info);
+                // Live: the banner again as the picture comes (tuning took
+                // the time it shows for).
+                if self.live.session.is_some() {
+                    self.show_controls();
+                }
             }
             // What the display should do for it, decided by the playback:
             // done here, which owns the display.
@@ -377,6 +399,11 @@ impl Shell {
                 }
             }
             PlayerEvent::State { state } => {
+                if state == PlaybackState::Ended
+                    && self.live_player_failed("The channel stopped broadcasting".into())
+                {
+                    return;
+                }
                 self.player.state = Some(state);
                 if state == PlaybackState::Ended && self.nav.screen == Screen::Player {
                     self.stop_playback();
@@ -385,6 +412,10 @@ impl Shell {
             PlayerEvent::Position { position_ms } => self.player.position_ms = position_ms,
             PlayerEvent::Frame => {}
             PlayerEvent::Tracks { audio, subtitle } => self.player.tracks = (audio, subtitle),
+            // Live TV: the channel says it can't play, the viewer zaps on.
+            PlayerEvent::Error { message } if self.live.session.is_some() => {
+                self.live_player_failed(message);
+            }
             PlayerEvent::Error { message } => {
                 self.toast(message.clone(), 2);
                 if self.nav.screen == Screen::Player {

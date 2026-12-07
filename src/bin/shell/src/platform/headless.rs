@@ -374,6 +374,11 @@ pub fn run(script: &str, connect: bool) {
                 advance(4);
             }
             advance(100);
+        } else if step == "live-demo" {
+            // Live TV: four channels, the second on, its banner up (OK
+            // then opens the channel list).
+            with_shell(|s| s.live_demo());
+            advance(400);
         } else if step == "player-demo-bare" {
             // The same title from an app that gave no About nor chapters.
             demo_player(false);

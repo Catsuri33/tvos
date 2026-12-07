@@ -41,9 +41,10 @@ use std::rc::Rc;
 use tvos_ipc::app::*;
 
 pub use tvos_ipc::app::{
-    AppInfo, AppSource, Channel, ChannelKind, Chapter, ContentItem, DisplayInfo, FeaturedDetails,
-    InputDeviceInfo, PlayAbout, PlayRequest, PlaybackProgress, PlaybackResult, PowerAction,
-    Preferences, SystemEvent, SystemRequest, TextLayout, Tone, TrickplayImage, WireMode,
+    AppInfo, AppSource, Channel, ChannelKind, ChannelRef, ChannelSource, Chapter, ContentItem,
+    DisplayInfo, FeaturedDetails, InputDeviceInfo, LiveChannel, LiveStream, PlayAbout, PlayRequest,
+    PlaybackProgress, PlaybackResult, PowerAction, Preferences, Programme, SystemEvent,
+    SystemRequest, TextLayout, Tone, TrickplayImage, WireMode,
 };
 pub use tvos_ipc::Action;
 pub use tvos_storage::{CacheStorage, LocalStorage};
@@ -75,6 +76,14 @@ pub enum Event {
     /// The app is being stopped: save now. [`App::run`] returns after this
     /// event's handler; the process is killed if it doesn't exit soon after.
     Stop,
+    /// Channel providers (docs/apps/live-tv.md): where `channel` plays now.
+    /// Answer with [`App::channel_resolved`] and the same `id`. A run
+    /// started for it has no screen: it gets this instead of `Open`.
+    ResolveChannel { id: u32, channel: String },
+    /// Channel providers: publish the lineup and the guide again, then
+    /// answer with [`App::lineup_refreshed`] and the same `id`. A run
+    /// started for it has no screen.
+    RefreshLineup { id: u32 },
 }
 
 /// Why the app couldn't start.
@@ -325,6 +334,40 @@ impl App {
         request.id = id;
         self.send(AppRequest::TextInput(request));
         id
+    }
+
+    /// Channel providers (docs/apps/live-tv.md): the app's live channels,
+    /// in place of all it published before. Needs `provides = ["live-tv"]`
+    /// in the manifest.
+    pub fn publish_lineup(&self, channels: Vec<LiveChannel>) {
+        self.send(AppRequest::PublishLineup { channels });
+    }
+
+    /// What is on `channel`, in place of what was published for it before.
+    pub fn publish_guide(&self, channel: impl Into<String>, programmes: Vec<Programme>) {
+        self.send(AppRequest::PublishGuide {
+            channel: channel.into(),
+            programmes,
+        });
+    }
+
+    /// The answer to [`Event::ResolveChannel`] `id`: the stream, or why the
+    /// channel can't play (said to the viewer).
+    pub fn channel_resolved(&self, id: u32, result: Result<LiveStream, String>) {
+        let (stream, error) = match result {
+            Ok(s) => (Some(s), None),
+            Err(e) => (None, Some(e)),
+        };
+        self.send(AppRequest::ChannelResolved { id, stream, error });
+    }
+
+    /// The answer to [`Event::RefreshLineup`] `id`, once what had to be
+    /// published was.
+    pub fn lineup_refreshed(&self, id: u32, result: Result<(), String>) {
+        self.send(AppRequest::LineupRefreshed {
+            id,
+            error: result.err(),
+        });
     }
 
     /// The system API (system apps only: the shell stops any other app

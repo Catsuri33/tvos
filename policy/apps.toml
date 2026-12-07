@@ -11,7 +11,7 @@ dirs = ["/usr/share/tvos/apps", "/data/apps"]
 
 # Home and All apps show these first, in this order; any other app after
 # them, by name.
-order = ["tvos.files", "tvos.discs", "tvos.settings", "tvos.store"]
+order = ["tvos.files", "tvos.tv", "tvos.discs", "tvos.iptv", "tvos.settings", "tvos.store"]
 
 # A stopped app (the viewer left it) has this long to save and exit before
 # it is killed, in ms.
@@ -25,6 +25,7 @@ stop_timeout_ms = 1000
 [uri]
 "file" = "tvos.files"
 "settings" = "tvos.settings"
+"tv" = "tvos.tv"
 
 # The apps' caches (CacheStorage, decision 0031): values an app can fetch or
 # make again, which the system takes away, the least recently used first,

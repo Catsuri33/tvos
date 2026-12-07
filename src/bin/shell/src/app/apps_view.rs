@@ -63,6 +63,7 @@ pub(super) type SystemNews = (
     Option<tvos_ipc::app::DisplayInfo>,
     Option<Vec<tvos_ipc::app::InputDeviceInfo>>,
     Vec<AppInfo>,
+    (u64, Vec<String>),
 );
 
 impl Shell {
@@ -171,6 +172,7 @@ impl Shell {
         self.make_tiles(&ui);
         self.home_tiles();
         self.apps.pictures.clear();
+        self.live_rescale();
         self.home_rows_changed();
         self.load_featured();
         self.reload_poster();
@@ -184,7 +186,8 @@ impl Shell {
         let Some(ui) = self.ui.upgrade() else { return };
         self.apps_init(&ui);
         self.home_tiles();
-        self.system_news();
+        self.live_forget_removed_providers();
+        self.live_changed();
     }
 
     /// The apps on Home, in its order: their rows and featured titles
@@ -198,11 +201,26 @@ impl Shell {
         !self.apps.running.is_empty()
     }
 
+    /// Run `generation`: on the stack, or without a screen (live TV).
     pub(super) fn running(&self, generation: u64) -> Option<&Running> {
         self.apps
             .running
             .iter()
+            .chain(self.live.background.iter())
             .find(|r| r.generation == generation)
+    }
+
+    /// What a new run is told when it says hello.
+    pub(super) fn app_start(&mut self) -> Start {
+        self.apps.next_generation += 1;
+        let (width, height, scale) = self.app_size();
+        Start {
+            generation: self.apps.next_generation,
+            width,
+            height,
+            scale,
+            preferences: self.preferences(),
+        }
     }
 
     /// Settings > Apps' list: every app, and the folders that failed.
@@ -224,6 +242,8 @@ impl Shell {
                     default_for: r.defaults_of(&m.id),
                     running: self.apps.running.iter().any(|x| x.id == m.id),
                     channels: self.apps.content.channels(&m.id),
+                    live_tv: m.live_tv(),
+                    live_channels: self.live_channels_of(&m.id),
                     error: None,
                 }
             })
@@ -244,6 +264,8 @@ impl Shell {
                 default_for: vec![],
                 running: false,
                 channels: 0,
+                live_tv: false,
+                live_channels: 0,
                 error: Some(b.error.clone()),
             }
         }));
@@ -307,16 +329,19 @@ impl Shell {
         let Some(entry) = self.apps.registry.get(id).cloned() else {
             return self.toast(format!("{id} isn't installed"), 2);
         };
-        self.apps.next_generation += 1;
-        let (width, height, scale) = self.app_size();
-        let start = Start {
-            generation: self.apps.next_generation,
-            width,
-            height,
-            scale,
-            preferences: self.preferences(),
+        // Started already without a screen (a channel provider asked
+        // something): that run comes on screen.
+        let started = match self.take_background(id) {
+            Some(r) => {
+                log::info!("apps: {id}, running without a screen, comes on screen");
+                Ok(r)
+            }
+            None => {
+                let start = self.app_start();
+                Running::spawn(&entry, start, crate::service_sink())
+            }
         };
-        match Running::spawn(&entry, start, crate::service_sink()) {
+        match started {
             Ok(mut r) => {
                 // Over the player or the keyboard (a link from another
                 // app): they close first.
@@ -443,6 +468,9 @@ impl Shell {
 
     /// An app's process ended.
     pub(super) fn app_exited(&mut self, generation: u64, ok: bool, how: String) {
+        if self.background_exited(generation, ok, &how) {
+            return;
+        }
         let Some(k) = self
             .apps
             .running
@@ -484,6 +512,7 @@ impl Shell {
             .apps
             .running
             .iter_mut()
+            .chain(self.live.background.iter_mut())
             .find(|r| r.generation == generation)
         else {
             return;
@@ -515,6 +544,29 @@ impl Shell {
             .running
             .last()
             .is_some_and(|t| t.generation == generation);
+        // A run without a screen (live TV) publishes and answers; it has
+        // nothing to show, play or ask.
+        let background = self
+            .live
+            .background
+            .iter()
+            .any(|r| r.generation == generation);
+        if background
+            && !matches!(
+                req,
+                AppRequest::Publish { .. }
+                    | AppRequest::Unpublish { .. }
+                    | AppRequest::PublishLineup { .. }
+                    | AppRequest::PublishGuide { .. }
+                    | AppRequest::ChannelResolved { .. }
+                    | AppRequest::LineupRefreshed { .. }
+            )
+        {
+            if !matches!(req, AppRequest::Hello { .. } | AppRequest::Frame { .. }) {
+                log::info!("apps: {id} runs without a screen: {req:?} ignored");
+            }
+            return;
+        }
         match req {
             AppRequest::Hello { .. } | AppRequest::Frame { .. } => {}
             AppRequest::Close if top => self.close_top(),
@@ -558,6 +610,12 @@ impl Shell {
                 }
             }
             AppRequest::System(s) => self.system_request(generation, s),
+            req @ (AppRequest::PublishLineup { .. } | AppRequest::PublishGuide { .. }) => {
+                self.live_publish(&id, req)
+            }
+            req @ (AppRequest::ChannelResolved { .. } | AppRequest::LineupRefreshed { .. }) => {
+                self.live_answer(&id, req)
+            }
         }
     }
 
@@ -682,9 +740,18 @@ impl Shell {
     /// Rebuild Home's rows from what is published, decoding pictures not
     /// seen yet (off the UI thread: the cards show without them meanwhile).
     pub(super) fn home_rows_changed(&mut self) {
+        // Live TV's On now row, after Continue watching.
+        let on_now = self.on_now_row();
         let order = self.app_order();
         let order: Vec<&str> = order.iter().map(String::as_str).collect();
-        let rows = self.apps.content.rows(&order);
+        let mut rows = self.apps.content.rows(&order);
+        if let Some(c) = &on_now {
+            let at = rows
+                .iter()
+                .take_while(|(_, r)| r.kind == ChannelKind::ContinueWatching)
+                .count();
+            rows.insert(at, (TV_APP, c));
+        }
         let mut missing = Vec::new();
         let mut model = Vec::new();
         self.apps.rows.clear();

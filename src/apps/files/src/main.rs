@@ -231,7 +231,9 @@ impl Files {
             | Event::PlaybackProgress(_)
             | Event::TextEntered { .. }
             | Event::System(_)
-            | Event::Stop => {}
+            | Event::Stop
+            | Event::ResolveChannel { .. }
+            | Event::RefreshLineup { .. } => {}
         }
     }
 

@@ -600,27 +600,43 @@ impl Shell {
             self.display_info(),
             self.input_devices_info(),
             self.app_infos(),
+            self.live_news(),
         );
         if self.apps.news.as_ref() == Some(&news) {
             return;
         }
-        let events = [
-            SystemEvent::Display {
+        // What changed only (a guide published many times over doesn't
+        // send the apps list each time).
+        let old = self.apps.news.take();
+        let mut events = Vec::new();
+        if old.as_ref().is_none_or(|o| o.0 != news.0) {
+            events.push(SystemEvent::Display {
                 display: news.0.clone(),
-            },
-            SystemEvent::InputDevices {
+            });
+        }
+        if old.as_ref().is_none_or(|o| o.1 != news.1) {
+            events.push(SystemEvent::InputDevices {
                 devices: news.1.clone(),
-            },
-            SystemEvent::Apps {
+            });
+        }
+        if old.as_ref().is_none_or(|o| o.2 != news.2) {
+            events.push(SystemEvent::Apps {
                 apps: news.2.clone(),
-            },
-        ];
+            });
+        }
+        if old.as_ref().is_none_or(|o| o.3 != news.3) {
+            events.push(SystemEvent::LiveTv {
+                revision: news.3 .0,
+                refreshing: news.3 .1.clone(),
+            });
+        }
         self.send_news(&events);
         self.apps.news = Some(news);
     }
 
     /// The system's news as it is now.
-    pub(super) fn system_news_events(&self) -> [SystemEvent; 3] {
+    pub(super) fn system_news_events(&self) -> [SystemEvent; 4] {
+        let (revision, refreshing) = self.live_news();
         [
             SystemEvent::Display {
                 display: self.display_info(),
@@ -630,6 +646,10 @@ impl Shell {
             },
             SystemEvent::Apps {
                 apps: self.app_infos(),
+            },
+            SystemEvent::LiveTv {
+                revision,
+                refreshing,
             },
         ]
     }
@@ -683,6 +703,26 @@ impl Shell {
             }
             SystemRequest::ReloadApps => self.apps_reload(),
             SystemRequest::OpenApp { id } => self.launch(&id, None),
+            SystemRequest::Watch { channel, zap } => {
+                let top = self
+                    .apps
+                    .running
+                    .last()
+                    .is_some_and(|t| t.generation == generation);
+                if top {
+                    self.watch(generation, channel, zap);
+                } else {
+                    log::info!("apps: asked to watch while not on screen; ignored");
+                }
+            }
+            SystemRequest::SetFavourite { channel, favourite } => {
+                match self.live.store.set_favourite(&channel, favourite) {
+                    Ok(true) => self.live_changed(),
+                    Ok(false) => {}
+                    Err(e) => self.save_failed(e),
+                }
+            }
+            SystemRequest::RefreshLive => self.refresh_live(),
         }
     }
 }

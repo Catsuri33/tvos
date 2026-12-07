@@ -39,9 +39,9 @@ fn render(name: &str, script: &str) -> PathBuf {
     out
 }
 
-/// DVD/Blu-ray's colour (app.toml), second on Home after Files: its banner
-/// is that, a little lighter at the top left.
-const DISCS: [u8; 3] = [0x8C, 0x3A, 0x55];
+/// Live TV's colour (app.toml), second on Home after Files: its banner is
+/// that, a little lighter at the top left.
+const LIVE_TV: [u8; 3] = [0xB8, 0x43, 0x2F];
 
 /// Within a few shades of `want`.
 fn near(got: [u8; 3], want: [u8; 3]) -> bool {
@@ -68,8 +68,8 @@ fn home_has_ground_and_focus_ring_on_first_app() {
     // focused tile's shadow).
     assert_ne!(pixel(&p, 330, 839), FOCUS);
     assert!(
-        near(pixel(&p, 440, 813), DISCS),
-        "DVD/Blu-ray's banner: {:?}",
+        near(pixel(&p, 440, 813), LIVE_TV),
+        "Live TV's banner: {:?}",
         pixel(&p, 440, 813)
     );
 }
@@ -172,8 +172,8 @@ fn holding_ok_on_a_tile_takes_it_off_home() {
     let saved = std::fs::read_to_string(dir.join("data-home-remove/settings.toml")).unwrap();
     assert!(saved.contains("home_hidden = [\"tvos.files\"]"), "{saved}");
     assert!(
-        near(pixel(&p, 150, 813), DISCS),
-        "DVD/Blu-ray is first on Home now: {:?}",
+        near(pixel(&p, 150, 813), LIVE_TV),
+        "Live TV is first on Home now: {:?}",
         pixel(&p, 150, 813)
     );
 }
@@ -186,7 +186,7 @@ fn a_tile_moved_along_home_stays_there() {
     let saved = std::fs::read_to_string(dir.join("data-home-move/settings.toml")).unwrap();
     assert!(
         saved.contains(
-            "home_order = [\n    \"tvos.discs\",\n    \"tvos.files\",\n    \"tvos.settings\",\n    \"tvos.store\",\n]"
+            "home_order = [\n    \"tvos.tv\",\n    \"tvos.files\",\n    \"tvos.discs\",\n    \"tvos.iptv\",\n    \"tvos.settings\",\n    \"tvos.store\",\n]"
         ),
         "{saved}"
     );
@@ -210,4 +210,28 @@ fn back_hides_the_player_controls_while_paused() {
         "player-info-after-hidden",
         "back info back down wait:5000"
     ));
+}
+
+/// Where `colour` is first found along row `y`.
+fn find(png_path: &Path, y: u32, colour: [u8; 3]) -> Option<u32> {
+    (0..1920).find(|&x| pixel(png_path, x, y) == colour)
+}
+
+#[test]
+fn live_tv_shows_its_channel_and_lists_the_others() {
+    // The banner: the channel, LIVE in red, the programme's time line
+    // filled up to now (no playhead: nothing to seek to).
+    let p = render("live", "boot live-demo");
+    assert!(
+        find(&p, 716, [0xE5, 0x48, 0x4D]).is_some(),
+        "the LIVE pill beside the channel"
+    );
+    assert_eq!(pixel(&p, 100, 944), FOCUS, "the programme's time line");
+    // OK: the channel list, on the channel that is on (the second).
+    let p = render("live-list", "boot live-demo ok wait:300");
+    assert_eq!(pixel(&p, 500, 262), FOCUS, "the second row, focused");
+    assert_ne!(pixel(&p, 500, 158), FOCUS, "the first, not");
+    // Down then OK tunes the third: the list closes.
+    let p = render("live-list-tune", "boot live-demo ok down ok wait:300");
+    assert_ne!(pixel(&p, 500, 366), FOCUS, "the list closed");
 }

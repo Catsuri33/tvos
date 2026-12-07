@@ -28,6 +28,7 @@ mod apps_view;
 mod featured_view;
 mod home_apps;
 mod keyboard_view;
+mod live_view;
 mod player;
 mod system;
 mod tracks;
@@ -38,6 +39,7 @@ use apps_view::*;
 use featured_view::*;
 use home_apps::*;
 use keyboard_view::*;
+use live_view::*;
 use player::*;
 use system::*;
 use volume::*;
@@ -219,6 +221,8 @@ pub struct Shell {
     /// devd's drives, once it has said (for the toasts when they change).
     volumes: Option<Vec<Volume>>,
     apps: AppsView,
+    /// Live TV (decision 0034).
+    live: LiveView,
     /// The key of the action being handled is held (repeating).
     repeat: bool,
     /// Home's row of apps, by id (decision 0023).
@@ -284,6 +288,7 @@ pub struct Shell {
     m_dialog: Rc<VecModel<DialogOption>>,
     m_keys: Rc<VecModel<KeyCap>>,
     m_player: PlayerModels,
+    m_live_rows: Rc<VecModel<crate::LiveRow>>,
 }
 
 /// The player screen's lists, kept (changed row by row) between syncs.
@@ -388,6 +393,7 @@ impl Shell {
             cec: None,
             volumes: None,
             apps: AppsView::default(),
+            live: LiveView::default(),
             repeat: false,
             home_ids: Vec::new(),
             m_home_apps: Rc::new(VecModel::default()),
@@ -424,7 +430,9 @@ impl Shell {
             m_dialog: Rc::new(VecModel::default()),
             m_keys: Rc::new(VecModel::default()),
             m_player: PlayerModels::default(),
+            m_live_rows: Rc::new(VecModel::default()),
         };
+        ui.set_player_live_rows(ModelRc::from(s.m_live_rows.clone()));
         ui.set_kb_keys(ModelRc::from(s.m_keys.clone()));
         ui.set_dialog_options(ModelRc::from(s.m_dialog.clone()));
         ui.set_home_rows(ModelRc::from(s.m_home_rows.clone()));
@@ -442,6 +450,7 @@ impl Shell {
         ui.set_featured(ModelRc::from(s.m_featured.clone()));
         let mut s = s;
         s.apps_init(ui);
+        s.live_init();
         let order = s.app_order();
         let order: Vec<&str> = order.iter().map(String::as_str).collect();
         s.apps_featured = s
@@ -499,6 +508,7 @@ impl Shell {
             },
             keyboard: self.keyboard.rows(),
             keyboard_symbols: self.keyboard.symbols,
+            live: self.live_counts(),
         }
     }
 
@@ -743,6 +753,8 @@ impl Shell {
             Effect::HideControls => self.hide_controls(),
             Effect::PlayerPanel(b) => self.open_panel(b),
             Effect::PlayerPick(b, row) => self.pick(b, row),
+            Effect::Zap(d) => self.zap(d),
+            Effect::Tune(i) => self.tune(i),
             Effect::StopPlayback => self.stop_playback(),
             Effect::Sleep => self.sleep(true),
             Effect::PowerButton => match self.store.get().power_button {
@@ -1069,6 +1081,7 @@ impl Shell {
             self.player.seeking.scrub.map(|s| s.at),
             self.hold_due(),
             self.home_held_since.map(|t| t + HOME_HOLD),
+            self.live_next_tick(),
         ]
         .into_iter()
         .flatten()
@@ -1122,6 +1135,7 @@ impl Shell {
             self.scrub_commit();
             changed = true;
         }
+        changed |= self.live_tick(now);
         let saver = self.store.get().screen_saver_minutes;
         let playing = self.player.state == Some(PlaybackState::Playing);
         if saver > 0
@@ -1307,6 +1321,8 @@ impl Shell {
     fn player_controls_shown(&self) -> bool {
         let p = &self.player;
         self.nav.player_button.is_some()
+            || self.nav.live_guide.is_some()
+            || self.live_error().is_some()
             || p.seeking.scrub.is_some()
             || (p.state != Some(PlaybackState::Playing) && !p.controls_hidden)
             || p.controls_until.is_some_and(|t| Instant::now() < t)
@@ -1326,6 +1342,9 @@ impl Shell {
         let Some(_) = &p.now else { return };
         if !shown || self.nav.screen != Screen::Player {
             return;
+        }
+        if self.live.session.is_some() {
+            return self.sync_live_time(ui);
         }
         let known = p.info.as_ref().map(|i| i.duration_ms).unwrap_or(0);
         let dur = known.max(1);
@@ -1585,6 +1604,7 @@ impl Shell {
         }
 
         self.sync_player(&ui);
+        self.sync_live(&ui);
 
         self.sync_clock(&ui);
 

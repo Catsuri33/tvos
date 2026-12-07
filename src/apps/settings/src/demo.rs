@@ -28,6 +28,8 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
             default_for: vec![],
             running: false,
             channels: 0,
+            live_tv: false,
+            live_channels: 0,
             error: None,
         };
         s.apps = vec![

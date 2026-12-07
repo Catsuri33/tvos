@@ -1,0 +1,87 @@
+// The Live TV app's window: its one screen on the design system's ground.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { TvScreen, FilterChip, NowCard, Cell, GuideRow, Tick } from "screen.slint";
+
+export { Icons, FilterChip, NowCard, Cell, GuideRow, Tick }
+
+export component TvWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: Theme.ground;
+    default-font-family: Theme.ui-font;
+
+    in property <bool> reduce-motion;
+    in property <bool> active: true;
+    in property <[FilterChip]> filters;
+    in property <int> filter;
+    in property <int> zone;
+    in property <[NowCard]> cards;
+    in property <int> card;
+    in property <[GuideRow]> rows;
+    in property <int> row-index;
+    in property <int> first-row;
+    in property <int> channel-count;
+    in property <[Tick]> ticks;
+    in property <float> now-x;
+    in property <string> clock;
+    in property <bool> refreshing;
+    in property <bool> hero-shown;
+    in property <string> hero-number;
+    in property <string> hero-channel;
+    in property <image> hero-logo;
+    in property <bool> hero-has-logo;
+    in property <bool> hero-favourite;
+    in property <bool> hero-live;
+    in property <string> hero-title;
+    in property <string> hero-subtitle;
+    in property <string> hero-meta;
+    in property <string> hero-description;
+    in property <float> hero-progress: -1;
+    in property <string> hero-hint;
+    in property <bool> empty;
+    in property <string> empty-text;
+    in property <string> empty-action;
+    in property <bool> list-empty;
+
+    init => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+    changed reduce-motion => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+
+    TvScreen {
+        active: root.active;
+        filters: root.filters;
+        filter: root.filter;
+        zone: root.zone;
+        cards: root.cards;
+        card: root.card;
+        rows: root.rows;
+        row-index: root.row-index;
+        first-row: root.first-row;
+        channel-count: root.channel-count;
+        ticks: root.ticks;
+        now-x: root.now-x;
+        clock: root.clock;
+        refreshing: root.refreshing;
+        hero-shown: root.hero-shown;
+        hero-number: root.hero-number;
+        hero-channel: root.hero-channel;
+        hero-logo: root.hero-logo;
+        hero-has-logo: root.hero-has-logo;
+        hero-favourite: root.hero-favourite;
+        hero-live: root.hero-live;
+        hero-title: root.hero-title;
+        hero-subtitle: root.hero-subtitle;
+        hero-meta: root.hero-meta;
+        hero-description: root.hero-description;
+        hero-progress: root.hero-progress;
+        hero-hint: root.hero-hint;
+        empty: root.empty;
+        empty-text: root.empty-text;
+        empty-action: root.empty-action;
+        list-empty: root.list-empty;
+    }
+}

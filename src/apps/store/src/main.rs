@@ -356,6 +356,8 @@ fn info(id: &str, version: &str) -> AppInfo {
         default_for: vec![],
         running: false,
         channels: 0,
+        live_tv: false,
+        live_channels: 0,
         error: None,
     }
 }

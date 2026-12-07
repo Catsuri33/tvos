@@ -4541,6 +4541,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-iptv"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "log",
+ "png 0.17.16",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "slint",
+ "tvos-app",
+ "tvos-app-build",
+ "tvos-http",
+ "tvos-ipc",
+ "tvos-live",
+ "tvos-picture",
+]
+
+[[package]]
+name = "tvos-live"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "tvos-ipc",
+ "tvos-settings",
+]
+
+[[package]]
 name = "tvos-media"
 version = "0.1.0"
 dependencies = [
@@ -4659,6 +4690,7 @@ dependencies = [
  "tvos-display",
  "tvos-input",
  "tvos-ipc",
+ "tvos-live",
  "tvos-media",
  "tvos-picture",
  "tvos-policy",
@@ -4697,6 +4729,19 @@ dependencies = [
  "tvos-policy",
  "tvos-settings",
  "tvos-storage",
+]
+
+[[package]]
+name = "tvos-tv"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "png 0.17.16",
+ "slint",
+ "tvos-app",
+ "tvos-app-build",
+ "tvos-live",
+ "tvos-picture",
 ]
 
 [[package]]

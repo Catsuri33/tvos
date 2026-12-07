@@ -420,7 +420,7 @@ impl Settings {
                 }
                 SystemEvent::Apps { apps } => s.apps = apps,
                 // The shell said how it went (a toast).
-                SystemEvent::ModeResult { .. } => {}
+                SystemEvent::ModeResult { .. } | SystemEvent::LiveTv { .. } => {}
             }),
             Event::Stop => {
                 if self.bt_scan.take().is_some() {
@@ -430,7 +430,11 @@ impl Settings {
                     log::error!("settings: can't save: {e}");
                 }
             }
-            Event::Visible(_) | Event::PlaybackProgress(_) | Event::PlaybackEnded(_) => {}
+            Event::Visible(_)
+            | Event::PlaybackProgress(_)
+            | Event::PlaybackEnded(_)
+            | Event::ResolveChannel { .. }
+            | Event::RefreshLineup { .. } => {}
         }
         self.clamp_rows();
     }

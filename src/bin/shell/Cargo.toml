@@ -33,6 +33,7 @@ tvos-media.workspace = true
 tvos-watch.workspace = true
 tvos-app.workspace = true
 tvos-picture.workspace = true
+tvos-live.workspace = true
 serde_json.workspace = true
 # Only for the headless `bench:` step (dumb buffers without display control).
 drm = "0.15"

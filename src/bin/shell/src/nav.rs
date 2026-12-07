@@ -163,6 +163,9 @@ pub struct Counts {
     pub keyboard: Vec<Vec<keyboard::Cap>>,
     /// It shows the symbols: Back goes to the letters first.
     pub keyboard_symbols: bool,
+    /// Live TV plays (decision 0034): the channels zapped through, and the
+    /// one on.
+    pub live: Option<(usize, usize)>,
 }
 
 /// Side effects requested by navigation.
@@ -227,6 +230,10 @@ pub enum Effect {
     PlayerPanel(PlayerButton),
     /// OK on row `i` of this button's list.
     PlayerPick(PlayerButton, usize),
+    /// Live TV: the next channel (1) or the one before (-1).
+    Zap(i32),
+    /// Live TV: OK on channel `i` of the channel list.
+    Tune(usize),
     Volume(i32),
     Mute,
     /// Answer to "Keep this refresh rate?" (Back and timeouts mean no).
@@ -269,6 +276,8 @@ pub struct Nav {
     pub player_panel: bool,
     /// In that panel: the focused row (lists) or the scroll step.
     pub player_row: usize,
+    /// Live TV: the channel list is open over the picture, on this row.
+    pub live_guide: Option<usize>,
     /// Focused on-screen keyboard key (row, col).
     pub keyboard_focus: (usize, usize),
     /// Screens to return to: Back out of an app, the player or the
@@ -305,6 +314,7 @@ impl Nav {
             player_button: None,
             player_panel: false,
             player_row: 0,
+            live_guide: None,
             keyboard_focus: (1, 0),
             back_stack: Vec::new(),
         }
@@ -415,11 +425,13 @@ impl Nav {
     pub fn open_player(&mut self) {
         self.quick_open = false;
         self.player_button = None;
+        self.live_guide = None;
         self.close_player_panel();
         self.go(Screen::Player);
     }
 
     pub fn leave_player(&mut self) {
+        self.live_guide = None;
         if self.screen == Screen::Player {
             self.go_back();
         }
@@ -475,6 +487,14 @@ impl Nav {
         }
         if self.player_panel && self.player_button.is_some_and(PlayerButton::is_list) {
             clamp(&mut self.player_row, c.player_rows);
+        }
+        match c.live {
+            Some((n, _)) if n > 0 => {
+                if let Some(i) = self.live_guide.as_mut() {
+                    clamp(i, n);
+                }
+            }
+            _ => self.live_guide = None,
         }
         clamp(&mut self.home_app, c.home_apps);
         clamp(&mut self.all_apps, c.all_apps);
@@ -944,6 +964,76 @@ impl Nav {
         }
     }
 
+    /// Live TV in the player (decision 0034): Up and Down (and the
+    /// channel keys) zap, OK and Guide open the channel list, Left, Right
+    /// and Info bring the banner (the controls: what is on, what is next).
+    /// There is no pausing or seeking live yet. Menu still goes to the
+    /// buttons (subtitles, audio, info), Back still stops. `None`: the
+    /// player's own keys decide.
+    fn handle_live(
+        &mut self,
+        action: Action,
+        (channels, on): (usize, usize),
+    ) -> Option<Vec<Effect>> {
+        if let Some(i) = self.live_guide {
+            return Some(match action {
+                Action::Up | Action::Down | Action::ChannelUp | Action::ChannelDown => {
+                    let d = if matches!(action, Action::Up | Action::ChannelUp) {
+                        -1
+                    } else {
+                        1
+                    };
+                    match step(i, channels, d) {
+                        Some(n) => {
+                            self.live_guide = Some(n);
+                            vec![Effect::Moved]
+                        }
+                        None => vec![],
+                    }
+                }
+                Action::Ok => {
+                    self.live_guide = None;
+                    vec![Effect::Tune(i)]
+                }
+                Action::Back | Action::Guide | Action::Menu => {
+                    self.live_guide = None;
+                    vec![Effect::Moved]
+                }
+                Action::Stop => vec![Effect::StopPlayback],
+                _ => vec![],
+            });
+        }
+        let open_guide = |nav: &mut Nav| {
+            nav.player_button = None;
+            nav.close_player_panel();
+            nav.live_guide = Some(on.min(channels.saturating_sub(1)));
+            vec![Effect::Moved]
+        };
+        match action {
+            Action::ChannelUp => return Some(vec![Effect::Zap(1)]),
+            Action::ChannelDown => return Some(vec![Effect::Zap(-1)]),
+            Action::Guide if channels > 0 => return Some(open_guide(self)),
+            _ => {}
+        }
+        if self.player_button.is_some() {
+            return None;
+        }
+        Some(match action {
+            Action::Up => vec![Effect::Zap(1)],
+            Action::Down => vec![Effect::Zap(-1)],
+            Action::Ok if channels > 0 => open_guide(self),
+            Action::Left
+            | Action::Right
+            | Action::Info
+            | Action::PlayPause
+            | Action::Play
+            | Action::Pause
+            | Action::Rewind
+            | Action::FastForward => vec![Effect::PlayerControls],
+            _ => return None,
+        })
+    }
+
     /// The player (decision 0026). Three places: the progress bar (Left
     /// and Right move the playhead, which seeks once they stop, decision
     /// 0030; OK plays or pauses, or seeks now while moving), the buttons (Up from the bar;
@@ -951,6 +1041,11 @@ impl Nav {
     /// Down choose or scroll, Left and Right go to the next button's panel,
     /// Back closes it). Play and pause keys work everywhere.
     fn handle_player(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
+        if let Some(live) = c.live {
+            if let Some(effects) = self.handle_live(action, live) {
+                return effects;
+            }
+        }
         match action {
             Action::PlayPause => return vec![Effect::PlayPause],
             Action::Play => return vec![Effect::Play],
@@ -1089,6 +1184,7 @@ mod tests {
             player_controls: false,
             keyboard: keyboard::rows(keyboard::Page::Letters, false),
             keyboard_symbols: false,
+            live: None,
         }
     }
 
@@ -1312,6 +1408,43 @@ mod tests {
         // Stop still stops; play and pause still work.
         assert_eq!(n.handle(Action::PlayPause, &c), vec![Effect::PlayPause]);
         assert_eq!(n.handle(Action::Stop, &c), vec![Effect::StopPlayback]);
+    }
+
+    #[test]
+    fn live_tv_zaps_and_lists_its_channels() {
+        let mut n = Nav::new();
+        let c = Counts {
+            live: Some((5, 2)),
+            ..counts()
+        };
+        n.splash_done();
+        n.open_player();
+        assert_eq!(n.handle(Action::Up, &c), vec![Effect::Zap(1)]);
+        assert_eq!(n.handle(Action::ChannelDown, &c), vec![Effect::Zap(-1)]);
+        assert_eq!(n.handle(Action::Right, &c), vec![Effect::PlayerControls]);
+        assert_eq!(
+            n.handle(Action::PlayPause, &c),
+            vec![Effect::PlayerControls],
+            "no pausing live yet"
+        );
+        // OK: the list, on the channel that is on.
+        n.handle(Action::Ok, &c);
+        assert_eq!(n.live_guide, Some(2));
+        n.handle(Action::Down, &c);
+        n.handle(Action::Down, &c);
+        assert_eq!(n.handle(Action::Down, &c), vec![], "the last one");
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Tune(4)]);
+        assert_eq!(n.live_guide, None);
+        n.handle(Action::Guide, &c);
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::Moved]);
+        assert_eq!(n.live_guide, None);
+        assert_eq!(n.screen, Screen::Player, "Back closes the list only");
+        // Menu: the buttons, where the channel keys still zap.
+        n.handle(Action::Menu, &c);
+        assert!(n.player_button.is_some());
+        assert_eq!(n.handle(Action::ChannelUp, &c), vec![Effect::Zap(1)]);
+        assert_eq!(n.handle(Action::Down, &c), vec![Effect::Moved]);
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::StopPlayback]);
     }
 
     #[test]

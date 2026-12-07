@@ -1,6 +1,6 @@
 import { Theme, Icons } from "@tvos/theme.slint";
 import { Icon, IconButton } from "@tvos/components.slint";
-import { InfoRow, PanelRow, BarSegment } from "types.slint";
+import { InfoRow, PanelRow, BarSegment, LiveRow } from "types.slint";
 
 // The player's controls (decision 0026): what plays and its badges at the
 // bottom left, the buttons at the right, the progress bar in chapters under
@@ -293,6 +293,138 @@ component Badge inherits Rectangle {
     }
 }
 
+// Live TV's channel list (decision 0034), at the left over the picture:
+// each channel zapped through, what is on it and how far in. Up and Down
+// choose, OK tunes, Back closes.
+component ChannelList {
+    in property <bool> open;
+    in property <[LiveRow]> rows;
+    in property <int> focus-row;
+    property <length> row-h: 96px;
+    property <length> gap: 8px;
+    property <length> step: self.row-h + self.gap;
+    opacity: root.open ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: root.open ? Theme.panel-in : Theme.panel-out; easing: Theme.ease; }
+    // Scrim: the picture stays seen at the right.
+    Rectangle {
+        width: 1100px;
+        background: @linear-gradient(90deg, #0B0D10F2 0%, #0B0D10D9 60%, #0B0D1000 100%);
+    }
+    Text {
+        x: Theme.margin-x;
+        y: Theme.margin-y + 8px;
+        text: "CHANNELS";
+        color: Theme.text-3;
+        font-family: Theme.ui-font;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: 2px;
+    }
+    viewport := Rectangle {
+        x: Theme.margin-x - 16px;
+        y: Theme.margin-y + 56px;
+        width: 800px;
+        height: root.height - self.y - Theme.margin-y;
+        clip: true;
+        property <length> content: root.rows.length * root.step - root.gap;
+        property <length> max-scroll: max(0px, self.content - self.height);
+        Rectangle {
+            y: -clamp(root.focus-row * root.step - viewport.height / 2 + root.row-h / 2, 0px, viewport.max-scroll);
+            animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+            for r[i] in root.rows: Rectangle {
+                property <bool> focused: root.open && root.focus-row == i;
+                y: i * root.step;
+                height: root.row-h;
+                border-radius: 20px;
+                background: self.focused ? Theme.focus : transparent;
+                // The number.
+                Text {
+                    x: 16px;
+                    width: 64px;
+                    text: r.number;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    color: focused ? Theme.ground : Theme.text-2;
+                    font-family: Theme.display-font;
+                    font-size: 28px;
+                    font-weight: 600;
+                }
+                // The logo, on a plate so that any colour of it shows.
+                Rectangle {
+                    x: 96px;
+                    y: (parent.height - self.height) / 2;
+                    width: 112px;
+                    height: 63px;
+                    border-radius: 12px;
+                    background: Theme.surface-2;
+                    if r.has-logo: Image {
+                        x: 8px;
+                        y: 6px;
+                        width: parent.width - 16px;
+                        height: parent.height - 12px;
+                        source: r.logo;
+                        image-fit: contain;
+                    }
+                    if !r.has-logo: Text {
+                        width: 100%;
+                        height: 100%;
+                        text: r.name;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        color: Theme.text;
+                        font-family: Theme.ui-font;
+                        font-size: 16px;
+                        font-weight: 600;
+                    }
+                }
+                VerticalLayout {
+                    x: 232px;
+                    width: parent.width - self.x - 56px;
+                    alignment: center;
+                    spacing: 4px;
+                    Text {
+                        text: r.title != "" ? r.title : r.name;
+                        overflow: elide;
+                        color: focused ? Theme.ground : Theme.text;
+                        font-family: Theme.ui-font;
+                        font-size: 26px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: r.title != "" ? r.name + "  ·  " + r.time : "No programme information";
+                        overflow: elide;
+                        color: focused ? Theme.on-focus-2 : Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 21px;
+                    }
+                    if r.progress >= 0: Rectangle {
+                        height: 4px;
+                        border-radius: 2px;
+                        background: focused ? Theme.ground.with-alpha(0.18) : Theme.text.with-alpha(0.2);
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * r.progress;
+                            border-radius: 2px;
+                            background: focused ? Theme.ground : Theme.text.with-alpha(0.85);
+                        }
+                    }
+                }
+                // The channel on.
+                if r.on: Icon {
+                    x: parent.width - 44px;
+                    y: (parent.height - self.height) / 2;
+                    data: Icons.play;
+                    filled: true;
+                    size: 22px;
+                    color: focused ? Theme.ground : Theme.accent;
+                }
+            }
+        }
+    }
+}
+
 export component PlayerScreen {
     in property <string> title;
     in property <string> subtitle;
@@ -334,6 +466,20 @@ export component PlayerScreen {
     in property <bool> about-has-poster;
     // Info and About: how far they're scrolled.
     in property <int> scroll;
+    // Live TV (decision 0034). The controls are its banner: the channel
+    // above the programme, the programme's time line from its start to its
+    // end, what is next; a line in the middle while it tunes or can't.
+    in property <bool> live;
+    in property <string> live-number;
+    in property <string> live-name;
+    in property <image> live-logo;
+    in property <bool> live-has-logo;
+    in property <string> live-next;
+    in property <string> live-status;
+    in property <bool> live-failed;
+    in property <bool> live-guide-open;
+    in property <[LiveRow]> live-rows;
+    in property <int> live-guide-focus: -1;
     width: 1920px;
     height: 1080px;
 
@@ -346,8 +492,39 @@ export component PlayerScreen {
     // The picture takes the place of the title and the buttons.
     property <bool> picture: root.scrubbing && root.has-trick && root.button-focus < 0;
 
+    // Live TV tuning, or a channel that can't play: said in the middle.
+    if root.live && root.live-status != "" && !root.live-guide-open: VerticalLayout {
+        y: 400px;
+        height: 160px;
+        alignment: center;
+        spacing: 18px;
+        if root.live-failed: HorizontalLayout {
+            alignment: center;
+            Icon {
+                data: Icons.alert;
+                color: Theme.warning;
+                size: 56px;
+            }
+        }
+        Text {
+            text: root.live-status;
+            horizontal-alignment: center;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 38px;
+            font-weight: 600;
+        }
+        if root.live-failed: Text {
+            text: "Up and Down for another channel";
+            horizontal-alignment: center;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 24px;
+        }
+    }
+
     Rectangle {
-        opacity: root.controls ? 1 : 0;
+        opacity: root.controls && !root.live-guide-open ? 1 : 0;
         // Hidden, the time and progress changing under it draw nothing.
         visible: self.opacity > 0;
         animate opacity { duration: root.controls ? Theme.panel-in : Theme.panel-out; easing: Theme.ease; }
@@ -356,6 +533,83 @@ export component PlayerScreen {
             y: parent.height - 520px;
             height: 520px;
             background: @linear-gradient(180deg, #0B0D1000 0%, #0B0D10B3 55%, #0B0D10E6 100%);
+        }
+
+        // Live: the channel above the programme, and what is next.
+        if root.live: HorizontalLayout {
+            x: Theme.margin-x;
+            y: 680px;
+            height: 72px;
+            spacing: 20px;
+            alignment: start;
+            if root.live-has-logo: Rectangle {
+                width: 128px;
+                border-radius: 14px;
+                background: Theme.surface-2.with-alpha(0.9);
+                Image {
+                    x: 10px;
+                    y: 8px;
+                    width: parent.width - 20px;
+                    height: parent.height - 16px;
+                    source: root.live-logo;
+                    image-fit: contain;
+                }
+            }
+            if root.live-number != "": Text {
+                text: root.live-number;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-size: 34px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.live-name;
+                vertical-alignment: center;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 30px;
+                font-weight: 500;
+            }
+            // LIVE.
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: live-label.preferred-width + 44px;
+                height: 36px;
+                border-radius: 8px;
+                background: #E5484D;
+                Rectangle {
+                    x: 14px;
+                    y: (parent.height - self.height) / 2;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: white;
+                }
+                live-label := Text {
+                    x: 32px;
+                    height: parent.height;
+                    text: "LIVE";
+                    vertical-alignment: center;
+                    color: white;
+                    font-family: Theme.ui-font;
+                    font-size: 18px;
+                    font-weight: 700;
+                    letter-spacing: 1.5px;
+                }
+            }
+        }
+        if root.live && root.live-next != "": Text {
+            x: Layout.right - self.width;
+            y: 780px;
+            width: min(self.preferred-width, 900px);
+            height: 40px;
+            text: root.live-next;
+            vertical-alignment: center;
+            overflow: elide;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 24px;
         }
 
         // Badges, then the title and what it is.
@@ -476,15 +730,17 @@ export component PlayerScreen {
             height: 40px;
             border-radius: 2px;
             background: Theme.focus;
-            visible: root.button-focus < 0;
+            // Live: nothing to seek to.
+            visible: root.button-focus < 0 && !root.live;
         }
         elapsed := HorizontalLayout {
-            x: clamp(root.head-x - self.width / 2, Theme.margin-x, Layout.right - self.width);
+            // Live: the programme's start, at the bar's start.
+            x: root.live ? Theme.margin-x : clamp(root.head-x - self.width / 2, Theme.margin-x, Layout.right - self.width);
             y: 972px;
             width: self.preferred-width;
             height: 36px;
             spacing: 10px;
-            if !root.playing: Icon {
+            if !root.playing && !root.live: Icon {
                 y: (parent.height - self.height) / 2;
                 data: Icons.pause;
                 filled: true;
@@ -553,5 +809,13 @@ export component PlayerScreen {
             x: Theme.margin-x;
             y: Layout.panel-bottom - self.height;
         }
+    }
+
+    ChannelList {
+        width: root.width;
+        height: root.height;
+        open: root.live && root.live-guide-open;
+        rows: root.live-rows;
+        focus-row: root.live-guide-focus;
     }
 }

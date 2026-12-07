@@ -2,7 +2,7 @@
 // this file only renders it.
 
 import { Theme, Icons } from "@tvos/theme.slint";
-import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap } from "types.slint";
+import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow } from "types.slint";
 import { Icon, Toast, DialogButton, VolumeBar } from "@tvos/components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
@@ -10,7 +10,7 @@ import { QuickSettingsPanel } from "quick.slint";
 import { PlayerScreen } from "player.slint";
 import { KeyboardScreen } from "keyboard.slint";
 
-export { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, Icons }
+export { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
@@ -120,6 +120,17 @@ export component AppWindow inherits Window {
     in property <image> player-about-poster;
     in property <bool> player-about-has-poster;
     in property <int> player-scroll;
+    in property <bool> player-live;
+    in property <string> player-live-number;
+    in property <string> player-live-name;
+    in property <image> player-live-logo;
+    in property <bool> player-live-has-logo;
+    in property <string> player-live-next;
+    in property <string> player-live-status;
+    in property <bool> player-live-failed;
+    in property <bool> player-live-guide-open;
+    in property <[LiveRow]> player-live-rows;
+    in property <int> player-live-guide-focus: -1;
 
     in property <string> kb-title;
     in property <string> kb-subtitle;
@@ -268,6 +279,17 @@ export component AppWindow inherits Window {
                 about-poster: root.player-about-poster;
                 about-has-poster: root.player-about-has-poster;
                 scroll: root.player-scroll;
+                live: root.player-live;
+                live-number: root.player-live-number;
+                live-name: root.player-live-name;
+                live-logo: root.player-live-logo;
+                live-has-logo: root.player-live-has-logo;
+                live-next: root.player-live-next;
+                live-status: root.player-live-status;
+                live-failed: root.player-live-failed;
+                live-guide-open: root.player-live-guide-open;
+                live-rows: root.player-live-rows;
+                live-guide-focus: root.player-live-guide-focus;
             }
         }
 

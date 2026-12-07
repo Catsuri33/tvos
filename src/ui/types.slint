@@ -97,3 +97,18 @@ export struct KeyCap {
     enabled: bool,
 }
 
+
+// A channel in live TV's channel list, over the picture.
+export struct LiveRow {
+    number: string,
+    name: string,
+    has-logo: bool,
+    logo: image,
+    // The programme on, and when.
+    title: string,
+    time: string,
+    // How far into it, 0 to 1; below 0: no bar.
+    progress: float,
+    // The channel on.
+    on: bool,
+}

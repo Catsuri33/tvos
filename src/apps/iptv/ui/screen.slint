@@ -1,0 +1,137 @@
+// IPTV: the playlists on the left, the focused one on the right (how it
+// went, Update now, its guide, its name, Remove), and Add a playlist. Same
+// two-pane layout and components as Files, Settings and DVD/Blu-ray.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { NavEntry, SettingRow } from "@tvos/types.slint";
+import { Icon, NavItem, ListRow, SectionHeader } from "@tvos/components.slint";
+
+export component IptvScreen {
+    in property <bool> active;
+    in property <[NavEntry]> entries;
+    in property <int> entry;
+    in property <bool> in-list;
+    in property <int> row-index;
+    in property <[SettingRow]> rows;
+    in property <string> title;
+    in property <string> info;
+    property <length> focus-bottom;
+    width: 1920px;
+    height: 1080px;
+
+    // Discs
+    VerticalLayout {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        width: 520px;
+        height: root.height - Theme.margin-y;
+        padding-bottom: Theme.margin-y;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            padding-bottom: 4px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                data: Icons.chevron-left;
+                size: 22px;
+                color: Theme.text-2;
+            }
+            Text {
+                text: "Home";
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 22px;
+                font-weight: 500;
+            }
+        }
+        Text {
+            text: "IPTV";
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 56px;
+            font-weight: 600;
+            letter-spacing: -0.5px;
+        }
+        Rectangle { height: 16px; }
+        for d[i] in root.entries: NavItem {
+            label: d.label;
+            icon: d.icon;
+            current: root.entry == i;
+            focused: root.active && !root.in-list && root.entry == i;
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+
+    // The playlist
+    Rectangle {
+        x: Theme.margin-x + 520px + 80px;
+        y: Theme.margin-y + 34px;
+        width: root.width - self.x - Theme.margin-x;
+        height: root.height - self.y;
+        Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            text: root.title;
+            overflow: elide;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 40px;
+            font-weight: 600;
+        }
+        Text {
+            x: 0;
+            y: 60px;
+            width: parent.width;
+            text: root.info;
+            overflow: elide;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+            font-weight: 500;
+        }
+        list := Rectangle {
+            y: 110px;
+            height: parent.height - 110px;
+            clip: true;
+            // Scroll just enough to keep the focused row 48px above the edge.
+            property <length> scroll: root.in-list ? max(0px, root.focus-bottom + 48px + 16px - self.height) : 0px;
+            VerticalLayout {
+                y: 16px - list.scroll;
+                height: self.preferred-height;
+                alignment: start;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-bottom: 64px;
+                spacing: 8px;
+                animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+                for r[i] in root.rows: item := VerticalLayout {
+                    property <bool> f: root.active && root.in-list && root.row-index == i;
+                    init => { if (self.f) { root.focus-bottom = self.y + self.height; } }
+                    changed f => { if (self.f) { root.focus-bottom = self.y + self.height; } }
+                    changed y => { if (self.f) { root.focus-bottom = self.y + self.height; } }
+                    changed height => { if (self.f) { root.focus-bottom = self.y + self.height; } }
+                    spacing: 8px;
+                    if r.header != "": HorizontalLayout {
+                        padding-left: 28px;
+                        SectionHeader {
+                            height: 52px;
+                            vertical-alignment: bottom;
+                            text: r.header;
+                        }
+                    }
+                    ListRow {
+                        label: r.label;
+                        value: r.value;
+                        description: r.description;
+                        icon: r.icon;
+                        kind: r.kind;
+                        tone: r.tone;
+                        focused: item.f;
+                    }
+                }
+            }
+        }
+    }
+}

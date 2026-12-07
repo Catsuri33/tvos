@@ -17,12 +17,15 @@ members = [
     "lib/storage",
     "lib/picture",
     "lib/disc",
+    "lib/live",
     "lib/app",
     "lib/app-build",
     "apps/files",
     "apps/settings",
     "apps/store",
     "apps/discs",
+    "apps/tv",
+    "apps/iptv",
     "bin/init",
     "bin/shell",
     "bin/player",
@@ -56,6 +59,7 @@ tvos-http = { path = "lib/http" }
 tvos-storage = { path = "lib/storage" }
 tvos-picture = { path = "lib/picture" }
 tvos-disc = { path = "lib/disc" }
+tvos-live = { path = "lib/live" }
 tvos-app = { path = "lib/app" }
 tvos-app-build = { path = "lib/app-build" }
 

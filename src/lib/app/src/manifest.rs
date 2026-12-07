@@ -39,6 +39,23 @@ struct Raw {
     icon_file: Option<String>,
     #[serde(default)]
     handles: Vec<String>,
+    #[serde(default)]
+    provides: Vec<String>,
+}
+
+/// What an app can offer the system besides its own screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provides {
+    /// Live channels and their guide, for the TV app (decision 0034).
+    LiveTv,
+}
+
+impl Provides {
+    pub fn name(self) -> &'static str {
+        match self {
+            Provides::LiveTv => "live-tv",
+        }
+    }
 }
 
 /// A manifest that was read and checked.
@@ -66,6 +83,8 @@ pub struct Manifest {
     pub icon: PathBuf,
     /// The URIs it opens.
     pub handles: Vec<Pattern>,
+    /// What it offers the system: `provides = ["live-tv"]`.
+    pub provides: Vec<Provides>,
     /// The folder the manifest is in.
     pub dir: PathBuf,
 }
@@ -151,6 +170,14 @@ pub fn parse(dir: &Path, text: &str) -> Result<Manifest, String> {
         .iter()
         .map(|h| Pattern::parse(h))
         .collect::<Result<Vec<_>, _>>()?;
+    let provides = raw
+        .provides
+        .iter()
+        .map(|p| match p.as_str() {
+            "live-tv" => Ok(Provides::LiveTv),
+            other => Err(format!("provides `{other}`: only \"live-tv\" exists")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mono = raw
         .mono
         .unwrap_or_else(|| raw.name.chars().take(2).collect());
@@ -165,8 +192,16 @@ pub fn parse(dir: &Path, text: &str) -> Result<Manifest, String> {
         banner,
         icon,
         handles,
+        provides,
         dir: dir.to_path_buf(),
     })
+}
+
+impl Manifest {
+    /// It publishes live channels (`provides = ["live-tv"]`).
+    pub fn live_tv(&self) -> bool {
+        self.provides.contains(&Provides::LiveTv)
+    }
 }
 
 #[cfg(test)]
@@ -270,5 +305,15 @@ icon_file = "tile.png"
         );
         let m = parse(dir, &FILES.replace("mono = \"Fi\"\n", "")).unwrap();
         assert_eq!(m.mono, "Fi", "the name's first letters");
+    }
+
+    #[test]
+    fn a_channel_provider() {
+        let dir = Path::new("/a");
+        assert!(!parse(dir, FILES).unwrap().live_tv());
+        let m = parse(dir, &format!("{FILES}provides = [\"live-tv\"]\n")).unwrap();
+        assert!(m.live_tv());
+        let e = parse(dir, &format!("{FILES}provides = [\"radio\"]\n")).unwrap_err();
+        assert!(e.contains("radio"), "{e}");
     }
 }

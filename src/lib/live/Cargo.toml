@@ -1,0 +1,14 @@
+[package]
+name = "tvos-live"
+description = "Live TV: the channels and guides channel providers publish, kept on disk by the shell and read by the TV app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tvos-ipc.workspace = true
+tvos-settings.workspace = true
