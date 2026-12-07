@@ -38,7 +38,7 @@ testbed's speaker gives its own profile, and gets the box's codecs).
 
 **Profiles.** `a2dp-source` (the box plays to headphones) is required.
 `hfp-ag` is on
-for the battery level of headphones (decision 0033); it also offers their
+for the battery level of headphones (decision 0036); it also offers their
 microphone (CVSD; LC3-SWB with liblc3 for wideband), which nothing on the box
 uses yet. Off by default:
 - `a2dp-sink`: a phone plays to the box. audiod runs `bluealsa-aplay`

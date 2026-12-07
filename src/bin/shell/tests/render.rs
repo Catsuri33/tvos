@@ -48,14 +48,19 @@ fn near(got: [u8; 3], want: [u8; 3]) -> bool {
     got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 24)
 }
 
-fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
+/// The picture's RGB bytes, 1920x1080.
+fn pixels(png_path: &Path) -> Vec<u8> {
     let decoder = png::Decoder::new(std::fs::File::open(png_path).unwrap());
     let mut reader = decoder.read_info().unwrap();
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).unwrap();
     assert_eq!((info.width, info.height), (1920, 1080));
-    let i = ((y * info.width + x) * 3) as usize;
-    [buf[i], buf[i + 1], buf[i + 2]]
+    buf
+}
+
+fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
+    let i = ((y * 1920 + x) * 3) as usize;
+    pixels(png_path)[i..i + 3].try_into().unwrap()
 }
 
 #[test]
@@ -248,4 +253,26 @@ fn live_tv_paused_behind_live() {
     let head = find(&p, 935, FOCUS).expect("the playhead");
     assert!((1000..1400).contains(&head), "the playhead at {head}");
     assert_ne!(pixel(&p, 1700, 944), FOCUS, "not filled to the end");
+}
+
+#[test]
+fn batteries_in_quick_settings_and_a_low_one_on_home() {
+    // The warning colour somewhere in a rectangle.
+    let amber = |p: &Path, xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| {
+        let buf = pixels(p);
+        ys.into_iter().any(|y| {
+            xs.clone()
+                .any(|x| buf[(y * 1920 + x) * 3..][..3] == [0xF2, 0xB6, 0x5A])
+        })
+    };
+    // A controller at 15%: its gauge in quick settings, and by Home's
+    // clock once the toast is gone.
+    let low = "boot battery-demo:0 battery-demo:1 wait:5000";
+    let p = render("battery-low", &format!("{low} menu wait:400"));
+    assert!(amber(&p, 1676..1690, 370..390), "the gauge of the low one");
+    let p = render("battery-home", low);
+    assert!(amber(&p, 1480..1580, 64..96), "the low one on Home");
+    // Nothing connected: nothing there.
+    let p = render("battery-none", "boot battery-demo:0 wait:400");
+    assert!(!amber(&p, 1300..1740, 64..96));
 }

@@ -13,7 +13,7 @@ use crate::keyboard::{self, Key, Page};
 use crate::nav::*;
 use crate::services::{Services, Update};
 use crate::{
-    AppEntry, AppWindow, BarSegment, ChoiceRow, DialogOption, HomeRow, InfoRow, KeyCap,
+    AppEntry, AppWindow, BarSegment, BatteryRow, ChoiceRow, DialogOption, HomeRow, InfoRow, KeyCap,
     NotificationRow, PanelRow, QuickTileData,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -224,6 +224,11 @@ pub struct Shell {
     cec: Option<CecStatus>,
     /// devd's drives, once it has said (for the toasts when they change).
     volumes: Option<Vec<Volume>>,
+    /// The batteries devd reads, once it has said, and what the viewer was
+    /// told about them and Bluetooth's (decision 0036).
+    batteries: Option<Vec<Battery>>,
+    battery_watch: tvos_settings::batteries::Watch,
+    m_batteries: Rc<VecModel<BatteryRow>>,
     apps: AppsView,
     /// Live TV (decision 0034).
     live: LiveView,
@@ -357,6 +362,8 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "activity" => i.get_activity(),
         "bluetooth" => i.get_bluetooth(),
         "gamepad" => i.get_gamepad(),
+        "mouse" => i.get_mouse(),
+        "battery" => i.get_battery(),
         "headphones" => i.get_headphones(),
         "keyboard" => i.get_keyboard(),
         "ethernet" => i.get_ethernet(),
@@ -399,6 +406,9 @@ impl Shell {
             apps_featured: Vec::new(),
             cec: None,
             volumes: None,
+            batteries: None,
+            battery_watch: Default::default(),
+            m_batteries: Rc::new(VecModel::default()),
             apps: AppsView::default(),
             live: LiveView::default(),
             repeat: false,
@@ -454,6 +464,7 @@ impl Shell {
         ui.set_player_about_credits(ModelRc::from(m.credits.clone()));
         ui.set_quick_tiles(ModelRc::from(s.m_quick.clone()));
         ui.set_quick_audio_options(ModelRc::from(s.m_quick_audio.clone()));
+        ui.set_batteries(ModelRc::from(s.m_batteries.clone()));
         ui.set_notifications(ModelRc::from(s.m_notifications.clone()));
         ui.set_featured(ModelRc::from(s.m_featured.clone()));
         let mut s = s;
@@ -1009,7 +1020,12 @@ impl Shell {
                 // either way.
                 DevEvent::Ejected { error: Some(e), .. } => self.toast(e, 2),
                 DevEvent::Volumes { volumes } => self.volumes_changed(volumes),
+                DevEvent::Batteries { batteries } => {
+                    let first = self.batteries.replace(batteries).is_none();
+                    self.batteries_changed(first);
+                }
             },
+            Update::DevLost => self.batteries = None,
             Update::Shell(ShellMessage::Action { action }) => return self.action(action),
             Update::Shell(ShellMessage::Toast { text }) => self.toast(text, 1),
             Update::PlayerConnected(c) => {
@@ -1626,6 +1642,7 @@ impl Shell {
             update_model(&self.m_quick, self.quick_tiles(&ui, &page));
             update_model(&self.m_quick_audio, page.rows());
         }
+        self.sync_batteries(&ui);
         self.sync_volume(&ui);
 
         let screen = n.screen;

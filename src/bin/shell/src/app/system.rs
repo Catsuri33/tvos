@@ -7,7 +7,7 @@ use super::*;
 use tvos_ipc::app::{
     DisplayInfo, InputDeviceInfo, PowerAction, SystemEvent, SystemRequest, WireMode,
 };
-use tvos_settings::outputs;
+use tvos_settings::{batteries, outputs};
 
 /// One output in Quick settings' list.
 #[derive(Debug, Clone)]
@@ -44,6 +44,21 @@ impl AudioPage {
                 selected: i == self.current,
             })
             .collect()
+    }
+}
+
+/// How many batteries quick settings list: the notifications need room too.
+const BATTERIES_SHOWN: usize = 4;
+
+fn battery_icon(kind: BtDeviceKind) -> &'static str {
+    match kind {
+        BtDeviceKind::Controller => "gamepad",
+        BtDeviceKind::Headphones => "headphones",
+        BtDeviceKind::Speaker => "volume",
+        BtDeviceKind::Keyboard => "keyboard",
+        BtDeviceKind::Mouse => "mouse",
+        BtDeviceKind::Remote => "remote",
+        _ => "battery",
     }
 }
 
@@ -262,7 +277,67 @@ impl Shell {
                 self.bt_error_seq = e.seq;
             }
         }
+        let first = self.bt.is_none();
         self.bt = new;
+        self.batteries_changed(first);
+    }
+
+    /// The connected devices that may have a battery, the emptiest first.
+    fn all_batteries(&self) -> Vec<Battery> {
+        batteries::merged(
+            self.bt.as_ref(),
+            self.batteries.as_deref().unwrap_or_default(),
+        )
+    }
+
+    /// New levels from devd or btd: say the one of a device that just
+    /// connected, and which should be charged. `first`: the service's
+    /// first word, about devices that were already there.
+    pub(super) fn batteries_changed(&mut self, first: bool) {
+        let news = self.battery_watch.update(&self.all_batteries(), first);
+        let warns = news
+            .iter()
+            .any(|n| matches!(n, batteries::News::Warning(_)));
+        // One toast shows at a time: the emptiest last, and a level never
+        // over a warning.
+        for n in news.into_iter().rev() {
+            match n {
+                batteries::News::Level(text) if !warns => self.flash(text, 1),
+                batteries::News::Level(_) => {}
+                batteries::News::Warning(text) => {
+                    log::info!("battery warning: {text}");
+                    self.toast(text, 2)
+                }
+            }
+        }
+    }
+
+    /// Quick settings' list of batteries, and the low one on Home.
+    pub(super) fn sync_batteries(&self, ui: &AppWindow) {
+        let rows: Vec<BatteryRow> = self
+            .all_batteries()
+            .iter()
+            .filter_map(|b| {
+                let level = b.level?;
+                Some(BatteryRow {
+                    name: b.name.as_str().into(),
+                    icon: icon(battery_icon(b.kind), ui),
+                    level: level.label().into(),
+                    fill: f32::from(level.percent()) / 100.0,
+                    low: batteries::is_low(b),
+                    charging: b.charging,
+                })
+            })
+            .collect();
+        // The emptiest one that isn't charging.
+        let low = rows.iter().find(|r| r.low).cloned();
+        ui.set_battery_low(low.is_some());
+        ui.set_battery_low_row(low.unwrap_or_default());
+        ui.set_batteries_more(rows.len().saturating_sub(BATTERIES_SHOWN) as i32);
+        update_model(
+            &self.m_batteries,
+            rows.into_iter().take(BATTERIES_SHOWN).collect(),
+        );
     }
 
     /// New audio status: remember devices seen for the first time (they

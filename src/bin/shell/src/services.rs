@@ -18,6 +18,8 @@ pub enum Update {
     Player(Box<PlayerEvent>),
     PlayerConnected(bool),
     Dev(DevEvent),
+    /// devd stopped: it sends everything again when it is back.
+    DevLost,
     Shell(ShellMessage),
     Cec(Option<CecStatus>),
     /// The remotes, keyboards and controllers the device backend reads.
@@ -79,7 +81,7 @@ impl Services {
             DevRequest::Subscribe,
             sink.clone(),
             |ev: DevEvent| Some(Update::Dev(ev)),
-            || None,
+            || Some(Update::DevLost),
         );
         spawn_subscription(
             "audiod",

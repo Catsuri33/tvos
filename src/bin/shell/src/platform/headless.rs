@@ -508,6 +508,18 @@ pub fn run(script: &str, connect: bool) {
                 volume_method: Some(VolumeMethod::Software),
             };
             with_shell(|s| s.update(services::Update::Audio(Some(status))));
+        } else if let Some(n) = step.strip_prefix("battery-demo:") {
+            // The first N of these devices.
+            let batteries: Vec<_> = tvos_settings::batteries::demo()
+                .into_iter()
+                .take(n.parse().unwrap_or(0))
+                .collect();
+            with_shell(|s| {
+                s.update(services::Update::Dev(tvos_ipc::DevEvent::Batteries {
+                    batteries,
+                }))
+            });
+            advance(400);
         } else if step == "bt-demo" {
             // A paired Xbox controller (connected) and headphones (off),
             // and what a scan found, a keyboard waiting for its code.

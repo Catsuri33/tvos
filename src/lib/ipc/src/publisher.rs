@@ -96,12 +96,19 @@ impl Publisher {
     /// Add a subscriber (a clone of `conn` is kept): it gets `first` (the
     /// current state), then everything published from now on.
     pub fn subscribe<T: Serialize>(&self, conn: &Connection, first: &T) {
-        let Some(bytes) = encode(first) else { return };
+        self.subscribe_all(conn, std::slice::from_ref(first));
+    }
+
+    /// `subscribe`, for a state that takes several messages.
+    pub fn subscribe_all<T: Serialize>(&self, conn: &Connection, first: &[T]) {
+        let Some(msgs) = first.iter().map(encode).collect::<Option<VecDeque<_>>>() else {
+            return;
+        };
         let Ok(c) = conn.try_clone() else { return };
         let _ = c.set_write_timeout(Some(WRITE_TIMEOUT));
         let sub = Arc::new(Subscriber {
             queue: Mutex::new(Queue {
-                msgs: VecDeque::from([bytes]),
+                msgs,
                 closed: false,
             }),
             ready: Condvar::new(),

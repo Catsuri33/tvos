@@ -14,6 +14,7 @@ reports while playing).
 |---|---|---|
 | btd | BlueZ's adapter and devices | `tvos_dbus::Follower`: `InterfacesAdded` / `InterfacesRemoved` / `PropertiesChanged`, one full read at start and when bluetoothd restarts (`NameOwnerChanged`) |
 | netd | iwd's station and networks | the same follower; `GetOrderedNetworks` asked again on each change (iwd has no signal-strength property) |
+| devd | the batteries of connected devices | uevents (`power_supply`); several drivers send none when the level changes: a look every minute, only while such a device is connected (decision 0036) |
 | netd | the VPN's handshakes | no event exists: a look when the next one is due, at most every 2 s for the first 20 s, then about every 3 minutes, only while a VPN is on (decision 0032) |
 | netd | the time | no event exists: asked every 12 hours, sooner after a failure, only with a network (decision 0035) |
 | Settings | the VPN's statistics | no event exists: read every 2 s, only while their page is open (decision 0032) |
