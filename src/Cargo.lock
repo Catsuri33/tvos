@@ -5857,6 +5857,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-sdk"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "tvos-api",
+]
+
+[[package]]
 name = "tvos-settings"
 version = "0.1.0"
 dependencies = [
@@ -5916,6 +5927,7 @@ dependencies = [
  "tvos-media",
  "tvos-picture",
  "tvos-policy",
+ "tvos-sdk",
  "tvos-settings",
  "tvos-storage",
  "tvos-watch",

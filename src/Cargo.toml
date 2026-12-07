@@ -26,6 +26,7 @@ members = [
     "lib/appstore",
     "lib/api",
     "lib/sandbox",
+    "lib/sdk",
     "apps/files",
     "apps/settings",
     "apps/store",
@@ -77,6 +78,7 @@ tvos-oci = { path = "lib/oci" }
 tvos-appstore = { path = "lib/appstore" }
 tvos-api = { path = "lib/api" }
 tvos-sandbox = { path = "lib/sandbox" }
+tvos-sdk = { path = "lib/sdk" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -46,4 +46,5 @@ slint-build = "=1.19.1"
 tvos-app-build.workspace = true
 
 [dev-dependencies]
+tvos-sdk.workspace = true
 png = "0.17"

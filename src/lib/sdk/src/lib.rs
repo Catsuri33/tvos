@@ -1,0 +1,383 @@
+//! The SDK of a sandboxed TV OS app (decisions 0035 to 0039): the
+//! system's APIs as blocking calls, and one channel of events.
+//!
+//! ```no_run
+//! let app = tvos_sdk::App::connect().unwrap();
+//! let mut surface = app.create_surface(1280, 720).unwrap();
+//! let px = surface.buffer_mut(0);
+//! px.fill(255);
+//! surface.commit(0, &[]).unwrap();
+//! app.ready().unwrap();
+//! for e in app.events() {
+//!     match e {
+//!         tvos_sdk::Event::Stop => break,
+//!         _ => {}
+//!     }
+//! }
+//! ```
+//!
+//! The APIs are Unix sockets in `$TVOS_API_DIR` (`/run/tvos`): `ui` and
+//! `lifecycle` always, `storage` with a `storage.shared.*` permission.
+
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Mutex;
+use tvos_api::rpc::{self, CallError, Reply};
+use tvos_api::{lifecycle, storage, ui, Connection, Empty};
+
+pub use tvos_api::storage::{Entry, Kind};
+pub use tvos_api::ui::Rect;
+
+/// What happens to the app.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// Show this link (or the start screen).
+    Open(Option<String>),
+    /// About to be frozen; then thawed.
+    Suspend,
+    Resume,
+    /// Save and exit.
+    Stop,
+    /// Draw the next frame now.
+    Frame,
+    /// The shell no longer reads this buffer.
+    Released(usize),
+    /// The viewer pressed something: "up", "ok", "back", ...
+    Action(String),
+    /// What the viewer typed in the system keyboard (`None`: cancelled).
+    Text(Option<String>),
+    /// Covered (false) or uncovered by the system.
+    Visible(bool),
+    /// The stage's size in pixels.
+    Resize(u32, u32),
+    /// An event stream ended: the system is gone.
+    Closed,
+}
+
+pub type Error = CallError;
+
+fn dir() -> PathBuf {
+    std::env::var_os("TVOS_API_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| tvos_api::APP_SOCKET_DIR.into())
+}
+
+fn connect(api: &str) -> Result<Connection, Error> {
+    Connection::connect(&dir().join(format!("{api}.sock"))).map_err(CallError::Wire)
+}
+
+pub struct App {
+    lifecycle: Mutex<Connection>,
+    ui: Mutex<Connection>,
+    events: Receiver<Event>,
+}
+
+/// Read an Events stream into the channel until it ends.
+fn pump<T: serde::de::DeserializeOwned + Send + 'static>(
+    mut c: Connection,
+    tx: Sender<Event>,
+    map: fn(T) -> Option<Event>,
+) {
+    std::thread::spawn(move || loop {
+        match rpc::recv_reply::<T>(&mut c) {
+            Ok(r) => {
+                if let Some(e) = map(r.parameters) {
+                    if tx.send(e).is_err() {
+                        return;
+                    }
+                }
+                if !r.continues {
+                    let _ = tx.send(Event::Closed);
+                    return;
+                }
+            }
+            Err(_) => {
+                let _ = tx.send(Event::Closed);
+                return;
+            }
+        }
+    });
+}
+
+impl App {
+    /// Connect to the system's APIs and start receiving events.
+    pub fn connect() -> Result<App, Error> {
+        let (tx, rx) = channel();
+        let mut lc_events = connect("lifecycle")?;
+        rpc::send_call(&mut lc_events, lifecycle::EVENTS, &Empty {}, true, &[])?;
+        pump(lc_events, tx.clone(), |r: lifecycle::EventReply| {
+            Some(match r.event.kind {
+                lifecycle::EventKind::Open => Event::Open(r.event.uri),
+                lifecycle::EventKind::Suspend => Event::Suspend,
+                lifecycle::EventKind::Resume => Event::Resume,
+                lifecycle::EventKind::Stop => Event::Stop,
+            })
+        });
+        let mut ui_events = connect("ui")?;
+        rpc::send_call(&mut ui_events, ui::EVENTS, &Empty {}, true, &[])?;
+        pump(ui_events, tx, |r: ui::EventReply| {
+            let e = r.event;
+            Some(match e.kind {
+                ui::EventKind::Frame => Event::Frame,
+                ui::EventKind::Released => Event::Released(e.buffer_index? as usize),
+                ui::EventKind::Action => Event::Action(e.action?),
+                ui::EventKind::Text => Event::Text(e.text),
+                ui::EventKind::Visible => Event::Visible(e.visible?),
+                ui::EventKind::Resize => Event::Resize(e.width? as u32, e.height? as u32),
+            })
+        });
+        Ok(App {
+            lifecycle: Mutex::new(connect("lifecycle")?),
+            ui: Mutex::new(connect("ui")?),
+            events: rx,
+        })
+    }
+
+    /// Every event, blocking; ends when the system goes away.
+    pub fn events(&self) -> impl Iterator<Item = Event> + '_ {
+        self.events.iter()
+    }
+
+    pub fn next_event(&self) -> Option<Event> {
+        self.events.recv().ok()
+    }
+
+    fn lc<P: serde::Serialize>(&self, method: &str, p: &P) -> Result<(), Error> {
+        let mut c = self
+            .lifecycle
+            .lock()
+            .map_err(|_| CallError::Decode("poisoned".into()))?;
+        rpc::call::<_, Empty>(&mut c, method, p, &[]).map(|_| ())
+    }
+
+    /// The first frame is on its way. An update must call it within 15 s
+    /// of its first launch, or it is rolled back.
+    pub fn ready(&self) -> Result<(), Error> {
+        self.lc(lifecycle::READY, &Empty {})
+    }
+
+    /// Leave (Back on the first screen).
+    pub fn request_quit(&self) -> Result<(), Error> {
+        self.lc(lifecycle::REQUEST_QUIT, &Empty {})
+    }
+
+    pub fn open_url(&self, uri: &str) -> Result<(), Error> {
+        self.lc(lifecycle::OPEN_URL, &lifecycle::OpenUrl { uri: uri.into() })
+    }
+
+    pub fn request_text(&self, title: &str, max_length: u32, secret: bool) -> Result<(), Error> {
+        let mut c = self
+            .ui
+            .lock()
+            .map_err(|_| CallError::Decode("poisoned".into()))?;
+        rpc::call::<_, Empty>(
+            &mut c,
+            ui::REQUEST_TEXT,
+            &ui::RequestText {
+                title: title.into(),
+                max_length: max_length as i64,
+                secret,
+            },
+            &[],
+        )
+        .map(|_| ())
+    }
+
+    /// A surface with three buffers of `width` x `height` RGBA pixels
+    /// (premultiplied), each a sealed memfd the shell maps read-only.
+    pub fn create_surface(&self, width: u32, height: u32) -> Result<Surface<'_>, Error> {
+        let mut c = self
+            .ui
+            .lock()
+            .map_err(|_| CallError::Decode("poisoned".into()))?;
+        let r: Reply<ui::SurfaceReply> = rpc::call(
+            &mut c,
+            ui::CREATE_SURFACE,
+            &ui::CreateSurface {
+                width: width as i64,
+                height: height as i64,
+                format: ui::FORMAT_RGBA8888.into(),
+                scale_hint: 1.0,
+            },
+            &[],
+        )?;
+        let id = r.parameters.surface;
+        let stride = width as usize * 4;
+        let len = stride * height as usize;
+        let mut buffers = Vec::new();
+        for i in 0..ui::MAX_BUFFERS as usize {
+            let b = Buffer::new(len).map_err(CallError::Wire)?;
+            rpc::call::<_, Empty>(
+                &mut c,
+                ui::ATTACH_BUFFER,
+                &ui::AttachBuffer {
+                    surface: id,
+                    buffer_index: i as i64,
+                    buffer_fd: 0,
+                    offset: 0,
+                    stride: stride as i64,
+                    width: width as i64,
+                    height: height as i64,
+                },
+                &[b.fd.as_fd()],
+            )?;
+            buffers.push(b);
+        }
+        Ok(Surface {
+            app: self,
+            id,
+            width,
+            height,
+            buffers,
+        })
+    }
+
+    /// The viewer's drives, with a `storage.shared.media` permission.
+    pub fn storage(&self) -> Result<Storage, Error> {
+        Ok(Storage {
+            c: connect("storage")?,
+        })
+    }
+}
+
+struct Buffer {
+    fd: OwnedFd,
+    ptr: *mut u8,
+    len: usize,
+}
+
+unsafe impl Send for Buffer {}
+
+impl Buffer {
+    fn new(len: usize) -> Result<Buffer, tvos_api::Error> {
+        let os = |_| tvos_api::Error::Io(std::io::Error::last_os_error());
+        let fd = unsafe {
+            libc::memfd_create(
+                c"tvos-surface".as_ptr(),
+                libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
+            )
+        };
+        if fd < 0 {
+            return Err(os(()));
+        }
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        if unsafe { libc::ftruncate(fd.as_raw_fd(), len as libc::off_t) } != 0 {
+            return Err(os(()));
+        }
+        // The shell refuses a buffer it could see shrink (SIGBUS).
+        let seals = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
+        if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_ADD_SEALS, seals) } != 0 {
+            return Err(os(()));
+        }
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                fd.as_raw_fd(),
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            return Err(os(()));
+        }
+        Ok(Buffer {
+            fd,
+            ptr: ptr.cast(),
+            len,
+        })
+    }
+}
+
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        unsafe { libc::munmap(self.ptr.cast(), self.len) };
+    }
+}
+
+pub struct Surface<'a> {
+    app: &'a App,
+    id: i64,
+    pub width: u32,
+    pub height: u32,
+    buffers: Vec<Buffer>,
+}
+
+impl Surface<'_> {
+    pub fn buffer_count(&self) -> usize {
+        self.buffers.len()
+    }
+
+    /// A buffer's pixels: `width * 4` bytes a row, R, G, B, A. Don't write
+    /// one between its `commit` and its `Released`.
+    pub fn buffer_mut(&mut self, i: usize) -> &mut [u8] {
+        let b = &self.buffers[i];
+        unsafe { std::slice::from_raw_parts_mut(b.ptr, b.len) }
+    }
+
+    /// Show buffer `i`; `damage` what changed (empty: all of it).
+    pub fn commit(&mut self, i: usize, damage: &[Rect]) -> Result<(), Error> {
+        let mut c = self
+            .app
+            .ui
+            .lock()
+            .map_err(|_| CallError::Decode("poisoned".into()))?;
+        rpc::call::<_, Empty>(
+            &mut c,
+            ui::COMMIT,
+            &ui::Commit {
+                surface: self.id,
+                buffer_index: i as i64,
+                damage: damage.to_vec(),
+            },
+            &[],
+        )
+        .map(|_| ())
+    }
+}
+
+pub struct Storage {
+    c: Connection,
+}
+
+impl Storage {
+    pub fn locations(&mut self) -> Result<Vec<Entry>, Error> {
+        let r: Reply<storage::LocationsReply> =
+            rpc::call(&mut self.c, storage::LOCATIONS, &Empty {}, &[])?;
+        Ok(r.parameters.locations)
+    }
+
+    /// A folder's entries from `offset`, and whether there are more.
+    pub fn list(&mut self, handle: &str, offset: usize) -> Result<(Vec<Entry>, bool), Error> {
+        let r: Reply<storage::ListReply> = rpc::call(
+            &mut self.c,
+            storage::LIST,
+            &storage::List {
+                handle: handle.into(),
+                offset: offset as i64,
+            },
+            &[],
+        )?;
+        Ok((r.parameters.entries, r.parameters.truncated))
+    }
+
+    /// A file, opened by the system.
+    pub fn open(&mut self, handle: &str, write: bool) -> Result<std::fs::File, Error> {
+        let r: Reply<storage::OpenReply> = rpc::call(
+            &mut self.c,
+            storage::OPEN,
+            &storage::Open {
+                handle: handle.into(),
+                write,
+            },
+            &[],
+        )?;
+        r.fds
+            .into_iter()
+            .next()
+            .map(std::fs::File::from)
+            .ok_or_else(|| CallError::Decode("no fd with the reply".into()))
+    }
+}

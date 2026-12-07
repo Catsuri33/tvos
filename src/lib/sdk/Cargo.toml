@@ -1,0 +1,13 @@
+[package]
+name = "tvos-sdk"
+description = "The client of TV OS's system APIs for sandboxed apps (decision 0039): lifecycle, ui with memfd buffers, storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+log.workspace = true
+tvos-api.workspace = true

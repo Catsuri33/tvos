@@ -863,4 +863,84 @@ mod tests {
             "one Events per app"
         );
     }
+
+    /// The SDK against these servers, over real sockets: a surface, sealed
+    /// buffers, a commit that becomes a frame, events both ways.
+    #[test]
+    fn sdk_end_to_end() {
+        let dir = std::env::temp_dir().join(format!("tvos-shell-sdk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = Arc::new(Link {
+            id: "com.example.player".into(),
+            streams: Mutex::new(Streams::default()),
+            exited: AtomicBool::new(false),
+            appd_socket: dir.join("no-appd"),
+        });
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let tx = Mutex::new(tx);
+        let sink: Sink = Arc::new(move |u: Update| {
+            let s = match u {
+                Update::AppFrame { frame, .. } => format!(
+                    "frame {}x{} {:?}",
+                    frame.width(),
+                    frame.height(),
+                    &frame.as_bytes()[..4]
+                ),
+                Update::App { req, .. } => format!("{req:?}"),
+                _ => "other".into(),
+            };
+            let _ = tx.lock().unwrap().send(s);
+        });
+        for api in ["ui", "lifecycle"] {
+            let l = UnixListener::bind(dir.join(format!("{api}.sock"))).unwrap();
+            let (link, sink) = (link.clone(), sink.clone());
+            std::thread::spawn(move || accept_loop(l, api, link, 7, (1920, 1080, 1.0), sink));
+        }
+        // The shell's first event, before the app listens: queued.
+        link.send(&AppEvent::Open { uri: None });
+        std::env::set_var("TVOS_API_DIR", &dir);
+        let app = tvos_sdk::App::connect().unwrap();
+        let mut events = Vec::new();
+        let next = || app.next_event().unwrap();
+        // Both streams start: the open (queued) and the stage size.
+        for _ in 0..2 {
+            events.push(next());
+        }
+        assert!(events.contains(&tvos_sdk::Event::Open(None)), "{events:?}");
+        assert!(
+            events.contains(&tvos_sdk::Event::Resize(1920, 1080)),
+            "{events:?}"
+        );
+        let mut s = app.create_surface(320, 180).unwrap();
+        s.buffer_mut(0)
+            .chunks_mut(4)
+            .for_each(|p| p.copy_from_slice(&[10, 20, 30, 255]));
+        s.commit(0, &[]).unwrap();
+        assert_eq!(rx.recv().unwrap(), "frame 320x180 [10, 20, 30, 255]");
+        assert_eq!(next(), tvos_sdk::Event::Released(0));
+        assert_eq!(next(), tvos_sdk::Event::Frame);
+        app.ready().unwrap();
+        link.send(&AppEvent::Action {
+            action: tvos_ipc::proto::Action::Back,
+            repeat: false,
+        });
+        assert_eq!(next(), tvos_sdk::Event::Action("back".into()));
+        app.request_quit().unwrap();
+        assert_eq!(rx.recv().unwrap(), "Close");
+        link.send(&AppEvent::Stop);
+        assert_eq!(next(), tvos_sdk::Event::Stop);
+        // A second surface is refused; the first keeps working.
+        assert!(app.create_surface(10, 10).is_err());
+        s.commit(
+            1,
+            &[tvos_sdk::Rect {
+                x: 0,
+                y: 0,
+                w: 10,
+                h: 10,
+            }],
+        )
+        .unwrap();
+    }
 }
