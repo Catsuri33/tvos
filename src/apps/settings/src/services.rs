@@ -1,5 +1,5 @@
 //! Connections to the services Settings shows and changes: netd, btd,
-//! audiod, init and cecd. Each gets a thread that reconnects on its own;
+//! audiod, init, cecd and devd. Each gets a thread that reconnects on its own;
 //! their news reaches the UI thread through `later`.
 
 use crate::Update;
@@ -51,6 +51,15 @@ pub fn start() {
             _ => None,
         },
         || Update::Cec(None),
+    );
+    follow(
+        "devd",
+        DevRequest::Subscribe,
+        |e: DevEvent| match e {
+            DevEvent::Volumes { volumes } => Some(Update::Volumes(volumes)),
+            _ => None,
+        },
+        || Update::Volumes(vec![]),
     );
     // The shell writes settings too (volume, audio output, the menus' mode).
     let path = tvos_settings::data_dir().join("settings.toml");

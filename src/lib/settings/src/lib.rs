@@ -299,6 +299,13 @@ pub struct Settings {
     /// Wi-Fi on. Off powers the radio down (netd tells iwd): no scanning,
     /// no connection, saved networks kept.
     pub wifi_enabled: bool,
+    /// The VPN in use (the id netd gave its configuration); `None`: off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vpn_active: Option<String>,
+    /// The VPN used each time the box starts (its id), whatever was in use
+    /// when it stopped; `None`: none. netd sets `vpn_active` from it at boot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vpn_at_startup: Option<String>,
     /// Bluetooth on. Off powers the adapter down (btd tells BlueZ): devices
     /// disconnect and can't reconnect, paired devices are kept.
     pub bluetooth_enabled: bool,
@@ -345,6 +352,8 @@ impl Default for Settings {
             ui_resolution: None,
             cec_take_over_input: false,
             wifi_enabled: true,
+            vpn_active: None,
+            vpn_at_startup: None,
             bluetooth_enabled: true,
             bt_auto_connect_off: Vec::new(),
             bt_profiles_off: Default::default(),

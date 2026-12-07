@@ -322,6 +322,7 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
                 ],
                 last_error: None,
             }),
+            vpn: None,
         };
         s.update(Update::Net(Some(status)));
     } else if step == "input-demo" {
@@ -372,8 +373,47 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
                 ],
                 last_error: None,
             }),
+            vpn: None,
         };
         s.update(Update::Net(Some(status)));
+    } else if step == "vpn-demo" {
+        // Two saved, one in use.
+        use tvos_ipc::*;
+        let vpn = |id: &str, name: &str, routes: &[&str], dns: &[&str]| VpnProfile {
+            id: id.into(),
+            name: name.into(),
+            address: "10.8.0.2/32".into(),
+            endpoint: "vpn.example.org:51820".into(),
+            public_key: "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=".into(),
+            preshared_key: true,
+            routes: routes.iter().map(|r| r.to_string()).collect(),
+            server_routes: routes.iter().map(|r| r.to_string()).collect(),
+            dns: dns.iter().map(|d| d.to_string()).collect(),
+            mtu: Some(1280),
+            listen_port: None,
+            keepalive: None,
+            notes: vec![],
+        };
+        let mut net = s.net.clone().unwrap_or_default();
+        net.vpn = Some(VpnStatus {
+            profiles: vec![
+                vpn("00000001", "Home", &["192.168.1.0/24"], &["192.168.1.1"]),
+                vpn("00000002", "Travel", &["0.0.0.0/0"], &[]),
+            ],
+            active: Some("00000001".into()),
+            state: VpnState::Connected,
+        });
+        let _ = s.store.update(|s| {
+            s.vpn_active = Some("00000001".into());
+            s.vpn_at_startup = Some("00000001".into());
+        });
+        s.update(Update::Net(Some(net)));
+    } else if step == "vpn-stats" {
+        s.vpn_demo_stats();
+    } else if let Some(path) = step.strip_prefix("vpn-file:") {
+        // A configuration read from a drive.
+        let text = std::fs::read_to_string(path).expect("vpn-file");
+        s.vpn_review("Home".into(), text);
     } else {
         return false;
     }

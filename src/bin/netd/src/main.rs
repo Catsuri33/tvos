@@ -11,6 +11,8 @@
 //!   configures it with DHCPv4 exactly like Ethernet.
 //! - With both up, Ethernet wins: its default route has the lower metric
 //!   (100 vs 600) and its DNS servers are the ones written.
+//! - VPN: a WireGuard tunnel over the preferred link (see vpn.rs). Its DNS
+//!   servers, if it has any, replace the link's while it works.
 //! - DNS servers from DHCP are written to /run/resolv.conf (the read-only
 //!   root links /etc/resolv.conf there).
 //!
@@ -20,6 +22,8 @@
 mod dhcp;
 mod links;
 mod testbed;
+mod vpn;
+mod wg;
 mod wifi;
 
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -48,6 +52,10 @@ pub struct State {
     /// DNS servers per interface from its lease; the preferred link's go
     /// to /run/resolv.conf.
     dns: Vec<(String, LinkKind, Vec<Ipv4Addr>)>,
+    /// The VPN's DNS servers while it works: used instead.
+    vpn_dns: Vec<Ipv4Addr>,
+    /// Since when the VPN is connected, while it is.
+    vpn_since: Option<Instant>,
 }
 
 impl State {
@@ -56,15 +64,39 @@ impl State {
         if !servers.is_empty() {
             self.dns.push((name.to_string(), kind, servers));
         }
-        // Ethernet first, then Wi-Fi.
-        let preferred = self
-            .dns
+        write_resolv(&self.preferred_dns());
+    }
+
+    fn set_vpn_dns(&mut self, servers: Vec<Ipv4Addr>) {
+        if self.vpn_dns != servers {
+            self.vpn_dns = servers;
+            write_resolv(&self.preferred_dns());
+        }
+    }
+
+    /// The VPN's, then Ethernet's, then Wi-Fi's.
+    fn preferred_dns(&self) -> Vec<Ipv4Addr> {
+        if !self.vpn_dns.is_empty() {
+            return self.vpn_dns.clone();
+        }
+        self.dns
             .iter()
             .find(|d| d.1 == LinkKind::Ethernet)
             .or_else(|| self.dns.first())
             .map(|d| d.2.clone())
-            .unwrap_or_default();
-        write_resolv(&preferred);
+            .unwrap_or_default()
+    }
+
+    fn set_vpn(&mut self, vpn: VpnStatus) {
+        if vpn.state != VpnState::Connected {
+            self.vpn_since = None;
+        } else if self.vpn_since.is_none() {
+            self.vpn_since = Some(Instant::now());
+        }
+        if self.status.vpn.as_ref() != Some(&vpn) {
+            self.status.vpn = Some(vpn);
+            self.notify();
+        }
     }
 
     pub fn set_wifi(&mut self, mut wifi: Option<WifiStatus>) {
@@ -92,6 +124,7 @@ impl State {
             }
         }
         self.notify();
+        vpn::wake();
     }
 
     /// A Wi-Fi connection failed: shown with the next status.
@@ -106,6 +139,7 @@ impl State {
         self.status.interfaces.retain(|i| i.name != name);
         if self.status.interfaces.len() != before {
             self.notify();
+            vpn::wake();
         }
     }
 
@@ -855,6 +889,10 @@ fn main() {
             .unwrap_or_else(|| "wlan1".into());
         testbed::run(&iface);
     }
+    // The same for the VPN: its server.
+    if std::env::args().any(|a| a == "--testbed-vpn") {
+        testbed::run_vpn();
+    }
     let manage = std::env::args().any(|a| a == "--manage");
     let shared: Shared = Arc::new(Mutex::new(State::default()));
 
@@ -870,6 +908,10 @@ fn main() {
         {
             let shared = shared.clone();
             std::thread::spawn(move || links::run(shared));
+        }
+        {
+            let shared = shared.clone();
+            std::thread::spawn(move || vpn::run(shared));
         }
         let shared = shared.clone();
         std::thread::spawn(move || wifi::run(shared));
@@ -904,6 +946,18 @@ fn main() {
                         Err(message) => NetResponse::Error { message },
                     };
                     if c.send(&reply).is_err() {
+                        return;
+                    }
+                }
+                NetRequest::VpnStats => {
+                    if c.send(&vpn::stats(&shared)).is_err() {
+                        return;
+                    }
+                }
+                NetRequest::VpnImport { .. }
+                | NetRequest::VpnEdit { .. }
+                | NetRequest::VpnRemove { .. } => {
+                    if c.send(&vpn::command(req)).is_err() {
                         return;
                     }
                 }

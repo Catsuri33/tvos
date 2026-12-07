@@ -51,6 +51,7 @@ export component HomeScreen {
     // Where the quick settings button starts, for the toast beside it.
     out property <length> quick-left: Theme.margin-x + quick.x;
     in property <string> network-icon;
+    in property <bool> vpn-connected; // a padlock by the network's icon
     in property <[FeaturedItem]> featured;
     in property <int> featured-index;
     in property <[HomeRow]> rows;
@@ -214,7 +215,7 @@ export component HomeScreen {
         HorizontalLayout {
             alignment: end;
             spacing: 16px;
-            // Quick settings: network status + clock
+            // Quick settings: network and VPN status + clock
             quick := Rectangle {
                 property <bool> f: root.f-top && root.top-focus == 0;
                 width: ql.preferred-width;
@@ -229,6 +230,11 @@ export component HomeScreen {
                     Icon {
                         y: (parent.height - self.height) / 2;
                         data: root.network-icon;
+                        color: quick.f ? Theme.ground : Theme.text-2;
+                    }
+                    if root.vpn-connected: Icon {
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.lock;
                         color: quick.f ? Theme.ground : Theme.text-2;
                     }
                     Text {

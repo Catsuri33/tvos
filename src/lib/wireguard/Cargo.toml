@@ -1,0 +1,8 @@
+[package]
+name = "tvos-wireguard"
+description = "WireGuard configuration files: read, checked, and written from typed fields"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

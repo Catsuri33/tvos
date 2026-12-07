@@ -6,7 +6,7 @@
 //! iwd runs the access point itself (Device.Mode = "ap", AccessPoint.Start);
 //! this adds the address and a minimal DHCP server that leases one address.
 
-use crate::{udp_on, Ctl};
+use crate::{udp_on, wg, Ctl};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
 use tvos_dbus::{managed_objects, prop};
@@ -17,6 +17,38 @@ pub const SSID: &str = "TVOS-Test";
 pub const PASSPHRASE: &str = "tvostest1234";
 const AP_ADDR: Ipv4Addr = Ipv4Addr::new(192, 168, 77, 1);
 const LEASE_ADDR: Ipv4Addr = Ipv4Addr::new(192, 168, 77, 10);
+
+/// The server of the VPN on the test stick (tools/make-test-drive.sh), in
+/// this same network stack (`tvos-netd --testbed-vpn`, services.d/
+/// vpn-testbed.toml). The handshake is real; data isn't tried here, since
+/// both ends' addresses are the box's own (tools/vpn-test.sh does).
+pub fn run_vpn() -> ! {
+    use tvos_wireguard::{parse_cidrs, Key};
+    const IFACE: &str = "wgtest";
+    let key = |k| Key::parse(k).expect("test key");
+    let peer = wg::Peer {
+        public_key: key("zA4c6G+bGs1wRecz6h5Vn6plUK+OKb6mCTlrIuReZwU="),
+        preshared_key: None,
+        endpoint: None,
+        allowed_ips: parse_cidrs("10.99.0.2/32").expect("test network").0,
+        keepalive: 0,
+    };
+    let private = key("oA59WyApt7XRLmZtXf+9c2wrRPBJpO0GxmP2Z9Sq82w=");
+    let up = || -> std::io::Result<()> {
+        if wg::index(IFACE).is_none() {
+            wg::create(IFACE, 1420)?;
+        }
+        wg::configure(IFACE, &private, Some(51820), &[peer])?;
+        Ctl::new()?.set_up(IFACE)
+    };
+    match up() {
+        Ok(()) => log::info!("testbed: WireGuard server up on {IFACE}"),
+        Err(e) => log::error!("testbed: WireGuard server: {e}"),
+    }
+    loop {
+        std::thread::park();
+    }
+}
 
 fn device_path(conn: &Connection, iface: &str) -> Option<String> {
     let objs = managed_objects(conn, "net.connman.iwd", "/").ok()?;

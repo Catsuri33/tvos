@@ -23,6 +23,7 @@ tvos-picture.workspace = true
 tvos-display.workspace = true
 tvos-input.workspace = true
 tvos-watch.workspace = true
+tvos-wireguard.workspace = true
 
 [build-dependencies]
 tvos-app-build.workspace = true

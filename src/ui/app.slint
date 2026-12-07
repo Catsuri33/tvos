@@ -58,6 +58,7 @@ export component AppWindow inherits Window {
     in property <string> clock;
     in property <string> date;
     in property <string> network-icon: Icons.wifi;
+    in property <bool> vpn-connected;
 
     in property <int> home-zone: 1;
     in property <int> home-top;
@@ -186,6 +187,7 @@ export component AppWindow inherits Window {
                 clock: root.clock;
                 unread: root.unread-notifications;
                 network-icon: root.network-icon;
+                vpn-connected: root.vpn-connected;
             }
         }
         Layer {

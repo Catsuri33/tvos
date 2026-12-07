@@ -23,6 +23,8 @@ pub(super) enum ChoiceKind {
     RefreshRate,
     /// What to do with a saved or connected Wi-Fi network.
     Wifi(String),
+    /// Whether to remove a saved VPN (its id).
+    VpnRemove(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,6 +55,9 @@ pub(super) enum ChoiceValue {
     WifiConnect,
     WifiDisconnect,
     WifiForget,
+    VpnRemove,
+    /// Nothing: back to the page.
+    Cancel,
 }
 
 #[derive(Debug, Clone)]
@@ -263,6 +268,9 @@ impl Settings {
         if let ChoiceKind::Wifi(ssid) = &kind {
             return self.wifi_choice_page(ssid);
         }
+        if let ChoiceKind::VpnRemove(id) = &kind {
+            return self.vpn_remove_page(id);
+        }
         let s = self.store.get();
         let at = self
             .display()
@@ -465,7 +473,7 @@ impl Settings {
                     .map(|layout| opt(layout.label(), String::new(), None, ChoiceValue::KeyboardLayout(layout)))
                     .collect(),
             ),
-            ChoiceKind::Wifi(_) => unreachable!("handled above"),
+            ChoiceKind::Wifi(_) | ChoiceKind::VpnRemove(_) => unreachable!("handled above"),
             ChoiceKind::Resolution => (
                 "Resolution",
                 "What the box and its menus run at, from the resolutions your TV offers. The menus are scaled to fit. You'll be asked to confirm a new resolution; if the screen stays black, it comes back by itself.",
@@ -517,7 +525,10 @@ impl Settings {
             ChoiceKind::ScreenSaver => Some(ChoiceValue::ScreenSaver(s.screen_saver_minutes)),
             ChoiceKind::PowerButton => Some(ChoiceValue::PowerButton(s.power_button)),
             ChoiceKind::KeyboardLayout => Some(ChoiceValue::KeyboardLayout(s.keyboard_layout)),
-            ChoiceKind::Resolution | ChoiceKind::RefreshRate | ChoiceKind::Wifi(_) => None, // below / above
+            ChoiceKind::Resolution
+            | ChoiceKind::RefreshRate
+            | ChoiceKind::Wifi(_)
+            | ChoiceKind::VpnRemove(_) => None, // below / above
         };
         let current = match kind {
             // Auto (first) unless a setting is saved; then the option giving
@@ -575,9 +586,9 @@ impl Settings {
         let Some(kind) = self.choice.clone() else {
             return;
         };
-        // The network's SSID.
+        // The network's SSID, or the VPN's id.
         let target = match &kind {
-            ChoiceKind::Wifi(s) => s.clone(),
+            ChoiceKind::Wifi(s) | ChoiceKind::VpnRemove(s) => s.clone(),
             _ => String::new(),
         };
         let page = self.choice_page(kind);
@@ -637,6 +648,8 @@ impl Settings {
                 self.flash(format!("{target} forgotten"), 1);
                 Ok(())
             }
+            ChoiceValue::VpnRemove => self.vpn_remove(target),
+            ChoiceValue::Cancel => Ok(()),
         };
         if let Err(e) = res {
             self.save_failed(e);

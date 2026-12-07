@@ -9,8 +9,8 @@
 //!
 //! Split by area: `rows` (each category's rows and what OK does on them),
 //! `choice` (the Choice screen: one setting's options), `net` (Wi-Fi and
-//! Bluetooth), `diagnostics` (what the devices report), `services` (the
-//! connections), `demo` (made-up data for headless screenshots).
+//! Bluetooth), `vpn` (WireGuard), `diagnostics` (what the devices report),
+//! `services` (the connections), `demo` (made-up data for headless screenshots).
 
 mod app_page;
 mod choice;
@@ -20,6 +20,7 @@ mod nav;
 mod net;
 mod rows;
 mod services;
+mod vpn;
 
 slint::include_modules!();
 
@@ -134,6 +135,8 @@ enum TextFor {
     /// A name for audio device `id` (empty: its own name again), shown
     /// instead of `reported`, the one it gives itself.
     AudioName { id: String, reported: String },
+    /// A field of the VPN being typed.
+    Vpn(vpn::Field),
 }
 
 /// Updates from the services, for the UI thread.
@@ -144,6 +147,8 @@ pub enum Update {
     Audio(Option<AudioStatus>),
     Services(Option<Vec<ServiceStatus>>),
     Cec(Option<CecStatus>),
+    /// The drives plugged in.
+    Volumes(Vec<Volume>),
     /// settings.toml changed (another process wrote it).
     SettingsFile,
 }
@@ -164,6 +169,8 @@ pub struct Settings {
     disabled_page: bool,
     /// Bluetooth sub-page open in Remotes & devices.
     bt_page: Option<BtPage>,
+    /// Network & internet > VPN: its pages, and the one being added.
+    vpn: vpn::VpnUi,
     init_services: Option<Vec<ServiceStatus>>,
     cec: Option<CecStatus>,
     /// Remotes, keyboards and controllers the shell reads; `None` where
@@ -253,6 +260,8 @@ pub fn icon(name: &str, ui: &SettingsWindow) -> SharedString {
         "folder" => i.get_folder(),
         "search" => i.get_search(),
         "grid" => i.get_grid(),
+        "lock" => i.get_lock(),
+        "plus" => i.get_plus(),
         _ => SharedString::new(),
     }
 }
@@ -322,6 +331,7 @@ fn main() {
         audio_page: None,
         disabled_page: false,
         bt_page: None,
+        vpn: Default::default(),
         init_services: None,
         cec: None,
         input_devices: None,
@@ -370,6 +380,7 @@ impl Settings {
                     .open_settings(uri.as_deref().map_or(CAT_DISPLAY, category_of));
                 self.audio_page = None;
                 self.bt_page = None;
+                self.vpn.reset();
                 self.disabled_page = false;
                 let c = self.counts();
                 self.nav.clamp(&c);
@@ -454,6 +465,9 @@ impl Settings {
                     self.clear_app(app_page::Clear::Local)
                 }
                 nav::Effect::ActivateSetting { row } => self.activate_row(row),
+                nav::Effect::CloseSubPage if self.nav.settings_cat == CAT_NETWORK => {
+                    self.vpn_page_closed()
+                }
                 nav::Effect::CloseSubPage => {
                     // The innermost page closes: a device's, else the
                     // disabled devices.
@@ -485,6 +499,7 @@ impl Settings {
             Update::Audio(a) => s.audio = a,
             Update::Services(list) => s.init_services = list,
             Update::Cec(c) => s.cec = c,
+            Update::Volumes(v) => s.vpn_volumes(v),
             Update::SettingsFile => {
                 s.store.refresh();
             }
@@ -605,6 +620,7 @@ impl Settings {
                 });
                 self.flash(format!("Connecting to {ssid}…"), 1);
             }
+            TextFor::Vpn(f) => self.vpn_typed(f, text),
             TextFor::AudioName { id, reported } => {
                 let name = text.trim().to_string();
                 // Its own name typed again is no name of the user's.
@@ -658,6 +674,7 @@ impl Settings {
     fn sync(&mut self) {
         self.bt_scan_check(Instant::now());
         self.want_app_icons();
+        self.vpn_stats_check();
         let Some(ui) = self.ui.upgrade() else { return };
         let n = &self.nav;
         ui.set_screen(if n.screen == Screen::Choice { 1 } else { 0 });

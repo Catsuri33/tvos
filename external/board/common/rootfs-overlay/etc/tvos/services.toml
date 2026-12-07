@@ -32,13 +32,17 @@ fstype = "none"
 options = "bind"
 
 # Runtime directory for the D-Bus system bus (iwd's and BlueZ's only
-# interface), iwd's saved networks and Bluetooth pairings on the data
-# partition, private to root.
+# interface), iwd's saved networks, VPN configurations and Bluetooth
+# pairings on the data partition, private to root.
 [[dir]]
 path = "/run/dbus"
 
 [[dir]]
 path = "/data/iwd"
+mode = "0700"
+
+[[dir]]
+path = "/data/wireguard"
 mode = "0700"
 
 [[dir]]

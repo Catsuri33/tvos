@@ -1128,6 +1128,14 @@ impl Shell {
         }
     }
 
+    /// The VPN works: traffic goes through it (decision 0032).
+    fn vpn_connected(&self) -> bool {
+        self.net
+            .as_ref()
+            .and_then(|n| n.vpn.as_ref())
+            .is_some_and(|v| v.state == VpnState::Connected)
+    }
+
     fn quick_tiles(&self, ui: &AppWindow, audio: &AudioPage) -> Vec<QuickTileData> {
         let connected = self.net.as_ref().and_then(|n| {
             n.interfaces
@@ -1158,6 +1166,11 @@ impl Shell {
                 if has_wifi { "Wi-Fi" } else { "Network" },
                 "Not connected".to_string(),
             ),
+        };
+        let net_value = if self.vpn_connected() {
+            format!("{net_value} · VPN")
+        } else {
+            net_value
         };
         let audio_value = audio
             .options
@@ -1514,6 +1527,7 @@ impl Shell {
             },
             &ui,
         ));
+        ui.set_vpn_connected(self.vpn_connected());
 
         // Home and All apps (their list is filled once, in `new`)
         ui.set_home_zone(n.home_zone.index());
