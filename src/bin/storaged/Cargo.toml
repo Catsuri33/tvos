@@ -1,0 +1,14 @@
+[package]
+name = "tvos-storaged"
+description = "org.tvos.storage.v1: the viewer's drives for sandboxed apps, by handle, as file descriptors (decision 0039)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+log.workspace = true
+tvos-ipc.workspace = true
+tvos-api.workspace = true
