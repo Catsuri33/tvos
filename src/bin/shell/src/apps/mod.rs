@@ -4,6 +4,7 @@
 pub mod cache;
 pub mod content;
 pub mod process;
+pub mod sandbox;
 
 use std::path::{Path, PathBuf};
 use tvos_app::manifest::{self, Manifest};
@@ -11,11 +12,17 @@ use tvos_app::uri::{Pattern, Uri};
 use tvos_ipc::app::AppSource;
 use tvos_policy::AppsPolicy;
 
+/// Where appd keeps the apps it installed (decision 0038).
+pub const SANDBOXED_APPS: &str = "/data/appd/apps";
+
 /// An app the system can start.
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub manifest: Manifest,
     pub source: AppSource,
+    /// Installed by appd from an OCI artifact and run in its sandbox
+    /// (decision 0037); `source` is then `Installed`.
+    pub sandboxed: bool,
 }
 
 impl Entry {
@@ -85,6 +92,7 @@ impl Registry {
                         None => r.apps.push(Entry {
                             manifest: m,
                             source,
+                            sandboxed: false,
                         }),
                     },
                     Err(e) => {
@@ -98,6 +106,7 @@ impl Registry {
                 }
             }
         }
+        r.add_sandboxed(Path::new(SANDBOXED_APPS));
         let rank = |a: &Entry| {
             policy
                 .order
@@ -134,6 +143,79 @@ impl Registry {
             }
         );
         r
+    }
+
+    /// Apps appd installed (decision 0038): their manifests, checked at
+    /// install, in `<dir>/<id>/current/manifest.json`. Pictures are inside
+    /// the payload, which isn't mounted until a launch: their tiles show
+    /// the colour and two letters.
+    pub fn add_sandboxed(&mut self, dir: &Path) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut found: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        found.sort();
+        for app_dir in found {
+            let path = app_dir.join("current/manifest.json");
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let m = match tvos_app_manifest::parse(&bytes) {
+                Ok(m) => m,
+                Err(e) => {
+                    self.broken.push(Broken {
+                        dir: app_dir,
+                        source: AppSource::Installed,
+                        error: e.to_string(),
+                    });
+                    continue;
+                }
+            };
+            if let Some(first) = self.get(&m.id) {
+                self.broken.push(Broken {
+                    dir: app_dir,
+                    source: AppSource::Installed,
+                    error: format!(
+                        "{} is already the id of {}",
+                        m.id,
+                        first.manifest.dir.display()
+                    ),
+                });
+                continue;
+            }
+            let color = m
+                .color
+                .as_deref()
+                .and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok())
+                .unwrap_or(0x3A3F4B);
+            let mono = m
+                .mono
+                .clone()
+                .unwrap_or_else(|| m.name.chars().take(2).collect());
+            let handles = m
+                .handles
+                .iter()
+                .filter_map(|h| Pattern::parse(h).ok())
+                .collect();
+            self.apps.push(Entry {
+                manifest: Manifest {
+                    id: m.id.clone(),
+                    name: m.name.clone(),
+                    version: m.version.clone(),
+                    exec: PathBuf::new(),
+                    args: Vec::new(),
+                    color,
+                    mono,
+                    banner: PathBuf::new(),
+                    icon: PathBuf::new(),
+                    handles,
+                    provides: Vec::new(),
+                    dir: app_dir,
+                },
+                source: AppSource::Installed,
+                sandboxed: true,
+            });
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<&Entry> {

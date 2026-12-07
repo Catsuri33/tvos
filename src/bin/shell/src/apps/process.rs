@@ -39,7 +39,9 @@ pub struct Running {
     /// Tells this run's messages from those of an earlier run of the app.
     pub generation: u64,
     pid: i32,
-    writer: Arc<Mutex<Out>>,
+    writer: Option<Arc<Mutex<Out>>>,
+    /// Through appd (decision 0037): events go out over Varlink.
+    sandbox: Option<Arc<super::sandbox::Link>>,
     exited: Arc<AtomicBool>,
     /// The last frame, for the window; `None` until the first one.
     pub frame: Option<slint::Image>,
@@ -131,7 +133,7 @@ impl Drop for Mapping {
 
 /// Copy the changed parts of a frame out of the surface into `current`
 /// (a new buffer when the size changed). `Err`: the frame doesn't fit.
-fn copy_frame(
+pub(super) fn copy_frame(
     surface: &[u8],
     current: &mut Option<SharedPixelBuffer<Rgba8Pixel>>,
     (width, height, stride): (u32, u32, u32),
@@ -183,6 +185,30 @@ fn copy_frame(
 impl Running {
     /// Start `app`. Its messages go to `sink` as `Update::App`.
     pub fn spawn(app: &Entry, start: Start, sink: Sink) -> std::io::Result<Self> {
+        if app.sandboxed {
+            let (pid, link) = super::sandbox::spawn(
+                &app.manifest.id,
+                start.generation,
+                (start.width, start.height, start.scale),
+                sink,
+                std::path::Path::new(tvos_api::APPD_SOCKET),
+            )?;
+            log::info!(
+                "apps: started {} in its sandbox (pid {pid})",
+                app.manifest.id
+            );
+            return Ok(Self {
+                id: app.manifest.id.clone(),
+                generation: start.generation,
+                pid,
+                writer: None,
+                sandbox: Some(link),
+                exited: Arc::new(AtomicBool::new(false)),
+                frame: None,
+                stopping: false,
+                system_events: false,
+            });
+        }
         let m = &app.manifest;
         let data = super::data_dir(&m.id);
         std::fs::create_dir_all(&data)?;
@@ -306,7 +332,8 @@ impl Running {
             id: m.id.clone(),
             generation,
             pid,
-            writer,
+            writer: Some(writer),
+            sandbox: None,
             exited,
             frame: None,
             stopping: false,
@@ -320,8 +347,15 @@ impl Running {
         if self.exited.load(Ordering::Acquire) {
             return;
         }
-        let r = self
-            .writer
+        if let Some(link) = &self.sandbox {
+            if !link.send(e) {
+                log::warn!("apps: {} doesn't take events: stopped", self.id);
+                link.kill();
+            }
+            return;
+        }
+        let Some(writer) = &self.writer else { return };
+        let r = writer
             .lock()
             .map_err(|_| std::io::Error::other("poisoned"))
             .and_then(|mut w| {
@@ -346,10 +380,16 @@ impl Running {
         self.stopping = true;
         self.send(&AppEvent::Stop);
         let (exited, pid, id) = (self.exited.clone(), self.pid, self.id.clone());
+        let sandbox = self.sandbox.clone();
         let _ = std::thread::Builder::new()
             .name(format!("stop {id}"))
             .spawn(move || {
                 std::thread::sleep(timeout);
+                if let Some(link) = sandbox {
+                    // appd stops it (crun's pid isn't the app's).
+                    link.kill();
+                    return;
+                }
                 if !exited.load(Ordering::Acquire) {
                     log::warn!(
                         "apps: {id} didn't stop within {} ms: killed",
@@ -361,6 +401,10 @@ impl Running {
     }
 
     pub fn kill(&self) {
+        if let Some(link) = &self.sandbox {
+            link.kill();
+            return;
+        }
         if !self.exited.load(Ordering::Acquire) {
             unsafe { libc::kill(self.pid, libc::SIGKILL) };
         }

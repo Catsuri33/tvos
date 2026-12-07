@@ -28,11 +28,14 @@ type Event (
 )
 
 # A surface. width x height at most 3840x2160; smaller ones are scaled to
-# the screen. format: "argb8888-premultiplied" only.
+# the screen. format: "rgba8888-premultiplied" only: bytes R, G, B, A in
+# memory, alpha premultiplied (what Slint's software renderer draws and the
+# shell composes, so frames are copied, never converted).
 method CreateSurface(width: int, height: int, format: string, scale_hint: float) -> (surface: int)
 
 # Give the shell one buffer of the surface (at most 3). The memfd is the
-# call's fd at buffer_fd. offset + stride * height must fit in it.
+# call's fd at buffer_fd. stride is in bytes, a multiple of 4, at least
+# width * 4; offset + stride * height must fit in it.
 method AttachBuffer(surface: int, buffer_index: int, buffer_fd: int, offset: int, stride: int, width: int, height: int) -> ()
 
 # Show buffer_index; damage lists what changed (empty: everything).

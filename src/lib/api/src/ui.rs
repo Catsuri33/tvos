@@ -18,7 +18,9 @@ pub const ERROR_BAD_BUFFER: &str = "org.tvos.ui.v1.BadBuffer";
 pub const ERROR_BUSY: &str = "org.tvos.ui.v1.Busy";
 pub const ERROR_ALREADY_LISTENING: &str = "org.tvos.ui.v1.AlreadyListening";
 
-pub const FORMAT_ARGB8888: &str = "argb8888-premultiplied";
+/// Bytes R, G, B, A, premultiplied (see the IDL: not the plan's ARGB, so
+/// no conversion per frame).
+pub const FORMAT_RGBA8888: &str = "rgba8888-premultiplied";
 pub const MAX_WIDTH: i64 = 3840;
 pub const MAX_HEIGHT: i64 = 2160;
 pub const MAX_BUFFERS: i64 = 3;

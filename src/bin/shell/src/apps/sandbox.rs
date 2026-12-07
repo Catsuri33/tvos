@@ -1,0 +1,866 @@
+//! Sandboxed apps (decisions 0037, 0039): launched by appd, reached through
+//! `org.tvos.ui.v1` and `org.tvos.lifecycle.v1` on the listening sockets
+//! appd hands back, instead of fd 3 and fd 4.
+//!
+//! The rest of the shell doesn't know the difference: what the app asks
+//! becomes the same `Update`s as an app of the old protocol, and the
+//! `AppEvent`s the shell sends are turned into these interfaces' events
+//! (those v1 has no event for are dropped).
+//!
+//! Buffers come from the app (plan section 4.5): each is checked before it
+//! is mapped (a memfd, sealed against shrinking and growing, big enough),
+//! mapped read-only, and frames are copied out of it at once, so the app
+//! gets its buffer back (`released`) right after its commit.
+
+use crate::services::{Sink, Update};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tvos_api::rpc::{self, Fault, Request};
+use tvos_api::{appd, idl, lifecycle, ui, Connection, Empty};
+use tvos_ipc::app::{AppEvent, AppRequest, Rect};
+
+/// Writes to an app that stops reading may not hold the shell up.
+const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
+/// One buffer at most: a 2160p frame and a little.
+const MAX_BUFFER_BYTES: u64 = 3840 * 2160 * 4 + 64 * 1024;
+
+/// A buffer the app attached, mapped read-only.
+pub struct Mapped {
+    ptr: *const u8,
+    len: usize,
+    pub offset: usize,
+    pub stride: usize,
+    pub width: u32,
+    pub height: u32,
+}
+
+unsafe impl Send for Mapped {}
+
+impl std::fmt::Debug for Mapped {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(
+            f,
+            "Mapped({}x{}, {} bytes)",
+            self.width, self.height, self.len
+        )
+    }
+}
+
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        unsafe { libc::munmap(self.ptr as *mut libc::c_void, self.len) };
+    }
+}
+
+impl Mapped {
+    /// The rows of the frame, `stride` bytes apart from `offset`.
+    pub fn bytes(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+}
+
+/// Check a buffer the app sent and map it (plan section 4.5's rules).
+/// Every failure is the app's: a `BadBuffer` reason.
+pub fn check_buffer(fd: BorrowedFd, a: &ui::AttachBuffer) -> Result<Mapped, String> {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
+        return Err("fstat failed".into());
+    }
+    if st.st_mode & libc::S_IFMT != libc::S_IFREG {
+        return Err("not a memfd".into());
+    }
+    let seals = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GET_SEALS) };
+    let needed = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW;
+    if seals < 0 || seals & needed != needed {
+        return Err("not sealed against shrinking and growing".into());
+    }
+    let size = st.st_size as u64;
+    if size == 0 || size > MAX_BUFFER_BYTES {
+        return Err(format!("{size} bytes"));
+    }
+    if a.width <= 0 || a.height <= 0 || a.width > ui::MAX_WIDTH || a.height > ui::MAX_HEIGHT {
+        return Err("bad size".into());
+    }
+    if a.offset < 0 || a.stride < 0 || a.stride % 4 != 0 || a.stride < a.width * 4 {
+        return Err("bad stride or offset".into());
+    }
+    let end = (a.stride as u64)
+        .checked_mul(a.height as u64)
+        .and_then(|n| n.checked_add(a.offset as u64))
+        .ok_or("overflow")?;
+    if end > size {
+        return Err(format!(
+            "offset + stride * height is {end}, the buffer {size}"
+        ));
+    }
+    let ptr = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            size as usize,
+            libc::PROT_READ,
+            libc::MAP_SHARED,
+            fd.as_raw_fd(),
+            0,
+        )
+    };
+    if ptr == libc::MAP_FAILED {
+        return Err(format!("mmap: {}", std::io::Error::last_os_error()));
+    }
+    Ok(Mapped {
+        ptr: ptr.cast(),
+        len: size as usize,
+        offset: a.offset as usize,
+        stride: a.stride as usize,
+        width: a.width as u32,
+        height: a.height as u32,
+    })
+}
+
+/// The app's two event streams, and what waits for them.
+#[derive(Default)]
+struct Streams {
+    lifecycle: Option<Connection>,
+    ui: Option<Connection>,
+    queued: Vec<AppEvent>,
+}
+
+pub struct Link {
+    pub id: String,
+    streams: Mutex<Streams>,
+    exited: AtomicBool,
+    appd_socket: std::path::PathBuf,
+}
+
+fn send_on(c: &mut Option<Connection>, event: &impl serde::Serialize) -> bool {
+    match c {
+        Some(conn) => rpc::reply(conn, event, true, &[]).is_ok(),
+        None => true,
+    }
+}
+
+impl Link {
+    /// What the shell sends an app, as v1 events. `false`: the app didn't
+    /// take it (kill it).
+    pub fn send(&self, e: &AppEvent) -> bool {
+        if self.exited.load(Ordering::Acquire) {
+            return true;
+        }
+        let Ok(mut s) = self.streams.lock() else {
+            return false;
+        };
+        let is_lifecycle = matches!(e, AppEvent::Open { .. } | AppEvent::Stop);
+        let ready = if is_lifecycle {
+            s.lifecycle.is_some()
+        } else {
+            s.ui.is_some()
+        };
+        if !ready {
+            if s.queued.len() < 64 {
+                s.queued.push(e.clone());
+            }
+            return true;
+        }
+        Self::deliver(&mut s, e)
+    }
+
+    fn deliver(s: &mut Streams, e: &AppEvent) -> bool {
+        let lc = |kind, uri: Option<String>| lifecycle::EventReply {
+            event: lifecycle::Event { kind, uri },
+        };
+        let ui_event = |ev: ui::Event| ui::EventReply { event: ev };
+        match e {
+            AppEvent::Open { uri } => send_on(
+                &mut s.lifecycle,
+                &lc(lifecycle::EventKind::Open, uri.clone()),
+            ),
+            AppEvent::Stop => send_on(&mut s.lifecycle, &lc(lifecycle::EventKind::Stop, None)),
+            AppEvent::Action { action, .. } => {
+                let mut ev = ui::Event::new(ui::EventKind::Action);
+                ev.action = serde_json::to_value(action)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string));
+                send_on(&mut s.ui, &ui_event(ev))
+            }
+            AppEvent::Visible { visible } => {
+                let mut ev = ui::Event::new(ui::EventKind::Visible);
+                ev.visible = Some(*visible);
+                send_on(&mut s.ui, &ui_event(ev))
+            }
+            AppEvent::Resize {
+                width,
+                height,
+                scale,
+            } => {
+                let mut ev = ui::Event::new(ui::EventKind::Resize);
+                ev.width = Some((*width as f32 * scale) as i64);
+                ev.height = Some((*height as f32 * scale) as i64);
+                send_on(&mut s.ui, &ui_event(ev))
+            }
+            AppEvent::TextEntered { text, .. } => {
+                let mut ev = ui::Event::new(ui::EventKind::Text);
+                ev.text = text.clone();
+                send_on(&mut s.ui, &ui_event(ev))
+            }
+            // Nothing in v1 for the rest (player, system news, ...).
+            other => {
+                log::debug!("apps: no v1 event for {other:?}");
+                true
+            }
+        }
+    }
+
+    /// Ask appd to stop it (TERM, then KILL).
+    pub fn kill(&self) {
+        if self.exited.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(mut c) = Connection::connect(&self.appd_socket) {
+            let _ = rpc::call::<_, Empty>(
+                &mut c,
+                appd::STOP,
+                &appd::Id {
+                    id: self.id.clone(),
+                },
+                &[],
+            );
+        }
+    }
+}
+
+/// Start a sandboxed app through appd. Returns its pid (crun's) and the
+/// link the shell sends its events through.
+pub fn spawn(
+    id: &str,
+    generation: u64,
+    size: (u32, u32, f32),
+    sink: Sink,
+    appd_socket: &Path,
+) -> std::io::Result<(i32, Arc<Link>)> {
+    let io = |e: tvos_api::CallError| std::io::Error::other(format!("appd: {e}"));
+    // Exits first: an app that dies at once must still be seen.
+    let mut exits =
+        Connection::connect(appd_socket).map_err(|e| std::io::Error::other(e.to_string()))?;
+    rpc::send_call(&mut exits, appd::EXITS, &Empty {}, true, &[]).map_err(io)?;
+    let mut c =
+        Connection::connect(appd_socket).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let reply: rpc::Reply<appd::LaunchReply> =
+        rpc::call(&mut c, appd::LAUNCH, &appd::Id { id: id.into() }, &[]).map_err(io)?;
+    let link = Arc::new(Link {
+        id: id.to_string(),
+        streams: Mutex::new(Streams::default()),
+        exited: AtomicBool::new(false),
+        appd_socket: appd_socket.to_path_buf(),
+    });
+    for (api, fd) in reply.parameters.apis.iter().zip(reply.fds) {
+        let listener = UnixListener::from(fd);
+        let (link, sink, api) = (link.clone(), sink.clone(), api.clone());
+        std::thread::Builder::new()
+            .name(format!("{api} {id}"))
+            .spawn(move || accept_loop(listener, &api, link, generation, size, sink))?;
+    }
+    let (l, s, wid) = (link.clone(), sink.clone(), id.to_string());
+    std::thread::Builder::new()
+        .name(format!("exit {id}"))
+        .spawn(move || loop {
+            match rpc::recv_reply::<appd::ExitReply>(&mut exits) {
+                Ok(r) if r.parameters.id == wid => {
+                    l.exited.store(true, Ordering::Release);
+                    let e = r.parameters;
+                    let ok = e.code == Some(0);
+                    let how = if e.oom {
+                        "killed: out of memory".to_string()
+                    } else {
+                        match (e.code, e.signal) {
+                            (Some(c), _) => format!("exit status {c}"),
+                            (_, Some(s)) => format!("signal {s}"),
+                            _ => "exited".into(),
+                        }
+                    };
+                    log::info!("apps: {wid} {how}");
+                    s(Update::AppExited {
+                        generation,
+                        ok,
+                        how,
+                    });
+                    return;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    log::warn!("apps: {wid}: lost appd's exits ({e})");
+                    l.exited.store(true, Ordering::Release);
+                    s(Update::AppExited {
+                        generation,
+                        ok: false,
+                        how: "appd went away".into(),
+                    });
+                    return;
+                }
+            }
+        })?;
+    Ok((reply.parameters.pid as i32, link))
+}
+
+fn accept_loop(
+    l: UnixListener,
+    api: &str,
+    link: Arc<Link>,
+    generation: u64,
+    size: (u32, u32, f32),
+    sink: Sink,
+) {
+    for s in l.incoming() {
+        if link.exited.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(s) = s else { continue };
+        let (link, sink, api) = (link.clone(), sink.clone(), api.to_string());
+        let _ = std::thread::Builder::new()
+            .name(format!("{api} {}", link.id))
+            .spawn(move || {
+                let _ = s.set_write_timeout(Some(WRITE_TIMEOUT));
+                match api.as_str() {
+                    "lifecycle" => serve_lifecycle(s, &link, generation, &sink),
+                    "ui" => serve_ui(s, &link, generation, size, &sink),
+                    _ => {}
+                }
+            });
+    }
+}
+
+fn take_stream(
+    link: &Link,
+    c: &Connection,
+    lifecycle: bool,
+    size: (u32, u32, f32),
+) -> Result<(), Fault> {
+    let mut s = link
+        .streams
+        .lock()
+        .map_err(|_| Fault::permission_denied())?;
+    let slot = if lifecycle { &s.lifecycle } else { &s.ui };
+    if slot.is_some() {
+        return Err(Fault::new(
+            if lifecycle {
+                lifecycle::ERROR_ALREADY_LISTENING
+            } else {
+                ui::ERROR_ALREADY_LISTENING
+            },
+            serde_json::json!({}),
+        ));
+    }
+    let stream = c
+        .stream()
+        .try_clone()
+        .map_err(|_| Fault::permission_denied())?;
+    let mut conn = Connection::new(stream);
+    if !lifecycle {
+        // Its stage size first.
+        let mut ev = ui::Event::new(ui::EventKind::Resize);
+        ev.width = Some((size.0 as f32 * size.2) as i64);
+        ev.height = Some((size.1 as f32 * size.2) as i64);
+        let _ = rpc::reply(&mut conn, &ui::EventReply { event: ev }, true, &[]);
+        s.ui = Some(conn);
+    } else {
+        s.lifecycle = Some(conn);
+    }
+    // What waited for this stream.
+    let queued = std::mem::take(&mut s.queued);
+    for e in queued {
+        let for_lifecycle = matches!(e, AppEvent::Open { .. } | AppEvent::Stop);
+        let ready = if for_lifecycle {
+            s.lifecycle.is_some()
+        } else {
+            s.ui.is_some()
+        };
+        if ready {
+            Link::deliver(&mut s, &e);
+        } else {
+            s.queued.push(e);
+        }
+    }
+    Ok(())
+}
+
+fn serve_lifecycle(s: UnixStream, link: &Link, generation: u64, sink: &Sink) {
+    let mut c = Connection::new(s);
+    loop {
+        let Ok(req) = rpc::recv_request(&mut c) else {
+            return;
+        };
+        if rpc::builtin(
+            &mut c,
+            &req,
+            "shell",
+            &[(lifecycle::INTERFACE, idl::LIFECYCLE)],
+        )
+        .unwrap_or(true)
+        {
+            continue;
+        }
+        let r: Result<(), Fault> = match req.method.as_str() {
+            lifecycle::READY => {
+                if let Ok(mut a) = Connection::connect(&link.appd_socket) {
+                    let _ = rpc::call::<_, Empty>(
+                        &mut a,
+                        appd::READY,
+                        &appd::Id {
+                            id: link.id.clone(),
+                        },
+                        &[],
+                    );
+                }
+                rpc::reply(&mut c, &Empty {}, false, &[]).map_err(|_| Fault::permission_denied())
+            }
+            lifecycle::EVENTS if req.more => match take_stream(link, &c, true, (0, 0, 1.0)) {
+                // The connection is the stream's now.
+                Ok(()) => return,
+                Err(f) => Err(f),
+            },
+            lifecycle::EVENTS => Err(Fault::expected_more()),
+            lifecycle::REQUEST_QUIT => {
+                sink(Update::App {
+                    generation,
+                    req: Box::new(AppRequest::Close),
+                });
+                rpc::reply(&mut c, &Empty {}, false, &[]).map_err(|_| Fault::permission_denied())
+            }
+            lifecycle::OPEN_URL => match req.params::<lifecycle::OpenUrl>() {
+                Ok(p) if p.uri.len() <= 4096 && !p.uri.contains(char::is_control) => {
+                    sink(Update::App {
+                        generation,
+                        req: Box::new(AppRequest::OpenUri { uri: p.uri }),
+                    });
+                    rpc::reply(&mut c, &Empty {}, false, &[])
+                        .map_err(|_| Fault::permission_denied())
+                }
+                Ok(p) => Err(Fault::new(
+                    lifecycle::ERROR_INVALID_URI,
+                    serde_json::json!({ "uri": p.uri.chars().take(64).collect::<String>() }),
+                )),
+                Err(f) => Err(f),
+            },
+            m => Err(Fault::method_not_found(m)),
+        };
+        if let Err(f) = r {
+            if rpc::reply_error(&mut c, &f).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// One app's surface: its buffers and the frame being composed.
+#[derive(Default)]
+pub struct Surface {
+    pub created: Option<(i64, i64)>,
+    pub buffers: Vec<Option<Mapped>>,
+    pub current: Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
+}
+
+/// Handle one ui call (everything but Events). Pure enough to test: the
+/// frame copied, if any, is returned.
+pub fn ui_call(
+    surface: &mut Surface,
+    req: &Request,
+) -> Result<
+    (
+        serde_json::Value,
+        Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
+        Option<i64>,
+    ),
+    Fault,
+> {
+    let err = |name: &str, p: serde_json::Value| Fault::new(name, p);
+    match req.method.as_str() {
+        ui::CREATE_SURFACE => {
+            let p: ui::CreateSurface = req.params()?;
+            if p.format != ui::FORMAT_RGBA8888 {
+                return Err(err(
+                    ui::ERROR_BAD_FORMAT,
+                    serde_json::json!({ "format": p.format.chars().take(64).collect::<String>() }),
+                ));
+            }
+            if p.width <= 0 || p.height <= 0 || p.width > ui::MAX_WIDTH || p.height > ui::MAX_HEIGHT
+            {
+                return Err(err(
+                    ui::ERROR_TOO_LARGE,
+                    serde_json::json!({ "max_width": ui::MAX_WIDTH, "max_height": ui::MAX_HEIGHT }),
+                ));
+            }
+            if surface.created.is_some() {
+                return Err(err(ui::ERROR_BUSY, serde_json::json!({})));
+            }
+            surface.created = Some((p.width, p.height));
+            surface.buffers = (0..ui::MAX_BUFFERS).map(|_| None).collect();
+            Ok((serde_json::json!({ "surface": 1 }), None, None))
+        }
+        ui::ATTACH_BUFFER => {
+            let p: ui::AttachBuffer = req.params()?;
+            if p.surface != 1 || surface.created.is_none() {
+                return Err(err(
+                    ui::ERROR_NO_SUCH_SURFACE,
+                    serde_json::json!({ "surface": p.surface }),
+                ));
+            }
+            if p.buffer_index < 0 || p.buffer_index >= ui::MAX_BUFFERS {
+                return Err(err(
+                    ui::ERROR_TOO_MANY_BUFFERS,
+                    serde_json::json!({ "max": ui::MAX_BUFFERS }),
+                ));
+            }
+            let fd = usize::try_from(p.buffer_fd)
+                .ok()
+                .and_then(|i| req.fds.get(i))
+                .ok_or_else(|| {
+                    err(
+                        ui::ERROR_BAD_BUFFER,
+                        serde_json::json!({ "reason": "no fd with the call" }),
+                    )
+                })?;
+            let (w, h) = surface.created.unwrap_or_default();
+            if p.width > w || p.height > h {
+                return Err(err(
+                    ui::ERROR_TOO_LARGE,
+                    serde_json::json!({ "max_width": w, "max_height": h }),
+                ));
+            }
+            let m = check_buffer(fd.as_fd(), &p).map_err(|reason| {
+                err(
+                    ui::ERROR_BAD_BUFFER,
+                    serde_json::json!({ "reason": reason }),
+                )
+            })?;
+            surface.buffers[p.buffer_index as usize] = Some(m);
+            Ok((serde_json::json!({}), None, None))
+        }
+        ui::COMMIT => {
+            let p: ui::Commit = req.params()?;
+            if p.surface != 1 {
+                return Err(err(
+                    ui::ERROR_NO_SUCH_SURFACE,
+                    serde_json::json!({ "surface": p.surface }),
+                ));
+            }
+            let m = usize::try_from(p.buffer_index)
+                .ok()
+                .and_then(|i| surface.buffers.get(i))
+                .and_then(|b| b.as_ref())
+                .ok_or_else(|| {
+                    err(
+                        ui::ERROR_NO_SUCH_BUFFER,
+                        serde_json::json!({ "buffer_index": p.buffer_index }),
+                    )
+                })?;
+            let damage: Vec<Rect> = if p.damage.len() > ui::MAX_DAMAGE {
+                Vec::new() // everything
+            } else {
+                p.damage
+                    .iter()
+                    .filter(|r| r.w > 0 && r.h > 0 && r.x >= 0 && r.y >= 0)
+                    .map(|r| Rect {
+                        x: r.x.min(u32::MAX as i64) as u32,
+                        y: r.y.min(u32::MAX as i64) as u32,
+                        w: r.w.min(u32::MAX as i64) as u32,
+                        h: r.h.min(u32::MAX as i64) as u32,
+                    })
+                    .collect()
+            };
+            let damage = if damage.is_empty() {
+                vec![Rect {
+                    x: 0,
+                    y: 0,
+                    w: m.width,
+                    h: m.height,
+                }]
+            } else {
+                damage
+            };
+            let bytes = &m.bytes()[m.offset..];
+            let frame = super::process::copy_frame(
+                bytes,
+                &mut surface.current,
+                (m.width, m.height, (m.stride / 4) as u32),
+                &damage,
+            )
+            .map_err(|reason| {
+                err(
+                    ui::ERROR_BAD_BUFFER,
+                    serde_json::json!({ "reason": reason }),
+                )
+            })?;
+            Ok((serde_json::json!({}), Some(frame), Some(p.buffer_index)))
+        }
+        ui::REQUEST_TEXT => Ok((serde_json::json!({}), None, None)),
+        m => Err(Fault::method_not_found(m)),
+    }
+}
+
+fn serve_ui(s: UnixStream, link: &Link, generation: u64, size: (u32, u32, f32), sink: &Sink) {
+    let mut c = Connection::new(s);
+    let mut surface = Surface::default();
+    loop {
+        let Ok(req) = rpc::recv_request(&mut c) else {
+            return;
+        };
+        if rpc::builtin(&mut c, &req, "shell", &[(ui::INTERFACE, idl::UI)]).unwrap_or(true) {
+            continue;
+        }
+        if req.method == ui::EVENTS {
+            if !req.more {
+                let _ = rpc::reply_error(&mut c, &Fault::expected_more());
+                continue;
+            }
+            match take_stream(link, &c, false, size) {
+                Ok(()) => return,
+                Err(f) => {
+                    let _ = rpc::reply_error(&mut c, &f);
+                    continue;
+                }
+            }
+        }
+        if req.method == ui::REQUEST_TEXT {
+            match req.params::<ui::RequestText>() {
+                Ok(p) => {
+                    sink(Update::App {
+                        generation,
+                        req: Box::new(AppRequest::TextInput(tvos_ipc::app::TextRequest {
+                            id: 1,
+                            title: p.title.chars().take(64).collect(),
+                            secret: p.secret,
+                            max_len: p.max_length.clamp(0, 1024) as u32,
+                            ..Default::default()
+                        })),
+                    });
+                }
+                Err(f) => {
+                    let _ = rpc::reply_error(&mut c, &f);
+                    continue;
+                }
+            }
+        }
+        match ui_call(&mut surface, &req) {
+            Ok((params, frame, released)) => {
+                if rpc::reply(&mut c, &params, false, &[]).is_err() {
+                    return;
+                }
+                if let Some(frame) = frame {
+                    sink(Update::AppFrame { generation, frame });
+                }
+                if let Some(i) = released {
+                    // Copied already: the buffer is the app's again, and it
+                    // may draw the next frame.
+                    if let Ok(mut st) = link.streams.lock() {
+                        let mut ev = ui::Event::new(ui::EventKind::Released);
+                        ev.surface = Some(1);
+                        ev.buffer_index = Some(i);
+                        send_on(&mut st.ui, &ui::EventReply { event: ev });
+                        let mut f = ui::Event::new(ui::EventKind::Frame);
+                        f.surface = Some(1);
+                        send_on(&mut st.ui, &ui::EventReply { event: f });
+                    }
+                }
+            }
+            Err(f) => {
+                if rpc::reply_error(&mut c, &f).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::fd::{FromRawFd, OwnedFd};
+
+    fn memfd(len: usize, seals: i32) -> OwnedFd {
+        let fd = unsafe {
+            libc::memfd_create(c"t".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING)
+        };
+        let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
+        let px: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        f.write_all(&px).unwrap();
+        if seals != 0 {
+            assert_eq!(unsafe { libc::fcntl(fd, libc::F_ADD_SEALS, seals) }, 0);
+        }
+        f.into()
+    }
+
+    fn attach(w: i64, h: i64, stride: i64, offset: i64) -> ui::AttachBuffer {
+        ui::AttachBuffer {
+            surface: 1,
+            buffer_index: 0,
+            buffer_fd: 0,
+            offset,
+            stride,
+            width: w,
+            height: h,
+        }
+    }
+
+    const SEALED: i32 = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW;
+
+    #[test]
+    fn unsealed_or_small_or_strange_buffers_are_refused() {
+        let ok = memfd(64 * 64 * 4, SEALED);
+        assert!(check_buffer(ok.as_fd(), &attach(64, 64, 256, 0)).is_ok());
+        let unsealed = memfd(64 * 64 * 4, 0);
+        assert!(check_buffer(unsealed.as_fd(), &attach(64, 64, 256, 0))
+            .unwrap_err()
+            .contains("sealed"));
+        let shrink_only = memfd(64 * 64 * 4, libc::F_SEAL_SHRINK);
+        assert!(check_buffer(shrink_only.as_fd(), &attach(64, 64, 256, 0)).is_err());
+        // Too small for its rows.
+        assert!(check_buffer(ok.as_fd(), &attach(64, 64, 256, 4)).is_err());
+        assert!(check_buffer(ok.as_fd(), &attach(64, 65, 256, 0)).is_err());
+        // Stride under the width, not a multiple of 4, overflowing.
+        assert!(check_buffer(ok.as_fd(), &attach(64, 64, 252, 0)).is_err());
+        assert!(check_buffer(ok.as_fd(), &attach(63, 64, 254, 0)).is_err());
+        assert!(check_buffer(ok.as_fd(), &attach(64, 64, i64::MAX - 3, 0)).is_err());
+        assert!(check_buffer(ok.as_fd(), &attach(64, 64, 256, i64::MAX)).is_err());
+        assert!(check_buffer(ok.as_fd(), &attach(-1, 64, 256, 0)).is_err());
+        assert!(check_buffer(ok.as_fd(), &attach(5000, 64, 20000, 0)).is_err());
+        // Not a memfd: a pipe.
+        let (r, _w) = std::io::pipe().unwrap();
+        assert!(check_buffer(r.as_fd(), &attach(1, 1, 4, 0))
+            .unwrap_err()
+            .contains("memfd"));
+    }
+
+    fn req(method: &str, params: serde_json::Value, fds: Vec<OwnedFd>) -> Request {
+        Request {
+            method: method.into(),
+            parameters: params,
+            more: false,
+            oneway: false,
+            fds,
+        }
+    }
+
+    #[test]
+    fn create_attach_commit() {
+        let mut s = Surface::default();
+        let big = req(
+            ui::CREATE_SURFACE,
+            serde_json::json!({"width": 7680, "height": 4320, "format": ui::FORMAT_RGBA8888, "scale_hint": 1.0}),
+            vec![],
+        );
+        assert_eq!(
+            ui_call(&mut s, &big).unwrap_err().error,
+            ui::ERROR_TOO_LARGE
+        );
+        let fmt = req(
+            ui::CREATE_SURFACE,
+            serde_json::json!({"width": 64, "height": 64, "format": "nv12", "scale_hint": 1.0}),
+            vec![],
+        );
+        assert_eq!(
+            ui_call(&mut s, &fmt).unwrap_err().error,
+            ui::ERROR_BAD_FORMAT
+        );
+        let create = req(
+            ui::CREATE_SURFACE,
+            serde_json::json!({"width": 64, "height": 64, "format": ui::FORMAT_RGBA8888, "scale_hint": 1.0}),
+            vec![],
+        );
+        ui_call(&mut s, &create).unwrap();
+        assert_eq!(ui_call(&mut s, &create).unwrap_err().error, ui::ERROR_BUSY);
+
+        let commit = |i: i64| {
+            req(
+                ui::COMMIT,
+                serde_json::json!({"surface": 1, "buffer_index": i, "damage": []}),
+                vec![],
+            )
+        };
+        assert_eq!(
+            ui_call(&mut s, &commit(0)).unwrap_err().error,
+            ui::ERROR_NO_SUCH_BUFFER
+        );
+        let a = |i: i64, fds| {
+            req(
+                ui::ATTACH_BUFFER,
+                serde_json::json!({"surface": 1, "buffer_index": i, "buffer_fd": 0, "offset": 0, "stride": 256, "width": 64, "height": 64}),
+                fds,
+            )
+        };
+        assert_eq!(
+            ui_call(&mut s, &a(0, vec![])).unwrap_err().error,
+            ui::ERROR_BAD_BUFFER
+        );
+        assert_eq!(
+            ui_call(&mut s, &a(3, vec![memfd(64 * 64 * 4, SEALED)]))
+                .unwrap_err()
+                .error,
+            ui::ERROR_TOO_MANY_BUFFERS
+        );
+        assert_eq!(
+            ui_call(&mut s, &a(0, vec![memfd(64 * 64 * 4, 0)]))
+                .unwrap_err()
+                .error,
+            ui::ERROR_BAD_BUFFER
+        );
+        ui_call(&mut s, &a(0, vec![memfd(64 * 64 * 4, SEALED)])).unwrap();
+        let (_, frame, released) = ui_call(&mut s, &commit(0)).unwrap();
+        let frame = frame.unwrap();
+        assert_eq!((frame.width(), frame.height()), (64, 64));
+        assert_eq!(frame.as_bytes()[..8], [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(released, Some(0));
+        // Bad damage is clipped or ignored, never trusted.
+        let wild = req(
+            ui::COMMIT,
+            serde_json::json!({"surface": 1, "buffer_index": 0,
+            "damage": [{"x": -5, "y": 0, "w": 10, "h": 10}, {"x": 60, "y": 60, "w": 1000000, "h": 1000000}]}),
+            vec![],
+        );
+        ui_call(&mut s, &wild).unwrap();
+        let flood: Vec<_> = (0..1000)
+            .map(|i| serde_json::json!({"x": i % 64, "y": 0, "w": 1, "h": 1}))
+            .collect();
+        let many = req(
+            ui::COMMIT,
+            serde_json::json!({"surface": 1, "buffer_index": 0, "damage": flood}),
+            vec![],
+        );
+        ui_call(&mut s, &many).unwrap();
+        // Unknown fields: refused, not ignored.
+        let extra = req(
+            ui::COMMIT,
+            serde_json::json!({"surface": 1, "buffer_index": 0, "damage": [], "x": 1}),
+            vec![],
+        );
+        assert!(ui_call(&mut s, &extra).is_err());
+    }
+
+    #[test]
+    fn events_wait_for_their_stream_then_translate() {
+        let link = Link {
+            id: "a.b".into(),
+            streams: Mutex::new(Streams::default()),
+            exited: AtomicBool::new(false),
+            appd_socket: "/nonexistent".into(),
+        };
+        assert!(link.send(&AppEvent::Open { uri: None }));
+        assert!(link.send(&AppEvent::Visible { visible: false }));
+        assert_eq!(link.streams.lock().unwrap().queued.len(), 2);
+        let (a, b) = UnixStream::pair().unwrap();
+        let c = Connection::new(a);
+        take_stream(&link, &c, true, (1920, 1080, 1.0)).unwrap();
+        // The lifecycle event went; the ui one still waits.
+        assert_eq!(link.streams.lock().unwrap().queued.len(), 1);
+        let mut peer = Connection::new(b);
+        let m = peer.recv().unwrap();
+        assert_eq!(m.json["parameters"]["event"]["kind"], "open");
+        assert_eq!(m.json["continues"], true);
+        assert!(
+            take_stream(&link, &c, true, (0, 0, 1.0)).is_err(),
+            "one Events per app"
+        );
+    }
+}
