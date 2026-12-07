@@ -27,7 +27,9 @@ TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude dl --exclude shots --exclude target-data --exclude tools \
 	--exclude examples
 
-TVOS_BINS = init shell player netd btd devd audiod cecd files settings store discs tv iptv
+# appd, storaged: sandboxed apps (decisions 0037 to 0039); appctl is their
+# command line (install, list, launch, logs; no signing on the box).
+TVOS_BINS = init shell player netd btd devd audiod cecd files settings store discs tv iptv appd storaged appctl
 
 # The system's apps (decision 0022): each app's manifest, in its own
 # folder under /usr/share/tvos/apps; their programs are in /usr/bin. The

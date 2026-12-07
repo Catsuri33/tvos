@@ -31,6 +31,20 @@ target = "/data/apps"
 fstype = "none"
 options = "bind"
 
+# cgroup v2: appd puts each sandboxed app in /tvos/apps/<id> (memory,
+# pids, CPU weight, the freezer; decision 0037).
+[[mount]]
+source = "cgroup2"
+target = "/sys/fs/cgroup"
+fstype = "cgroup2"
+options = "noexec"
+
+# appd's state (decision 0038): installed sandboxed apps, their data, its
+# database and keys. Root only; each app's data/cache is its own uid's.
+[[dir]]
+path = "/data/appd"
+mode = "0711"
+
 # Runtime directory for the D-Bus system bus (iwd's and BlueZ's only
 # interface), iwd's saved networks, VPN configurations and Bluetooth
 # pairings on the data partition, private to root.
@@ -99,6 +113,19 @@ exec = ["/usr/bin/tvos-btd", "--manage"]
 [[service]]
 name = "devd"
 exec = ["/usr/bin/tvos-devd", "--manage"]
+
+# The viewer's drives for sandboxed apps, by handle (decision 0039).
+[[service]]
+name = "storaged"
+exec = ["/usr/bin/tvos-storaged"]
+ready_path = "/run/tvos/storaged.varlink"
+
+# Installs, checks and runs sandboxed apps (decisions 0035 to 0039). The
+# shell asks it to launch one when the viewer opens it.
+[[service]]
+name = "appd"
+exec = ["/usr/bin/tvos-appd"]
+ready_path = "/run/tvos/appd.varlink"
 
 [[service]]
 name = "player"

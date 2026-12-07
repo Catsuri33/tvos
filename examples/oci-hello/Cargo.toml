@@ -1,0 +1,23 @@
+# A sandboxed app (decisions 0035 to 0039), built outside the workspace as
+# an app in its own repository is. tools/make-oci-sample.sh builds it
+# static, packs it as a signed OCI artifact and writes a repository file
+# with its key. In an app's own repository the SDK comes from git:
+#
+#   tvos-sdk = { git = "https://github.com/RichardDorian/tvos" }
+
+[package]
+name = "oci-hello"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tvos-sdk = { path = "../../src/lib/sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = "symbols"
+
+[workspace]
