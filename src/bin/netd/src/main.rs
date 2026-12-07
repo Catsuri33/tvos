@@ -54,6 +54,9 @@ pub struct State {
     dns: Vec<(String, LinkKind, Vec<Ipv4Addr>)>,
     /// The VPN's DNS servers while it works: used instead.
     vpn_dns: Vec<Ipv4Addr>,
+    /// The kill switch blocks everything: no DNS servers at all, or names
+    /// would still go out through the local network's.
+    dns_blocked: bool,
     /// Since when the VPN is connected, while it is.
     vpn_since: Option<Instant>,
 }
@@ -67,9 +70,12 @@ impl State {
         write_resolv(&self.preferred_dns());
     }
 
-    fn set_vpn_dns(&mut self, servers: Vec<Ipv4Addr>) {
-        if self.vpn_dns != servers {
+    /// The VPN's servers, if any; without them, whether the links' are kept
+    /// from being used.
+    fn set_vpn_dns(&mut self, servers: Vec<Ipv4Addr>, blocked: bool) {
+        if self.vpn_dns != servers || self.dns_blocked != blocked {
             self.vpn_dns = servers;
+            self.dns_blocked = blocked;
             write_resolv(&self.preferred_dns());
         }
     }
@@ -79,6 +85,14 @@ impl State {
         if !self.vpn_dns.is_empty() {
             return self.vpn_dns.clone();
         }
+        if self.dns_blocked {
+            return Vec::new();
+        }
+        self.link_dns()
+    }
+
+    /// Ethernet's, then Wi-Fi's.
+    fn link_dns(&self) -> Vec<Ipv4Addr> {
         self.dns
             .iter()
             .find(|d| d.1 == LinkKind::Ethernet)
@@ -902,6 +916,8 @@ fn main() {
             let _ = ctl.set_addr("lo", Ipv4Addr::LOCALHOST, Ipv4Addr::new(255, 0, 0, 0));
             let _ = ctl.set_up("lo");
         }
+        // Before any link is configured: the kill switch may have to be up.
+        vpn::prepare(&shared);
         // Links as the kernel reports them: Ethernet ones, including USB
         // adapters plugged in later, are managed at once; Wi-Fi ones when
         // iwd reports them as stations (wifi.rs). See links.rs.

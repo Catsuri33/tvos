@@ -25,6 +25,7 @@ const RTM_NEWLINK: u16 = 16;
 const RTM_DELLINK: u16 = 17;
 const RTM_NEWROUTE: u16 = 24;
 const RTM_DELROUTE: u16 = 25;
+const RTM_GETROUTE: u16 = 26;
 const IFLA_IFNAME: u16 = 3;
 const IFLA_MTU: u16 = 4;
 const IFLA_LINKINFO: u16 = 18;
@@ -210,10 +211,11 @@ fn read_peers(body: &[u8], s: &mut Stats) {
     }
 }
 
+const RT_TABLE_MAIN: u8 = 254;
+const RT_SCOPE_UNIVERSE: u8 = 0;
+
 fn route_body(r: &Route) -> Vec<u8> {
-    const RT_TABLE_MAIN: u8 = 254;
     const RTPROT_STATIC: u8 = 4;
-    const RT_SCOPE_UNIVERSE: u8 = 0;
     const RT_SCOPE_LINK: u8 = 253;
     const RTN_UNICAST: u8 = 1;
     let scope = if r.gateway.is_some() {
@@ -242,6 +244,44 @@ fn route_body(r: &Route) -> Vec<u8> {
     }
     attr(&mut b, RTA_PRIORITY, &r.metric.to_ne_bytes());
     b
+}
+
+/// Marks the kill switch's routes as ours: a netd that is restarted finds
+/// those the one before left. (Not one of the numbers iproute2 names.)
+const RTPROT_BARRIER: u8 = 84;
+const RTN_UNREACHABLE: u8 = 7;
+const RTMSG: usize = 12;
+
+/// A route that refuses what goes to `to`.
+fn barrier_body(to: &Cidr, metric: u32) -> Vec<u8> {
+    let mut b = vec![0u8; RTMSG];
+    b[0] = libc::AF_INET as u8;
+    b[1] = to.prefix;
+    b[4] = RT_TABLE_MAIN;
+    b[5] = RTPROT_BARRIER;
+    b[6] = RT_SCOPE_UNIVERSE;
+    b[7] = RTN_UNREACHABLE;
+    attr(&mut b, RTA_DST, &to.address.octets());
+    attr(&mut b, RTA_PRIORITY, &metric.to_ne_bytes());
+    b
+}
+
+/// What a listed route refuses, if it is one of ours.
+fn read_barrier(b: &[u8]) -> Option<Cidr> {
+    if b.len() < RTMSG || b[5] != RTPROT_BARRIER || b[7] != RTN_UNREACHABLE {
+        return None;
+    }
+    // The default route is listed without a destination.
+    let address = attrs(&b[RTMSG..])
+        .into_iter()
+        .find(|(k, v)| *k == RTA_DST && v.len() == 4)
+        .map_or(Ipv4Addr::UNSPECIFIED, |(_, v)| {
+            Ipv4Addr::new(v[0], v[1], v[2], v[3])
+        });
+    Some(Cidr {
+        address,
+        prefix: b[1],
+    })
 }
 
 // -------------------------------------------------------------- socket ----
@@ -375,6 +415,25 @@ pub fn del_route(r: &Route) -> io::Result<()> {
     rtnl(RTM_DELROUTE, 0, &route_body(r))
 }
 
+/// Refuse exactly what goes to `networks`, whatever was refused before:
+/// the new ones first, so nothing is let through in between.
+pub fn set_barrier(networks: &[Cidr], metric: u32) -> io::Result<()> {
+    let mut all = vec![0u8; RTMSG];
+    all[0] = libc::AF_INET as u8;
+    let there: Vec<Cidr> = Socket::open(libc::NETLINK_ROUTE)?
+        .call(RTM_GETROUTE, DUMP, &all)?
+        .iter()
+        .filter_map(|m| read_barrier(m))
+        .collect();
+    for n in networks.iter().filter(|n| !there.contains(n)) {
+        rtnl(RTM_NEWROUTE, CREATE | REPLACE, &barrier_body(n, metric))?;
+    }
+    for n in there.iter().filter(|n| !networks.contains(n)) {
+        rtnl(RTM_DELROUTE, 0, &barrier_body(n, metric))?;
+    }
+    Ok(())
+}
+
 /// The generic netlink family's id.
 fn family(s: &Socket) -> io::Result<u16> {
     let mut b = vec![CTRL_CMD_GETFAMILY, 1, 0, 0];
@@ -453,6 +512,19 @@ mod tests {
             [0xca, 0x6c, 1, 2, 3, 4]
         );
         assert_eq!(attrs(get(WGPEER_A_ALLOWEDIPS).unwrap()).len(), 2);
+    }
+
+    #[test]
+    fn only_our_own_barriers_are_read_back() {
+        let b = barrier_body(&cidr("10.0.0.0/8"), 60);
+        assert_eq!(read_barrier(&b), Some(cidr("10.0.0.0/8")));
+        // As the kernel lists the default route.
+        let all = barrier_body(&cidr("0.0.0.0/0"), 60);
+        assert_eq!(read_barrier(&all[..RTMSG]), Some(cidr("0.0.0.0/0")));
+        let mut other = b.clone();
+        other[5] = 4;
+        assert_eq!(read_barrier(&other), None);
+        assert_eq!(read_barrier(&b[..5]), None);
     }
 
     #[test]

@@ -202,6 +202,18 @@ impl Shell {
                 }
             }
         }
+        // The kill switch cut the internet off: said once, also over a film.
+        let cut = |s: &Option<NetStatus>| {
+            s.as_ref().and_then(|n| n.vpn.as_ref()).is_some_and(|v| {
+                v.blocked == VpnBlocked::Internet && matches!(v.state, VpnState::Failed { .. })
+            })
+        };
+        if cut(&n) && !cut(&self.net) {
+            self.toast(
+                "The VPN isn't connected: its kill switch blocks the internet",
+                2,
+            );
+        }
         self.net = n;
     }
 

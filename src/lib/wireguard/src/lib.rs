@@ -168,6 +168,18 @@ impl Config {
             .flat_map(|p| p.allowed_ips.iter().copied())
     }
 
+    /// Whether everything goes through it: `0.0.0.0/0`, or its two halves.
+    pub fn everything(&self) -> bool {
+        let has = |a: [u8; 4], prefix| {
+            let to = Cidr {
+                address: a.into(),
+                prefix,
+            };
+            self.routes().any(|r| r == to)
+        };
+        has([0; 4], 0) || (has([0; 4], 1) && has([128, 0, 0, 0], 1))
+    }
+
     /// The server: the first peer that has an address.
     pub fn server(&self) -> Option<(&Peer, &Endpoint)> {
         self.peers
@@ -640,6 +652,20 @@ mod tests {
         for bad in ["example.org", "example.org:0", "a b:1", ":51820", "x:99999"] {
             assert!(Endpoint::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn everything_or_some_networks() {
+        let all = |ips: &str| {
+            let peer = format!("Endpoint = a.b:1\nAllowedIPs = {ips}");
+            parse(&conf("Address = 10.0.0.2", &peer))
+                .unwrap()
+                .everything()
+        };
+        assert!(all("10.0.0.0/8, 0.0.0.0/0"));
+        assert!(all("0.0.0.0/1, 128.0.0.0/1"));
+        assert!(!all("0.0.0.0/1"));
+        assert!(!all("10.0.0.0/8"));
     }
 
     #[test]

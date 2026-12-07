@@ -7,8 +7,11 @@
 //! - The tunnel goes over the preferred link (Ethernet, then Wi-Fi), and is
 //!   made again when that link or its lease changes.
 //! - Its routes and DNS servers are in place only while the server answers:
-//!   a server that is down never cuts the box off. So this is no kill
-//!   switch: without the tunnel, traffic goes out directly.
+//!   a server that is down doesn't cut the box off. Without the tunnel,
+//!   traffic goes out directly, unless the VPN has its kill switch on.
+//! - The kill switch (`vpn_kill_switch`) refuses what should go through the
+//!   VPN whenever the tunnel isn't there to take it (see `Barrier`): from
+//!   before the first link is configured until the viewer turns the VPN off.
 //! - The local network always stays reachable directly: its route wins over
 //!   the same one through the tunnel.
 //! - A tunnel that gets no answer is taken down and made again, its
@@ -33,6 +36,8 @@ const MTU: u16 = 1420;
 /// Lower than Ethernet's and Wi-Fi's default routes, higher than the
 /// connected networks' own routes (0).
 const METRIC: u32 = 50;
+/// The kill switch's: after the tunnel's routes, before any link's.
+const BARRIER_METRIC: u32 = 60;
 /// Keeps the tunnel open through the router's NAT, and makes the kernel
 /// start the handshake by itself.
 const KEEPALIVE: u16 = 25;
@@ -328,6 +333,118 @@ fn server_route(server: Ipv4Addr, link: &Underlay, index: u32) -> Option<wg::Rou
     })
 }
 
+// --------------------------------------------------------- kill switch ----
+
+/// The kill switch: routes that refuse the VPN's networks, behind the
+/// tunnel's own and before the links'. They belong to no interface, so they
+/// stay when the tunnel, a link or netd itself goes away. The local network
+/// (its own route wins) and the server (`server_route`) are still reached.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Barrier {
+    up: bool,
+    /// It refuses everything, names included.
+    all: bool,
+}
+
+impl Barrier {
+    /// As this configuration wants it; `None`: no kill switch.
+    fn set(c: Option<&Config>) -> Self {
+        let mut networks: Vec<Cidr> = Vec::new();
+        for n in c.into_iter().flat_map(|c| c.routes()) {
+            if !networks.contains(&n) {
+                networks.push(n);
+            }
+        }
+        match wg::set_barrier(&networks, BARRIER_METRIC) {
+            Ok(()) => Self {
+                up: c.is_some(),
+                all: c.is_some_and(|c| c.everything()),
+            },
+            Err(e) => {
+                log::error!("vpn: can't set the kill switch: {e}");
+                Self::default()
+            }
+        }
+    }
+}
+
+/// While the server's name is resolved, the links' DNS servers can be
+/// reached through the barrier. For that moment, other names can be too.
+struct DnsWindow<'a> {
+    barrier: Barrier,
+    shared: &'a Shared,
+    routes: Vec<wg::Route>,
+}
+
+impl<'a> DnsWindow<'a> {
+    fn open(link: &Underlay, barrier: Barrier, shared: &'a Shared) -> Self {
+        let servers = {
+            let mut s = shared.lock().unwrap();
+            s.set_vpn_dns(vec![], false);
+            s.link_dns()
+        };
+        let index = wg::index(&link.iface);
+        let routes = servers
+            .into_iter()
+            .filter_map(|s| server_route(s, link, index?))
+            .filter(|r| {
+                wg::add_route(r)
+                    .map_err(|e| log::warn!("vpn: can't reach a DNS server: {e}"))
+                    .is_ok()
+            })
+            .collect();
+        Self {
+            barrier,
+            shared,
+            routes,
+        }
+    }
+}
+
+impl Drop for DnsWindow<'_> {
+    fn drop(&mut self) {
+        for r in &self.routes {
+            let _ = wg::del_route(r);
+        }
+        self.shared
+            .lock()
+            .unwrap()
+            .set_vpn_dns(vec![], self.barrier.all);
+    }
+}
+
+/// The VPN in use, and whether its kill switch is on.
+fn wanted<'a>(s: &tvos_settings::Settings, saved: &'a [Saved]) -> (Option<&'a Saved>, bool) {
+    let want = s
+        .vpn_active
+        .as_ref()
+        .and_then(|id| saved.iter().find(|s| s.id == *id));
+    let kill = want.is_some_and(|w| s.vpn_kill_switch.contains(&w.id));
+    (want, kill)
+}
+
+/// Before any link is configured: choose the VPN the box starts with, and
+/// set its kill switch, so that nothing gets out before the tunnel is made.
+pub fn prepare(shared: &Shared) {
+    at_startup(
+        &tvos_ipc::run_dir().join("vpn-started"),
+        &dir(),
+        &mut tvos_settings::Store::open(),
+    );
+    let saved = load(&dir());
+    let mut settings = tvos_settings::Reader::new();
+    let (want, kill) = wanted(settings.get(), &saved);
+    let barrier = Barrier::set(want.filter(|_| kill).map(|w| &w.config));
+    if barrier.up {
+        log::info!("vpn: kill switch on");
+    }
+    shared.lock().unwrap().set_vpn_dns(vec![], barrier.all);
+    // Left by a netd that was killed: only now that the barrier is there.
+    if wg::index(IFACE).is_some() {
+        let _ = wg::delete(IFACE);
+    }
+}
+
 // -------------------------------------------------------------- tunnel ----
 
 struct Tunnel {
@@ -345,7 +462,13 @@ struct Tunnel {
 
 impl Tunnel {
     /// Make the interface and start the handshake.
-    fn open(s: &Saved, link: Underlay) -> Result<Self, String> {
+    fn open(s: &Saved, link: Underlay, barrier: Barrier, shared: &Shared) -> Result<Self, String> {
+        let named = |p: &tvos_wireguard::Peer| {
+            let e = p.endpoint.as_ref();
+            e.is_some_and(|e| e.host.parse::<Ipv4Addr>().is_err())
+        };
+        let window = (barrier.up && s.config.peers.iter().any(named))
+            .then(|| DnsWindow::open(&link, barrier, shared));
         let peers = s
             .config
             .peers
@@ -363,7 +486,9 @@ impl Tunnel {
                     keepalive: p.keepalive.filter(|k| *k != 0).unwrap_or(KEEPALIVE),
                 })
             })
-            .collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, String>>();
+        drop(window);
+        let peers = peers?;
         let failed = |what: &str, e: std::io::Error| {
             log::error!("vpn: can't {what}: {e}");
             "The box couldn't set up the VPN".to_string()
@@ -412,13 +537,13 @@ impl Tunnel {
                 metric: METRIC,
             })?;
         }
-        shared.lock().unwrap().set_vpn_dns(c.dns.clone());
+        shared.lock().unwrap().set_vpn_dns(c.dns.clone(), false);
         self.in_use = true;
         Ok(())
     }
 
-    fn close(self, shared: &Shared) {
-        shared.lock().unwrap().set_vpn_dns(vec![]);
+    fn close(self, barrier: Barrier, shared: &Shared) {
+        shared.lock().unwrap().set_vpn_dns(vec![], barrier.all);
         // Drop does the rest.
     }
 }
@@ -535,25 +660,21 @@ fn at_startup(marker: &Path, dir: &Path, store: &mut tvos_settings::Store) {
 /// Keep the tunnel as the settings say, forever (in its own thread).
 pub fn run(shared: Shared) {
     let wake = WAKE.get_or_init(Wake::new);
-    at_startup(
-        &tvos_ipc::run_dir().join("vpn-started"),
-        &dir(),
-        &mut tvos_settings::Store::open(),
-    );
     let mut settings = tvos_settings::Reader::watched(self::wake);
-    // Left by a netd that was killed.
-    if wg::index(IFACE).is_some() {
-        let _ = wg::delete(IFACE);
-    }
     let mut tunnel: Option<Tunnel> = None;
     let mut failed: Option<Failure> = None;
+    let mut had_barrier = None;
     loop {
         let saved = load(&dir());
-        let want = settings
-            .get()
-            .vpn_active
-            .clone()
-            .and_then(|id| saved.iter().find(|s| s.id == id));
+        let (want, kill) = wanted(settings.get(), &saved);
+        // First, so that closing the tunnel below lets nothing out.
+        let barrier = Barrier::set(want.filter(|_| kill).map(|w| &w.config));
+        if had_barrier
+            .replace(barrier.up)
+            .is_some_and(|b| b != barrier.up)
+        {
+            log::info!("vpn: kill switch {}", if barrier.up { "on" } else { "off" });
+        }
         let link = underlay(&shared.lock().unwrap().status.interfaces);
 
         // Not this one any more, or changed, or not over this link.
@@ -563,7 +684,10 @@ pub fn run(shared: Shared) {
         };
         if let Some(t) = tunnel.take_if(|t| !keep(&t.id, &t.config, &t.link)) {
             log::info!("vpn: {} closed", t.id);
-            t.close(&shared);
+            t.close(barrier, &shared);
+        }
+        if !tunnel.as_ref().is_some_and(|t| t.in_use) {
+            shared.lock().unwrap().set_vpn_dns(vec![], barrier.all);
         }
         if failed
             .as_ref()
@@ -581,9 +705,9 @@ pub fn run(shared: Shared) {
                     let due = failed.as_ref().is_none_or(|f| Instant::now() >= f.retry);
                     if tunnel.is_none() && due {
                         if failed.is_none() {
-                            publish(&shared, &saved, Some(w), VpnState::Connecting);
+                            publish(&shared, &saved, Some(w), barrier, VpnState::Connecting);
                         }
-                        match Tunnel::open(w, link.clone()) {
+                        match Tunnel::open(w, link.clone(), barrier, &shared) {
                             Ok(t) => {
                                 log::info!("vpn: {} connecting over {}", w.id, link.iface);
                                 tunnel = Some(t);
@@ -621,7 +745,7 @@ pub fn run(shared: Shared) {
                             }
                             Look::Dead => {
                                 log::warn!("vpn: {}: no answer from the server", w.id);
-                                t.close(&shared);
+                                t.close(barrier, &shared);
                                 failed = Some(Failure::new(w, link, NO_ANSWER.into()));
                             }
                         }
@@ -642,22 +766,37 @@ pub fn run(shared: Shared) {
                 _ => None,
             };
         }
-        publish(&shared, &saved, want, state);
+        publish(&shared, &saved, want, barrier, state);
         wake.wait(next);
     }
 }
 
-fn publish(shared: &Shared, saved: &[Saved], active: Option<&Saved>, state: VpnState) {
+fn publish(
+    shared: &Shared,
+    saved: &[Saved],
+    active: Option<&Saved>,
+    barrier: Barrier,
+    state: VpnState,
+) {
+    let blocked = match barrier {
+        Barrier { up: false, .. } => VpnBlocked::Nothing,
+        _ if state == VpnState::Connected => VpnBlocked::Nothing,
+        Barrier { all: true, .. } => VpnBlocked::Internet,
+        _ => VpnBlocked::Networks,
+    };
     shared.lock().unwrap().set_vpn(VpnStatus {
         profiles: saved.iter().map(profile).collect(),
         active: active.map(|a| a.id.clone()),
         state,
+        kill_switch: barrier.up,
+        blocked,
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::UdpSocket;
 
     const CONF: &str = "[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.0.0.2/24\n[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nEndpoint = 1.2.3.4:51820\nAllowedIPs = 10.0.0.0/24\n";
 
@@ -826,6 +965,7 @@ mod tests {
             s.set_iface(i);
             s.set_dns("box0", LinkKind::Ethernet, vec![[192, 168, 50, 1].into()]);
         }
+        prepare(&shared);
         let runner = shared.clone();
         std::thread::spawn(move || run(runner));
         let wait = |what: &str, f: &dyn Fn(&VpnStatus) -> bool| {
@@ -932,5 +1072,207 @@ mod tests {
         });
         assert!(ping("198.51.100.1"), "still reached directly");
         assert_eq!(resolv(), "nameserver 192.168.50.1\n");
+    }
+
+    /// What leaves box0 that the kill switch should have kept in: packets
+    /// to anything but the server and the local network, and DNS requests.
+    #[derive(Default)]
+    struct Leaks {
+        direct: std::sync::atomic::AtomicUsize,
+        names: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Leaks {
+        fn take(&self) -> (usize, usize) {
+            use std::sync::atomic::Ordering::SeqCst;
+            (self.direct.swap(0, SeqCst), self.names.swap(0, SeqCst))
+        }
+
+        /// Watch every packet box0 sends, from now on.
+        fn watch() -> std::sync::Arc<Self> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let all = (libc::ETH_P_ALL as u16).to_be();
+            let fd = unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_RAW, all as i32) };
+            assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+            let leaks = std::sync::Arc::new(Self::default());
+            let out = leaks.clone();
+            std::thread::spawn(move || loop {
+                let mut b = [0u8; 2048];
+                let mut from: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
+                let mut len = std::mem::size_of_val(&from) as u32;
+                let n = unsafe {
+                    let from = &mut from as *mut _ as *mut libc::sockaddr;
+                    libc::recvfrom(fd, b.as_mut_ptr().cast(), b.len(), 0, from, &mut len)
+                };
+                // IPv4 over Ethernet, sent by us, not on wg0 or lo.
+                let sent = from.sll_pkttype == libc::PACKET_OUTGOING;
+                let box0 = Some(from.sll_ifindex as u32) == wg::index("box0");
+                if n < 38 || !sent || !box0 || b[12..14] != [8, 0] {
+                    continue;
+                }
+                let to = Ipv4Addr::new(b[30], b[31], b[32], b[33]);
+                let local = to.octets()[..3] == [192, 168, 50];
+                if b[23] == 17 && b[36..38] == 53u16.to_be_bytes() {
+                    out.names.fetch_add(1, SeqCst);
+                } else if !local && !to.is_multicast() && to != Ipv4Addr::new(198, 51, 100, 1) {
+                    out.direct.fetch_add(1, SeqCst);
+                }
+            });
+            leaks
+        }
+    }
+
+    /// The kill switch: an app sends to the internet all along, and every
+    /// packet that leaves the box is looked at. Run by tools/vpn-test.sh;
+    /// about 5 minutes (a server that vanishes takes 200 s to be missed).
+    #[test]
+    #[ignore = "run by tools/vpn-test.sh"]
+    fn kill_switch() {
+        let sh = |cmd: &str| {
+            let r = std::process::Command::new("sh").args(["-c", cmd]).status();
+            assert!(r.unwrap().success(), "{cmd}");
+        };
+        let server = std::env::var("VPN_SERVER_PID").unwrap();
+        let server = |cmd: &str| sh(&format!("nsenter -t {server} -n {cmd}"));
+        let conf = std::env::var("VPN_CONF").unwrap();
+        let shared = Shared::default();
+        let link = |up: bool| {
+            if !up {
+                let mut s = shared.lock().unwrap();
+                s.remove_iface("box0");
+                s.set_dns("box0", LinkKind::Ethernet, vec![]);
+                return;
+            }
+            let mut i = iface(
+                "box0",
+                LinkKind::Ethernet,
+                LinkState::Connected,
+                "192.168.50.2",
+            );
+            i.ipv4.as_mut().unwrap().gateway = Some("192.168.50.1".into());
+            let mut s = shared.lock().unwrap();
+            s.set_dns("box0", LinkKind::Ethernet, vec![[192, 168, 50, 1].into()]);
+            s.set_iface(i);
+        };
+        let wait = |what: &str, secs: u64, f: &dyn Fn(&VpnStatus) -> bool| {
+            let end = Instant::now() + Duration::from_secs(secs);
+            loop {
+                let v = shared.lock().unwrap().status.vpn.clone();
+                if v.as_ref().is_some_and(f) {
+                    return;
+                }
+                assert!(Instant::now() < end, "{what}: {v:?}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let connected = |v: &VpnStatus| v.state == VpnState::Connected;
+        let failed = |v: &VpnStatus| matches!(v.state, VpnState::Failed { .. });
+        let pause = || std::thread::sleep(Duration::from_secs(1));
+        let set = |f: fn(&mut tvos_settings::Settings, String), id: &str| {
+            let id = id.to_string();
+            let r = tvos_settings::Store::open().update(move |s| f(s, id.clone()));
+            r.unwrap()
+        };
+
+        // The box is off: no address yet. It starts with this VPN.
+        sh("ip route del default; ip addr flush dev box0");
+        let id = save(&dir(), "Test", &conf).unwrap();
+        set(
+            |s, id| {
+                s.vpn_at_startup = Some(id.clone());
+                s.vpn_kill_switch = vec![id];
+            },
+            &id,
+        );
+        let leaks = Leaks::watch();
+        std::thread::spawn(|| {
+            let s = UdpSocket::bind("0.0.0.0:0").unwrap();
+            loop {
+                let _ = s.send_to(b"app", "192.0.2.80:9");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+
+        // Startup: the network comes before the tunnel, and nothing leaves.
+        prepare(&shared);
+        let plug = "ip addr add 192.168.50.2/24 dev box0 && ip route add default via 192.168.50.1 metric 100";
+        sh(plug);
+        link(true);
+        pause();
+        assert_eq!(leaks.take(), (0, 0), "at startup");
+        let lookup = || ("app.example", 80).to_socket_addrs().is_ok();
+        assert!(!lookup());
+        assert_eq!(leaks.take(), (0, 0), "no name either");
+        let runner = shared.clone();
+        std::thread::spawn(move || run(runner));
+        wait("connected", 30, &connected);
+        pause();
+        assert_eq!(leaks.take(), (0, 0), "connecting");
+        sh("ping -c1 -W2 203.0.113.9 >/dev/null");
+
+        // The cable is pulled, and plugged back.
+        sh("ip link set box0 down");
+        link(false);
+        wait("no network", 10, &|v| v.state == VpnState::NoNetwork);
+        sh("ip link set box0 up && ip route add default via 192.168.50.1 metric 100");
+        link(true);
+        wait("connected again", 40, &connected);
+        pause();
+        assert_eq!(leaks.take(), (0, 0), "cable");
+
+        // netd is restarted: the next one finds the barrier, and the tunnel
+        // of the one before goes.
+        prepare(&Shared::default());
+        pause();
+        assert_eq!(leaks.take(), (0, 0), "netd restarted");
+        wake();
+        wait("missed", 40, &|v| !connected(v));
+        wait("made again", 60, &connected);
+        assert_eq!(leaks.take(), (0, 0), "made again");
+
+        // The server vanishes: blocked, but not the local network.
+        server("ip link set wgs down");
+        wait("the server is missed", 260, &failed);
+        wait("blocked", 1, &|v| v.blocked == VpnBlocked::Internet);
+        pause();
+        assert!(!lookup());
+        assert_eq!(leaks.take(), (0, 0), "server gone");
+        sh("ping -c1 -W2 192.168.50.1 >/dev/null");
+        server("ip link set wgs up");
+        wait("back by itself", 70, &connected);
+        wait("unblocked", 1, &|v| v.blocked == VpnBlocked::Nothing);
+        assert_eq!(leaks.take(), (0, 0), "server back");
+
+        // A server with a name: only its resolution gets out.
+        let named = VpnChanges {
+            endpoint: Some("vpn.example:51820".into()),
+            ..Default::default()
+        };
+        change(&dir(), &id, named).unwrap();
+        wake();
+        wait("no such name", 40, &failed);
+        let (direct, names) = leaks.take();
+        assert_eq!(direct, 0, "resolving");
+        assert!(names > 0, "its name was asked");
+        assert!(!lookup());
+        assert_eq!(leaks.take(), (0, 0), "the window is closed again");
+
+        // Without the kill switch, the same traffic does get out: the
+        // checks above do see it.
+        set(|s, _| s.vpn_kill_switch.clear(), &id);
+        wait("no kill switch", 10, &|v| !v.kill_switch);
+        pause();
+        assert!(leaks.take().0 > 0, "directly, as chosen");
+        // Turned off with the kill switch on: nothing is blocked either.
+        set(|s, id| s.vpn_kill_switch = vec![id], &id);
+        wait("kill switch", 10, &|v| v.kill_switch);
+        pause();
+        leaks.take();
+        pause();
+        assert_eq!(leaks.take().0, 0, "on again");
+        set(|s, _| s.vpn_active = None, &id);
+        wait("off", 40, &|v| v.state == VpnState::Off);
+        pause();
+        assert!(leaks.take().0 > 0, "the VPN is off");
     }
 }

@@ -409,7 +409,8 @@ fn read_file(path: &Path) -> Result<String, String> {
 
 /// "Everything", or the networks.
 fn routes_label(routes: &[String]) -> String {
-    if routes.iter().any(|r| r == "0.0.0.0/0") {
+    let has = |n: &str| routes.iter().any(|r| r == n);
+    if has("0.0.0.0/0") || (has("0.0.0.0/1") && has("128.0.0.0/1")) {
         return "Everything".into();
     }
     match routes {
@@ -491,11 +492,17 @@ impl Settings {
         let s = self
             .vpn_status()
             .filter(|s| s.active.as_deref() == Some(id));
+        // What the kill switch blocks meanwhile.
+        let blocked = match s.map_or(VpnBlocked::Nothing, |s| s.blocked) {
+            VpnBlocked::Nothing => None,
+            VpnBlocked::Networks => Some("Its networks are blocked until it connects."),
+            VpnBlocked::Internet => Some("The internet is blocked until it connects."),
+        };
         match (on, s.map(|s| &s.state)) {
             (false, None | Some(VpnState::Off)) => ("Off", tone::NORMAL, None),
             (false, _) => ("Disconnecting…", tone::NORMAL, None),
             (true, None | Some(VpnState::Off | VpnState::Connecting)) => {
-                ("Connecting…", tone::NORMAL, None)
+                ("Connecting…", tone::NORMAL, blocked.map(Into::into))
             }
             (true, Some(VpnState::NoNetwork)) => (
                 "No network",
@@ -504,11 +511,18 @@ impl Settings {
             ),
             (true, Some(VpnState::Connected)) => ("Connected", tone::SUCCESS, None),
             (true, Some(VpnState::Failed { message })) => (
-                "Not connected",
+                if blocked.is_some() {
+                    "Blocked"
+                } else {
+                    "Not connected"
+                },
                 tone::WARNING,
-                Some(format!(
-                    "{message}. The box keeps trying; meanwhile nothing goes through the VPN."
-                )),
+                Some(match blocked {
+                    Some(b) => format!("{message}. {b} The box keeps trying."),
+                    None => format!(
+                        "{message}. The box keeps trying; meanwhile nothing goes through the VPN."
+                    ),
+                }),
             ),
         }
     }
@@ -708,6 +722,8 @@ impl Settings {
             None => "Off: after a restart, it is used only once you turn it on.".into(),
         }
         .into();
+        let at_startup = r.on;
+        self.kill_switch_row(p, at_startup, rows);
         let r = rows.push(RowId::VpnEdit(id.into()), "Edit", "");
         r.kind = kind::ACTION;
         r.description = "Its name, server, networks, DNS and keys.".into();
@@ -724,6 +740,36 @@ impl Settings {
         r.kind = kind::ACTION;
         r.tone = tone::DANGER;
         r.description = "Deletes its keys from the box.".into();
+    }
+
+    fn kill_switch_row(&self, p: &VpnProfile, at_startup: bool, rows: &mut Rows) {
+        let on = self.store.get().vpn_kill_switch.contains(&p.id);
+        let what = match routes_label(&p.routes).as_str() {
+            "Everything" => "the internet is blocked",
+            _ => "its networks are blocked",
+        };
+        // netd took this VPN up but couldn't set it: never let it look safe.
+        let missing = on
+            && self.vpn_status().is_some_and(|s| {
+                s.active.as_ref() == Some(&p.id) && s.state != VpnState::Off && !s.kill_switch
+            });
+        let r = rows.push(RowId::VpnKillSwitch(p.id.clone()), "Kill switch", "");
+        r.kind = kind::SWITCH;
+        r.on = on;
+        r.description = match (on, at_startup) {
+            _ if missing => "The box couldn't set it: traffic may go out directly.".into(),
+            (false, _) => "Off: if the VPN drops, the box goes out directly.".into(),
+            (true, true) => {
+                format!("If the VPN drops, {what} until it's back. Your local network still works.")
+            }
+            (true, false) => format!(
+                "If the VPN drops, {what} until it's back. After a restart, only once you use this VPN."
+            ),
+        }
+        .into();
+        if missing {
+            r.tone = tone::WARNING;
+        }
     }
 
     fn vpn_stats_rows(&self, id: &str, rows: &mut Rows) {
@@ -864,6 +910,17 @@ impl Settings {
                     s.vpn_at_startup = match &s.vpn_at_startup {
                         Some(a) if *a == id => None,
                         _ => Some(id.clone()),
+                    }
+                })
+            }
+            RowId::VpnKillSwitch(id) => {
+                return self.store.update(move |s| {
+                    let on = &mut s.vpn_kill_switch;
+                    match on.iter().position(|x| *x == id) {
+                        Some(i) => {
+                            on.remove(i);
+                        }
+                        None => on.push(id.clone()),
                     }
                 })
             }
@@ -1043,6 +1100,7 @@ impl Settings {
             if s.vpn_at_startup.as_ref() == Some(&id) {
                 s.vpn_at_startup = None;
             }
+            s.vpn_kill_switch.retain(|x| *x != id);
         })
     }
 

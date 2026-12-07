@@ -1136,6 +1136,14 @@ impl Shell {
             .is_some_and(|v| v.state == VpnState::Connected)
     }
 
+    /// The VPN's kill switch blocks the internet until it connects.
+    fn vpn_blocked(&self) -> bool {
+        self.net
+            .as_ref()
+            .and_then(|n| n.vpn.as_ref())
+            .is_some_and(|v| v.blocked == VpnBlocked::Internet)
+    }
+
     fn quick_tiles(&self, ui: &AppWindow, audio: &AudioPage) -> Vec<QuickTileData> {
         let connected = self.net.as_ref().and_then(|n| {
             n.interfaces
@@ -1169,6 +1177,8 @@ impl Shell {
         };
         let net_value = if self.vpn_connected() {
             format!("{net_value} · VPN")
+        } else if self.vpn_blocked() {
+            "Blocked by VPN".to_string()
         } else {
             net_value
         };
@@ -1528,6 +1538,7 @@ impl Shell {
             &ui,
         ));
         ui.set_vpn_connected(self.vpn_connected());
+        ui.set_vpn_blocked(self.vpn_blocked());
 
         // Home and All apps (their list is filled once, in `new`)
         ui.set_home_zone(n.home_zone.index());

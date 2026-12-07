@@ -729,7 +729,7 @@ try:
     q.shot("20d-vpn-connected")
     # Edit it: its row (above Add a VPN), Edit, Name: an x more.
     at = mark()
-    q.key("up", "ret", "down", "down")  # Use this VPN, Connect at startup, [Edit]
+    q.key("up", "ret", "down", "down", "down")  # Use this VPN, Connect at startup, Kill switch, [Edit]
     time.sleep(0.5)
     q.shot("20e-vpn-saved")
     q.key("ret", "ret")

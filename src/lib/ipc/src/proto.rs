@@ -710,6 +710,23 @@ pub struct VpnStatus {
     /// The one in use (the `vpn_active` setting, as netd applied it).
     pub active: Option<String>,
     pub state: VpnState,
+    /// Its kill switch is in place.
+    #[serde(default)]
+    pub kill_switch: bool,
+    /// What that blocks now.
+    #[serde(default)]
+    pub blocked: VpnBlocked,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VpnBlocked {
+    #[default]
+    Nothing,
+    /// The networks that should go through the VPN.
+    Networks,
+    /// Everything but the local network.
+    Internet,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
