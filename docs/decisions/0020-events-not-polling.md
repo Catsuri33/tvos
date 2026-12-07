@@ -14,6 +14,8 @@ reports while playing).
 |---|---|---|
 | btd | BlueZ's adapter and devices | `tvos_dbus::Follower`: `InterfacesAdded` / `InterfacesRemoved` / `PropertiesChanged`, one full read at start and when bluetoothd restarts (`NameOwnerChanged`) |
 | netd | iwd's station and networks | the same follower; `GetOrderedNetworks` asked again on each change (iwd has no signal-strength property) |
+| netd | the VPN's handshakes | no event exists: a look when the next one is due, at most every 2 s for the first 20 s, then about every 3 minutes, only while a VPN is on (decision 0032) |
+| Settings | the VPN's statistics | no event exists: read every 2 s, only while their page is open (decision 0032) |
 | audiod | sound cards; jacks and HDMI ELD; Bluetooth sinks | kernel uevents (`sound`); ALSA control events (`SNDRV_CTL_IOCTL_SUBSCRIBE_EVENTS`); the follower on bluez-alsa |
 | cecd | adapters; its own addresses; the TV's EDID for a Pulse-Eight | uevents (`cec`, `tty`, `drm`); the CEC device's events (`CEC_DQEVENT`) |
 | every reader of the settings | the settings file | inotify on its directory (`tvos_settings::Reader::watched`) |

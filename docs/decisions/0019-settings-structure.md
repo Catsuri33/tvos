@@ -4,7 +4,7 @@
 do, not the subsystem behind it, and each setting appears in exactly one
 place. In order, most used first:
 
-1. **Network & internet**: Wi-Fi, Ethernet, connection details.
+1. **Network & internet**: Wi-Fi, Ethernet, connection details, VPN (a page of its own).
 2. **Display**: Picture (Resolution, Refresh rate), Video (HDR, Tone
    mapping, Match content frame rate), TV (what the TV reports, HDMI-CEC,
    Wake switches TV input).

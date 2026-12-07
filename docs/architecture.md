@@ -26,7 +26,8 @@ settings we control; own the code wherever policy lives.
  shell     player    netd      btd       devd     audiod     cecd
  KMS+evdev FFmpeg,   DHCPv4,   pairing,  netlink, outputs,  /dev/cec*
  Slint UI  clock,    Wi-Fi     agent     USB,     ELD,      remote
- present   ALSA      (iwd)     (BlueZ)   drives   bluealsa  keys
+ present   ALSA      (iwd),    (BlueZ)   drives   bluealsa  keys
+                     WireGuard
    ▲  ▲       │         │         │         │        │         │
    │  └───────┴─────────┴─────────┴─────────┴────────┴─────────┘
    │        JSON lines over Unix sockets in /run/tvos

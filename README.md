@@ -98,7 +98,7 @@ PC's boot menu, often F12, F10 or Esc.
 | **Playback** | One FFmpeg-based player with our own clock and A/V sync; audio and subtitle track choice ([0003](docs/decisions/0003-player.md)); seeking moves the playhead first, with the app's trickplay pictures above it ([0030](docs/decisions/0030-seeking-and-trickplay.md)) |
 | **Files** | FAT32, exFAT, NTFS and ext4, on USB and internal drives, mounted read-only ([0008](docs/decisions/0008-user-drives.md)) |
 | **Input** | Remotes, keyboards and game controllers over USB ([0005](docs/decisions/0005-usb-devices.md), [0018](docs/decisions/0018-input-devices.md)) or Bluetooth ([0011](docs/decisions/0011-bluetooth.md)); the TV's own remote through HDMI-CEC |
-| **Network** | Ethernet, and, on the `intel` board, Wi-Fi with WPA2/WPA3 Personal ([0009](docs/decisions/0009-wifi.md)) |
+| **Network** | Ethernet, and, on the `intel` board, Wi-Fi with WPA2/WPA3 Personal ([0009](docs/decisions/0009-wifi.md)); WireGuard VPN, from a file on a USB drive or typed in ([0032](docs/decisions/0032-wireguard.md)) |
 | **Interface** | Made for a D-pad at three metres; Home, Quick settings with notifications, and Diagnostics showing what the TV and audio devices report |
 | **Apps** | Each app its own process drawing its own UI, with the system's player, rows on Home and links between apps; Files, Settings and the App Store come with the system, the others live in their own repositories; data kept in LocalStorage and CacheStorage, emptied when the disk runs short ([0022](docs/decisions/0022-apps.md), [0031](docs/decisions/0031-app-storage.md), [docs/apps](docs/apps/)) |
 | **App Store** | Installs, updates and removes apps from repositories: [tvos-repo.toml](tvos-repo.toml), the official one, and those the viewer adds; each app from its latest GitHub release, checked with its SHA-256 ([0028](docs/decisions/0028-app-store-repositories.md), [0029](docs/decisions/0029-app-packages.md)) |
@@ -110,8 +110,9 @@ PC's boot menu, often F12, F10 or Esc.
   profiles, a photo viewer. Home's featured titles are a fixed list
   ([0016](docs/decisions/0016-home-featured.md)).
 - **Playback:** picture subtitles in separate files (`.sup`, `.idx`/`.sub`).
-- **Connectivity:** Enterprise Wi-Fi, anything that uses a Bluetooth
-  headset's microphone (the profile is there, off), Bluetooth LE Audio.
+- **Connectivity:** IPv6, OpenVPN, Tailscale, a VPN kill switch, Enterprise
+  Wi-Fi, anything that uses a Bluetooth headset's microphone (the profile is
+  there, off), Bluetooth LE Audio.
 - **System:** updates, UI sounds, Raspberry Pi 5.
 
 ## Controls
@@ -143,7 +144,7 @@ flowchart TD
     init --> shell["shell: display, input, UI"]
     init --> player["player: FFmpeg, clock, A/V sync"]
     init --> audiod["audiod: audio outputs"]
-    init --> netd["netd: Ethernet, Wi-Fi"]
+    init --> netd["netd: Ethernet, Wi-Fi, VPN"]
     init --> btd["btd: Bluetooth"]
     init --> devd["devd: USB, drives"]
     init --> cecd["cecd: HDMI-CEC"]
@@ -214,6 +215,7 @@ src/         Rust workspace
   bin/       init, shell, player, netd, btd, devd, audiod, cecd
   apps/      the system's apps: files, settings, catalog
   lib/       display, media, av, alsa, dbus, input, ipc, http, policy, settings,
+             wireguard,
              app (the app SDK, with the design system's .slint files), app-build
   ui/        the shell's .slint screens
 examples/    an app built outside the workspace
