@@ -1,0 +1,18 @@
+[package]
+name = "tvos-oci"
+description = "Fetching OCI artifacts, from a registry or an OCI image layout, with every digest checked (decision 0035)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+sha2 = "0.10"
+# The registry protocol and its token auth: not ours to write (the plan).
+# Async; driven from a current-thread runtime of its own, so the rest of
+# TV OS stays blocking (decision 0020).
+oci-client = { version = "0.18", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+futures-util = { version = "0.3", default-features = false }

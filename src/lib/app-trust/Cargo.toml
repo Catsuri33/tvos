@@ -1,0 +1,23 @@
+[package]
+name = "tvos-app-trust"
+description = "cosign signatures of OCI apps, checked with the keys of the app repository (decision 0036)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Making signatures: tests, tvos-appctl's test fixtures. A box never signs.
+signing = ["p256/arithmetic", "dep:rand_core"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pem", "std"] }
+sha2 = "0.10"
+base64 = "0.22"
+subtle = "2"
+rand_core = { version = "0.6", features = ["getrandom"], optional = true }
+
+[dev-dependencies]
+rand_core = { version = "0.6", features = ["getrandom"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pem", "std", "arithmetic"] }

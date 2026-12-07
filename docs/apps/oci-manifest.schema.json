@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/RichardDorian/tvos/docs/apps/oci-manifest.schema.json",
+  "title": "TV OS app manifest (OCI config blob, application/vnd.tvos.app.config.v1+json)",
+  "description": "Decision 0035. tvos-app-manifest is the reference: it also checks what JSON Schema can't (no duplicate permissions, media:ro and :rw together).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "version", "name", "entrypoint", "arch", "min_api", "limits"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128,
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "entrypoint": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "prefixItems": [{ "type": "string", "pattern": "^/[!-~]+$", "maxLength": 255 }],
+      "items": { "type": "string", "maxLength": 4096 }
+    },
+    "env": {
+      "type": "object",
+      "maxProperties": 64,
+      "propertyNames": { "pattern": "^(?!TVOS_|LD_|PATH$|HOME$)[A-Z_][A-Z0-9_]{0,63}$" },
+      "additionalProperties": { "type": "string", "maxLength": 4096 }
+    },
+    "arch": { "enum": ["x86_64", "aarch64"] },
+    "min_api": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ui": { "const": 1 },
+        "lifecycle": { "const": 1 },
+        "storage": { "const": 1 }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": ["ui", "lifecycle", "storage.shared.media:ro", "storage.shared.media:rw", "network"]
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["memory_mib", "pids"],
+      "properties": {
+        "memory_mib": { "type": "integer", "minimum": 16, "maximum": 2048 },
+        "pids": { "type": "integer", "minimum": 8, "maximum": 1024 }
+      }
+    },
+    "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+    "mono": { "type": "string", "minLength": 2, "maxLength": 2 },
+    "banner": { "type": "string", "pattern": "^[!-~]+$", "maxLength": 255 },
+    "icon": { "type": "string", "pattern": "^[!-~]+$", "maxLength": 255 },
+    "handles": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+    }
+  }
+}
