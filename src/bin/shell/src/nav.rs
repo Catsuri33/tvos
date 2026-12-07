@@ -82,6 +82,8 @@ pub enum PlayerButton {
     Audio,
     Chapters,
     Info,
+    /// Live TV behind live: back to it (no panel).
+    Live,
 }
 
 impl PlayerButton {
@@ -166,6 +168,9 @@ pub struct Counts {
     /// Live TV plays (decision 0034): the channels zapped through, and the
     /// one on.
     pub live: Option<(usize, usize)>,
+    /// Live TV can be paused: whether it is paused or behind live (None:
+    /// it can't be).
+    pub live_shift: Option<bool>,
 }
 
 /// Side effects requested by navigation.
@@ -966,14 +971,18 @@ impl Nav {
 
     /// Live TV in the player (decision 0034): the channel keys zap, OK and
     /// Guide open the channel list, Left, Right and Info bring the banner
-    /// (the controls: what is on, what is next). There is no pausing or
-    /// seeking live yet. Up and Down are the player's (Up to its buttons:
-    /// subtitles, audio, info), Back still stops. `None`: the player's own
-    /// keys decide.
+    /// (the controls: what is on, what is next). A channel that can be
+    /// paused (`shift`: Some, true while paused or behind live) takes the
+    /// play and pause keys, and Left and Right move in what is kept, as for
+    /// a file; OK plays or pauses while it isn't live, and seeks while
+    /// moving. Up and Down are the player's (Up to its buttons: subtitles,
+    /// audio, info), Back still stops. `None`: the player's own keys decide.
     fn handle_live(
         &mut self,
         action: Action,
         (channels, on): (usize, usize),
+        shift: Option<bool>,
+        scrubbing: bool,
     ) -> Option<Vec<Effect>> {
         if let Some(i) = self.live_guide {
             return Some(match action {
@@ -1019,7 +1028,20 @@ impl Nav {
             return None;
         }
         Some(match action {
-            Action::Ok if channels > 0 => open_guide(self),
+            Action::Ok | Action::Back if scrubbing => return None,
+            Action::Ok if channels > 0 && shift != Some(true) => open_guide(self),
+            Action::Ok
+            | Action::Left
+            | Action::Right
+            | Action::PlayPause
+            | Action::Play
+            | Action::Pause
+            | Action::Rewind
+            | Action::FastForward
+                if shift.is_some() =>
+            {
+                return None
+            }
             Action::Left
             | Action::Right
             | Action::Info
@@ -1040,7 +1062,7 @@ impl Nav {
     /// Back closes it). Play and pause keys work everywhere.
     fn handle_player(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
         if let Some(live) = c.live {
-            if let Some(effects) = self.handle_live(action, live) {
+            if let Some(effects) = self.handle_live(action, live, c.live_shift, c.scrubbing) {
                 return effects;
             }
         }
@@ -1129,6 +1151,12 @@ impl Nav {
             }
             Action::Left | Action::Right => {
                 match neighbour(b, if action == Action::Left { -1 } else { 1 }) {
+                    // Go to live has no panel: its button, panels closed.
+                    Some(PlayerButton::Live) => {
+                        self.close_player_panel();
+                        self.player_button = Some(PlayerButton::Live);
+                        vec![Effect::Moved]
+                    }
                     Some(n) => vec![Effect::PlayerPanel(n)],
                     None => vec![],
                 }
@@ -1183,6 +1211,7 @@ mod tests {
             keyboard: keyboard::rows(keyboard::Page::Letters, false),
             keyboard_symbols: false,
             live: None,
+            live_shift: None,
         }
     }
 
@@ -1428,7 +1457,7 @@ mod tests {
         assert_eq!(
             n.handle(Action::PlayPause, &c),
             vec![Effect::PlayerControls],
-            "no pausing live yet"
+            "a channel that can't be paused"
         );
         // OK: the list, on the channel that is on.
         n.handle(Action::Ok, &c);
@@ -1452,6 +1481,50 @@ mod tests {
         assert_eq!(n.handle(Action::ChannelUp, &c), vec![Effect::Zap(1)]);
         assert_eq!(n.handle(Action::Down, &c), vec![Effect::Moved]);
         assert_eq!(n.handle(Action::Back, &c), vec![Effect::StopPlayback]);
+    }
+
+    #[test]
+    fn live_tv_that_can_be_paused_pauses_and_moves_in_what_is_kept() {
+        let mut n = booted();
+        n.open_player();
+        // At live: the play keys and Left and Right are the player's, OK
+        // still lists the channels.
+        let mut c = Counts {
+            live: Some((5, 2)),
+            live_shift: Some(false),
+            ..counts()
+        };
+        assert_eq!(n.handle(Action::PlayPause, &c), vec![Effect::PlayPause]);
+        assert_eq!(n.handle(Action::Pause, &c), vec![Effect::Pause]);
+        assert_eq!(n.handle(Action::Left, &c), vec![Effect::Seek(-10_000)]);
+        assert_eq!(n.handle(Action::Right, &c), vec![Effect::Seek(30_000)]);
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Moved]);
+        assert_eq!(n.live_guide, Some(2));
+        n.handle(Action::Back, &c);
+        // Moving: OK seeks there, Back leaves it.
+        c.scrubbing = true;
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::ScrubCommit]);
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::ScrubCancel]);
+        // Paused or behind live: OK plays or pauses.
+        c.scrubbing = false;
+        c.live_shift = Some(true);
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::PlayPause]);
+        assert_eq!(n.live_guide, None);
+        assert_eq!(n.handle(Action::ChannelUp, &c), vec![Effect::Zap(1)]);
+        // Go to live, first of the buttons: OK on it.
+        c.player_buttons.insert(0, PlayerButton::Live);
+        n.handle(Action::Up, &c);
+        assert_eq!(n.player_button, Some(PlayerButton::Live));
+        assert_eq!(
+            n.handle(Action::Ok, &c),
+            vec![Effect::PlayerPanel(PlayerButton::Live)]
+        );
+        // From a panel, Left onto it: no panel opens.
+        n.player_button = Some(PlayerButton::About);
+        n.open_player_panel(PlayerButton::About, 0);
+        assert_eq!(n.handle(Action::Left, &c), vec![Effect::Moved]);
+        assert_eq!(n.player_button, Some(PlayerButton::Live));
+        assert!(!n.player_panel);
     }
 
     #[test]

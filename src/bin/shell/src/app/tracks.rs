@@ -122,6 +122,10 @@ impl Shell {
             return vec![];
         };
         let mut out = Vec::new();
+        // Behind live: back to it, first.
+        if self.live_span().is_some_and(|(at, len)| at < len) {
+            out.push(PlayerButton::Live);
+        }
         if now.about.is_some() {
             out.push(PlayerButton::About);
         }
@@ -186,13 +190,16 @@ impl Shell {
                     })
                     .collect()
             }
-            PlayerButton::About | PlayerButton::Info => vec![],
+            PlayerButton::About | PlayerButton::Info | PlayerButton::Live => vec![],
         }
     }
 
     /// Open a button's panel: a list on the row in use, the others at the
     /// top.
     pub(super) fn open_panel(&mut self, b: PlayerButton) {
+        if b == PlayerButton::Live {
+            return self.go_live();
+        }
         let row = self
             .panel_lines(b)
             .iter()
@@ -254,7 +261,7 @@ impl Shell {
                 self.seek_to(start);
                 self.nav.close_player_panel();
             }
-            PlayerButton::About | PlayerButton::Info => {}
+            PlayerButton::About | PlayerButton::Info | PlayerButton::Live => {}
         }
     }
 

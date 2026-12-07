@@ -114,6 +114,19 @@ impl Shell {
     /// where it is being taken (else from where it plays), not past its
     /// ends; it seeks there once the viewer stops.
     pub(super) fn scrub(&mut self, delta: i64) {
+        // Live TV that is kept: within what is kept, its end being live
+        // (u64::MAX: live, however much more is kept by the time it seeks).
+        if let Some((at, len)) = self.live_span() {
+            let from = self.player.seeking.scrub.map_or(at, |s| s.to_ms).min(len);
+            let to = (from as i64).saturating_add(delta).max(0) as u64;
+            let to = if to >= len { u64::MAX } else { to };
+            self.player.seeking.scrub = Some(Scrub {
+                to_ms: to,
+                at: Instant::now() + SCRUB_COMMIT,
+            });
+            self.show_controls();
+            return;
+        }
         let Some(info) = &self.player.info else {
             self.show_controls();
             return;

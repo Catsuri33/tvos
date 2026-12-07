@@ -24,8 +24,8 @@ global Layout {
 
 // Button kinds, as the shell sends them.
 global Buttons {
-    out property <[string]> icons: [Icons.info, Icons.subtitles, Icons.waveform, Icons.chapters, Icons.more];
-    out property <[string]> titles: ["ABOUT", "SUBTITLES", "AUDIO", "CHAPTERS", "INFO"];
+    out property <[string]> icons: [Icons.info, Icons.subtitles, Icons.waveform, Icons.chapters, Icons.more, Icons.skip-forward];
+    out property <[string]> titles: ["ABOUT", "SUBTITLES", "AUDIO", "CHAPTERS", "INFO", "GO TO LIVE"];
 }
 
 // A panel's frame: dark glass with its title at the top.
@@ -446,7 +446,7 @@ export component PlayerScreen {
     in property <bool> playing;
     in property <bool> controls;
     // The buttons shown, left to right (0 About, 1 Subtitles, 2 Audio,
-    // 3 Chapters, 4 Info), the focused one (-1: the progress bar), and
+    // 3 Chapters, 4 Info, 5 Go to live), the focused one (-1: the progress bar), and
     // whether its panel is open.
     in property <[int]> buttons;
     in property <int> button-focus: -1;
@@ -480,6 +480,10 @@ export component PlayerScreen {
     in property <bool> live-guide-open;
     in property <[LiveRow]> live-rows;
     in property <int> live-guide-focus: -1;
+    // Paused live TV (time-shift): the bar is what is kept, the playhead
+    // in it, and the pill says how far behind live it plays ("" at live).
+    in property <bool> live-shift;
+    in property <string> live-behind;
     width: 1920px;
     height: 1080px;
 
@@ -577,19 +581,20 @@ export component PlayerScreen {
                 width: live-label.preferred-width + 44px;
                 height: 36px;
                 border-radius: 8px;
-                background: #E5484D;
+                // Behind live: grey, and how far behind.
+                background: root.live-behind == "" ? #E5484D : Theme.surface-3;
                 Rectangle {
                     x: 14px;
                     y: (parent.height - self.height) / 2;
                     width: 10px;
                     height: 10px;
                     border-radius: 5px;
-                    background: white;
+                    background: root.live-behind == "" ? white : Theme.text-3;
                 }
                 live-label := Text {
                     x: 32px;
                     height: parent.height;
-                    text: "LIVE";
+                    text: root.live-behind == "" ? "LIVE" : root.live-behind;
                     vertical-alignment: center;
                     color: white;
                     font-family: Theme.ui-font;
@@ -730,17 +735,17 @@ export component PlayerScreen {
             height: 40px;
             border-radius: 2px;
             background: Theme.focus;
-            // Live: nothing to seek to.
-            visible: root.button-focus < 0 && !root.live;
+            // Live: nothing to seek to, unless it is kept.
+            visible: root.button-focus < 0 && (!root.live || root.live-shift);
         }
         elapsed := HorizontalLayout {
             // Live: the programme's start, at the bar's start.
-            x: root.live ? Theme.margin-x : clamp(root.head-x - self.width / 2, Theme.margin-x, Layout.right - self.width);
+            x: root.live && !root.live-shift ? Theme.margin-x : clamp(root.head-x - self.width / 2, Theme.margin-x, Layout.right - self.width);
             y: 972px;
             width: self.preferred-width;
             height: 36px;
             spacing: 10px;
-            if !root.playing && !root.live: Icon {
+            if !root.playing && (!root.live || root.live-shift): Icon {
                 y: (parent.height - self.height) / 2;
                 data: Icons.pause;
                 filled: true;
@@ -761,6 +766,8 @@ export component PlayerScreen {
             width: self.preferred-width;
             height: 36px;
             spacing: 28px;
+            // Live, behind it: the time under the playhead wins near the end.
+            visible: !root.live-shift || elapsed.x + elapsed.width + 24px <= self.x;
             Text {
                 text: root.ends-at;
                 vertical-alignment: center;

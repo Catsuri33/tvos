@@ -235,3 +235,17 @@ fn live_tv_shows_its_channel_and_lists_the_others() {
     let p = render("live-list-tune", "boot live-demo ok down ok wait:300");
     assert_ne!(pixel(&p, 500, 366), FOCUS, "the list closed");
 }
+
+#[test]
+fn live_tv_paused_behind_live() {
+    // The pill is grey and says how far behind; the bar is what is kept,
+    // the playhead in it (329 s of 480 s), not at its end.
+    let p = render("live-paused", "boot live-demo-paused");
+    assert!(
+        find(&p, 716, [0xE5, 0x48, 0x4D]).is_none(),
+        "no red LIVE pill behind live"
+    );
+    let head = find(&p, 935, FOCUS).expect("the playhead");
+    assert!((1000..1400).contains(&head), "the playhead at {head}");
+    assert_ne!(pixel(&p, 1700, 944), FOCUS, "not filled to the end");
+}

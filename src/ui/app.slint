@@ -139,6 +139,8 @@ export component AppWindow inherits Window {
     in property <bool> player-live-guide-open;
     in property <[LiveRow]> player-live-rows;
     in property <int> player-live-guide-focus: -1;
+    in property <bool> player-live-shift;
+    in property <string> player-live-behind;
 
     in property <string> kb-title;
     in property <string> kb-subtitle;
@@ -313,6 +315,8 @@ export component AppWindow inherits Window {
                 live-guide-open: root.player-live-guide-open;
                 live-rows: root.player-live-rows;
                 live-guide-focus: root.player-live-guide-focus;
+                live-shift: root.player-live-shift;
+                live-behind: root.player-live-behind;
             }
         }
 

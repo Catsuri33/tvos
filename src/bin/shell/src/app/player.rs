@@ -57,6 +57,17 @@ pub(super) struct PlayerView {
     pub(super) title: u64,
     /// Seeking on the progress bar, and its pictures (decision 0030).
     pub(super) seeking: super::trickplay::ScrubView,
+    /// Live TV that can be paused: the player's last word on it.
+    pub(super) timeshift: Option<Timeshift>,
+}
+
+/// Live TV kept for pausing (`PlayerEvent::Timeshift`), in ms.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(super) struct Timeshift {
+    /// How far behind live it plays (0: live).
+    pub(super) behind_ms: u64,
+    /// How much is kept to move in.
+    pub(super) window_ms: u64,
 }
 
 /// One line of the player's information panel.
@@ -172,6 +183,7 @@ impl Shell {
         self.player.plane_refused = String::new();
         self.player.linger_secs = None;
         self.player.seeking.reset();
+        self.player.timeshift = None;
         // Never 0: events without an id aren't this title's.
         self.player.title = self.player.title.wrapping_add(1).max(1);
         // Frames are made at the screen's size, SDR until an HDR video opens.
@@ -241,10 +253,21 @@ impl Shell {
         self.player.poster.is_some()
     }
 
-    /// Go to `to_ms` in what plays (not past its end).
+    /// Go to `to_ms` in what plays (not past its end). Live TV that is
+    /// kept: `to_ms` in what is kept (its end: live).
     pub(super) fn seek_to(&mut self, to_ms: u64) {
         // Nothing to seek in until the title has opened.
         self.player.seeking.scrub = None;
+        if let Some((_, len)) = self.live_span() {
+            let behind_ms = len.saturating_sub(to_ms);
+            if let Some(t) = self.player.timeshift.as_mut() {
+                t.behind_ms = behind_ms;
+            }
+            self.services.player(PlayerCommand::SeekLive { behind_ms });
+            self.live_programmes_at_playhead();
+            self.show_controls();
+            return;
+        }
         if let Some(info) = &self.player.info {
             // A length of 0 is unknown (a stream): no end to stop at.
             let to = if info.duration_ms > 0 {
@@ -318,6 +341,7 @@ impl Shell {
         self.player.seeking.reset();
         self.player.state = None;
         self.player.info = None;
+        self.player.timeshift = None;
         self.live_stopped();
         self.nav.leave_player();
         if self.hdr_on {
@@ -418,6 +442,18 @@ impl Shell {
             PlayerEvent::Position { position_ms } => self.player.position_ms = position_ms,
             PlayerEvent::Frame => {}
             PlayerEvent::Tracks { audio, subtitle } => self.player.tracks = (audio, subtitle),
+            PlayerEvent::Timeshift {
+                behind_ms,
+                window_ms,
+            } => {
+                if self.live.session.is_some() && self.player.info.is_some() {
+                    self.player.timeshift = Some(Timeshift {
+                        behind_ms,
+                        window_ms,
+                    });
+                    self.live_programmes_at_playhead();
+                }
+            }
             // Live TV: the channel says it can't play, the viewer zaps on.
             PlayerEvent::Error { message } if self.live.session.is_some() => {
                 self.live_player_failed(message);

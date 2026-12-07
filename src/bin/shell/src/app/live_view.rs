@@ -101,6 +101,16 @@ impl Default for LiveView {
     }
 }
 
+/// "−2:31": how far behind live.
+fn behind_text(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 {
+        format!("−{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("−{}:{:02}", s / 60, s % 60)
+    }
+}
+
 /// How far into a programme `now` is, 0 to 1.
 fn elapsed(p: &Programme, now: i64) -> f32 {
     ((now - p.start) as f32 / (p.end - p.start).max(1) as f32).clamp(0.0, 1.0)
@@ -697,18 +707,58 @@ impl Shell {
         self.live.session.as_ref()?.error.as_deref()
     }
 
-    /// The programme on and the next, for the channel on; the player's
-    /// title and About follow. Whether they changed.
+    /// Live TV kept for pausing: where the playhead is in what is kept,
+    /// and its length (ms); at its end, it plays live.
+    pub(super) fn live_span(&self) -> Option<(u64, u64)> {
+        self.live.session.as_ref()?;
+        let t = self.player.timeshift?;
+        Some((t.window_ms.saturating_sub(t.behind_ms), t.window_ms))
+    }
+
+    /// Back to live (Go to live, or the end of what is kept), playing.
+    pub(super) fn go_live(&mut self) {
+        if let Some(t) = self.player.timeshift.as_mut() {
+            t.behind_ms = 0;
+        }
+        self.player.seeking.scrub = None;
+        self.services
+            .player(PlayerCommand::SeekLive { behind_ms: 0 });
+        if self.player.state != Some(PlaybackState::Playing) {
+            self.services.player(PlayerCommand::Play);
+        }
+        // Its button goes: back to the bar.
+        self.nav.player_button = None;
+        self.nav.close_player_panel();
+        self.live_programmes_at_playhead();
+        self.show_controls();
+    }
+
+    /// The wall time at the playhead: now, minus how far behind live.
+    fn live_playhead_time(&self) -> i64 {
+        let behind = self.player.timeshift.map_or(0, |t| t.behind_ms);
+        time::now() - (behind / 1000) as i64
+    }
+
+    /// The playhead moved (behind live, or back): the programme there.
+    pub(super) fn live_programmes_at_playhead(&mut self) {
+        if self.live_programmes() {
+            self.sync();
+        }
+    }
+
+    /// The programme on and the next, at the playhead (behind live, what
+    /// was on then), for the channel on; the player's title and About
+    /// follow. Whether they changed.
     fn live_programmes(&mut self) -> bool {
+        let t = self.live_playhead_time();
         let Some(s) = self.live.session.as_mut() else {
             return false;
         };
         let Some(c) = s.zap.get(s.at) else {
             return false;
         };
-        let t = time::now();
         let known = s.on.is_some() || s.next.is_some();
-        let due = s.on.as_ref().is_some_and(|p| t >= p.end)
+        let due = s.on.as_ref().is_some_and(|p| t >= p.end || t < p.start)
             || s.next.as_ref().is_some_and(|p| t >= p.start);
         if known && !due {
             return false;
@@ -747,9 +797,54 @@ impl Shell {
     }
 
     /// The player's time line while live: the programme's, from its start
-    /// to its end, filled up to now.
+    /// to its end, filled up to now. Paused or behind live (or moving the
+    /// playhead): what is kept, the playhead in it, the time it shows on
+    /// the left and how far behind live on the right.
     pub(super) fn sync_live_time(&self, ui: &AppWindow) {
         let Some(s) = &self.live.session else { return };
+        let span = self.live_span();
+        let shifted = span.is_some_and(|(at, len)| {
+            at < len
+                || self.player.state != Some(PlaybackState::Playing)
+                || self.player.seeking.scrub.is_some()
+        });
+        ui.set_player_live_shift(shifted);
+        ui.set_player_live_behind(
+            span.filter(|(at, len)| len - at >= 1000)
+                .map_or(String::new(), |(at, len)| behind_text(len - at))
+                .into(),
+        );
+        if let (true, Some((at, len))) = (shifted, span) {
+            let scrub = self.player.seeking.scrub.map(|s| s.to_ms.min(len));
+            let head = scrub.unwrap_or(at);
+            let frac = |ms: u64| (ms as f32 / len.max(1) as f32).clamp(0.0, 1.0);
+            ui.set_player_scrubbing(scrub.is_some());
+            ui.set_player_has_trick(false);
+            ui.set_player_head(if len == 0 { 1.0 } else { frac(head) });
+            ui.set_player_progress(if len == 0 { 1.0 } else { frac(at) });
+            // Under the playhead, the time it shows (Live at the end); on
+            // the right, how far behind live that is.
+            let head_behind = len.saturating_sub(head);
+            let at_end = head_behind < 1000;
+            ui.set_player_elapsed(
+                if at_end {
+                    "Live".to_string()
+                } else {
+                    time::hm(time::now() - (head_behind / 1000) as i64)
+                }
+                .into(),
+            );
+            ui.set_player_remaining(
+                if at_end {
+                    String::new()
+                } else {
+                    behind_text(head_behind)
+                }
+                .into(),
+            );
+            ui.set_player_ends_at("".into());
+            return;
+        }
         let now = time::now();
         let (progress, from, to, left) = match &s.on {
             Some(p) => (
@@ -965,6 +1060,19 @@ impl Shell {
         self.player.now = Some(self.live_now_playing());
         self.player.state = Some(PlaybackState::Playing);
         self.nav.open_player();
+        self.show_controls();
+        self.sync();
+    }
+
+    /// `live_demo`, paused 2:31 behind live with 8 minutes kept.
+    pub fn live_demo_paused(&mut self) {
+        self.live_demo();
+        self.player.timeshift = Some(super::player::Timeshift {
+            behind_ms: 151_000,
+            window_ms: 480_000,
+        });
+        self.player.state = Some(PlaybackState::Paused);
+        self.live_programmes();
         self.show_controls();
         self.sync();
     }

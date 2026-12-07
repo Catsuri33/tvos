@@ -511,6 +511,9 @@ impl Shell {
             keyboard: self.keyboard.rows(),
             keyboard_symbols: self.keyboard.symbols,
             live: self.live_counts(),
+            live_shift: self
+                .live_span()
+                .map(|(at, len)| at < len || self.player.state != Some(PlaybackState::Playing)),
         }
     }
 
@@ -1049,7 +1052,7 @@ impl Shell {
         let now = Instant::now();
         let on = |c: bool, t: Option<Instant>| t.filter(|_| c);
         let saver = self.store.get().screen_saver_minutes;
-        let playing = self.player.state == Some(PlaybackState::Playing);
+        let playing = self.watching();
         // The clock (and the notifications' times) at the next minute.
         let secs = unix_now().max(0) as u64;
         let minute = now + Duration::from_secs(60 - secs % 60) + Duration::from_millis(20);
@@ -1140,7 +1143,7 @@ impl Shell {
         }
         changed |= self.live_tick(now);
         let saver = self.store.get().screen_saver_minutes;
-        let playing = self.player.state == Some(PlaybackState::Playing);
+        let playing = self.watching();
         if saver > 0
             && !self.asleep
             && !playing
@@ -1316,6 +1319,16 @@ impl Shell {
                 })
                 .collect();
             update_model(&self.m_notifications, rows);
+        }
+    }
+
+    /// Something plays, or live TV is paused (what is kept would go with
+    /// the screen saver's wait): the screen saver waits.
+    fn watching(&self) -> bool {
+        match self.player.state {
+            Some(PlaybackState::Playing) => true,
+            Some(PlaybackState::Paused) => self.live_span().is_some(),
+            _ => false,
         }
     }
 
@@ -1505,6 +1518,7 @@ impl Shell {
             PlayerButton::Audio => 2,
             PlayerButton::Chapters => 3,
             PlayerButton::Info => 4,
+            PlayerButton::Live => 5,
         };
         update_model(&m.buttons, buttons.iter().map(|b| kind(*b)).collect());
         let focus = self
