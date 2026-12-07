@@ -10,7 +10,8 @@ Checks, in order:
      unanswered goes back by itself), Match content frame rate set to Off,
   3. Wi-Fi: the test access point (services.d/wifi-testbed.toml) is joined
      through the UI, the password typed on the keyboard and never logged,
-  4. Settings > System (the hardware clock followed; Advanced > Time server)
+  4. Settings > System (the hardware clock followed; Time zone;
+     Advanced > Time server)
      and Diagnostics, Quick settings,
   5. any USB keyboard and mouse hot-plugged over QMP is accepted (no
      allowlist): the keyboard drives the shell, the mouse is ignored,
@@ -446,6 +447,19 @@ try:
     qemu.stdin.write(b"\necho sys=$(date -u +%F) rtc=$(cat /sys/class/rtc/rtc0/date)\n")
     qemu.stdin.flush()
     check(wait_for(f"sys={today} rtc={today}", 5, at), "the system's clock and the hardware's are right")
+
+    # Time zone (after Version, Kernel and Uptime) > Europe > Amsterdam, the
+    # first: the shell's clock and every process started from now on.
+    at = mark()
+    q.key("down", "down", "down", "ret", *["down"] * 8, "ret")  # UTC, seven regions, [Europe]
+    time.sleep(0.5)
+    q.shot("07d-time-zone-europe")
+    q.key("ret")
+    time.sleep(1)
+    q.shot("07e-time-zone-chosen")
+    qemu.stdin.write(b"\necho zone=$(date +%Z) $(grep time_zone /data/settings.toml)\n")
+    qemu.stdin.flush()
+    check(wait_re(r'zone=CES?T time_zone = "Europe/Amsterdam"', 5, at), "Amsterdam's time is used")
 
     # Advanced (the last row) > Time server: one that doesn't answer is the
     # only one asked, then the test's own, then Auto again.

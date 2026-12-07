@@ -1,5 +1,6 @@
 use super::*;
 use tvos_app::TextLayout;
+use tvos_settings::zones;
 
 pub(super) const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Network & internet", "wifi"),
@@ -84,8 +85,10 @@ pub(super) enum RowId {
     RestartService(String),
     Restart,
     Poweroff,
-    /// Opens System > Advanced.
-    Advanced,
+    /// Opens a page of System.
+    System(SystemPage),
+    /// A time zone (`None`: UTC): uses it.
+    Zone(Option<String>),
     /// On it: the time server to type.
     TimeServer,
     /// An app in Settings > Apps (its id): opens its page.
@@ -721,9 +724,29 @@ impl Settings {
                 self.nav.open_sub_page();
                 Ok(())
             }
-            RowId::Advanced => {
+            RowId::System(page) => {
+                self.system_pages.truncate(self.nav.sub_depth());
+                self.system_pages.push(page);
                 self.nav.open_sub_page();
+                // On the zone in use, or the way to it.
+                let ids = self.build_rows(CAT_SYSTEM).2;
+                let zone = self.store.get().time_zone.clone();
+                let region = zone.as_deref().and_then(|z| z.split('/').next());
+                if let Some(i) = ids.iter().position(|id| match id {
+                    RowId::Zone(z) => *z == zone,
+                    RowId::System(SystemPage::Region(r)) => Some(r.as_str()) == region,
+                    _ => false,
+                }) {
+                    self.nav.settings_row = i;
+                }
                 Ok(())
+            }
+            RowId::Zone(zone) => {
+                // Chosen: back to System.
+                while self.nav.sub_depth() > 0 {
+                    self.nav.close_sub_page();
+                }
+                self.store.update(move |s| s.time_zone = zone.clone())
             }
             RowId::TimeServer => {
                 let request = TextRequest {
@@ -1580,6 +1603,16 @@ impl Settings {
             .unwrap_or(0.0) as u64;
         rows.info("Uptime", format!("{}h {:02}m", up / 3600, (up / 60) % 60));
 
+        let zone = self.store.get().time_zone.clone();
+        let r = rows.push(
+            RowId::System(SystemPage::Zones),
+            "Time zone",
+            zone.as_deref().map_or("UTC".into(), zones::city),
+        );
+        r.header = "CLOCK".into();
+        if zone.is_none() {
+            r.description = "Choose yours for the right time here.".into();
+        }
         if let Some(c) = self.net.as_ref().and_then(|n| n.clock.as_ref()) {
             let (value, what) = match (&c.server, &c.error) {
                 (Some(_), None) => ("Set from the network", String::new()),
@@ -1589,7 +1622,7 @@ impl Settings {
                     "If it is wrong, apps can't use secure (HTTPS) servers.".into(),
                 ),
             };
-            rows.info("Clock", value).description = what.into();
+            rows.info("Time", value).description = what.into();
         }
 
         let minutes = self.store.get().screen_saver_minutes;
@@ -1618,15 +1651,57 @@ impl Settings {
         r.kind = kind::ACTION;
         r.tone = tone::DANGER;
         // Last: nobody needs it every day.
-        let r = rows.push(RowId::Advanced, "Advanced", "");
+        let r = rows.push(RowId::System(SystemPage::Advanced), "Advanced", "");
         r.header = "MORE".into();
         r.description = "Time server".into();
         rows.finish()
     }
 
-    /// System > Advanced is open.
-    fn advanced_open(&self) -> bool {
-        self.nav.settings_cat == CAT_SYSTEM && self.nav.sub_depth() > 0
+    /// The page of System that is open, if one is.
+    fn system_page(&self) -> Option<SystemPage> {
+        let depth = self.nav.sub_depth();
+        (self.nav.settings_cat == CAT_SYSTEM && depth > 0)
+            .then(|| self.system_pages.get(depth - 1).cloned())
+            .flatten()
+    }
+
+    /// System > Time zone: the regions, and one region's cities.
+    fn zone_rows(&self, region: Option<&str>) -> (Vec<SettingRow>, Vec<RowId>) {
+        let mut rows = Rows::default();
+        let all = self.zones.get_or_init(zones::list);
+        let used = self.store.get().time_zone.clone();
+        let Some(region) = region else {
+            let r = rows.push(RowId::Zone(None), "UTC", "");
+            r.kind = kind::ACTION;
+            if used.is_none() {
+                r.value = "In use".into();
+                r.tone = tone::SUCCESS;
+            }
+            let mut regions: Vec<&str> = all.iter().map(|z| z.region()).collect();
+            regions.dedup();
+            for (i, name) in regions.into_iter().enumerate() {
+                let city = used
+                    .as_deref()
+                    .filter(|z| z.split('/').next() == Some(name))
+                    .map(zones::city);
+                let page = RowId::System(SystemPage::Region(name.into()));
+                let r = rows.push(page, name, city.unwrap_or_default());
+                if i == 0 {
+                    r.header = "REGIONS".into();
+                }
+            }
+            return rows.finish();
+        };
+        for z in all.iter().filter(|z| z.region() == region) {
+            let r = rows.push(RowId::Zone(Some(z.id.clone())), &z.city(), "");
+            r.kind = kind::ACTION;
+            r.description = z.country.as_str().into();
+            if used.as_ref() == Some(&z.id) {
+                r.value = "In use".into();
+                r.tone = tone::SUCCESS;
+            }
+        }
+        rows.finish()
     }
 
     /// System > Advanced: what hardly anyone needs to change.
@@ -1828,7 +1903,11 @@ impl Settings {
                 .map(|d| d.name.clone())
                 .unwrap_or(address),
             (_, Some(BtPage::Pair)) => "Pair a new device".into(),
-            _ if cat == CAT_SYSTEM && self.advanced_open() => "Advanced".into(),
+            _ if cat == CAT_SYSTEM && self.system_page().is_some() => match self.system_page() {
+                Some(SystemPage::Region(r)) => r,
+                Some(SystemPage::Zones) => "Time zone".into(),
+                _ => "Advanced".into(),
+            },
             _ if cat == CAT_APPS && self.app_sub_page().is_some() => self
                 .app_sub_page()
                 .and_then(|id| {
@@ -1891,8 +1970,12 @@ impl Settings {
                 self.service_rows(&mut rows);
                 rows.finish()
             }
-            CAT_SYSTEM if self.advanced_open() => self.advanced_rows(),
-            CAT_SYSTEM => self.system_rows(),
+            CAT_SYSTEM => match self.system_page() {
+                Some(SystemPage::Advanced) => self.advanced_rows(),
+                Some(SystemPage::Zones) => self.zone_rows(None),
+                Some(SystemPage::Region(r)) => self.zone_rows(Some(&r)),
+                None => self.system_rows(),
+            },
             CAT_APPS => match self.app_sub_page() {
                 Some(id) => self.app_page_rows(&id),
                 None => self.app_rows(&ui),

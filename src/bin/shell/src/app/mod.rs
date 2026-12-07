@@ -178,7 +178,7 @@ struct Notification {
     icon: Option<slint::Image>,
 }
 
-/// Local time (UTC on a box without tzdata).
+/// Local time, in the zone chosen (decision 0035).
 fn local_time(t: i64) -> libc::tm {
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&(t as libc::time_t), &mut tm) };
@@ -374,6 +374,7 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
 
 impl Shell {
     pub fn new(ui: &AppWindow, services: Services, host: Rc<dyn Host>, store: Store) -> Self {
+        tvos_settings::zones::apply(store.get().time_zone.as_deref());
         let s = Self {
             ui: ui.as_weak(),
             nav: Nav::new(),
@@ -990,8 +991,14 @@ impl Shell {
             Update::AppsInstalled => self.apps_reload(),
             Update::SettingsFile => {
                 // Another process (Settings) changed them.
+                let zone = self.store.get().time_zone.clone();
                 if !self.store.refresh() {
                     return;
+                }
+                if self.store.get().time_zone != zone {
+                    tvos_settings::zones::apply(self.store.get().time_zone.as_deref());
+                    // Their times too.
+                    self.notifications_shown = None;
                 }
                 self.home_changed();
             }
