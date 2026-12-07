@@ -1,4 +1,5 @@
 use super::*;
+use tvos_app::TextLayout;
 
 pub(super) const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Network & internet", "wifi"),
@@ -83,6 +84,10 @@ pub(super) enum RowId {
     RestartService(String),
     Restart,
     Poweroff,
+    /// Opens System > Advanced.
+    Advanced,
+    /// On it: the time server to type.
+    TimeServer,
     /// An app in Settings > Apps (its id): opens its page.
     App(String),
     /// On an app's page: empties its cache.
@@ -714,6 +719,24 @@ impl Settings {
             RowId::BtDevice(address) => {
                 self.bt_page = Some(BtPage::Device(address));
                 self.nav.open_sub_page();
+                Ok(())
+            }
+            RowId::Advanced => {
+                self.nav.open_sub_page();
+                Ok(())
+            }
+            RowId::TimeServer => {
+                let request = TextRequest {
+                    title: "Time server".into(),
+                    subtitle: "A name or an IPv4 address, with its port if it isn't 123".into(),
+                    initial: self.store.get().time_server.clone().unwrap_or_default(),
+                    max_len: 260,
+                    done_label: "Save".into(),
+                    empty_hint: "Empty: Auto".into(),
+                    layout: TextLayout::Address,
+                    ..Default::default()
+                };
+                self.ask_text(request, TextFor::TimeServer);
                 Ok(())
             }
             RowId::BtPairPage => {
@@ -1557,6 +1580,18 @@ impl Settings {
             .unwrap_or(0.0) as u64;
         rows.info("Uptime", format!("{}h {:02}m", up / 3600, (up / 60) % 60));
 
+        if let Some(c) = self.net.as_ref().and_then(|n| n.clock.as_ref()) {
+            let (value, what) = match (&c.server, &c.error) {
+                (Some(_), None) => ("Set from the network", String::new()),
+                (Some(_), Some(e)) => ("Set from the network", format!("Last try: {e}.")),
+                (None, _) => (
+                    "Not checked yet",
+                    "If it is wrong, apps can't use secure (HTTPS) servers.".into(),
+                ),
+            };
+            rows.info("Clock", value).description = what.into();
+        }
+
         let minutes = self.store.get().screen_saver_minutes;
         let saver = if minutes == 0 {
             "Never".to_string()
@@ -1582,6 +1617,42 @@ impl Settings {
         let r = rows.push(RowId::Poweroff, "Power off", "");
         r.kind = kind::ACTION;
         r.tone = tone::DANGER;
+        // Last: nobody needs it every day.
+        let r = rows.push(RowId::Advanced, "Advanced", "");
+        r.header = "MORE".into();
+        r.description = "Time server".into();
+        rows.finish()
+    }
+
+    /// System > Advanced is open.
+    fn advanced_open(&self) -> bool {
+        self.nav.settings_cat == CAT_SYSTEM && self.nav.sub_depth() > 0
+    }
+
+    /// System > Advanced: what hardly anyone needs to change.
+    fn advanced_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
+        let mut rows = Rows::default();
+        let chosen = self.store.get().time_server.clone();
+        let clock = self.net.as_ref().and_then(|n| n.clock.clone());
+        let r = rows.push(
+            RowId::TimeServer,
+            "Time server",
+            chosen.as_deref().unwrap_or("Auto"),
+        );
+        r.header = "CLOCK".into();
+        let which = match chosen {
+            Some(_) => "The only one asked for the time.",
+            None => "The router's if it gives one, else public ones.",
+        };
+        let result = match clock {
+            Some(ClockStatus { error: Some(e), .. }) => format!(" {e}."),
+            Some(ClockStatus {
+                server: Some(s), ..
+            }) => format!(" Set by {s}."),
+            Some(_) => " Not answered yet.".into(),
+            None => String::new(),
+        };
+        r.description = format!("{which}{result}").into();
         rows.finish()
     }
 
@@ -1757,6 +1828,7 @@ impl Settings {
                 .map(|d| d.name.clone())
                 .unwrap_or(address),
             (_, Some(BtPage::Pair)) => "Pair a new device".into(),
+            _ if cat == CAT_SYSTEM && self.advanced_open() => "Advanced".into(),
             _ if cat == CAT_APPS && self.app_sub_page().is_some() => self
                 .app_sub_page()
                 .and_then(|id| {
@@ -1819,6 +1891,7 @@ impl Settings {
                 self.service_rows(&mut rows);
                 rows.finish()
             }
+            CAT_SYSTEM if self.advanced_open() => self.advanced_rows(),
             CAT_SYSTEM => self.system_rows(),
             CAT_APPS => match self.app_sub_page() {
                 Some(id) => self.app_page_rows(&id),
