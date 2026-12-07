@@ -581,6 +581,30 @@ pub fn bt_lines(status: Option<&tvos_ipc::BtStatus>) -> Vec<Line> {
     out
 }
 
+pub fn battery_lines(list: &[tvos_ipc::Battery]) -> Vec<Line> {
+    let mut out: Vec<Line> = list
+        .iter()
+        .map(|b| {
+            let level = b.level.map_or("Unknown".into(), |l| l.label());
+            let mut l = line(&b.name, level);
+            l.description = join(&[
+                b.id.clone(),
+                format!("{:?}", b.kind),
+                if b.charging {
+                    "charging".into()
+                } else {
+                    String::new()
+                },
+            ]);
+            l
+        })
+        .collect();
+    if let Some(l) = out.first_mut() {
+        l.header = "BATTERIES".into();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
