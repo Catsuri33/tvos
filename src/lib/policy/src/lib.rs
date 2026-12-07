@@ -977,7 +977,7 @@ mod tests {
         );
         let all: Vec<String> = BT_CODECS.iter().map(|c| c.to_string()).collect();
         let args = p.bluealsa_args(true, &all).join(" ");
-        assert!(args.starts_with("-p a2dp-source "), "{args}");
+        assert!(args.starts_with("-p a2dp-source -p hfp-ag "), "{args}");
         assert!(
             args.contains("-c LDAC")
                 && args.contains("-c aptX-HD")
@@ -988,7 +988,7 @@ mod tests {
         // A bluealsa built with SBC only: no codec flag at all.
         assert_eq!(
             p.bluealsa_args(true, &["SBC".into()]),
-            vec!["-p", "a2dp-source"]
+            vec!["-p", "a2dp-source", "-p", "hfp-ag"]
         );
         let path = std::env::temp_dir().join(format!("bt-policy-{}.toml", std::process::id()));
         std::fs::write(
