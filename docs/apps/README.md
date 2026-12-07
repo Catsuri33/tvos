@@ -32,6 +32,19 @@ this workspace.
 | [Testing](testing.md) | Headless runs and screenshots |
 | [Protocol](protocol.md) | The messages under the API, for the curious |
 
+### Sandboxed apps (OCI, decisions 0035 to 0039)
+
+Apps installed from an OCI registry run in a container, reach the system
+only through Varlink APIs, and are signed with cosign. Being rolled out:
+the system's own apps stay as above for now.
+
+| Page | What it covers |
+|---|---|
+| [Quickstart](sdk-quickstart.md) | `tvos-sdk`: a surface, frames, events |
+| [System APIs](api.md) | `org.tvos.lifecycle.v1`, `ui.v1`, `storage.v1` |
+| [Publishing](oci-publishing.md) | The manifest, the payload, `oras push`, `cosign sign`, the repository's keys |
+| [Manifest schema](oci-manifest.schema.json) | JSON Schema of the app manifest |
+
 ## The life of an app
 
 1. The viewer opens it: its tile on Home or All apps, or a link it opens

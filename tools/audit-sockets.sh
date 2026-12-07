@@ -1,0 +1,32 @@
+#!/bin/sh
+# On a booted box (or the QEMU image's serial shell): the listening
+# sockets an app sharing the host network could reach (decision 0037).
+# Fails on an abstract Unix socket or a TCP/UDP listener not listed here.
+#
+#   sh /usr/share/tvos/audit-sockets.sh      (or pipe this file to sh)
+set -eu
+# Expected: nothing on TCP/UDP but DHCP's client, and no abstract sockets.
+ALLOWED_UDP="68"
+bad=0
+# /proc/net/unix: path column; '@' starts an abstract name. Listening = 01.
+awk 'NR > 1 && $6 == "01" && $8 ~ /^@/ { print $8 }' /proc/net/unix | sort -u | while read -r s; do
+    echo "FAIL abstract socket listening: $s"
+    echo x > /tmp/.audit-bad
+done
+for f in /proc/net/tcp /proc/net/tcp6; do
+    [ -f "$f" ] || continue
+    # State 0A = LISTEN; local port is hex after the colon.
+    awk 'NR > 1 && $4 == "0A" { split($2, a, ":"); print a[2] }' "$f" | while read -r hex; do
+        echo "FAIL TCP listener on port $((0x$hex))"
+        echo x > /tmp/.audit-bad
+    done
+done
+for f in /proc/net/udp /proc/net/udp6; do
+    [ -f "$f" ] || continue
+    awk 'NR > 1 { split($2, a, ":"); print a[2] }' "$f" | sort -u | while read -r hex; do
+        port=$((0x$hex))
+        case " $ALLOWED_UDP " in *" $port "*) ;; *) echo "FAIL UDP socket on port $port"; echo x > /tmp/.audit-bad ;; esac
+    done
+done
+if [ -f /tmp/.audit-bad ]; then rm -f /tmp/.audit-bad; exit 1; fi
+echo "audit ok: no abstract or unexpected network listeners"

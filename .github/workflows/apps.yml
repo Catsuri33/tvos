@@ -1,0 +1,62 @@
+# The sandboxed app system (decisions 0035 to 0039): its crates' tests,
+# supply-chain checks, fuzzing. (The escape probes need a booted image:
+# tests/apps/escape.sh, tools/sandbox-smoke.sh.)
+# The image build (build.yml) covers the rest.
+name: App system
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y erofs-utils crun systemd
+      - name: Test
+        working-directory: src
+        env:
+          TVOS_MKFS_EROFS: /usr/bin/mkfs.erofs
+        run: |
+          cargo test --locked \
+            -p tvos-app-manifest -p tvos-app-trust -p tvos-oci -p tvos-appstore \
+            -p tvos-api -p tvos-sandbox -p tvos-sdk -p tvos-appd -p tvos-appctl \
+            -p tvos-storaged
+      - name: Golden specs are current
+        working-directory: src
+        run: git diff --exit-code lib/sandbox/tests/golden
+
+  supply-chain:
+    name: cargo deny and audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: src/Cargo.toml
+          command: check advisories bans sources
+      - name: cargo audit
+        working-directory: src
+        run: |
+          cargo install --locked cargo-audit
+          cargo audit
+
+  fuzz:
+    name: Fuzz (short)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Fuzz each target for a minute
+        working-directory: src/fuzz
+        run: |
+          cargo install --locked cargo-fuzz
+          for t in $(cargo fuzz list); do
+            cargo fuzz run "$t" -- -max_total_time=60
+          done
