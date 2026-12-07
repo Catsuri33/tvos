@@ -47,7 +47,8 @@ configure board="qemu":
     tools/configure.sh {{board}}
 
 # Build a board image. Configures it first if it never was, or if the
-# config fragments or the board's defconfig changed since: a new package
+# config fragments, the board's defconfig, one of our packages' Config.in
+# or the Buildroot version (its Makefile) changed since: a new package
 # turned on there would otherwise never reach an existing build. (A package
 # already built whose options changed still needs `make -C output/<board>
 # <package>-dirclean`: Buildroot doesn't track options per package.)
@@ -57,7 +58,8 @@ image board="qemu":
     base="{{board}}"; base="${base%-dev}"
     cfg=output/{{board}}/tvos.defconfig
     if [ ! -f output/{{board}}/.config ] || [ ! -f "$cfg" ] || \
-       [ -n "$(find external/configs/common.fragment external/configs/dev.fragment "external/configs/tvos_${base}_defconfig" -newer "$cfg" 2>/dev/null)" ]; then
+       [ -n "$(find external/configs/common.fragment external/configs/dev.fragment "external/configs/tvos_${base}_defconfig" \
+               external/package/*/Config.in buildroot/Makefile -newer "$cfg" 2>/dev/null)" ]; then
         just configure {{board}}
     fi
     make -C output/{{board}}
