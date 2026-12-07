@@ -4452,6 +4452,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-disc"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "tvos-discs"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "png 0.17.16",
+ "slint",
+ "tvos-app",
+ "tvos-app-build",
+ "tvos-disc",
+ "tvos-ipc",
+ "tvos-media",
+]
+
+[[package]]
 name = "tvos-display"
 version = "0.1.0"
 dependencies = [
@@ -4556,6 +4577,7 @@ dependencies = [
  "libc",
  "log",
  "tvos-av",
+ "tvos-disc",
  "tvos-display",
  "tvos-http",
  "tvos-ipc",

@@ -1,0 +1,11 @@
+config BR2_PACKAGE_LIBDVDREAD_NOCSS
+	bool "libdvdread-nocss"
+	depends on !BR2_PACKAGE_LIBDVDREAD # the same library
+	help
+	  libdvdread built without libdvdcss. Buildroot's libdvdread
+	  links libdvdcss in; this one doesn't, so the image carries no
+	  CSS descrambler. libdvdread still loads libdvdcss.so.2 at run
+	  time when it is there: unencrypted DVDs play without it,
+	  encrypted ones only with it (decision 0033).
+
+	  https://www.videolan.org/developers/libdvdnav.html

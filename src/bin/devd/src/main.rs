@@ -27,6 +27,28 @@ fn publish(volumes: &Volumes, subs: &Publisher, list: Vec<Volume>) {
     subs.publish(&DevEvent::Volumes { volumes: v.clone() });
 }
 
+/// Eject the disc in volume `id`; the new volume list and the outcome go to
+/// every subscriber (the shell says when it failed). Returns the outcome.
+fn eject(
+    storage: &Mutex<storage::Storage>,
+    volumes: &Volumes,
+    subs: &Publisher,
+    id: &str,
+) -> DevEvent {
+    let mut storage = storage.lock().unwrap();
+    let error = storage.eject(id).err();
+    if let Some(e) = &error {
+        log::warn!("storage: {id}: not ejected: {e}");
+    }
+    publish(volumes, subs, storage.volumes());
+    let ev = DevEvent::Ejected {
+        id: id.to_string(),
+        error,
+    };
+    subs.publish(&ev);
+    ev
+}
+
 /// Interface classes from a device's `descriptors` sysfs file (the device
 /// descriptor followed by its configuration descriptors). The kernel reads
 /// these before the device is authorized, so they can be checked first.
@@ -169,22 +191,29 @@ fn main() {
     };
     let subs = Publisher::new();
     let volumes: Volumes = Arc::new(Mutex::new(Vec::new()));
+    let storage = Arc::new(Mutex::new(storage::Storage::new(storage_policy, manage)));
 
     {
         let subs = subs.clone();
         let volumes = volumes.clone();
+        let storage = storage.clone();
         std::thread::spawn(move || {
             let server = match Server::bind("devd") {
                 Ok(s) => s,
                 Err(e) => return log::error!("cannot bind socket: {e}"),
             };
-            server.serve(move |mut c| {
-                if let Ok(Some(DevRequest::Subscribe)) = c.recv::<DevRequest>() {
+            server.serve(move |mut c| match c.recv::<DevRequest>() {
+                Ok(Some(DevRequest::Subscribe)) => {
                     // Under the volumes lock, as in publish: nothing
                     // published in between is missed.
                     let v = volumes.lock().unwrap();
                     subs.subscribe(&c, &DevEvent::Volumes { volumes: v.clone() });
                 }
+                Ok(Some(DevRequest::Eject { id })) => {
+                    let ev = eject(&storage, &volumes, &subs, &id);
+                    let _ = c.send(&ev);
+                }
+                _ => {}
             });
         });
     }
@@ -201,9 +230,11 @@ fn main() {
     if !manage {
         log::info!("observe-only mode (pass --manage to mount drives)");
     }
-    let mut storage = storage::Storage::new(storage_policy, manage);
-    storage.scan();
-    publish(&volumes, &subs, storage.volumes());
+    {
+        let mut storage = storage.lock().unwrap();
+        storage.scan();
+        publish(&volumes, &subs, storage.volumes());
+    }
 
     let mut buf = vec![0u8; 8192];
     // Volume changes are published once per burst of uevents (a stick with
@@ -217,7 +248,7 @@ fn main() {
                 revents: 0,
             };
             if unsafe { libc::poll(&mut pfd, 1, 300) } == 0 {
-                publish(&volumes, &subs, storage.volumes());
+                publish(&volumes, &subs, storage.lock().unwrap().volumes());
                 dirty = false;
                 continue;
             }
@@ -227,7 +258,7 @@ fn main() {
             if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOBUFS) {
                 // Uevents were lost: a drive may have come or gone unseen.
                 log::warn!("netlink: uevents lost; looking at the drives again");
-                dirty |= storage.rescan();
+                dirty |= storage.lock().unwrap().rescan();
             }
             continue;
         }
@@ -237,6 +268,12 @@ fn main() {
         let get = |k: &str| ev.get(k).map(String::as_str).unwrap_or("");
         if get("SUBSYSTEM") == "block" {
             let name = get("DEVNAME").trim_start_matches("/dev/");
+            if get("DISK_EJECT_REQUEST") == "1" {
+                // The drive's button, while its disc is mounted.
+                eject(&storage, &volumes, &subs, name);
+                continue;
+            }
+            let mut storage = storage.lock().unwrap();
             let changed = match get("ACTION") {
                 "add" => storage.add(name),
                 "remove" => storage.remove(name),

@@ -39,8 +39,9 @@ fn render(name: &str, script: &str) -> PathBuf {
     out
 }
 
-/// Settings' colour: its banner is that, a little lighter at the top left.
-const SETTINGS: [u8; 3] = [0x3A, 0x40, 0x4A];
+/// DVD/Blu-ray's colour (app.toml), second on Home after Files: its banner
+/// is that, a little lighter at the top left.
+const DISCS: [u8; 3] = [0x8C, 0x3A, 0x55];
 
 /// Within a few shades of `want`.
 fn near(got: [u8; 3], want: [u8; 3]) -> bool {
@@ -67,8 +68,8 @@ fn home_has_ground_and_focus_ring_on_first_app() {
     // focused tile's shadow).
     assert_ne!(pixel(&p, 330, 839), FOCUS);
     assert!(
-        near(pixel(&p, 440, 813), SETTINGS),
-        "Settings' banner: {:?}",
+        near(pixel(&p, 440, 813), DISCS),
+        "DVD/Blu-ray's banner: {:?}",
         pixel(&p, 440, 813)
     );
 }
@@ -171,8 +172,8 @@ fn holding_ok_on_a_tile_takes_it_off_home() {
     let saved = std::fs::read_to_string(dir.join("data-home-remove/settings.toml")).unwrap();
     assert!(saved.contains("home_hidden = [\"tvos.files\"]"), "{saved}");
     assert!(
-        near(pixel(&p, 150, 813), SETTINGS),
-        "Settings is first on Home now: {:?}",
+        near(pixel(&p, 150, 813), DISCS),
+        "DVD/Blu-ray is first on Home now: {:?}",
         pixel(&p, 150, 813)
     );
 }
@@ -185,7 +186,7 @@ fn a_tile_moved_along_home_stays_there() {
     let saved = std::fs::read_to_string(dir.join("data-home-move/settings.toml")).unwrap();
     assert!(
         saved.contains(
-            "home_order = [\n    \"tvos.settings\",\n    \"tvos.files\",\n    \"tvos.store\",\n]"
+            "home_order = [\n    \"tvos.discs\",\n    \"tvos.files\",\n    \"tvos.settings\",\n    \"tvos.store\",\n]"
         ),
         "{saved}"
     );

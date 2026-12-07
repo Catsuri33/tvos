@@ -24,7 +24,7 @@ Every behaviour of the box is a decision written down in this repository,
 with its reasons: see the [decision records](docs/decisions/).
 
 > [!WARNING]
-> TV OS is experimental. It comes with Files, Settings and the App Store;
+> TV OS is experimental. It comes with Files, DVD/Blu-ray, Settings and the App Store;
 > the App Store installs the other apps, so far
 > [Jellyfin](https://github.com/DimMarr/tvos-jellyfin) (your own server's
 > films and shows). There are no streaming services' apps yet (apps can be
@@ -97,10 +97,11 @@ PC's boot menu, often F12, F10 or Esc.
 | **Sound** | Dolby Digital, Dolby Digital Plus, TrueHD, DTS and DTS-HD passthrough over HDMI ([0014](docs/decisions/0014-audio-passthrough.md)); HDMI, analog, USB and Bluetooth outputs, each with its own settings ([0010](docs/decisions/0010-audio-per-device.md)); volume of outputs that get PCM only ([0015](docs/decisions/0015-volume.md)), otherwise on the TV or receiver; Bluetooth codecs SBC, AAC, aptX, aptX HD and LDAC, chosen per device ([0021](docs/decisions/0021-bluetooth-codecs-profiles.md)) |
 | **Playback** | One FFmpeg-based player with our own clock and A/V sync; audio and subtitle track choice ([0003](docs/decisions/0003-player.md)); seeking moves the playhead first, with the app's trickplay pictures above it ([0030](docs/decisions/0030-seeking-and-trickplay.md)) |
 | **Files** | FAT32, exFAT, NTFS and ext4, on USB and internal drives, mounted read-only ([0008](docs/decisions/0008-user-drives.md)) |
+| **Discs** | DVDs and Blu-rays without copy protection, from USB or SATA drives: the main title, the others, chapters and track languages from the disc, resumed where they were left; no menus yet ([0033](docs/decisions/0033-discs.md)) |
 | **Input** | Remotes, keyboards and game controllers over USB ([0005](docs/decisions/0005-usb-devices.md), [0018](docs/decisions/0018-input-devices.md)) or Bluetooth ([0011](docs/decisions/0011-bluetooth.md)); the TV's own remote through HDMI-CEC |
 | **Network** | Ethernet, and, on the `intel` board, Wi-Fi with WPA2/WPA3 Personal ([0009](docs/decisions/0009-wifi.md)); WireGuard VPN, from a file on a USB drive or typed in, with a kill switch ([0032](docs/decisions/0032-wireguard.md)) |
 | **Interface** | Made for a D-pad at three metres; Home, Quick settings with notifications, and Diagnostics showing what the TV and audio devices report |
-| **Apps** | Each app its own process drawing its own UI, with the system's player, rows on Home and links between apps; Files, Settings and the App Store come with the system, the others live in their own repositories; data kept in LocalStorage and CacheStorage, emptied when the disk runs short ([0022](docs/decisions/0022-apps.md), [0031](docs/decisions/0031-app-storage.md), [docs/apps](docs/apps/)) |
+| **Apps** | Each app its own process drawing its own UI, with the system's player, rows on Home and links between apps; Files, DVD/Blu-ray, Settings and the App Store come with the system, the others live in their own repositories; data kept in LocalStorage and CacheStorage, emptied when the disk runs short ([0022](docs/decisions/0022-apps.md), [0031](docs/decisions/0031-app-storage.md), [docs/apps](docs/apps/)) |
 | **App Store** | Installs, updates and removes apps from repositories: [tvos-repo.toml](tvos-repo.toml), the official one, and those the viewer adds; each app from its latest GitHub release, checked with its SHA-256 ([0028](docs/decisions/0028-app-store-repositories.md), [0029](docs/decisions/0029-app-packages.md)) |
 | **Jellyfin** | From the App Store: films and shows from a Jellyfin server, played directly by the system's player and resumed where they were left ([0024](docs/decisions/0024-jellyfin.md), [DimMarr/tvos-jellyfin](https://github.com/DimMarr/tvos-jellyfin)) |
 
@@ -109,7 +110,8 @@ PC's boot menu, often F12, F10 or Esc.
 - **Apps and content:** streaming apps, a media library, search, user
   profiles, a photo viewer. Home's featured titles are a fixed list
   ([0016](docs/decisions/0016-home-featured.md)).
-- **Playback:** picture subtitles in separate files (`.sup`, `.idx`/`.sub`).
+- **Playback:** picture subtitles in separate files (`.sup`, `.idx`/`.sub`);
+  disc menus, and copy-protected discs (no descrambler is shipped).
 - **Connectivity:** IPv6, OpenVPN, Tailscale, Enterprise Wi-Fi, anything
   that uses a Bluetooth headset's microphone (the profile is there, off),
   Bluetooth LE Audio.
@@ -213,8 +215,8 @@ buildroot/   Buildroot, pinned, never edited
 external/    BR2_EXTERNAL: defconfigs, boards (kernel configs, images), packages
 src/         Rust workspace
   bin/       init, shell, player, netd, btd, devd, audiod, cecd
-  apps/      the system's apps: files, settings, catalog
-  lib/       display, media, av, alsa, dbus, input, ipc, http, policy, settings,
+  apps/      the system's apps: files, discs, settings, store
+  lib/       display, media, av, disc, alsa, dbus, input, ipc, http, policy, settings,
              wireguard,
              app (the app SDK, with the design system's .slint files), app-build
   ui/        the shell's .slint screens

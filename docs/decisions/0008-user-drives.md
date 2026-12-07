@@ -34,6 +34,9 @@ disk: the internal NVMe or SATA disk, or the USB stick the box boots from)
 and QEMU (root and data on separate virtio disks), without hard-coding
 device names.
 
+Discs in optical drives (USB or SATA) are drives too: UDF and ISO 9660,
+mounted the same way, with eject (decision 0033).
+
 ## Not done
 
 Opening photos: there is no viewer yet (videos and music play, decision

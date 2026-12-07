@@ -12,7 +12,7 @@ trickplay pictures; the player takes the screen until the viewer stops.
 
 ```rust
 app.play(PlayRequest {
-    url: "file:///run/media/sda1/Holidays.mkv".into(),  // anything FFmpeg reads
+    url: "file:///run/media/sda1/Holidays.mkv".into(),  // anything FFmpeg reads, or a disc's title
     title: "Holidays".into(),
     subtitle: "MOVIES · 2024".into(),
     start_ms: 0,        // where the viewer stopped last time
@@ -20,6 +20,12 @@ app.play(PlayRequest {
     ..Default::default()  // no About, no chapters, no trickplay
 });
 ```
+
+A title of a DVD or Blu-ray mounted at a path plays from
+`dvd:///run/media/sr0?title=1` (the title number) or
+`bluray:///run/media/sr0?title=800` (the playlist number): its tracks'
+languages and its length come from the disc ([decision 0033](../decisions/0033-discs.md)).
+`tvos_disc::Location` makes and reads these URIs.
 
 ## About and chapters
 

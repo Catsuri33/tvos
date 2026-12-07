@@ -200,6 +200,14 @@ int tav_remove_subtitle(tav *t, int id);
 int tav_no_timestamps(tav *t);
 /* Font for text subtitles that name none the file carries. */
 void tav_set_subtitle_font(tav *t, const char *path);
+/* What the source knows that the container doesn't say (a disc's
+ * playlist or IFO), right after opening. The stream whose AVStream.id is
+ * `id` (an MPEG-TS PID, an MPEG-PS sub-stream) is in language `lang`. */
+void tav_set_stream_language(tav *t, int id, const char *lang);
+/* The title lasts this long (µs), whatever the container suggests. */
+void tav_set_duration(tav *t, int64_t us);
+/* DVD subpictures are drawn in these colours (0xRRGGBB). */
+void tav_set_dvd_palette(tav *t, const uint32_t palette[16]);
 
 /* `bits`: 16 (S16_LE) or 24/32 (S32_LE), as tav_set_audio_output. `dev`
  * is any ALSA name ("plughw:0,3"). */

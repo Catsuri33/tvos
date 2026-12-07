@@ -15,3 +15,4 @@ tvos-http.workspace = true
 tvos-display.workspace = true
 tvos-policy.workspace = true
 tvos-settings.workspace = true
+tvos-disc.workspace = true

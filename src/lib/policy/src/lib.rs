@@ -501,7 +501,8 @@ impl BluetoothPolicy {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StorageFs {
-    /// Kernel filesystem name, as passed to mount(2): vfat, exfat, ntfs3, ext4.
+    /// Kernel filesystem name, as passed to mount(2): vfat, exfat, ntfs3, ext4,
+    /// udf, iso9660.
     #[serde(rename = "type")]
     pub fstype: String,
     /// Shown to the user, e.g. "FAT32".
@@ -524,7 +525,7 @@ pub struct StoragePolicy {
 }
 
 /// Filesystems devd knows how to mount.
-pub const KNOWN_FILESYSTEMS: [&str; 4] = ["vfat", "exfat", "ntfs3", "ext4"];
+pub const KNOWN_FILESYSTEMS: [&str; 6] = ["vfat", "exfat", "ntfs3", "ext4", "udf", "iso9660"];
 
 impl StoragePolicy {
     pub fn load() -> Result<Self> {
@@ -864,6 +865,7 @@ mod tests {
         );
         let storage = StoragePolicy::load_from(&dir.join("storage.toml")).unwrap();
         assert!(storage.read_only && storage.fs("vfat").is_some());
+        assert!(storage.fs("udf").is_some() && storage.fs("iso9660").is_some());
         let evdev = Keymap::load_from(&dir.join("keymaps/evdev.toml")).unwrap();
         assert_eq!(evdev.lookup("KEY_UP"), Some(Action::Up));
         assert!(evdev.repeat.is_some());

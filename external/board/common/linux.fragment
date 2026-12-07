@@ -158,6 +158,15 @@ CONFIG_NLS_CODEPAGE_437=y
 CONFIG_NLS_ISO8859_1=y
 CONFIG_NLS_UTF8=y
 
+# --- optical drives (DVD/Blu-ray app, decision 0033): USB drives through
+# usb-storage above, SATA ones through AHCI (PC boards' efi fragment); the
+# SCSI CD-ROM driver for both. devd mounts discs per policy/storage.toml:
+# UDF (DVD-Video, Blu-ray), ISO 9660 with Joliet names (data discs). ---
+CONFIG_BLK_DEV_SR=y
+CONFIG_UDF_FS=y
+CONFIG_ISO9660_FS=y
+CONFIG_JOLIET=y
+
 # --- Wi-Fi core: cfg80211/mac80211 for iwd, and the kernel crypto iwd uses
 # (AF_ALG hashes and ciphers, keyctl). The same set Buildroot's iwd package
 # would patch in silently; listed here so linux.config shows it. Radio

@@ -312,6 +312,7 @@ impl Shell {
     pub(super) fn volumes_changed(&mut self, volumes: Vec<Volume>) {
         let name = |v: &Volume| match &v.label {
             Some(l) => l.clone(),
+            None if v.optical => "A disc".into(),
             None => "A drive".into(),
         };
         if let Some(old) = &self.volumes {
@@ -324,21 +325,38 @@ impl Shell {
                 .iter()
                 .filter(|v| !old.iter().any(|o| o.id == v.id))
                 .collect();
-            let removed: Vec<String> = old
+            let (ejected, removed): (Vec<&Volume>, Vec<&Volume>) = old
                 .iter()
                 .filter(|o| !volumes.iter().any(|v| v.id == o.id))
-                .map(name)
-                .collect();
+                .partition(|v| v.optical);
+            let removed: Vec<String> = removed.into_iter().map(name).collect();
+            let ejected: Vec<String> = ejected.into_iter().map(name).collect();
             let (ok, bad): (Vec<&Volume>, Vec<&Volume>) = added
                 .into_iter()
                 .partition(|v| v.state != VolumeState::Unsupported);
+            // A disc is inserted, a drive connected.
+            let (discs, ok): (Vec<&Volume>, Vec<&Volume>) = ok.into_iter().partition(|v| v.optical);
+            if !discs.is_empty() {
+                self.flash(
+                    format!(
+                        "{} inserted",
+                        names(discs.iter().map(|v| name(v)).collect())
+                    ),
+                    0,
+                );
+            }
             if !removed.is_empty() {
                 let verb = if removed.len() == 1 { "was" } else { "were" };
                 self.flash(format!("{} {verb} removed", names(removed)), 1);
             }
+            if !ejected.is_empty() {
+                let verb = if ejected.len() == 1 { "was" } else { "were" };
+                self.flash(format!("{} {verb} ejected", names(ejected)), 1);
+            }
             if let Some(v) = bad.first() {
+                let what = if v.optical { "discs" } else { "drives" };
                 self.toast(
-                    format!("{}: {} drives aren't supported", name(v), v.format),
+                    format!("{}: {} {what} aren't supported", name(v), v.format),
                     2,
                 );
             }

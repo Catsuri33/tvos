@@ -1,0 +1,45 @@
+// The DVD/Blu-ray app's window: its one screen on the design system's
+// ground.
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { NavEntry, SettingRow } from "@tvos/types.slint";
+import { DiscsScreen } from "screen.slint";
+
+export { Icons }
+
+export component DiscsWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: Theme.ground;
+    default-font-family: Theme.ui-font;
+
+    in property <bool> reduce-motion;
+    in property <bool> active: true;
+    in property <[NavEntry]> discs;
+    in property <int> disc;
+    in property <bool> in-list;
+    in property <int> row-index;
+    in property <[SettingRow]> rows;
+    in property <string> heading;
+    in property <string> info;
+    in property <string> empty-text;
+
+    init => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+    changed reduce-motion => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+
+    DiscsScreen {
+        active: root.active;
+        discs: root.discs;
+        disc: root.disc;
+        in-list: root.in-list;
+        row-index: root.row-index;
+        rows: root.rows;
+        title: root.heading;
+        info: root.info;
+        empty-text: root.empty-text;
+    }
+}

@@ -10,6 +10,9 @@
 #
 # DATA_DISK=path boots with another data partition image (the smoke test
 # uses its own, so it never wipes this one).
+#
+# DISC=path.iso boots with a USB DVD/Blu-ray drive holding that disc
+# (tools/make-test-disc.py makes a Blu-ray).
 set -eu
 DIR="$(cd "$(dirname "$0")" && pwd)"
 MODE="${1:-window}"
@@ -23,6 +26,12 @@ esac
 BT_OPTS=""
 if [ -n "${BT_HOST:-}" ]; then
     BT_OPTS="-device usb-host,vendorid=0x${BT_HOST%:*},productid=0x${BT_HOST#*:}"
+fi
+
+DISC_OPTS=""
+if [ -n "${DISC:-}" ]; then
+    # A legacy -drive with media=cdrom: usb-storage makes it a SCSI CD-ROM.
+    DISC_OPTS="-drive if=none,id=disc0,media=cdrom,readonly=on,format=raw,file=$DISC -device usb-storage,drive=disc0,removable=on"
 fi
 
 ACCEL="-accel tcg"
@@ -40,6 +49,7 @@ exec qemu-system-x86_64 \
     -audiodev none,id=snd0 \
     -device ich9-intel-hda -device hda-output,audiodev=snd0 \
     $BT_OPTS \
+    $DISC_OPTS \
     $DISPLAY_OPTS \
     -qmp unix:"$QMP",server=on,wait=off \
     -serial stdio -monitor none -no-reboot

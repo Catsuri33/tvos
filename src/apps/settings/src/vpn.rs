@@ -1274,6 +1274,7 @@ mod tests {
             format: "FAT32".into(),
             size_bytes: 0,
             state,
+            optical: false,
         };
         let mounted = v(VolumeState::Mounted {
             path: d.to_string_lossy().into_owned(),

@@ -1,0 +1,12 @@
+[package]
+name = "tvos-disc"
+description = "DVD-Video and Blu-ray discs: their titles, and a title's bytes for the player (libdvdread, libbluray)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+links = "tdisc"
+
+[dependencies]
+
+[build-dependencies]
+cc = "1"

@@ -1,4 +1,5 @@
-# Storage TV OS mounts: USB drives, card readers, extra internal disks.
+# Storage TV OS mounts: USB drives, card readers, extra internal disks, and
+# discs in optical drives (USB or SATA).
 #
 # Never mounted, whatever they contain:
 #   - every partition on a disk that holds a filesystem the system mounted at
@@ -38,3 +39,16 @@ options = "iocharset=utf8"
 [[filesystem]]
 type = "ext4"
 name = "ext4"
+
+# Discs: DVDs and Blu-rays (UDF; a DVD has an ISO 9660 bridge too, UDF is
+# preferred), data CDs and DVDs (ISO 9660, Joliet names). The DVD/Blu-ray
+# app plays the video discs among them.
+[[filesystem]]
+type = "udf"
+name = "UDF"
+options = "iocharset=utf8"
+
+[[filesystem]]
+type = "iso9660"
+name = "ISO 9660"
+options = "iocharset=utf8"

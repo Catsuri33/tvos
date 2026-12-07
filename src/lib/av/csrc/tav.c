@@ -2067,6 +2067,37 @@ void tav_set_subtitle_font(tav *t, const char *path) {
     snprintf(t->font, sizeof t->font, "%s", path ? path : "");
 }
 
+void tav_set_stream_language(tav *t, int id, const char *lang) {
+    for (unsigned i = 0; i < t->fmt->nb_streams; i++)
+        if (t->fmt->streams[i]->id == id)
+            av_dict_set(&t->fmt->streams[i]->metadata, "language", lang, 0);
+}
+
+void tav_set_duration(tav *t, int64_t us) {
+    if (us > 0)
+        t->fmt->duration = us;
+}
+
+void tav_set_dvd_palette(tav *t, const uint32_t palette[16]) {
+    /* The DVD subtitle decoder reads its colours from the extradata, as
+     * in a VobSub .idx file. */
+    char text[16 * 8 + 16] = "palette:";
+    for (int i = 0; i < 16; i++)
+        snprintf(text + strlen(text), sizeof text - strlen(text), "%s %06x", i ? "," : "", palette[i] & 0xffffff);
+    size_t len = strlen(text);
+    for (unsigned i = 0; i < t->fmt->nb_streams; i++) {
+        AVCodecParameters *p = t->fmt->streams[i]->codecpar;
+        if (p->codec_id != AV_CODEC_ID_DVD_SUBTITLE)
+            continue;
+        av_freep(&p->extradata);
+        p->extradata_size = 0;
+        if (!(p->extradata = av_mallocz(len + 1 + AV_INPUT_BUFFER_PADDING_SIZE)))
+            continue;
+        memcpy(p->extradata, text, len + 1);
+        p->extradata_size = (int)len;
+    }
+}
+
 /* libass, made on first use: the default font, and the fonts the file
  * carries (Matroska attachments) for styled subtitles. */
 static int ensure_ass(tav *t) {

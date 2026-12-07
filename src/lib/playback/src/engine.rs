@@ -1557,6 +1557,83 @@ fn is_remote(uri: &str) -> bool {
     uri.starts_with("http://") || uri.starts_with("https://")
 }
 
+/// A title of a DVD or Blu-ray (`dvd://…`, `bluray://…`): its cells or
+/// clips one after the other, as FFmpeg reads a file. The disc's own
+/// tables name the tracks' languages and the length.
+struct DiscTitle {
+    reader: tvos_disc::Reader,
+    described: tvos_av::Described,
+    error: Option<String>,
+}
+
+impl tvos_av::Source for DiscTitle {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        let r = self.reader.read(buf);
+        self.error = r.as_ref().err().cloned();
+        r
+    }
+    fn position(&self) -> u64 {
+        self.reader.position()
+    }
+    fn seek(&mut self, pos: u64) {
+        self.error = None;
+        self.reader.seek(pos);
+    }
+    fn size(&self) -> Option<u64> {
+        Some(self.reader.size())
+    }
+    fn error(&self) -> Option<String> {
+        self.error.clone()
+    }
+    fn describe(&self) -> tvos_av::Described {
+        self.described.clone()
+    }
+}
+
+fn open_disc(at: &tvos_disc::Location) -> Result<Media, String> {
+    let disc = tvos_disc::Disc::open(&at.root, at.kind)?;
+    if disc.encrypted {
+        return Err(format!(
+            "This {} is copy-protected: TV OS can't play it",
+            at.kind.name()
+        ));
+    }
+    let title = disc
+        .titles
+        .iter()
+        .find(|t| t.id == at.title)
+        .ok_or_else(|| format!("This {} has no title {}", at.kind.name(), at.title))?;
+    let described = tvos_av::Described {
+        duration_us: (title.duration_ms > 0).then_some(title.duration_ms as i64 * 1000),
+        languages: title
+            .streams
+            .iter()
+            .filter_map(|s| Some((s.id, s.language.clone()?)))
+            .collect(),
+        dvd_palette: title.palette,
+    };
+    let reader = tvos_disc::Reader::open(at)?;
+    log::info!(
+        "{}: {} title {}, {} bytes",
+        at.root.display(),
+        at.kind.name(),
+        at.title,
+        reader.size()
+    );
+    Media::open_source_with(
+        Box::new(DiscTitle {
+            reader,
+            described,
+            error: None,
+        }),
+        &tvos_av::OpenOptions {
+            hwaccel: true,
+            format: Some(at.kind.format().into()),
+            ..Default::default()
+        },
+    )
+}
+
 struct Session {
     sh: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
@@ -1592,6 +1669,8 @@ impl Session {
                         }),
                         true,
                     )?
+                } else if let Some(at) = tvos_disc::Location::parse(uri) {
+                    open_disc(&at)?
                 } else {
                     Media::open(path, true)?
                 };
@@ -2016,6 +2095,45 @@ mod tests {
     use std::time::{Duration, Instant};
     use tvos_ipc::{DynamicRange, PlaybackStats, VideoStats};
     use tvos_media::video::{mono_ns, Pick};
+
+    /// A Blu-ray's folder made by tools/make-test-disc.py, in
+    /// TVOS_TEST_BLURAY (skipped without): its film opens with the
+    /// playlist's languages and length, plays, and seeks.
+    #[test]
+    fn plays_a_blu_ray_title() {
+        let Ok(root) = std::env::var("TVOS_TEST_BLURAY") else {
+            return;
+        };
+        let at = tvos_disc::Location {
+            kind: tvos_disc::Kind::Bluray,
+            root: root.into(),
+            title: 800,
+        };
+        let mut m = super::open_disc(&at).unwrap();
+        let info = m.info();
+        assert_eq!(info.duration_us, Some(64_000_000));
+        assert_eq!(info.video, Some((1280, 720)));
+        let langs: Vec<_> = m
+            .tracks()
+            .into_iter()
+            .filter(|t| t.audio)
+            .map(|t| t.language)
+            .collect();
+        assert_eq!(langs, [Some("eng".to_string()), Some("fra".to_string())]);
+        let mut video = 0;
+        while video < 24 {
+            if let tvos_av::Frame::Video(_) = m.next_frame().unwrap() {
+                video += 1;
+            }
+        }
+        m.seek(40_000_000).unwrap();
+        let pts = loop {
+            if let tvos_av::Frame::Video(Some(p)) = m.next_frame().unwrap() {
+                break p;
+            }
+        };
+        assert!((39_000_000..41_000_000).contains(&pts), "{pts}");
+    }
 
     #[test]
     fn playback_summary_says_how_frames_get_to_the_screen() {

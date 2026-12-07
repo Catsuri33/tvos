@@ -15,7 +15,7 @@ TVOS_SITE = $(BR2_EXTERNAL_TVOS_PATH)/..
 TVOS_SITE_METHOD = local
 TVOS_LICENSE = GPL-3.0+
 TVOS_LICENSE_FILES = LICENSE
-TVOS_DEPENDENCIES = host-rustc ffmpeg alsa-lib libass
+TVOS_DEPENDENCIES = host-rustc ffmpeg alsa-lib libass libdvdread-nocss libbluray
 # VA-API: GPU frames go on a display plane where the board has it (tav.c
 # is built with it only if its headers are there).
 ifeq ($(BR2_PACKAGE_LIBVA),y)
@@ -27,13 +27,13 @@ TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude dl --exclude shots --exclude target-data --exclude tools \
 	--exclude examples
 
-TVOS_BINS = init shell player netd btd devd audiod cecd files settings store
+TVOS_BINS = init shell player netd btd devd audiod cecd files settings store discs
 
 # The system's apps (decision 0022): each app's manifest, in its own
 # folder under /usr/share/tvos/apps; their programs are in /usr/bin. The
 # others (Jellyfin, ...) are installed from the App Store into /data/apps
 # (decision 0028).
-TVOS_APPS = files settings store
+TVOS_APPS = files settings store discs
 # Files of theirs next to the manifest (their banner and icon), from
 # src/apps.
 TVOS_APP_FILES = $(foreach a,$(TVOS_APPS),$(a)/banner.png $(a)/icon.png)

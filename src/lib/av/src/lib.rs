@@ -184,6 +184,9 @@ extern "C" {
     fn tav_remove_subtitle(t: *mut tav, id: c_int) -> c_int;
     fn tav_no_timestamps(t: *mut tav) -> c_int;
     fn tav_set_subtitle_font(t: *mut tav, path: *const c_char);
+    fn tav_set_stream_language(t: *mut tav, id: c_int, lang: *const c_char);
+    fn tav_set_duration(t: *mut tav, us: i64);
+    fn tav_set_dvd_palette(t: *mut tav, palette: *const u32);
     fn tav_strerror(e: c_int, buf: *mut c_char, len: c_int);
     fn tav_pcm_open(
         dev: *const c_char,
@@ -430,6 +433,22 @@ pub trait Source: Send {
     fn size(&self) -> Option<u64>;
     /// Why reading failed, if it did.
     fn error(&self) -> Option<String>;
+    /// What it knows of the title that the container doesn't say.
+    fn describe(&self) -> Described {
+        Described::default()
+    }
+}
+
+/// What a source knows of its title beyond its bytes: a disc's playlist
+/// or IFO names the tracks' languages and the length, which its MPEG
+/// streams don't carry.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Described {
+    pub duration_us: Option<i64>,
+    /// (AVStream.id: an MPEG-TS PID, an MPEG-PS sub-stream; ISO 639 code).
+    pub languages: Vec<(i32, String)>,
+    /// DVD subpicture colours, 0xRRGGBB.
+    pub dvd_palette: Option<[u32; 16]>,
 }
 
 #[repr(C)]
@@ -517,6 +536,7 @@ impl Media {
     }
 
     pub fn open_source_with(source: Box<dyn Source>, o: &OpenOptions) -> Result<Self, String> {
+        let described = source.describe();
         // Boxed twice: C keeps a plain pointer to the inner box.
         let mut source = Box::new(source);
         let io = RawIo {
@@ -524,7 +544,19 @@ impl Media {
             read: source_read,
             seek: source_seek,
         };
-        Self::open_raw(std::ptr::null(), &io, o, Some(source))
+        let media = Self::open_raw(std::ptr::null(), &io, o, Some(source))?;
+        for (id, lang) in &described.languages {
+            if let Ok(l) = CString::new(lang.as_str()) {
+                unsafe { tav_set_stream_language(media.t, *id, l.as_ptr()) };
+            }
+        }
+        if let Some(us) = described.duration_us {
+            unsafe { tav_set_duration(media.t, us) };
+        }
+        if let Some(p) = &described.dvd_palette {
+            unsafe { tav_set_dvd_palette(media.t, p.as_ptr()) };
+        }
+        Ok(media)
     }
 
     fn open_raw(

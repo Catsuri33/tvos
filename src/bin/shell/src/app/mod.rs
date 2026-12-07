@@ -964,7 +964,10 @@ impl Shell {
             }
             Update::Dev(ev) => match ev {
                 DevEvent::Connected { name, .. } => self.flash(format!("{name} connected"), 0),
-                DevEvent::Removed { .. } => {}
+                DevEvent::Removed { .. } | DevEvent::Ejected { error: None, .. } => {}
+                // Asked by an app or by the drive's button: said here
+                // either way.
+                DevEvent::Ejected { error: Some(e), .. } => self.toast(e, 2),
                 DevEvent::Volumes { volumes } => self.volumes_changed(volumes),
             },
             Update::Shell(ShellMessage::Action { action }) => return self.action(action),

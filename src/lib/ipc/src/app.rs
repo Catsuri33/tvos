@@ -89,7 +89,8 @@ pub enum Tone {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PlayRequest {
     /// What the player opens: `file:///…`, `http(s)://…`, anything FFmpeg
-    /// reads.
+    /// reads; a disc's title, `dvd://…?title=N`, `bluray://…?title=N`
+    /// (`tvos_disc::Location`).
     pub url: String,
     /// Shown by the player's controls and information panel.
     pub title: String,

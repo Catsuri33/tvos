@@ -16,11 +16,13 @@ members = [
     "lib/http",
     "lib/storage",
     "lib/picture",
+    "lib/disc",
     "lib/app",
     "lib/app-build",
     "apps/files",
     "apps/settings",
     "apps/store",
+    "apps/discs",
     "bin/init",
     "bin/shell",
     "bin/player",
@@ -53,6 +55,7 @@ tvos-wireguard = { path = "lib/wireguard" }
 tvos-http = { path = "lib/http" }
 tvos-storage = { path = "lib/storage" }
 tvos-picture = { path = "lib/picture" }
+tvos-disc = { path = "lib/disc" }
 tvos-app = { path = "lib/app" }
 tvos-app-build = { path = "lib/app-build" }
 

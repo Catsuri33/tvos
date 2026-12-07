@@ -1247,6 +1247,12 @@ pub enum AudioResponse {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum DevRequest {
     Subscribe,
+    /// Unmount the disc in this volume's drive (`Volume::optical`) and
+    /// open the tray. Answered with `Ejected`; the volume goes from the
+    /// list once the drive says the disc is out.
+    Eject {
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1265,6 +1271,12 @@ pub enum DevEvent {
     Volumes {
         volumes: Vec<Volume>,
     },
+    /// How an `Eject` went: `error` says why the disc stays in.
+    Ejected {
+        id: String,
+        #[serde(default)]
+        error: Option<String>,
+    },
 }
 
 /// A filesystem on a drive that is not part of the system.
@@ -1280,6 +1292,9 @@ pub struct Volume {
     pub format: String,
     pub size_bytes: u64,
     pub state: VolumeState,
+    /// A disc in an optical drive (CD, DVD, Blu-ray): it can be ejected.
+    #[serde(default)]
+    pub optical: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -168,6 +168,7 @@ fn main() {
                     format: src.strip_prefix('!').unwrap_or("FAT32").into(),
                     size_bytes: 16_000_000_000,
                     state,
+                    optical: false,
                 });
                 f.volumes_changed(volumes);
             });

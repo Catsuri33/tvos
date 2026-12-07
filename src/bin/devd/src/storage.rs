@@ -89,10 +89,85 @@ pub fn probe(head: &[u8], read_at: impl Fn(u64, &mut [u8]) -> io::Result<()>) ->
     if at(head, 4096 - 10, 10) == Some(b"SWAPSPACE2") {
         return p("swap", None);
     }
-    if at(head, 32769, 5) == Some(b"CD001") {
-        return p("iso9660", None);
+    // Optical discs. UDF first: DVDs carry an ISO 9660 bridge next to it,
+    // with shorter names.
+    if is_udf(head) {
+        return p("udf", udf_label(read_at));
+    }
+    if at(head, ISO_PVD + 1, 5) == Some(b"CD001") {
+        return p("iso9660", at(head, ISO_PVD + 40, 32).and_then(text_label));
     }
     None
+}
+
+/// Where an ISO 9660 / UDF volume recognition sequence starts (sector 16
+/// of 2048 bytes), and the ISO 9660 primary volume descriptor with it.
+const ISO_PVD: usize = 32768;
+const SECTOR: usize = 2048;
+
+/// UDF: its volume recognition sequence (sectors from 16 on) has an NSR02
+/// or NSR03 descriptor.
+fn is_udf(head: &[u8]) -> bool {
+    (0..16).any(|i| {
+        matches!(
+            at(head, ISO_PVD + i * SECTOR + 1, 5),
+            Some(b"NSR02") | Some(b"NSR03")
+        )
+    })
+}
+
+/// A UDF "dstring": its first byte says 8-bit or UTF-16BE characters,
+/// its last how many bytes are used.
+fn dstring(d: &[u8]) -> Option<String> {
+    let used = (*d.last()? as usize).min(d.len() - 1);
+    if used < 2 {
+        return None;
+    }
+    let s = match d[0] {
+        8 => d[1..used].iter().map(|&c| c as char).collect(),
+        16 => {
+            let units: Vec<u16> = d[1..used]
+                .chunks_exact(2)
+                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .collect();
+            String::from_utf16_lossy(&units)
+        }
+        _ => return None,
+    };
+    let s = s.trim_end_matches(['\0', ' ']).trim();
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+/// The UDF volume's name: its logical volume identifier (what other
+/// systems show), else the primary volume descriptor's. Both are in the
+/// main volume descriptor sequence the anchor at sector 256 points to.
+fn udf_label(read_at: impl Fn(u64, &mut [u8]) -> io::Result<()>) -> Option<String> {
+    let mut anchor = [0u8; 32];
+    read_at(256 * SECTOR as u64, &mut anchor).ok()?;
+    if u16le(&anchor, 0)? != 2 {
+        return None;
+    }
+    let len = (u32le(&anchor, 16)? as usize).min(32 * SECTOR);
+    let loc = u32le(&anchor, 20)? as u64;
+    let mut vds = vec![0u8; len - len % SECTOR];
+    read_at(loc * SECTOR as u64, &mut vds).ok()?;
+    let mut primary = None;
+    for d in vds.chunks_exact(SECTOR) {
+        match u16le(d, 0)? {
+            // Logical volume descriptor.
+            6 => {
+                if let Some(l) = at(d, 84, 128).and_then(dstring) {
+                    return Some(l);
+                }
+            }
+            // Primary volume descriptor.
+            1 => primary = at(d, 24, 32).and_then(dstring),
+            // Terminating descriptor.
+            8 => break,
+            _ => {}
+        }
+    }
+    primary
 }
 
 /// exFAT keeps its label as a "volume label" entry (type 0x83) in the root
@@ -219,6 +294,43 @@ impl BlockSys for Sysfs {
     }
 }
 
+/// An optical drive (SCSI peripheral type 5: CD, DVD, Blu-ray).
+pub fn is_optical(disk: &str) -> bool {
+    std::fs::read_to_string(Path::new("/sys/class/block").join(disk).join("device/type"))
+        .is_ok_and(|t| t.trim() == "5")
+}
+
+/// How often the kernel asks an optical drive whether a disc went in or
+/// out (ms). Without it, most drives say nothing (only SATA drives with
+/// asynchronous notification do): the kernel polls, devd still only waits
+/// for its uevents.
+const MEDIA_POLL_MS: &str = "2000";
+
+/// Have the kernel report discs going in and out of `disk`.
+fn watch_media(disk: &str) {
+    let f = Path::new("/sys/block").join(disk).join("events_poll_msecs");
+    if std::fs::read_to_string(&f).is_ok_and(|v| v.trim() != MEDIA_POLL_MS) {
+        if let Err(e) = std::fs::write(&f, MEDIA_POLL_MS) {
+            log::warn!("storage: {disk}: can't watch for discs: {e}");
+        }
+    }
+}
+
+/// Open `dev`'s tray (CDROMEJECT).
+fn eject_drive(dev: &Path) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    const CDROMEJECT: libc::c_ulong = 0x5309;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(dev)?;
+    use std::os::fd::AsRawFd;
+    if unsafe { libc::ioctl(f.as_raw_fd(), CDROMEJECT as _, 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Disks holding something the system mounted (mount points under our own
 /// `mount_root` don't count: those are drives devd mounted before a restart).
 pub fn system_disks(
@@ -284,6 +396,14 @@ impl Storage {
     pub fn scan(&mut self) {
         if self.manage {
             self.clear_mount_root();
+            // The kernel closes an open tray whenever the drive is opened:
+            // probing it right after an eject would pull the disc back in.
+            // Only the viewer closes a tray.
+            if let Err(e) = std::fs::write("/proc/sys/dev/cdrom/autoclose", "0") {
+                if e.kind() != io::ErrorKind::NotFound {
+                    log::warn!("storage: can't keep trays open: {e}");
+                }
+            }
         }
         let mounts = std::fs::read_to_string("/proc/self/mountinfo")
             .map(|t| parse_mountinfo(&t))
@@ -331,6 +451,11 @@ impl Storage {
 
     /// A block device appeared. Returns whether the volume list changed.
     pub fn add(&mut self, name: &str) -> bool {
+        let optical = is_optical(name);
+        if optical && self.manage {
+            // Empty or not, so the disc that goes in is seen.
+            watch_media(name);
+        }
         if self.volumes.contains_key(name) || !is_candidate(&Sysfs, &self.system, name) {
             return false;
         }
@@ -339,6 +464,12 @@ impl Storage {
             Ok(Some(p)) => p,
             Ok(None) => {
                 log::info!("storage: {name}: no filesystem found");
+                return false;
+            }
+            // An empty optical drive (sysfs can still say the last
+            // disc's size for a moment).
+            Err(e) if e.raw_os_error() == Some(libc::ENOMEDIUM) => {
+                log::info!("storage: {name}: no disc");
                 return false;
             }
             Err(e) => {
@@ -381,6 +512,7 @@ impl Storage {
                 format,
                 size_bytes: Sysfs.size_bytes(name),
                 state,
+                optical,
             },
         );
         true
@@ -446,9 +578,71 @@ impl Storage {
         true
     }
 
+    /// Whether `disk` is an optical drive whose mounted disc is still the
+    /// one in it (same size, format and label).
+    fn same_disc(&self, disk: &str) -> bool {
+        let Some(v) = self.volumes.get(disk) else {
+            return false;
+        };
+        if !v.optical || !matches!(v.state, VolumeState::Mounted { .. }) {
+            return false;
+        }
+        if Sysfs.size_bytes(disk) != v.size_bytes {
+            return false;
+        }
+        matches!(
+            probe_device(&Path::new("/dev").join(disk)),
+            Ok(Some(p)) if p.fstype == v.fstype && p.label == v.label
+        )
+    }
+
+    /// Take the disc in `id` out: unmount it, then open the tray. Asked by
+    /// an app (the DVD/Blu-ray app's Eject), or by the drive when its
+    /// button is pressed while the disc is mounted (the kernel keeps the
+    /// tray locked then, so a disc in use isn't pulled out).
+    pub fn eject(&mut self, id: &str) -> Result<(), String> {
+        let Some(v) = self.volumes.get(id) else {
+            return Err("There's no disc here".into());
+        };
+        if !v.optical {
+            return Err("Only discs can be ejected".into());
+        }
+        if !self.manage {
+            return Err("devd doesn't manage drives here".into());
+        }
+        if let VolumeState::Mounted { path, .. } = &v.state {
+            let c = CString::new(path.as_str()).map_err(|e| e.to_string())?;
+            if unsafe { libc::umount2(c.as_ptr(), 0) } != 0 {
+                let e = io::Error::last_os_error();
+                if e.raw_os_error() == Some(libc::EBUSY) {
+                    return Err("Something is still reading the disc".into());
+                }
+                if e.raw_os_error() != Some(libc::EINVAL) {
+                    return Err(e.to_string());
+                }
+            }
+            let _ = std::fs::remove_dir(path);
+        }
+        self.volumes.remove(id);
+        let disk = Sysfs.disk_of(id).unwrap_or_else(|| id.to_string());
+        log::info!("storage: {id} unmounted, ejecting {disk}");
+        if let Err(e) = eject_drive(&Path::new("/dev").join(&disk)) {
+            log::warn!("storage: {disk}: eject: {e}");
+            // Still in: back in the list, mounted again.
+            self.add(id);
+            return Err(format!("The drive didn't open: {e}"));
+        }
+        Ok(())
+    }
+
     /// Media changed on a disk (card swapped in a reader): look again at the
     /// disk and its partitions.
     pub fn change(&mut self, disk: &str) -> bool {
+        // A drive reports a change the first time it is asked, and after a
+        // reset: the same disc, still there, stays mounted.
+        if self.same_disc(disk) {
+            return false;
+        }
         let known: Vec<String> = self.volumes.keys().cloned().collect();
         let (stale, fresh) = on_disk(&Sysfs, &known, disk);
         let mut changed = false;
@@ -567,6 +761,68 @@ mod tests {
             Some(Probe {
                 fstype: "exfat".into(),
                 label: Some("Trip".into())
+            })
+        );
+    }
+
+    #[test]
+    fn probes_iso9660_with_its_label() {
+        let mut b = head();
+        b[ISO_PVD] = 1;
+        b[ISO_PVD + 1..ISO_PVD + 6].copy_from_slice(b"CD001");
+        b[ISO_PVD + 40..ISO_PVD + 72].copy_from_slice(b"HOLIDAYS_2024                   ");
+        assert_eq!(
+            probe(&b, no_read),
+            Some(Probe {
+                fstype: "iso9660".into(),
+                label: Some("HOLIDAYS_2024".into())
+            })
+        );
+    }
+
+    #[test]
+    fn probes_udf_before_its_iso9660_bridge() {
+        // A bridge disc: ISO 9660's descriptors, then UDF's recognition
+        // sequence (BEA01, NSR02, TEA01).
+        let mut b = head();
+        b[ISO_PVD + 1..ISO_PVD + 6].copy_from_slice(b"CD001");
+        for (i, id) in [b"BEA01", b"NSR02", b"TEA01"].iter().enumerate() {
+            let at = ISO_PVD + (i + 2) * SECTOR + 1;
+            b[at..at + 5].copy_from_slice(*id);
+        }
+        // Its anchor at sector 256 points to a volume descriptor sequence
+        // at sector 32: a primary descriptor, a logical volume descriptor
+        // naming it in UTF-16, the end.
+        let mut disc = vec![0u8; 300 * SECTOR];
+        disc[256 * SECTOR..256 * SECTOR + 2].copy_from_slice(&2u16.to_le_bytes());
+        disc[256 * SECTOR + 16..256 * SECTOR + 20]
+            .copy_from_slice(&(3 * SECTOR as u32).to_le_bytes());
+        disc[256 * SECTOR + 20..256 * SECTOR + 24].copy_from_slice(&32u32.to_le_bytes());
+        let pvd = 32 * SECTOR;
+        disc[pvd..pvd + 2].copy_from_slice(&1u16.to_le_bytes());
+        disc[pvd + 24] = 8;
+        disc[pvd + 25..pvd + 31].copy_from_slice(b"SHORT_");
+        disc[pvd + 24 + 31] = 7;
+        let lvd = 33 * SECTOR;
+        disc[lvd..lvd + 2].copy_from_slice(&6u16.to_le_bytes());
+        disc[lvd + 84] = 16;
+        let name: Vec<u8> = "Copper Coast"
+            .encode_utf16()
+            .flat_map(|u| u.to_be_bytes())
+            .collect();
+        disc[lvd + 85..lvd + 85 + name.len()].copy_from_slice(&name);
+        disc[lvd + 84 + 127] = 1 + name.len() as u8;
+        disc[34 * SECTOR..34 * SECTOR + 2].copy_from_slice(&8u16.to_le_bytes());
+        let read_at = |off: u64, buf: &mut [u8]| {
+            let off = off as usize;
+            buf.copy_from_slice(&disc[off..off + buf.len()]);
+            Ok(())
+        };
+        assert_eq!(
+            probe(&b, read_at),
+            Some(Probe {
+                fstype: "udf".into(),
+                label: Some("Copper Coast".into())
             })
         );
     }
