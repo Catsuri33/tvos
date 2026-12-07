@@ -29,7 +29,9 @@ Checks, in order:
      the Bluetooth speaker, the information panel), a broken file is
      refused; the VPN configuration on it is added in Settings and connects
      to the test server (services.d/vpn-testbed.toml), its key never
-     logged; unplugging unmounts it,
+     logged; IPTV adds the playlist on it (its channels and guide served
+     from the host by tools/live-testbed.py), Live TV plays a channel and
+     zaps to the other; unplugging unmounts it,
   9. the notification history is cleared and the power-off button shuts
      the box down cleanly; settings, the audio device's setting and the
      Wi-Fi network are on the data partition, and the next boot starts at
@@ -147,7 +149,7 @@ def install_jellyfin(q):
     """Install Jellyfin from the App Store: the official repository lists it,
     its latest release is found, downloaded, checked, unpacked, on Home."""
     at = mark()
-    q.key("home", *["left"] * 4, "right", "right", "ret")  # Files, Settings, [App Store]
+    q.key("home", *["left"] * 8, *["right"] * 5, "ret")  # Files, Live TV, DVD/Blu-ray, IPTV, Settings, [App Store]
     check(wait_for("apps: tvos.store drew its first frame", 15, at), "App Store started as its own process and drew")
     check(wait_re(r"store: refreshing ", 10, at), "App Store: refreshing its repositories")
     time.sleep(3)
@@ -178,7 +180,7 @@ def jellyfin(q, address, user, password, search=None):
 
     at = mark()
     # Home's focus is where it was left: to the apps row's start first.
-    q.key("home", *["left"] * 4, "right", "right", "right", "ret")  # Files, Settings, App Store, [Jellyfin]
+    q.key("home", *["left"] * 8, *["right"] * 6, "ret")  # the system's six, then [Jellyfin]
     check(wait_for("apps: dev.dimmarr.jellyfin drew its first frame", 15, at), "Jellyfin started as its own process and drew")
     time.sleep(0.5)
     q.key("ret")
@@ -283,6 +285,12 @@ subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", DATA]
 if os.path.exists(QMP):
     os.remove(QMP)
 env = dict(os.environ, QMP_SOCKET=QMP, DATA_DISK=DATA)
+# Live TV's channels and guide, for the VM at 10.0.2.2:8099.
+testbed = subprocess.Popen(
+    [os.path.join(os.path.dirname(__file__), "live-testbed.py"), os.path.join(OUT, "live")],
+    stdout=open(os.path.join(OUT, "live-testbed.log"), "w"),
+    stderr=subprocess.STDOUT,
+)
 start = time.time()
 qemu = subprocess.Popen(
     [os.path.join(IMAGES, "run-qemu.sh"), "headless"],
@@ -305,7 +313,7 @@ try:
     q.key("right", "right")
     q.shot("03-home-apps-focus")
     launched = mark()
-    q.key("up", "right", "ret")  # the top bar's Settings button
+    q.key("up", "up", "right", "ret")  # the top bar's Settings button (past the featured title, if any)
     check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     time.sleep(0.6)
     q.shot("05-settings-display")
@@ -447,7 +455,7 @@ try:
     check(wait_for("QEMU USB Audio, hw:1,0) [active]", 5), "the USB audio device is in use (plugged in last)")
     time.sleep(2.5)  # the shell's next audiod poll
     launched = mark()
-    q.key("home", "up", "right", "ret", "left", "down", "right")  # Settings > Sound
+    q.key("home", "up", "up", "right", "ret", "left", "down", "right")  # Settings > Sound
     check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     time.sleep(0.6)
     q.shot("09c-settings-sound")
@@ -485,14 +493,17 @@ try:
     check(wait_for("bt: connected to bluetoothd", 5) and wait_for("bt: adapter /org/bluez/hci0", 10),
           "btd registered its agent and found the box's adapter")
     launched = mark()
-    q.key("up", "right", "ret", "left", "down", "down")  # Settings > Remotes & devices
+    q.key("up", "up", "right", "ret", "left", "down", "down")  # Settings > Remotes & devices
     check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     time.sleep(1.0)
     q.key("right", "down", "ret")  # Pair a new device, under the Bluetooth switch
     check(wait_for("bt: found TVOS Test Speaker", 30), "the scan found the virtual speaker")
     time.sleep(1.5)
     q.shot("09g-bluetooth-found")
-    q.key("ret")                   # its row, the first; OK pairs
+    # Its row, the first (focus stays on Search for devices when the
+    # speaker turns up after the page opened: Up, which does nothing on
+    # the first row); OK pairs.
+    q.key("up", "ret")
     check(wait_for("bt: paired TVOS Test Speaker", 30), "paired with the speaker")
     check(wait_for("bt: connected TVOS Test Speaker", 30), "connected to the speaker")
     check(wait_for("(Bluetooth, TVOS Test Speaker, bluealsa:DEV=", 15) and
@@ -580,7 +591,7 @@ try:
     # Open the layout choice with a remote which advertises KEY_OK but no
     # KEY_ENTER. Choose French through a gamepad hat and its South button.
     launched = mark()
-    q.key("home", "up", "right", "ret", "left", "down", "down", "right")
+    q.key("home", "up", "up", "right", "ret", "left", "down", "down", "right")
     check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     q.key(*["down"] * 30)  # Keyboard layout is always the last row
     input_bin = os.path.join(OUT, "input-fixture")
@@ -614,7 +625,7 @@ try:
     # The speaker is still the active output. Its Name field shows that
     # the physical position for Q now types A, and the number row types é.
     launched = mark()
-    q.key("up", "right", "ret", "left", "down", "right")  # Settings > Sound
+    q.key("up", "up", "right", "ret", "left", "down", "right")  # Settings > Sound
     check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     q.key("down", "ret", "down", "ret")  # active output > Name
     q.key("c", "q", "f", "2", "caps_lock", "2", "caps_lock")
@@ -648,7 +659,7 @@ try:
     time.sleep(1)
     q.shot("11-toast-drive-connected")
     launched = mark()
-    q.key("home", "left", "left", "ret")  # Files: the first app on Home
+    q.key("home", *["left"] * 8, "ret")  # Files: the first app on Home
     check(wait_for("apps: tvos.files drew its first frame", 15, launched), "Files started as its own process and drew")
     time.sleep(0.8)
     q.shot("12-files-drives")
@@ -708,10 +719,44 @@ try:
     check(wait_for("cannot open", 10, at), "a broken file is refused")
     time.sleep(1)
     q.shot("19-files-broken-file")
+    # Live TV (decision 0034): IPTV adds the playlist on the stick; its
+    # channels and guide come from the host (tools/live-testbed.py).
+    at = mark()
+    q.key("home", *["left"] * 8, "right", "right", "right", "ret")  # Files, Live TV, DVD/Blu-ray, [IPTV]
+    check(wait_for("apps: tvos.iptv drew its first frame", 15, at), "IPTV started as its own process and drew")
+    time.sleep(0.8)
+    q.key("right", "down", "ret")  # Add a playlist: Playlist address, [Channels.m3u]
+    check(wait_for("live: tvos.iptv published 2 channels", 30, at), "IPTV published the stick's playlist")
+    time.sleep(1)
+    q.shot("21a-iptv-playlist")
+    at = mark()
+    q.key("home", *["left"] * 8, "right", "ret")  # Live TV
+    check(wait_for("apps: tvos.tv drew its first frame", 15, at), "Live TV started as its own process and drew")
+    time.sleep(1.5)
+    q.shot("21b-live-tv")
+    at = mark()
+    q.key("down", "ret")  # On now's first card
+    check(wait_for("live: tuning to Test One", 10, at), "Live TV tuned to the first channel")
+    check(wait_for("live: the first picture is at", 15, at), "the live stream started at its first picture")
+    check(wait_for("shell info: video: showing frames", 10, at), "the shell shows the channel's frames")
+    time.sleep(0.8)
+    q.shot("21c-live-banner")
+    at = mark()
+    q.key("up")  # the next channel
+    check(wait_for("live: tuning to Test Two", 5, at), "Up zapped to the next channel")
+    check(wait_for("live: the first picture is at", 15, at), "the next channel's picture came")
+    q.key("ret")
+    time.sleep(0.8)
+    q.shot("21d-live-channel-list")
+    at = mark()
+    q.key("esc", "esc")  # the list, then the player
+    check(wait_for("live: stopped", 5, at), "Back stopped live TV")
+    time.sleep(1)
+    q.shot("21e-live-tv-after")
     # The VPN on the stick: Settings > Network & internet > VPN (the last
     # row) > Add a VPN > From a USB drive > Test VPN > Add and connect.
     at = mark()
-    q.key("home", "up", "right", "ret")
+    q.key("home", "up", "up", "right", "ret")
     check(wait_for("apps: tvos.settings drew its first frame", 15, at), "Settings opened for the VPN")
     time.sleep(0.6)
     q.key("left", "up", "right", *["down"] * 25)
@@ -793,6 +838,7 @@ try:
 finally:
     if qemu.poll() is None:
         qemu.kill()
+    testbed.kill()
 
 # The setting must be on the data partition after a clean power off.
 r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "cat /settings.toml", DATA],

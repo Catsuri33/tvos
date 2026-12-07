@@ -53,6 +53,16 @@ Endpoint = 127.0.0.1:51820
 AllowedIPs = 10.99.0.0/24
 EOF
 mcopy -i "$TMP/p1" "$TMP/vpn.conf" "::wireguard/Test VPN.conf"
+# Live TV: a playlist for IPTV to add from the stick, its channels and
+# guide on the host (tools/live-testbed.py; 10.0.2.2 from the QEMU VM).
+cat > "$TMP/Channels.m3u" <<'M3U'
+#EXTM3U url-tvg="http://10.0.2.2:8099/guide.xml"
+#EXTINF:-1 tvg-id="one" tvg-chno="1" tvg-logo="http://10.0.2.2:8099/logo1.png" group-title="General",Test One
+http://10.0.2.2:8099/one.ts
+#EXTINF:-1 tvg-id="two" tvg-chno="2" tvg-logo="http://10.0.2.2:8099/logo2.png" group-title="News",Test Two
+http://10.0.2.2:8099/two.ts
+M3U
+mcopy -i "$TMP/p1" "$TMP/Channels.m3u" "::Channels.m3u"
 for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
     head -c 2048 /dev/urandom > "$TMP/f"
     mcopy -i "$TMP/p1" "$TMP/f" "::TV Shows/Night Shift/Season 2/Night Shift S02E$i.mkv"
