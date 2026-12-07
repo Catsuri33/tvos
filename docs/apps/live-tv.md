@@ -87,7 +87,8 @@ app.on_event(move |e| match e {
 ```
 
 What plays now is MPEG-TS over HTTP(S), as an endless stream: what IPTV
-services, HDHomeRun and tvheadend serve. HLS comes later.
+services, HDHomeRun and tvheadend serve, or HLS (its playlist's address,
+whatever its extension; AES-128 segments are decrypted). DASH doesn't play.
 
 ## Publishing again
 

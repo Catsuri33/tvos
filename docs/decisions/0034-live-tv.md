@@ -9,7 +9,8 @@ and asks the shell to play a channel. The system's first provider is
 IPTV (`tvos.iptv`, `src/apps/iptv`), which reads M3U playlists and their
 XMLTV guide. The API is documented in [docs/apps/live-tv.md](../apps/live-tv.md).
 
-This is the first phase. Later phases are HLS, a preview of the focused
+Live TV was built in phases: channel providers, the app and MPEG-TS
+streams first, then HLS. Later phases are a preview of the focused
 channel in the guide, pausing live TV and DVB tuners (an Antenna app,
 another provider).
 
@@ -88,8 +89,7 @@ viewer did something: tuned to a channel, or opened Live TV.
 
 ## Live streams
 
-- **MPEG-TS over HTTP(S)**, endless, is what plays for now (HLS comes
-  next). `PlayerInput::Container { live: true }` opens it with
+- **MPEG-TS over HTTP(S)**, endless. `PlayerInput::Container { live: true }` opens it with
   `Stream::open_live`. It sends no range requests, and a connection that
   drops is opened again on the stream as it is then: what aired meanwhile
   is missed, and the demuxer picks up at the next packet. Seeking moves
@@ -105,6 +105,40 @@ viewer did something: tuned to a channel, or opened Live TV.
   keyframe.
 - **No seek on a track change**: a live stream has nothing to go back to.
   The new audio track follows from what is decoded next.
+
+## HLS
+
+Most IPTV channels are HLS: their address answers a playlist of short
+segments, not the stream. `tvos_http::hls` reads it; FFmpeg still gets one
+stream of bytes and no network (decision 0024), so a playlist can't make
+it open files or other hosts.
+
+- **Which addresses.** One whose path ends in `.m3u8`, or a live address
+  whose answer starts with `#EXTM3U`, whatever its type: servers send
+  playlists as `text/plain` or without an extension, which FFmpeg's own
+  detection refuses.
+- **The variant.** From a master playlist, the best by bandwidth up to
+  2160 lines among those whose sound is in their segments. A variant whose
+  sound is a rendition of its own (`EXT-X-MEDIA` with a URI) is chosen
+  only when there is no other, and plays without sound for now.
+- **Live.** Joined three segments from the end, as players do: close to
+  live, with segments to spare. The playlist is reloaded once its target
+  duration has passed (half of it when nothing was new, RFC 8216 6.3.4).
+  Segments are read in order, 32 MB ahead at most. One that fails is
+  skipped (a live segment can expire between the playlist and the
+  request); segments that expired before they were read are skipped too,
+  and said. It fails after 30 s without a new byte.
+- **A playlist that ends** (`EXT-X-ENDLIST`) is read from its start to its
+  end, without seeking: it plays as a live channel does.
+- **What is in a segment.** MPEG-TS, or fragmented MP4 after its
+  initialisation section (`EXT-X-MAP`, sent again when it changes). Byte
+  ranges are asked for. AES-128 segments are decrypted (`aes`, `cbc`),
+  their key fetched once with the channel's headers, the IV the
+  playlist's or the segment's number. SAMPLE-AES and DRM aren't: the
+  channel says so.
+- **Discontinuities** (`EXT-X-DISCONTINUITY`: an ad, a programme spliced
+  in) are passed on as they are; a channel whose timestamps start over
+  there may stall until the next keyframe. Said in the log.
 
 ## The app
 
@@ -164,7 +198,8 @@ As Google TV's Live tab, on one screen:
 
 ## Not yet
 
-HLS; DASH; a preview of the focused channel in the guide; pausing and
+DASH; HLS sound in renditions of their own, and choosing the variant
+from the network's speed; a preview of the focused channel in the guide; pausing and
 rewinding live TV; DVB tuners; reminders and recordings; programme
 pictures from XMLTV; parental ratings that lock a channel; numbers typed
 on the remote to tune.
