@@ -13,7 +13,7 @@ place. In order, most used first:
    every input device read and its profile, the remote and controller
    maps, Keyboard layout last.
 5. **Accessibility**: Reduce motion.
-6. **System**: About, Standby (Screen saver), Power (Power button, Restart,
+6. **System**: About, Clock (Time zone), Standby (Screen saver), Power (Power button, Restart,
    Power off), then Advanced, a page for what hardly anyone changes (Time
    server, decision 0035). Power button: Sleep (default), Power off or Show
    menu.

@@ -10,6 +10,7 @@
 
 pub mod labels;
 pub mod outputs;
+pub mod zones;
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -310,6 +311,9 @@ pub struct Settings {
     /// not connected, what should go through it is blocked.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub vpn_kill_switch: Vec<String>,
+    /// The time zone ("Europe/Paris"); `None`: UTC.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
     /// The only server asked for the time, "host" or "host:port"; `None`:
     /// the router's, then policy/time.toml's (decision 0035).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -363,6 +367,7 @@ impl Default for Settings {
             vpn_active: None,
             vpn_at_startup: None,
             vpn_kill_switch: Vec::new(),
+            time_zone: None,
             time_server: None,
             bluetooth_enabled: true,
             bt_auto_connect_off: Vec::new(),

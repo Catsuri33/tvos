@@ -7,6 +7,9 @@ TARGET_DIR="$1"
 mkdir -p "$TARGET_DIR/data" "$TARGET_DIR/run" "$TARGET_DIR/tmp" \
          "$TARGET_DIR/proc" "$TARGET_DIR/sys" "$TARGET_DIR/dev"
 ln -sfn ../run/dns/resolv.conf "$TARGET_DIR/etc/resolv.conf"
+ln -sfn ../run/localtime "$TARGET_DIR/etc/localtime"
+# The same zones counting leap seconds: nothing uses them.
+rm -rf "$TARGET_DIR/usr/share/zoneinfo/right"
 # /var/run is where D-Bus clients (iwd, netd) look for the system bus.
 mkdir -p "$TARGET_DIR/var"
 ln -sfn ../run "$TARGET_DIR/var/run"

@@ -46,6 +46,10 @@ BR2_PACKAGE_LIBCAP=y
 BR2_PACKAGE_EROFS_UTILS=y
 BR2_PACKAGE_HOST_EROFS_UTILS=y
 
+# Time zones, for Settings > System > Time zone (decision 0035). No zone of
+# its own: post-build.sh points /etc/localtime to what the shell chose.
+BR2_TARGET_TZ_INFO=y
+
 # Wi-Fi: iwd (and the D-Bus system bus it needs).
 BR2_PACKAGE_IWD=y
 

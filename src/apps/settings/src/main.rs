@@ -127,6 +127,16 @@ pub enum BtPage {
     Pair,
 }
 
+/// A sub-page of System.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SystemPage {
+    Advanced,
+    /// Time zone: the regions.
+    Zones,
+    /// One region's cities.
+    Region(String),
+}
+
 /// What text asked from the system keyboard is for.
 #[derive(Debug, Clone, PartialEq)]
 enum TextFor {
@@ -171,6 +181,11 @@ pub struct Settings {
     disabled_page: bool,
     /// Bluetooth sub-page open in Remotes & devices.
     bt_page: Option<BtPage>,
+    /// System's sub-pages, outermost first; the open ones are as many as
+    /// `nav` says.
+    system_pages: Vec<SystemPage>,
+    /// The time zones, read when first needed.
+    zones: std::cell::OnceCell<Vec<tvos_settings::zones::Zone>>,
     /// Network & internet > VPN: its pages, and the one being added.
     vpn: vpn::VpnUi,
     init_services: Option<Vec<ServiceStatus>>,
@@ -335,6 +350,8 @@ fn main() {
         audio_page: None,
         disabled_page: false,
         bt_page: None,
+        system_pages: vec![],
+        zones: Default::default(),
         vpn: Default::default(),
         init_services: None,
         cec: None,

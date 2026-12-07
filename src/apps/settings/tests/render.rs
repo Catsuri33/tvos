@@ -19,6 +19,7 @@ fn render(name: &str, script: &str) -> PathBuf {
         .args(["--script", &format!("{script} shot:{}", out.display())])
         .env("TVOS_POLICY_DIR", repo.join("policy"))
         .env("TVOS_DATA_DIR", dir.join(format!("data-{name}")))
+        .env("TVOS_ZONEINFO", dir.join("zoneinfo"))
         .status()
         .expect("run tvos-settings");
     assert!(status.success());
@@ -73,15 +74,46 @@ fn focus_stays_on_its_row_when_devices_appear() {
 #[test]
 fn the_time_server_is_in_systems_advanced_page() {
     // System's last row opens Advanced, with one row: focused, white.
-    let keys =
-        "net-demo left down down down down down right down down down down down down down down";
+    let keys = format!(
+        "net-demo left down down down down down right{}",
+        " down".repeat(12)
+    );
     let p = render("advanced", &format!("{keys} ok"));
     assert_eq!(pixel(&p, 1200, 250), [0xFF, 0xFF, 0xFF], "Time server");
     let closed = render("advanced-closed", &format!("{keys} ok back"));
-    let before = render("advanced-before", keys);
+    let before = render("advanced-before", &keys);
     assert_eq!(
         std::fs::read(closed).unwrap(),
         std::fs::read(before).unwrap(),
         "Back: its row again"
     );
+}
+
+#[test]
+fn a_time_zone_is_chosen_by_region_and_city() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
+    std::fs::create_dir_all(dir.join("zoneinfo")).unwrap();
+    std::fs::write(
+        dir.join("zoneinfo/zone.tab"),
+        "JP\t+0\tAsia/Tokyo\nDE\t+0\tEurope/Berlin\nFR\t+0\tEurope/Paris\nGB\t+0\tEurope/London\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("zoneinfo/iso3166.tab"),
+        "JP\tJapan\nDE\tGermany\nFR\tFrance\nGB\tBritain (UK)\n",
+    )
+    .unwrap();
+    // System > Time zone (after Version, Kernel, Uptime) > Europe (after
+    // UTC, Asia) > Paris (after Berlin, London): System again.
+    let system = "net-demo left down down down down down right down down down";
+    render("zone", &format!("{system} ok down down ok down down ok"));
+    let saved = std::fs::read_to_string(dir.join("data-zone/settings.toml")).unwrap();
+    assert!(saved.contains("time_zone = \"Europe/Paris\""), "{saved}");
+    // Opened again, the pages start on it; UTC is the first of them.
+    render(
+        "zone-utc",
+        &format!("{system} ok down down ok down down ok ok ok ok ok up up ok"),
+    );
+    let saved = std::fs::read_to_string(dir.join("data-zone-utc/settings.toml")).unwrap();
+    assert!(!saved.contains("time_zone"), "{saved}");
 }
