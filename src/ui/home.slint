@@ -2,12 +2,44 @@ import { Theme, Icons } from "@tvos/theme.slint";
 import { AppEntry, FeaturedItem, HomeRow } from "types.slint";
 import { Icon, IconButton, AppTile, FocusRing } from "@tvos/components.slint";
 
+// Watch, under the featured title: white when focused, as every button.
+component WatchButton {
+    in property <bool> focused;
+    height: 64px;
+    Rectangle {
+        border-radius: 32px;
+        background: root.focused ? Theme.focus : #F3F5F826;
+        drop-shadow-offset-y: root.focused ? 12px : 0px;
+        drop-shadow-blur: root.focused ? 32px : 0px;
+        drop-shadow-color: root.focused ? #00000080 : transparent;
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 14px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            size: 24px;
+            filled: true;
+            data: Icons.play;
+            color: root.focused ? Theme.ground : Theme.text;
+        }
+        Text {
+            text: "Watch";
+            vertical-alignment: center;
+            color: root.focused ? Theme.ground : Theme.text;
+            font-family: Theme.ui-font;
+            font-size: 26px;
+            font-weight: 600;
+        }
+    }
+}
+
 // Home: a featured film or series full screen (they take turns, see
 // featured_view.rs), its title and a few lines about it, and the apps along
 // the bottom, where the focus starts. Under the apps, the rows apps publish
 // (Continue watching, ...): Down from the apps scrolls them up into view.
 export component HomeScreen {
-    in property <int> zone;      // 0 top, 1 apps, 2 rows
+    in property <int> zone;      // 0 top, 1 apps, 2 rows, 3 Watch
     in property <int> top-focus;
     in property <int> app-focus;
     // The focused tile is being moved: Left and Right move it.
@@ -28,6 +60,11 @@ export component HomeScreen {
     property <bool> f-top: root.active && root.zone == 0;
     property <bool> f-apps: root.active && root.zone == 1;
     property <bool> f-rows: root.active && root.zone == 2;
+    property <bool> f-watch: root.active && root.zone == 3;
+    // Watch ends the featured title's block, at its bottom (720px): the
+    // dots sit beside it, the same for every title.
+    property <length> watch-width: 184px;
+    property <length> watch-y: 720px - 64px;
 
     // The rows: the first starts just below the screen, so its title shows
     // there is more. In the rows, the page moves up to put the focused one
@@ -124,6 +161,11 @@ export component HomeScreen {
                     font-size: 24px;
                 }
             }
+            // Room for Watch, drawn once below so it stays while the
+            // titles cross-fade.
+            Rectangle {
+                height: 64px + 12px;
+            }
         }
     }
     // Which title of how many: the current one is the long mark.
@@ -134,9 +176,20 @@ export component HomeScreen {
         visible: self.opacity > 0;
     }
 
-    if root.featured.length > 1: HorizontalLayout {
+    // Watch, the same for every title: it doesn't fade with them.
+    if root.featured.length > 0: WatchButton {
         x: Theme.margin-x;
-        y: 748px;
+        y: root.watch-y;
+        width: root.watch-width;
+        opacity: root.details;
+        visible: self.opacity > 0;
+        focused: root.f-watch;
+    }
+
+    // Right of Watch, centred on it.
+    if root.featured.length > 1: HorizontalLayout {
+        x: Theme.margin-x + root.watch-width + 32px;
+        y: root.watch-y + (64px - 6px) / 2;
         opacity: root.details;
         height: 6px;
         spacing: 8px;

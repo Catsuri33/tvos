@@ -29,7 +29,7 @@ changes nothing.
 
 | `ChannelKind` | On Home |
 |---|---|
-| `Featured` | Full screen, in turn with the other featured titles, before the system's stand-ins ([decision 0016](../decisions/0016-home-featured.md)). Each item needs `featured`. |
+| `Featured` | Full screen, in turn with the other featured titles, before the system's stand-ins ([decision 0016](../decisions/0016-home-featured.md)). Each item needs `featured`. Its Watch button opens the item's `uri`. |
 | `ContinueWatching` | The first rows under the apps. `progress` draws a bar. |
 | `UpNext` | Next. |
 | `Trending` | Then. |

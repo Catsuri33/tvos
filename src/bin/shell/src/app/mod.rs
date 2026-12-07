@@ -472,6 +472,7 @@ impl Shell {
                         .map_or(0, |r| r.cards.row_count())
                 })
                 .collect(),
+            featured: self.featured.count,
             quick_audio: match self.nav.quick_audio {
                 Some(_) => match cache.and_then(|c| c.quick_audio.as_ref()) {
                     Some(page) => page.enabled(),
@@ -649,6 +650,8 @@ impl Shell {
             Effect::AppAction(a) => self.app_action(a),
             Effect::OpenUri(uri) => self.open_uri(uri),
             Effect::OpenCard { row, card } => self.open_card(row, card),
+            Effect::FeaturedStep(d) => self.featured_step(d),
+            Effect::Watch => self.featured_watch(),
             Effect::WentHome => {
                 self.move_done(false);
                 self.stop_all_apps();

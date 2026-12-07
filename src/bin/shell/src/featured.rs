@@ -52,6 +52,10 @@ pub struct Item {
     pub logo: Option<String>,
     /// Where it comes from ("movie/1368337"), for later.
     pub tmdb: Option<String>,
+    /// What Watch opens (with the app that handles it). None: Watch says
+    /// there is nothing to open yet.
+    #[serde(default)]
+    pub uri: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -136,7 +140,7 @@ pub fn prepare(item: Item, dir: &Path) -> Option<Featured> {
 }
 
 /// A featured title an app published (decision 0022), as Home shows them.
-pub fn from_app(title: &str, d: &tvos_ipc::app::FeaturedDetails) -> Item {
+pub fn from_app(title: &str, uri: &str, d: &tvos_ipc::app::FeaturedDetails) -> Item {
     Item {
         title: title.into(),
         kind: if d.kind == "series" {
@@ -153,6 +157,7 @@ pub fn from_app(title: &str, d: &tvos_ipc::app::FeaturedDetails) -> Item {
         backdrop: d.backdrop.clone(),
         logo: d.logo.clone(),
         tmdb: None,
+        uri: (!uri.is_empty()).then(|| uri.to_string()),
     }
 }
 

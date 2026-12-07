@@ -18,6 +18,8 @@ pub(super) struct FeaturedView {
     pub(super) loading: Option<std::thread::JoinHandle<()>>,
     /// Bumped on every reload: titles of an earlier one are dropped.
     pub(super) generation: u64,
+    /// What Watch opens on each title shown, in their order.
+    pub(super) uris: Vec<Option<String>>,
 }
 
 impl Shell {
@@ -28,6 +30,7 @@ impl Shell {
         let generation = self.featured.generation;
         self.m_featured.set_vec(Vec::new());
         self.featured.count = 0;
+        self.featured.uris.clear();
         self.featured.index = 0;
         self.featured.next_at = None;
         if let Some(ui) = self.ui.upgrade() {
@@ -39,7 +42,7 @@ impl Shell {
             .content
             .featured(&order.iter().map(String::as_str).collect::<Vec<_>>())
             .into_iter()
-            .filter_map(|(_, i)| Some(featured::from_app(&i.title, i.featured.as_ref()?)))
+            .filter_map(|(_, i)| Some(featured::from_app(&i.title, &i.uri, i.featured.as_ref()?)))
             .collect();
         let dir = featured::dir();
         let show = move |f: Featured| {
@@ -78,8 +81,32 @@ impl Shell {
         self.featured_tick(Instant::now());
     }
 
+    /// Left (-1) or Right (1) on Watch: the title before or after, round
+    /// the end. Its full time on screen starts again.
+    pub(super) fn featured_step(&mut self, d: i32) {
+        let f = &mut self.featured;
+        if f.count < 2 {
+            return;
+        }
+        f.index = (f.index as i64 + d as i64).rem_euclid(f.count as i64) as usize;
+        f.next_at = None;
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_featured_index(f.index as i32);
+        }
+    }
+
+    /// OK on Watch: the title shown, with the app that has it.
+    pub(super) fn featured_watch(&mut self) {
+        let f = &self.featured;
+        match f.uris.get(f.index).cloned().flatten() {
+            Some(uri) => self.open_uri(&uri),
+            None => self.flash("No app has this title yet", 1),
+        }
+    }
+
     /// One more title, after those already shown.
     fn featured_loaded(&mut self, f: Featured) {
+        self.featured.uris.push(f.item.uri.clone());
         let row = FeaturedItem {
             title: f.item.title.as_str().into(),
             has_logo: f.logo.is_some(),
@@ -101,7 +128,10 @@ impl Shell {
     /// back, the same one is still there.
     pub(super) fn featured_tick(&mut self, now: Instant) {
         let f = &mut self.featured;
+        // Not while Watch has the focus: OK must open the title the viewer
+        // is looking at, not one that just faded in.
         let shown = self.nav.screen == Screen::Home
+            && self.nav.home_zone != HomeZone::Featured
             && !self.nav.quick_open
             && self.nav.dialog.is_none()
             && !self.asleep;
