@@ -140,6 +140,10 @@ CONFIG_NET_CORE=y
 CONFIG_ETHERNET=y
 # CONFIG_IPV6 is not set
 
+# --- VPN: netd makes and configures the WireGuard interface (decision
+# 0032). It selects the crypto it needs. ---
+CONFIG_WIREGUARD=y
+
 # --- user drives (Files app): USB mass storage, FAT32/exFAT/NTFS/ext4 ---
 # devd mounts them read-only per policy/storage.toml.
 CONFIG_SCSI=y
