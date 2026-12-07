@@ -273,6 +273,8 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
             last_error: None,
         };
         s.update(Update::Bt(Some(status)));
+    } else if step == "battery-demo" {
+        s.update(Update::Batteries(tvos_settings::batteries::demo()));
     } else if step == "net-demo" {
         // Ethernet and Wi-Fi both connected.
         use tvos_ipc::*;

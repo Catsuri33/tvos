@@ -1,6 +1,6 @@
 use super::*;
 use tvos_app::TextLayout;
-use tvos_settings::zones;
+use tvos_settings::{batteries, zones};
 
 pub(super) const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Network & internet", "wifi"),
@@ -109,6 +109,7 @@ fn bt_device_icon(d: &BtDevice, ui: &SettingsWindow) -> SharedString {
             BtDeviceKind::Headphones => "headphones",
             BtDeviceKind::Speaker => "volume",
             BtDeviceKind::Keyboard => "keyboard",
+            BtDeviceKind::Mouse => "mouse",
             BtDeviceKind::Remote => "remote",
             _ => "bluetooth",
         },
@@ -267,7 +268,59 @@ impl Rows {
     }
 }
 
+/// "65%", "Low · charging"; `None` while unknown.
+fn battery_label(b: &Battery) -> Option<String> {
+    let level = b.level?.label();
+    Some(if b.charging {
+        format!("{level} · charging")
+    } else {
+        level
+    })
+}
+
 impl Settings {
+    /// The connected devices that may have a battery.
+    fn all_batteries(&self) -> Vec<Battery> {
+        batteries::merged(self.bt.as_ref(), &self.batteries)
+    }
+
+    /// The level of a Bluetooth device, from BlueZ or its driver.
+    fn bt_battery(&self, address: &str) -> Option<String> {
+        self.all_batteries()
+            .iter()
+            .find(|b| {
+                b.address
+                    .as_ref()
+                    .is_some_and(|a| a.eq_ignore_ascii_case(address))
+            })
+            .and_then(battery_label)
+    }
+
+    /// The batteries of the devices that aren't connected over Bluetooth
+    /// (those are with their device).
+    fn battery_rows(&self, rows: &mut Rows) {
+        let over_bt = |b: &Battery| {
+            self.bt.iter().flat_map(|s| &s.devices).any(|d| {
+                d.connected
+                    && b.address
+                        .as_ref()
+                        .is_some_and(|a| a.eq_ignore_ascii_case(&d.address))
+            })
+        };
+        let mut header = Some("BATTERIES");
+        for b in self.all_batteries().iter().filter(|b| !over_bt(b)) {
+            let Some(label) = battery_label(b) else {
+                continue;
+            };
+            let r = rows.info(&b.name, label);
+            r.header = header.take().unwrap_or_default().into();
+            r.description = bt_kind_label(b.kind).into();
+            if batteries::is_low(b) {
+                r.tone = tone::DANGER;
+            }
+        }
+    }
+
     /// A paired device's page: its state, Auto connect, connect or
     /// disconnect, forget.
     pub(super) fn bt_device_rows(&self, address: &str) -> (Vec<SettingRow>, Vec<RowId>) {
@@ -282,8 +335,8 @@ impl Settings {
         let state = if d.busy {
             "Connecting…".to_string()
         } else if d.connected {
-            match d.battery {
-                Some(b) => format!("Connected · battery {b}%"),
+            match self.bt_battery(&d.address) {
+                Some(b) => format!("Connected · battery {}", b.to_lowercase()),
                 None => "Connected".into(),
             }
         } else {
@@ -342,7 +395,7 @@ impl Settings {
                 BtProfile::Audio => ("Audio", "Plays the box's sound."),
                 BtProfile::Calls => (
                     "Calls & microphone",
-                    "Its microphone, for calls (HFP/HSP). Nothing on the box uses it yet.",
+                    "Also how most headphones give their battery level (HFP/HSP). Nothing on the box uses the microphone yet.",
                 ),
                 BtProfile::Remote => (
                     "Remote control",
@@ -446,7 +499,10 @@ impl Settings {
     /// profile, then the keyboard layout, always last.
     pub(super) fn devices_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
-        let accessories = |rows: &mut Rows| self.input_rows(rows);
+        let accessories = |rows: &mut Rows| {
+            self.battery_rows(rows);
+            self.input_rows(rows)
+        };
         let Some(bt) = &self.bt else {
             let r = rows.info("Bluetooth", "Service not running");
             r.header = "BLUETOOTH".into();
@@ -497,8 +553,8 @@ impl Settings {
             } else {
                 "Not connected"
             };
-            let value = match d.battery {
-                Some(b) if d.connected => format!("{state} · {b}%"),
+            let value = match self.bt_battery(&d.address) {
+                Some(b) if d.connected => format!("{state} · {b}"),
                 _ => state.to_string(),
             };
             let r = rows.push(RowId::BtDevice(d.address.clone()), &d.name, value);
@@ -1960,7 +2016,8 @@ impl Settings {
                 let lines = crate::diagnostics::display_lines(display.as_deref())
                     .into_iter()
                     .chain(crate::diagnostics::audio_lines(self.audio.as_ref()))
-                    .chain(crate::diagnostics::bt_lines(self.bt.as_ref()));
+                    .chain(crate::diagnostics::bt_lines(self.bt.as_ref()))
+                    .chain(crate::diagnostics::battery_lines(&self.all_batteries()));
                 for l in lines {
                     let r = rows.info(&l.label, l.value);
                     r.header = l.header.into();

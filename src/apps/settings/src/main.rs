@@ -161,6 +161,10 @@ pub enum Update {
     Cec(Option<CecStatus>),
     /// The drives plugged in.
     Volumes(Vec<Volume>),
+    /// The batteries devd reads (decision 0033).
+    Batteries(Vec<Battery>),
+    /// devd stopped.
+    DevLost,
     /// settings.toml changed (another process wrote it).
     SettingsFile,
 }
@@ -193,6 +197,7 @@ pub struct Settings {
     /// Remotes, keyboards and controllers the shell reads; `None` where
     /// keys come from a desktop window or a script instead.
     input_devices: Option<Vec<tvos_input::InputDevice>>,
+    batteries: Vec<Battery>,
     /// Every app, from the shell.
     apps: Vec<AppInfo>,
     /// The app whose page is open (Settings > Apps > an app).
@@ -269,6 +274,8 @@ pub fn icon(name: &str, ui: &SettingsWindow) -> SharedString {
         "activity" => i.get_activity(),
         "bluetooth" => i.get_bluetooth(),
         "gamepad" => i.get_gamepad(),
+        "mouse" => i.get_mouse(),
+        "battery" => i.get_battery(),
         "headphones" => i.get_headphones(),
         "keyboard" => i.get_keyboard(),
         "ethernet" => i.get_ethernet(),
@@ -356,6 +363,7 @@ fn main() {
         init_services: None,
         cec: None,
         input_devices: None,
+        batteries: vec![],
         apps: Vec::new(),
         app_page: None,
         app_usage: None,
@@ -527,6 +535,11 @@ impl Settings {
             Update::Services(list) => s.init_services = list,
             Update::Cec(c) => s.cec = c,
             Update::Volumes(v) => s.vpn_volumes(v),
+            Update::Batteries(b) => s.batteries = b,
+            Update::DevLost => {
+                s.vpn_volumes(vec![]);
+                s.batteries.clear();
+            }
             Update::SettingsFile => {
                 s.store.refresh();
             }

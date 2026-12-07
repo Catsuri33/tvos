@@ -57,9 +57,10 @@ pub fn start() {
         DevRequest::Subscribe,
         |e: DevEvent| match e {
             DevEvent::Volumes { volumes } => Some(Update::Volumes(volumes)),
+            DevEvent::Batteries { batteries } => Some(Update::Batteries(batteries)),
             _ => None,
         },
-        || Update::Volumes(vec![]),
+        || Update::DevLost,
     );
     // The shell writes settings too (volume, audio output, the menus' mode).
     let path = tvos_settings::data_dir().join("settings.toml");

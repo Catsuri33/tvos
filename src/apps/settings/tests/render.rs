@@ -117,3 +117,14 @@ fn a_time_zone_is_chosen_by_region_and_city() {
     let saved = std::fs::read_to_string(dir.join("data-zone-utc/settings.toml")).unwrap();
     assert!(!saved.contains("time_zone"), "{saved}");
 }
+
+#[test]
+fn batteries_are_listed_without_bluetooth() {
+    // Remotes & devices without btd: the batteries still show.
+    let with = render("batteries", "battery-demo left down down right");
+    let without = render("no-batteries", "left down down right");
+    assert_ne!(
+        std::fs::read(with).unwrap(),
+        std::fs::read(without).unwrap()
+    );
+}
