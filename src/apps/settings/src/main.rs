@@ -137,6 +137,8 @@ enum TextFor {
     AudioName { id: String, reported: String },
     /// A field of the VPN being typed.
     Vpn(vpn::Field),
+    /// The time server (empty: Auto).
+    TimeServer,
 }
 
 /// Updates from the services, for the UI thread.
@@ -628,6 +630,16 @@ impl Settings {
                 self.flash(format!("Connecting to {ssid}…"), 1);
             }
             TextFor::Vpn(f) => self.vpn_typed(f, text),
+            TextFor::TimeServer => {
+                let server = text.trim().to_string();
+                if !server.is_empty() && tvos_settings::parse_time_server(&server).is_none() {
+                    return self.flash(format!("{server} isn't a server's name or address"), 2);
+                }
+                let server = (!server.is_empty()).then_some(server);
+                if let Err(e) = self.store.update(move |s| s.time_server = server.clone()) {
+                    self.save_failed(e);
+                }
+            }
             TextFor::AudioName { id, reported } => {
                 let name = text.trim().to_string();
                 // Its own name typed again is no name of the user's.

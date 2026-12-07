@@ -69,3 +69,19 @@ fn focus_stays_on_its_row_when_devices_appear() {
     let saved = std::fs::read_to_string(dir.join("data-devices/settings.toml")).unwrap();
     assert!(saved.contains("keyboard_layout = \"french\""), "{saved}");
 }
+
+#[test]
+fn the_time_server_is_in_systems_advanced_page() {
+    // System's last row opens Advanced, with one row: focused, white.
+    let keys =
+        "net-demo left down down down down down right down down down down down down down down";
+    let p = render("advanced", &format!("{keys} ok"));
+    assert_eq!(pixel(&p, 1200, 250), [0xFF, 0xFF, 0xFF], "Time server");
+    let closed = render("advanced-closed", &format!("{keys} ok back"));
+    let before = render("advanced-before", keys);
+    assert_eq!(
+        std::fs::read(closed).unwrap(),
+        std::fs::read(before).unwrap(),
+        "Back: its row again"
+    );
+}
