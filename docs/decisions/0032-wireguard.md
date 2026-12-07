@@ -36,9 +36,29 @@
   So the local network is always reached directly, also with `0.0.0.0/0`,
   and also if the network behind the VPN has the same addresses.
 - **Only while the server answers.** Routes and DNS servers are added after
-  the first handshake and removed when the server is gone: a VPN that is
-  down never cuts the box off. netd then tries again every 30 s, with the
+  the first handshake and removed when the server is gone: without the kill
+  switch, a VPN that is down never cuts the box off. netd then tries again every 30 s, with the
   server's name resolved again, since a home's address changes.
+- **Kill switch**, per VPN, off by default (`vpn_kill_switch`): while the VPN
+  is in use but its tunnel isn't there, what should go through it is refused
+  instead of going out directly.
+  - It is routes of type *unreachable* for the VPN's networks, with metric 60:
+    behind the tunnel's (50), before every link's. The box needs no packet
+    filter for it. They belong to no interface, so they stay when the tunnel,
+    a cable or netd goes away.
+  - netd sets them before it configures any link, so nothing gets out while
+    the box starts. Turning the VPN off removes them.
+  - The local network and the server itself are still reached.
+  - When everything goes through the VPN, there are no DNS servers either
+    while it is down: the local router would pass the names on. They come
+    back only while the server's own name is resolved; another name asked at
+    that moment gets out too. A server given by its address needs none.
+  - Once connected, a VPN without DNS servers of its own uses the network's,
+    kill switch or not.
+  - Home's top bar says "Internet blocked" with an amber padlock, and a toast
+    says why: it must not look like a broken network.
+  - It protects from a VPN that drops, not from an installed app that means
+    harm: those run as root (decision 0022).
 - **Connected means a handshake**, not an interface that is up. The kernel
   reports none by an event, so netd looks when one is due: often during the
   first 20 s, then once the last one would be too old (200 s; a live tunnel
@@ -74,9 +94,14 @@ the VPN on the test stick through the UI and renames it, against a server in the
 the key and that the next boot connects by itself. Both ends are in one
 network stack there, so it can't check data.
 
+The kill switch has its own test in `tools/vpn-test.sh` (`kill_switch`): an
+app sends to the internet all along and every packet the box sends is looked
+at, while the box starts, the cable is pulled, netd restarts and the server
+vanishes. It ends by turning the kill switch off, to see that the same
+traffic then does get out.
+
 ## Not done
 
-- **A kill switch**: without the tunnel, traffic goes out directly.
 - **OpenVPN, Tailscale**: each is a daemon more, with its own accounts and
   files (an `.ovpn` can ask to run scripts, which must stay impossible).
 - **IPv6**, several VPNs at once, choosing which apps use it.

@@ -402,10 +402,29 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
             ],
             active: Some("00000001".into()),
             state: VpnState::Connected,
+            ..Default::default()
         });
         let _ = s.store.update(|s| {
             s.vpn_active = Some("00000001".into());
             s.vpn_at_startup = Some("00000001".into());
+        });
+        s.update(Update::Net(Some(net)));
+    } else if step == "vpn-blocked" {
+        // After vpn-demo: Travel is in use, and its server is gone.
+        use tvos_ipc::*;
+        let mut net = s.net.clone().unwrap_or_default();
+        if let Some(v) = &mut net.vpn {
+            v.active = Some("00000002".into());
+            v.state = VpnState::Failed {
+                message: "The VPN server doesn't answer".into(),
+            };
+            v.kill_switch = true;
+            v.blocked = VpnBlocked::Internet;
+        }
+        let _ = s.store.update(|s| {
+            s.vpn_active = Some("00000002".into());
+            s.vpn_at_startup = s.vpn_active.clone();
+            s.vpn_kill_switch = vec!["00000002".into()];
         });
         s.update(Update::Net(Some(net)));
     } else if step == "vpn-stats" {

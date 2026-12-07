@@ -52,6 +52,7 @@ export component HomeScreen {
     out property <length> quick-left: Theme.margin-x + quick.x;
     in property <string> network-icon;
     in property <bool> vpn-connected; // a padlock by the network's icon
+    in property <bool> vpn-blocked;   // its kill switch blocks the internet: amber
     in property <[FeaturedItem]> featured;
     in property <int> featured-index;
     in property <[HomeRow]> rows;
@@ -232,10 +233,18 @@ export component HomeScreen {
                         data: root.network-icon;
                         color: quick.f ? Theme.ground : Theme.text-2;
                     }
-                    if root.vpn-connected: Icon {
+                    if root.vpn-connected || root.vpn-blocked: Icon {
                         y: (parent.height - self.height) / 2;
                         data: Icons.lock;
-                        color: quick.f ? Theme.ground : Theme.text-2;
+                        color: quick.f ? Theme.ground : root.vpn-blocked ? Theme.warning : Theme.text-2;
+                    }
+                    if root.vpn-blocked: Text {
+                        text: "Internet blocked";
+                        vertical-alignment: center;
+                        color: quick.f ? Theme.ground : Theme.warning;
+                        font-family: Theme.ui-font;
+                        font-size: 22px;
+                        font-weight: 500;
                     }
                     Text {
                         text: root.clock;

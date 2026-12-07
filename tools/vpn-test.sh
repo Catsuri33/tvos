@@ -3,20 +3,25 @@
 # `wg`), each in a network namespace of its own: nothing on this PC's
 # network changes and no root is needed. The smoke test can't do this: the
 # box's kernel has no namespaces.
-#   tools/vpn-test.sh
+#   tools/vpn-test.sh [test]     real_tunnel, kill_switch; both by default
+# The kill switch's takes about 5 minutes: it looks at every packet the box
+# sends while the server vanishes, the cable is pulled and netd restarts.
 # Needs wg, ip and ping, and a kernel with WireGuard and user namespaces.
 set -eu
 if [ "${1:-}" != inside ]; then
     cd "$(dirname "$0")/../src"
     BIN=$(cargo test -p tvos-netd --no-run 2>&1 | sed -n 's/.*(\(target[^)]*\)).*/\1/p')
     [ -x "$BIN" ] || { echo "tvos-netd's tests didn't build"; exit 1; }
-    exec unshare -Urnm "$(command -v sh)" ../tools/vpn-test.sh inside "$PWD/$BIN"
+    for t in ${1:-real_tunnel kill_switch}; do
+        unshare -Urnm "$(command -v sh)" ../tools/vpn-test.sh inside "$PWD/$BIN" "$t"
+    done
+    exit
 fi
 
 DATA="$(mktemp -d)"
-trap 'kill "$SERVER" 2>/dev/null || true; umount /run 2>/dev/null || true; rm -rf "$DATA"' EXIT
+trap 'kill "$SERVER" 2>/dev/null || true; umount /run /etc 2>/dev/null || true; rm -rf "$DATA"' EXIT
 # The server's namespace, held by a sleeping process.
-unshare -n sleep 600 &
+unshare -n sleep 1200 &
 SERVER=$!
 sleep 0.5
 server() { nsenter -t "$SERVER" -n "$@"; }
@@ -62,5 +67,12 @@ export VPN_CONF
 # under /run.)
 mkdir "$DATA/run"
 [ ! -e /run/current-system ] || ln -s "$(readlink -f /run/current-system)" "$DATA/run/current-system"
+# Names are asked where /run/resolv.conf says, as on the box.
+mkdir "$DATA/etc"
+ln -s /run/resolv.conf "$DATA/etc/resolv.conf"
+echo "hosts: files dns" > "$DATA/etc/nsswitch.conf"
+echo "127.0.0.1 localhost" > "$DATA/etc/hosts"
+mount --bind "$DATA/etc" /etc
 mount --bind "$DATA/run" /run
-TVOS_DATA_DIR="$DATA" "$2" --ignored --exact vpn::tests::real_tunnel --nocapture
+export VPN_SERVER_PID="$SERVER"
+TVOS_DATA_DIR="$DATA" TVOS_RUN_DIR="$DATA/run/tvos" "$2" --ignored --exact "vpn::tests::$3" --nocapture

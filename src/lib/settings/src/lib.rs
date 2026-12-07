@@ -306,6 +306,10 @@ pub struct Settings {
     /// when it stopped; `None`: none. netd sets `vpn_active` from it at boot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vpn_at_startup: Option<String>,
+    /// VPNs (ids) with the kill switch on: while one of them is in use but
+    /// not connected, what should go through it is blocked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vpn_kill_switch: Vec<String>,
     /// Bluetooth on. Off powers the adapter down (btd tells BlueZ): devices
     /// disconnect and can't reconnect, paired devices are kept.
     pub bluetooth_enabled: bool,
@@ -354,6 +358,7 @@ impl Default for Settings {
             wifi_enabled: true,
             vpn_active: None,
             vpn_at_startup: None,
+            vpn_kill_switch: Vec::new(),
             bluetooth_enabled: true,
             bt_auto_connect_off: Vec::new(),
             bt_profiles_off: Default::default(),

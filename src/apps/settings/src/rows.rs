@@ -54,6 +54,8 @@ pub(super) enum RowId {
     VpnField(vpn::Field),
     /// The fields are typed: shows what they do.
     VpnTyped,
+    /// Its kill switch, on or off.
+    VpnKillSwitch(String),
     /// On a saved one's page: opens its fields.
     VpnEdit(String),
     /// On them: no preshared key any more, or the one it has after all.
@@ -699,6 +701,7 @@ impl Settings {
             | RowId::VpnOpen(_)
             | RowId::VpnSwitch(_)
             | RowId::VpnAtStartup(_)
+            | RowId::VpnKillSwitch(_)
             | RowId::VpnFile(_)
             | RowId::VpnField(_)
             | RowId::VpnTyped
