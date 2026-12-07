@@ -24,6 +24,7 @@ members = [
     "lib/app-trust",
     "lib/oci",
     "lib/appstore",
+    "lib/api",
     "apps/files",
     "apps/settings",
     "apps/store",
@@ -71,6 +72,7 @@ tvos-app-manifest = { path = "lib/app-manifest" }
 tvos-app-trust = { path = "lib/app-trust" }
 tvos-oci = { path = "lib/oci" }
 tvos-appstore = { path = "lib/appstore" }
+tvos-api = { path = "lib/api" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

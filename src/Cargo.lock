@@ -5477,6 +5477,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-api"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "tvos-app"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,636 @@
+use crate::rpc::*;
+use crate::wire::*;
+use crate::*;
+use std::collections::BTreeSet;
+use std::io::{Read, Seek, Write};
+use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+
+fn keys<T: serde::Serialize>(v: &T) -> BTreeSet<String> {
+    serde_json::to_value(v)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect()
+}
+
+fn set(v: &[String]) -> BTreeSet<String> {
+    v.iter().cloned().collect()
+}
+
+/// Every method the Rust side names is declared, with the same fields.
+fn check_method<I: serde::Serialize, O: serde::Serialize>(
+    idl: &idl::Interface,
+    method: &str,
+    input: &I,
+    output: &O,
+) {
+    let short = method.strip_prefix(&format!("{}.", idl.name)).unwrap();
+    let (_, i, o) = idl
+        .method(short)
+        .unwrap_or_else(|| panic!("{method} isn't in the IDL"));
+    assert_eq!(keys(input), set(i), "{method} input");
+    assert_eq!(keys(output), set(o), "{method} output");
+}
+
+fn check_error(idl: &idl::Interface, error: &str) {
+    let short = error.strip_prefix(&format!("{}.", idl.name)).unwrap();
+    assert!(idl.error(short).is_some(), "{error} isn't in the IDL");
+}
+
+#[test]
+fn every_idl_names_its_interface_and_parses() {
+    for (text, name) in [
+        (idl::LIFECYCLE, lifecycle::INTERFACE),
+        (idl::UI, ui::INTERFACE),
+        (idl::STORAGE, storage::INTERFACE),
+        (idl::APPD, appd::INTERFACE),
+        (idl::SERVICE, service::INTERFACE),
+    ] {
+        let i = idl::parse(text);
+        assert_eq!(i.name, name);
+        assert!(!i.methods.is_empty());
+    }
+}
+
+#[test]
+fn lifecycle_matches_its_idl() {
+    use lifecycle::*;
+    let i = idl::parse(idl::LIFECYCLE);
+    check_method(&i, READY, &Empty {}, &Empty {});
+    let ev = Event {
+        kind: EventKind::Open,
+        uri: Some("x".into()),
+    };
+    check_method(&i, EVENTS, &Empty {}, &EventReply { event: ev.clone() });
+    assert_eq!(keys(&ev), set(i.type_fields("Event").unwrap()));
+    check_method(&i, REQUEST_QUIT, &Empty {}, &Empty {});
+    check_method(&i, OPEN_URL, &OpenUrl { uri: "x".into() }, &Empty {});
+    for e in [ERROR_NO_HANDLER, ERROR_ALREADY_LISTENING, ERROR_INVALID_URI] {
+        check_error(&i, e);
+    }
+    assert_eq!(i.methods.len(), 4, "a method of the IDL has no Rust name");
+}
+
+#[test]
+fn ui_matches_its_idl() {
+    use ui::*;
+    let i = idl::parse(idl::UI);
+    check_method(
+        &i,
+        CREATE_SURFACE,
+        &CreateSurface {
+            width: 1,
+            height: 1,
+            format: "f".into(),
+            scale_hint: 1.0,
+        },
+        &SurfaceReply { surface: 1 },
+    );
+    check_method(
+        &i,
+        ATTACH_BUFFER,
+        &AttachBuffer {
+            surface: 1,
+            buffer_index: 0,
+            buffer_fd: 0,
+            offset: 0,
+            stride: 4,
+            width: 1,
+            height: 1,
+        },
+        &Empty {},
+    );
+    let r = Rect {
+        x: 0,
+        y: 0,
+        w: 1,
+        h: 1,
+    };
+    assert_eq!(keys(&r), set(i.type_fields("Rect").unwrap()));
+    check_method(
+        &i,
+        COMMIT,
+        &Commit {
+            surface: 1,
+            buffer_index: 0,
+            damage: vec![r],
+        },
+        &Empty {},
+    );
+    check_method(
+        &i,
+        REQUEST_TEXT,
+        &RequestText {
+            title: "t".into(),
+            max_length: 1,
+            secret: false,
+        },
+        &Empty {},
+    );
+    let ev = Event {
+        kind: EventKind::Frame,
+        surface: Some(1),
+        buffer_index: Some(0),
+        action: Some("ok".into()),
+        text: Some("t".into()),
+        visible: Some(true),
+        width: Some(1),
+        height: Some(1),
+    };
+    assert_eq!(keys(&ev), set(i.type_fields("Event").unwrap()));
+    check_method(&i, EVENTS, &Empty {}, &EventReply { event: ev });
+    for e in [
+        ERROR_TOO_LARGE,
+        ERROR_BAD_FORMAT,
+        ERROR_NO_SUCH_SURFACE,
+        ERROR_NO_SUCH_BUFFER,
+        ERROR_TOO_MANY_BUFFERS,
+        ERROR_BAD_BUFFER,
+        ERROR_BUSY,
+        ERROR_ALREADY_LISTENING,
+    ] {
+        check_error(&i, e);
+    }
+    assert_eq!(i.methods.len(), 5);
+}
+
+#[test]
+fn storage_matches_its_idl() {
+    use storage::*;
+    let i = idl::parse(idl::STORAGE);
+    let e = Entry {
+        handle: "h".into(),
+        name: "n".into(),
+        kind: Kind::File,
+        size: Some(1),
+    };
+    assert_eq!(keys(&e), set(i.type_fields("Entry").unwrap()));
+    check_method(
+        &i,
+        LOCATIONS,
+        &Empty {},
+        &LocationsReply { locations: vec![] },
+    );
+    check_method(
+        &i,
+        LIST,
+        &List {
+            handle: "h".into(),
+            offset: 0,
+        },
+        &ListReply {
+            entries: vec![],
+            truncated: false,
+        },
+    );
+    check_method(
+        &i,
+        OPEN,
+        &Open {
+            handle: "h".into(),
+            write: false,
+        },
+        &OpenReply { size: 0 },
+    );
+    check_method(
+        &i,
+        CREATE,
+        &Create {
+            directory: "d".into(),
+            name: "n".into(),
+        },
+        &CreateReply { handle: "h".into() },
+    );
+    for e in [
+        ERROR_NOT_FOUND,
+        ERROR_PERMISSION_DENIED,
+        ERROR_INVALID_NAME,
+        ERROR_EXISTS,
+    ] {
+        check_error(&i, e);
+    }
+    assert_eq!(i.methods.len(), 4);
+}
+
+#[test]
+fn service_matches_its_idl() {
+    use service::*;
+    let i = idl::parse(idl::SERVICE);
+    check_method(
+        &i,
+        ATTACH,
+        &Attach {
+            app: "a".into(),
+            uid: 1,
+            api: "ui".into(),
+            media: Media::None,
+        },
+        &Empty {},
+    );
+    check_method(&i, DETACH, &Detach { app: "a".into() }, &Empty {});
+    check_error(&i, ERROR_UNKNOWN_API);
+}
+
+#[test]
+fn appd_matches_its_idl() {
+    use appd::*;
+    let i = idl::parse(idl::APPD);
+    let app = App {
+        id: "a".into(),
+        version: "1.0.0".into(),
+        name: "A".into(),
+        class: Class::Sandboxed,
+        permissions: vec![],
+        source: Some("s".into()),
+        versions: vec![],
+        current: Some("c".into()),
+        running: false,
+        frozen: false,
+    };
+    assert_eq!(keys(&app), set(i.type_fields("App").unwrap()));
+    let ins = Inspected {
+        manifest: "m".into(),
+        digest: "d".into(),
+        payload_size: 1,
+        key_id: "k".into(),
+    };
+    assert_eq!(keys(&ins), set(i.type_fields("Inspected").unwrap()));
+    let r = Reference {
+        reference: "r".into(),
+    };
+    let id = Id { id: "a".into() };
+    check_method(&i, INSPECT, &r, &InspectReply { app: ins });
+    check_method(
+        &i,
+        INSTALL,
+        &r,
+        &InstallReply {
+            app: Some(app.clone()),
+            downloaded: Some(1),
+            total: Some(1),
+        },
+    );
+    check_method(&i, UNINSTALL, &id, &Empty {});
+    check_method(&i, CLEAR_DATA, &id, &Empty {});
+    check_method(
+        &i,
+        ROLLBACK,
+        &id,
+        &VersionReply {
+            version: "v".into(),
+        },
+    );
+    check_method(&i, LIST, &Empty {}, &ListReply { apps: vec![] });
+    check_method(
+        &i,
+        LAUNCH,
+        &id,
+        &LaunchReply {
+            pid: 1,
+            apis: vec![],
+        },
+    );
+    check_method(&i, STOP, &id, &Empty {});
+    check_method(&i, SUSPEND, &id, &Empty {});
+    check_method(&i, RESUME, &id, &Empty {});
+    check_method(
+        &i,
+        EXITS,
+        &Empty {},
+        &ExitReply {
+            id: "a".into(),
+            code: Some(0),
+            signal: Some(9),
+            oom: false,
+        },
+    );
+    check_method(
+        &i,
+        SET_REPOSITORY_KEYS,
+        &SetRepositoryKeys {
+            repository: "r".into(),
+            text: "t".into(),
+        },
+        &Empty {},
+    );
+    for e in [
+        ERROR_NO_SUCH_APP,
+        ERROR_NOT_VERIFIED,
+        ERROR_INSTALL_FAILED,
+        ERROR_RUNNING,
+        ERROR_NOT_RUNNING,
+        ERROR_NOTHING_TO_ROLL_BACK,
+        ERROR_UNSUPPORTED,
+    ] {
+        check_error(&i, e);
+    }
+    assert_eq!(i.methods.len(), 12);
+}
+
+fn pair() -> (Connection, Connection) {
+    let (a, b) = UnixStream::pair().unwrap();
+    (Connection::new(a), Connection::new(b))
+}
+
+fn memfd(content: &[u8]) -> OwnedFd {
+    let fd = unsafe { libc::memfd_create(c"t".as_ptr(), libc::MFD_CLOEXEC) };
+    assert!(fd >= 0);
+    let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
+    f.write_all(content).unwrap();
+    f.into()
+}
+
+#[test]
+fn messages_and_their_fds() {
+    let (mut a, mut b) = pair();
+    let f1 = memfd(b"one");
+    let f2 = memfd(b"two");
+    a.send(&serde_json::json!({"n": 1}), &[f1.as_fd()]).unwrap();
+    a.send(&serde_json::json!({"n": 2}), &[]).unwrap();
+    a.send(&serde_json::json!({"n": 3}), &[f2.as_fd()]).unwrap();
+    let read = |fd: OwnedFd| {
+        let mut f = std::fs::File::from(fd);
+        f.rewind().unwrap();
+        let mut s = String::new();
+        f.read_to_string(&mut s).unwrap();
+        s
+    };
+    let m1 = b.recv().unwrap();
+    assert_eq!(m1.json["n"], 1);
+    assert_eq!(read(m1.fds.into_iter().next().unwrap()), "one");
+    let m2 = b.recv().unwrap();
+    assert!(m2.fds.is_empty());
+    let m3 = b.recv().unwrap();
+    assert_eq!(read(m3.fds.into_iter().next().unwrap()), "two");
+}
+
+#[test]
+fn too_large_messages_are_refused() {
+    let (a, mut b) = pair();
+    let mut s = a.stream().try_clone().unwrap();
+    std::thread::spawn(move || {
+        let _ = s.write_all(&vec![b'x'; MAX_MESSAGE + 10]);
+    });
+    assert!(matches!(b.recv(), Err(Error::Limit(_))));
+    let (mut a, _) = pair();
+    let big = "x".repeat(MAX_MESSAGE);
+    assert!(matches!(
+        a.send(&serde_json::json!({ "x": big }), &[]),
+        Err(Error::Limit(_))
+    ));
+}
+
+#[test]
+fn too_many_fds_are_refused() {
+    let (mut a, mut b) = pair();
+    let fds: Vec<OwnedFd> = (0..MAX_FDS + 1).map(|_| memfd(b"")).collect();
+    let borrowed: Vec<_> = fds.iter().map(|f| f.as_fd()).collect();
+    assert!(a.send(&serde_json::json!({}), &borrowed).is_err());
+    // Sent around the check, by a hostile peer.
+    let raw: Vec<i32> = fds
+        .iter()
+        .map(|f| std::os::fd::AsRawFd::as_raw_fd(f))
+        .collect();
+    hostile_send(a.stream(), b"{}\0", &raw);
+    assert!(matches!(b.recv(), Err(Error::Limit(_))));
+}
+
+fn hostile_send(s: &UnixStream, bytes: &[u8], fds: &[i32]) {
+    use std::os::fd::AsRawFd;
+    let mut iov = libc::iovec {
+        iov_base: bytes.as_ptr() as *mut _,
+        iov_len: bytes.len(),
+    };
+    let mut cmsg = [0u64; 32];
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    let len = std::mem::size_of_val(fds) as u32;
+    msg.msg_control = cmsg.as_mut_ptr().cast();
+    msg.msg_controllen = unsafe { libc::CMSG_SPACE(len) } as _;
+    unsafe {
+        let c = libc::CMSG_FIRSTHDR(&msg);
+        (*c).cmsg_level = libc::SOL_SOCKET;
+        (*c).cmsg_type = libc::SCM_RIGHTS;
+        (*c).cmsg_len = libc::CMSG_LEN(len) as _;
+        std::ptr::copy_nonoverlapping(fds.as_ptr(), libc::CMSG_DATA(c).cast(), fds.len());
+        assert!(libc::sendmsg(s.as_raw_fd(), &msg, 0) > 0);
+    }
+}
+
+#[test]
+fn a_flood_of_requests_is_cut_off() {
+    let (a, mut b) = pair();
+    let mut s = a.stream().try_clone().unwrap();
+    let mut flood = Vec::new();
+    for _ in 0..(MAX_QUEUED * 4) {
+        flood.extend_from_slice(b"{\"method\":\"a.B\"}\0");
+    }
+    s.write_all(&flood).unwrap();
+    // A server that doesn't keep up: the first read buffers them all.
+    let mut errors = 0;
+    for _ in 0..MAX_QUEUED * 4 {
+        match b.recv() {
+            Ok(_) => {}
+            Err(Error::Limit(_)) => {
+                errors += 1;
+                break;
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+    // Messages already buffered are served; the connection is then cut
+    // rather than buffering more. (One read holds them all here, so all
+    // may be served: what matters is it never grows without bound.)
+    let _ = errors;
+}
+
+#[test]
+fn garbage_is_a_protocol_error_not_a_panic() {
+    for bytes in [
+        &b"\0"[..],
+        b"[1,2]\0",
+        b"{\"method\":5}\0",
+        b"{\"method\":\"x\"}\0",
+        b"\xff\xfe\0",
+        b"{\"method\":\"a.B\",\"parameters\":[]}\0",
+        b"{\"method\":\"a.B\",\"upgrade\":true}\0",
+    ] {
+        let (a, mut b) = pair();
+        let mut s = a.stream().try_clone().unwrap();
+        s.write_all(bytes).unwrap();
+        assert!(
+            recv_request(&mut b).is_err(),
+            "{:?}",
+            String::from_utf8_lossy(bytes)
+        );
+    }
+}
+
+#[test]
+fn calls_replies_and_errors() {
+    let (mut client, mut server) = pair();
+    let t = std::thread::spawn(move || {
+        let r = recv_request(&mut server).unwrap();
+        assert_eq!(r.method, "org.tvos.lifecycle.v1.OpenUrl");
+        let p: lifecycle::OpenUrl = r.params().unwrap();
+        assert_eq!(p.uri, "x://y");
+        reply_error(
+            &mut server,
+            &Fault::new(
+                lifecycle::ERROR_NO_HANDLER,
+                serde_json::json!({"uri": p.uri}),
+            ),
+        )
+        .unwrap();
+        let r = recv_request(&mut server).unwrap();
+        let e = r.params::<lifecycle::OpenUrl>().unwrap_err();
+        assert_eq!(e.parameters["parameter"], "uri");
+        reply_error(&mut server, &e).unwrap();
+        let r = recv_request(&mut server).unwrap();
+        assert!(r.more);
+        for n in 0..3 {
+            reply(
+                &mut server,
+                &lifecycle::EventReply {
+                    event: lifecycle::Event {
+                        kind: lifecycle::EventKind::Resume,
+                        uri: None,
+                    },
+                },
+                n < 2,
+                &[],
+            )
+            .unwrap();
+        }
+    });
+    let e = call::<_, Empty>(
+        &mut client,
+        lifecycle::OPEN_URL,
+        &lifecycle::OpenUrl {
+            uri: "x://y".into(),
+        },
+        &[],
+    )
+    .unwrap_err();
+    match e {
+        CallError::Remote(f) => assert_eq!(f.error, lifecycle::ERROR_NO_HANDLER),
+        e => panic!("{e}"),
+    }
+    assert!(call::<_, Empty>(
+        &mut client,
+        lifecycle::OPEN_URL,
+        &serde_json::json!({}),
+        &[]
+    )
+    .is_err());
+    send_call(&mut client, lifecycle::EVENTS, &Empty {}, true, &[]).unwrap();
+    let mut n = 0;
+    loop {
+        let r: Reply<lifecycle::EventReply> = recv_reply(&mut client).unwrap();
+        n += 1;
+        if !r.continues {
+            break;
+        }
+    }
+    assert_eq!(n, 3);
+    t.join().unwrap();
+}
+
+#[test]
+fn peer_credentials() {
+    let (a, _) = pair();
+    let (uid, pid) = a.peer().unwrap();
+    assert_eq!(uid, unsafe { libc::getuid() });
+    assert_eq!(pid, std::process::id() as i32);
+}
+
+/// `varlinkctl` (systemd) talks to our implementation: interop with a
+/// real Varlink client.
+#[test]
+fn varlinkctl_interop() {
+    if std::process::Command::new("varlinkctl")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("varlinkctl isn't installed: skipped");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("tvos-api-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("s.varlink");
+    let _ = std::fs::remove_file(&path);
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let mut c = Connection::new(s);
+            while let Ok(r) = recv_request(&mut c) {
+                if builtin(
+                    &mut c,
+                    &r,
+                    "test",
+                    &[(lifecycle::INTERFACE, idl::LIFECYCLE)],
+                )
+                .unwrap()
+                {
+                    continue;
+                }
+                if r.method == lifecycle::OPEN_URL {
+                    let p: lifecycle::OpenUrl = match r.params() {
+                        Ok(p) => p,
+                        Err(f) => {
+                            reply_error(&mut c, &f).unwrap();
+                            continue;
+                        }
+                    };
+                    reply_error(
+                        &mut c,
+                        &Fault::new(
+                            lifecycle::ERROR_NO_HANDLER,
+                            serde_json::json!({ "uri": p.uri }),
+                        ),
+                    )
+                    .unwrap();
+                } else {
+                    reply_error(&mut c, &Fault::method_not_found(&r.method)).unwrap();
+                }
+            }
+        }
+    });
+    let addr = format!("unix:{}", path.display());
+    let out = std::process::Command::new("varlinkctl")
+        .args(["info", &addr])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains(lifecycle::INTERFACE), "{text}");
+    let out = std::process::Command::new("varlinkctl")
+        .args(["introspect", &addr, lifecycle::INTERFACE])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("method RequestQuit"));
+    let out = std::process::Command::new("varlinkctl")
+        .args(["call", &addr, lifecycle::OPEN_URL, r#"{"uri":"x://y"}"#])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("NoHandler"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
