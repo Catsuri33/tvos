@@ -47,6 +47,7 @@ fragment don't count.
 |---|---|
 | `file:///…` | Files: the file's folder on its drive, and plays it from where the viewer stopped. |
 | `jellyfin://item/<id>` | Jellyfin, once installed from the App Store: plays that film or episode from where it was left (its Next up row on Home). |
+| `tv://channel/<provider>/<channel>` | Live TV: plays that channel (Home's On now row). `tvos_live::uri` makes them. |
 | `settings:` | Settings. `settings:network`, `display`, `sound`, `devices`, `accessibility`, `apps`, `system`, `diagnostics` open that category. |
 
 `tvos_app::uri` has `file_uri(path)` and `file_path(uri)` for `file://`

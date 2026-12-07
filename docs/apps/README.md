@@ -4,7 +4,7 @@ An app is a program of its own, with a manifest, that the shell starts
 when the viewer opens it. It draws its own UI with [Slint](https://slint.dev)
 and the system's design system; the shell shows it full screen, gives it
 the remote's actions and keeps the volume, Quick settings and the toasts
-over it. Files, Settings and the App Store are apps like any other, in
+over it. Files, Settings, Live TV and the App Store are apps like any other, in
 `src/apps/` ([decision 0022](../decisions/0022-apps.md)); the App Store
 installs the others from repositories ([decisions 0028](../decisions/0028-app-store-repositories.md)
 and [0029](../decisions/0029-app-packages.md)), such as
@@ -24,6 +24,7 @@ this workspace.
 | [UI and input](ui-and-input.md) | `start`, `run`, events, actions, focus, the design system, text entry |
 | [Video player](player.md) | `play`, `PlaybackProgress`, `PlaybackEnded`, resuming, servers |
 | [Content for Home](content.md) | `publish`: featured titles, Continue watching, rows |
+| [Live TV](live-tv.md) | Channel providers: `publish_lineup`, `publish_guide`, resolving a channel when it is tuned to |
 | [URIs](uri.md) | Opening links, and the links an app opens |
 | [Storing data](storage.md) | `local_storage`, `cache_storage`: what the app keeps, what the system may empty |
 | [Notifications](notifications.md) | `flash`, `notify` |

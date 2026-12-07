@@ -35,6 +35,7 @@ where to keep its files and what the viewer prefers.
 | `TextEntered { id, text }` | The system keyboard closed. |
 | `System(e)` | [System API](system.md) news. |
 | `Stop` | The app is being stopped: save now. `run()` returns after it. |
+| `ResolveChannel { id, channel }`, `RefreshLineup { id }` | Channel providers only ([Live TV](live-tv.md)). |
 
 ## Actions
 
@@ -44,7 +45,9 @@ cares which device it was. Held keys repeat (`repeat: true`) at the design
 system's 8 steps a second.
 
 The app gets `Up`, `Down`, `Left`, `Right`, `Ok`, `Back`, `PlayPause`,
-`Play`, `Pause`, `Stop`, `FastForward`, `Rewind`, `Info` and `Tracks`.
+`Play`, `Pause`, `Stop`, `FastForward`, `Rewind`, `Info`, `Tracks`,
+`ChannelUp`, `ChannelDown` and `Guide` (the last three don't repeat; the SDK
+of an app built before them skips them).
 The system keeps `Home` (pressed: back to Home, every app stopped; held:
 Quick settings over the app), `Menu` (Quick settings), `VolumeUp`,
 `VolumeDown`, `Mute` and `Power`.

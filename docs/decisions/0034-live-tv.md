@@ -1,0 +1,170 @@
+# 0034: Live TV
+
+**Decision.** Live TV is a system app, Live TV (`tvos.tv`, `src/apps/tv`).
+It doesn't know where channels come from: *channel providers* do. Any app
+can be one, the system's or an installed one, by declaring it in its
+manifest (`provides = ["live-tv"]`). A provider publishes its channels
+and their guide to the shell, which keeps them. Live TV reads them all
+and asks the shell to play a channel. The system's first provider is
+IPTV (`tvos.iptv`, `src/apps/iptv`), which reads M3U playlists and their
+XMLTV guide. The API is documented in [docs/apps/live-tv.md](../apps/live-tv.md).
+
+This is the first phase. Later phases are HLS, a preview of the focused
+channel in the guide, pausing live TV and DVB tuners (an Antenna app,
+another provider).
+
+## Providers publish; the shell keeps
+
+- **Apps don't run in the background** (decision 0022), but a guide must
+  show channels whose app isn't open. So providers publish, as apps
+  publish Home's rows: `PublishLineup` (every channel, in place of the
+  last lineup) and `PublishGuide` (one channel's programmes). The shell
+  keeps them in `<data>/live` (`tvos-live`, `src/lib/live`): a lineup per
+  provider, and a file per channel's guide, written whole and renamed
+  into place.
+- **One writer.** Only the shell writes there. Live TV is a system app and
+  reads the files itself; a revision in the system news
+  (`SystemEvent::LiveTv`) tells it when they changed. Sending 7 days of
+  guide over the app socket for every change would be megabytes; the
+  files are read for the rows on screen only.
+- **What is kept.** A provider's channels are refused whole when they are
+  wrong: an id twice, a picture given by a relative path, a stream that
+  isn't http(s). The guide keeps the programmes that haven't ended and
+  start within 7 days. Overlaps are cut where the next programme starts,
+  so a provider's messy guide still draws a clean grid. The limits are
+  3,000 channels a provider and 2,000 programmes a channel. A provider no
+  longer installed loses what it published.
+- **The viewer's channels.** Favourites and the channels watched last are
+  in `viewer.json`, also written by the shell: Live TV asks
+  (`SetFavourite`), and the shell notes each channel tuned to.
+
+## A run without a screen
+
+Some channels can't be published with their address: a token that
+expires, an address the service hands out at the last moment. Their
+source is `Resolve`: when the channel is tuned to, the shell asks the
+provider (`ResolveChannel`), and plays what it answers.
+
+If the provider isn't running, the shell starts it *without a screen*: the
+same process, socket and surface as any run, but nothing is shown, and it
+gets `ResolveChannel` instead of `Open`. Once it has answered (10 s at
+most) it is stopped as usual. The same goes for `RefreshLineup`: when Live
+TV opens (`SystemRequest::RefreshLive`), every provider whose lineup is
+12 h old or more is asked to publish again, one after the other, 60 s at
+most each. A run without a screen may only publish and answer. Anything
+else it asks is ignored. If the viewer opens the app meanwhile, that run
+comes on screen rather than a second one starting.
+
+This bends decision 0022's rule that nothing runs in the background. It
+does so only while the shell waits for an answer, and only because the
+viewer did something: tuned to a channel, or opened Live TV.
+
+## Watching
+
+- **The shell plays.** Live TV asks `SystemRequest::Watch { channel, zap }`.
+  The shell plays the channel with the system's player, the same screen
+  as everything else (decision 0026). Zapping, the banner and the channel
+  list are the player's, because the app is under the player and can't
+  draw over it.
+- **Keys.** Up/Down and Channel +/− zap through `zap` (the list the viewer
+  tuned from: All channels, Favourites, a provider, a kind), round the
+  list. OK and Guide open the channel list over the picture. Left, Right
+  and Info bring the banner. Menu still goes to the buttons (About is the
+  programme, then Subtitles, Audio and Info), and Back stops. Channel
+  +/− are `channel-up`/`channel-down` (remotes' `KEY_CHANNELUP`,
+  `KEY_CHANNELDOWN`, CEC 0x30/0x31, Page Up/Down on a keyboard), and Guide
+  is `guide` (`KEY_EPG`, `KEY_PROGRAM`, CEC 0x53, G). They don't repeat
+  when held: that would open eight streams a second.
+- **The banner** is the player's controls: the channel (logo, number,
+  name, LIVE), the programme and its episode, its time line from start to
+  end filled up to now, the time left, and what is next. It shows when
+  tuning, when the picture comes, and on a key.
+- **A channel that can't play** stays on screen with why, so the viewer
+  zaps on rather than being dropped back in the app.
+- **No pause, no seek** yet: the playback refuses to seek a live stream,
+  and the keys bring the banner. Pausing live TV comes later.
+- When it stops, the app hears `PlaybackEnded` with the channel's `tv://`
+  URI, and focuses that channel in the guide.
+
+## Live streams
+
+- **MPEG-TS over HTTP(S)**, endless, is what plays for now (HLS comes
+  next). `PlayerInput::Container { live: true }` opens it with
+  `Stream::open_live`. It sends no range requests, and a connection that
+  drops is opened again on the stream as it is then: what aired meanwhile
+  is missed, and the demuxer picks up at the next packet. Seeking moves
+  within what is buffered only.
+- **Two seconds of pre-roll.** A server sends at the stream's own pace, so
+  frames decoded as they come would always be late. They would be skipped
+  by the rule that keeps a slow decoder from starving the sound. The
+  stream buffers for 2 s before FFmpeg opens it, and the clock keeps that
+  lead.
+- **The first picture.** A channel is joined between two keyframes. The
+  playback starts the clock at the first decodable picture and drops the
+  sound before it, rather than play sound over black until the next
+  keyframe.
+- **No seek on a track change**: a live stream has nothing to go back to.
+  The new audio track follows from what is decoded next.
+
+## The app
+
+As Google TV's Live tab, on one screen:
+
+- **The top** describes what is focused: the channel (logo, number, name,
+  favourite, LIVE), the programme, its time, what is left, its kinds, its
+  description, and what OK does.
+- **Filters:** All channels, Favourites (once there are some), each
+  provider (when there are several), and each kind of channel (the
+  playlist's groups, 12 at most).
+- **On now:** what is on the filtered channels, those watched last first.
+- **The guide:** channels down, time across, 2 h 30 on screen in half
+  hours, with a line at now. Focus is a time on a row, so Up and Down keep
+  the column. Left from what is on now goes to the channel, where OK makes
+  it a favourite or not. OK on what is on now watches it; on a later
+  programme it says when it starts (no reminders yet). Channel +/− page
+  through the channels. Only the rows on screen are read from disk.
+- **Home's On now row** belongs to the app, but the shell makes it: the
+  app isn't running to keep its progress bars moving. It shows what is on
+  the channels watched last, the favourites, then the others. It sits
+  after Continue watching, and opens `tv://channel/<provider>/<id>`.
+
+## IPTV
+
+- **A playlist** is an address (an IPTV service, HDHomeRun, tvheadend,
+  Jellyfin's Live TV) or an `.m3u` file on a USB drive. A file is copied
+  in, so the drive can go. Its guide is the address the viewer types, else
+  the one the playlist names (`url-tvg`), else an `.xml`/`.xml.gz` file
+  with the same name next to it on the drive.
+- **Channels** take their ids from the playlist (`<playlist>/<tvg-id>`,
+  else its name), so favourites survive a refresh. Their numbers come from
+  `tvg-chno` when given, else from the order. `#EXTVLCOPT` user agent and
+  referrer become headers. Streams other than http(s) (multicast `rtp://`)
+  are counted and left out.
+- **The guide** is read as it streams (quick-xml), gzip or not, at most
+  96 MB, for the coming 7 days. It is matched by `tvg-id`, else by name.
+- **Logos** are downloaded once into the app's folder (400 a refresh at
+  most), if the box can decode them: SVG can't be.
+- **When it is read:** when the shell asks, when the app opens and it is
+  12 h old, and on Update now. A playlist that can't be fetched keeps the
+  channels it gave last time, and says why.
+
+## Why
+
+- **Providers rather than a TV app that knows sources.** A tuner, a
+  service and a playlist differ in everything but what the viewer sees: a
+  channel and what is on it. The TV app, the player, Home and favourites
+  stay the same for each.
+- **The shell keeps, rather than providers serving on demand.** A guide
+  that starts an app per provider whenever it opens would be slow, and
+  each app would have to be up for the guide to draw. Published data
+  costs a disk write when it changes, and nothing when it is read.
+- **System-only Watch.** Zapping needs the channel list and the guide.
+  Only a system app reads those. A provider shows its own channels
+  through Live TV; other apps open a `tv://` link.
+
+## Not yet
+
+HLS; DASH; a preview of the focused channel in the guide; pausing and
+rewinding live TV; DVB tuners; reminders and recordings; programme
+pictures from XMLTV; parental ratings that lock a channel; numbers typed
+on the remote to tune.

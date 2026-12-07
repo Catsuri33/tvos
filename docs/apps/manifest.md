@@ -14,6 +14,7 @@ mono = "He"
 banner = "banner.png"
 icon = "icon.png"
 handles = ["hello", "https://example.com/watch"]
+provides = ["live-tv"]
 ```
 
 | Key | | |
@@ -28,6 +29,7 @@ handles = ["hello", "https://example.com/watch"]
 | `icon` | required | Its icon: a square picture in the app's folder, beside its [toasts and notifications](notifications.md) and in Settings > Apps. 512x512 is plenty. |
 | `mono` | | Two letters on its colour, on the tile, if the banner can't be shown; the name's first two by default. |
 | `handles` | | The [URIs](uri.md) it opens. |
+| `provides` | | What it offers the system: `"live-tv"`, live channels and their guide for Live TV ([Live TV](live-tv.md)). |
 
 Unknown keys are refused: a typo doesn't go unnoticed. The system makes
 each picture at the size it is drawn at, so any size works; it fills its

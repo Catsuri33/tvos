@@ -33,10 +33,12 @@ doesn't touch the surface again until `{"type":"frame-done"}`. On
 ## The rest
 
 Requests: `close`, `open-uri`, `play`, `publish`, `unpublish`, `notify`,
-`text-input`, `system` (a `SystemRequest`, tagged `call`). Events:
-`action`, `visible`, `preferences`, `playback-progress`,
-`playback-ended`, `text-entered`, `system` (a `SystemEvent`, tagged
-`news`), `stop`.
+`text-input`, `system` (a `SystemRequest`, tagged `call`), and for
+channel providers `publish-lineup`, `publish-guide`, `channel-resolved`,
+`lineup-refreshed`. Events: `action`, `visible`, `preferences`,
+`playback-progress`, `playback-ended`, `text-entered`, `system` (a
+`SystemEvent`, tagged `news`), `stop`, and for channel providers
+`resolve-channel` and `refresh-lineup` ([Live TV](live-tv.md)).
 
 Fields added since protocol 1 came out are optional, so an app built
 before them still speaks it: `play`'s `headers` (pairs of strings, left
