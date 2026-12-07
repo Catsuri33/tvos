@@ -14,11 +14,11 @@
 
 </div>
 
-Plug in a USB drive, pick a film, and the TV switches to the film's own
-refresh rate, and to HDR if the film has it. The sound can go to your
-receiver bit for bit. There is no desktop underneath: no systemd, no X11 or
-Wayland, no PipeWire. A custom kernel, our own init and a handful of Rust
-services do the work, in a download of under 50 MB.
+Plug in a USB drive or put in a disc, pick a film, and the TV switches to
+the film's own refresh rate, and to HDR if the film has it. The sound can go
+to your receiver bit for bit. There is no desktop underneath: no systemd, no
+X11 or Wayland, no PipeWire. A custom kernel, our own init and a handful of
+Rust services do the work, in a download of under 80 MB.
 
 Every behaviour of the box is a decision written down in this repository,
 with its reasons: see the [decision records](docs/decisions/).
@@ -148,7 +148,7 @@ flowchart TD
     init --> audiod["audiod: audio outputs"]
     init --> netd["netd: Ethernet, Wi-Fi, VPN"]
     init --> btd["btd: Bluetooth"]
-    init --> devd["devd: USB, drives"]
+    init --> devd["devd: USB, drives, discs"]
     init --> cecd["cecd: HDMI-CEC"]
     player -. "video frames" .-> shell
 ```
@@ -178,7 +178,8 @@ just            # list every task
 ```
 
 **On your PC.** Needs Rust 1.95 or newer, a C compiler, and the development
-headers of FFmpeg, libass and alsa-lib (libva is optional).
+headers of FFmpeg, libass, alsa-lib, libbluray and libdvdread (libva is
+optional).
 
 ```sh
 just test         # unit tests
@@ -187,7 +188,7 @@ just screenshots  # render the UI into shots/
 ```
 
 **Images.** Needs [Buildroot's host packages](https://buildroot.org/downloads/manual/manual.html#requirement)
-and about 12 GB of disk per board. The first build is long.
+and 15 to 20 GB of disk per board. The first build is long.
 
 ```sh
 just image              # QEMU image
@@ -216,8 +217,8 @@ external/    BR2_EXTERNAL: defconfigs, boards (kernel configs, images), packages
 src/         Rust workspace
   bin/       init, shell, player, netd, btd, devd, audiod, cecd
   apps/      the system's apps: files, discs, settings, store
-  lib/       display, media, av, disc, alsa, dbus, input, ipc, http, policy, settings,
-             wireguard,
+  lib/       display, media, av, playback, disc, alsa, dbus, input, ipc, http,
+             policy, settings, storage, picture, watch, wireguard,
              app (the app SDK, with the design system's .slint files), app-build
   ui/        the shell's .slint screens
 examples/    an app built outside the workspace
