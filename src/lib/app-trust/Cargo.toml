@@ -16,6 +16,7 @@ p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pem",
 sha2 = "0.10"
 base64 = "0.22"
 subtle = "2"
+toml.workspace = true
 rand_core = { version = "0.6", features = ["getrandom"], optional = true }
 
 [dev-dependencies]

@@ -26,7 +26,12 @@ impl TestRegistry {
         let stop = Arc::new(AtomicBool::new(false));
         let blob_requests = Arc::new(std::sync::Mutex::new(Vec::new()));
         let requests = Arc::new(AtomicUsize::new(0));
-        let (d, s, b, r) = (dir.to_path_buf(), stop.clone(), blob_requests.clone(), requests.clone());
+        let (d, s, b, r) = (
+            dir.to_path_buf(),
+            stop.clone(),
+            blob_requests.clone(),
+            requests.clone(),
+        );
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 if s.load(Ordering::Relaxed) {
@@ -141,7 +146,9 @@ fn serve(
         }
         let mut list = Vec::new();
         for m in index(dir)["manifests"].as_array().into_iter().flatten() {
-            let Some(d) = m["digest"].as_str() else { continue };
+            let Some(d) = m["digest"].as_str() else {
+                continue;
+            };
             let Some((_, b)) = blob(dir, d) else { continue };
             let v: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
             if v["subject"]["digest"] == digest {

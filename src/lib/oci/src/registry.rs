@@ -65,7 +65,10 @@ impl Registry {
     fn pull(&self, r: &Reference, expect: Option<&str>) -> Result<Fetched, Error> {
         let (bytes, _server_digest) = self
             .rt
-            .block_on(self.client.pull_manifest_raw(r, &RegistryAuth::Anonymous, ACCEPT))
+            .block_on(
+                self.client
+                    .pull_manifest_raw(r, &RegistryAuth::Anonymous, ACCEPT),
+            )
             .map_err(map_err)?;
         fetched(bytes.to_vec(), expect)
     }
@@ -147,7 +150,9 @@ impl Source for Registry {
                 .await
                 .map_err(map_err)?;
             if s.content_length.is_some_and(|l| l != size) {
-                return Err(Error::Digest(format!("{digest}: the registry sends another size")));
+                return Err(Error::Digest(format!(
+                    "{digest}: the registry sends another size"
+                )));
             }
             while let Some(chunk) = s.stream.next().await {
                 c.write(&chunk?)?;

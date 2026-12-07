@@ -1,0 +1,22 @@
+[package]
+name = "tvos-appctl"
+description = "Command line for appd and OCI apps: inspect, pack, install, list, launch (development and CI)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["signing"]
+# `pack` and `keygen`: development machines and CI, not the box.
+signing = ["tvos-appstore/signing", "tvos-app-trust/signing"]
+
+[dependencies]
+serde_json.workspace = true
+log.workspace = true
+tvos-app-manifest.workspace = true
+tvos-app-trust.workspace = true
+tvos-oci.workspace = true
+tvos-appstore.workspace = true
+
+[dev-dependencies]
+tvos-oci.workspace = true

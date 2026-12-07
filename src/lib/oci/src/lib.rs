@@ -100,8 +100,11 @@ pub trait Source {
     /// Digests of manifests whose `subject` is `digest`, of this artifact
     /// type. `None` or empty when the source has no referrers API: callers
     /// then try the cosign tag (`signature_tag`) as well.
-    fn referrers(&mut self, digest: &str, artifact_type: &str)
-        -> Result<Option<Vec<String>>, Error>;
+    fn referrers(
+        &mut self,
+        digest: &str,
+        artifact_type: &str,
+    ) -> Result<Option<Vec<String>>, Error>;
     /// A blob of known size, into `out`, checked as it streams. `out` must
     /// be thrown away on error.
     fn blob_to(&mut self, digest: &str, size: u64, out: &mut dyn Write) -> Result<(), Error>;
@@ -159,7 +162,10 @@ impl<'a> Checked<'a> {
     pub fn write(&mut self, chunk: &[u8]) -> Result<(), Error> {
         self.written += chunk.len() as u64;
         if self.written > self.size {
-            return Err(Error::Digest(format!("{}: more than {} bytes", self.digest, self.size)));
+            return Err(Error::Digest(format!(
+                "{}: more than {} bytes",
+                self.digest, self.size
+            )));
         }
         self.hasher.update(chunk);
         self.out.write_all(chunk)?;
@@ -184,7 +190,10 @@ impl<'a> Checked<'a> {
 /// Check a manifest's bytes against an expected digest, if one is pinned.
 pub(crate) fn fetched(bytes: Vec<u8>, expect: Option<&str>) -> Result<Fetched, Error> {
     if bytes.len() > MAX_MANIFEST_BYTES {
-        return Err(Error::TooLarge(format!("a manifest of {} bytes", bytes.len())));
+        return Err(Error::TooLarge(format!(
+            "a manifest of {} bytes",
+            bytes.len()
+        )));
     }
     let d = digest(&bytes);
     if let Some(e) = expect {

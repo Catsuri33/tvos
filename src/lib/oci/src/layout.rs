@@ -87,7 +87,10 @@ impl Layout {
             entry["annotations"] = serde_json::json!({ REF_NAME: t });
         }
         list.push(entry);
-        fs::write(&path, serde_json::to_vec(&index).map_err(|e| Error::Io(e.to_string()))?)?;
+        fs::write(
+            &path,
+            serde_json::to_vec(&index).map_err(|e| Error::Io(e.to_string()))?,
+        )?;
         Ok(d)
     }
 
@@ -142,8 +145,12 @@ impl Source for Layout {
     ) -> Result<Option<Vec<String>>, Error> {
         let mut out = Vec::new();
         for e in self.index()? {
-            let Some(d) = e["digest"].as_str() else { continue };
-            let Ok(m) = self.read_manifest(d) else { continue };
+            let Some(d) = e["digest"].as_str() else {
+                continue;
+            };
+            let Ok(m) = self.read_manifest(d) else {
+                continue;
+            };
             let Ok(v) = serde_json::from_slice::<serde_json::Value>(&m.bytes) else {
                 continue;
             };

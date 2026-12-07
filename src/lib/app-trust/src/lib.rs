@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 use subtle::ConstantTimeEq;
 
+pub mod repo;
 #[cfg(any(test, feature = "signing"))]
 pub mod sign;
 
@@ -43,7 +44,10 @@ pub enum Error {
     /// The signature doesn't verify with any of the app's keys.
     BadSignature,
     /// The signature is for another manifest.
-    WrongManifest { signed: String, fetched: String },
+    WrongManifest {
+        signed: String,
+        fetched: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -180,14 +184,18 @@ pub struct Verified {
     pub reference: Option<String>,
 }
 
-/// Which layer of a signature manifest to download: the first simple
-/// signing layer's digest and size. Checked again by [`verify`].
-pub fn payload_descriptor(sig_manifest: &[u8]) -> Result<(String, u64), Error> {
-    let layer = signing_layer(sig_manifest)?;
-    Ok((layer.digest, layer.size))
+/// The simple signing layers of a signature manifest, as (digest, size):
+/// the payloads to download. cosign's tag fallback keeps every signature
+/// of an image as another layer of one manifest, so there can be several;
+/// each is checked on its own by [`verify`].
+pub fn payload_descriptors(sig_manifest: &[u8]) -> Result<Vec<(String, u64)>, Error> {
+    Ok(signing_layers(sig_manifest)?
+        .into_iter()
+        .map(|l| (l.digest, l.size))
+        .collect())
 }
 
-fn signing_layer(sig_manifest: &[u8]) -> Result<SigLayer, Error> {
+fn signing_layers(sig_manifest: &[u8]) -> Result<Vec<SigLayer>, Error> {
     if sig_manifest.len() > MAX_SIGNATURE_MANIFEST_BYTES {
         return Err(Error::Format("the signature manifest is too large".into()));
     }
@@ -198,10 +206,16 @@ fn signing_layer(sig_manifest: &[u8]) -> Result<SigLayer, Error> {
             "a Sigstore bundle; sign with --new-bundle-format=false (decision 0036)".into(),
         ));
     }
-    m.layers
+    let layers: Vec<SigLayer> = m
+        .layers
         .into_iter()
-        .find(|l| l.media_type == SIMPLE_SIGNING_MEDIA_TYPE)
-        .ok_or_else(|| Error::Format("no simple signing layer".into()))
+        .filter(|l| l.media_type == SIMPLE_SIGNING_MEDIA_TYPE)
+        .take(16)
+        .collect();
+    if layers.is_empty() {
+        return Err(Error::Format("no simple signing layer".into()));
+    }
+    Ok(layers)
 }
 
 /// Check that `sig` signs exactly `manifest` (the app's OCI manifest bytes
@@ -214,13 +228,19 @@ pub fn verify(
     if keys.is_empty() {
         return Err(Error::NoKey(String::new()));
     }
-    let layer = signing_layer(sig.manifest.as_bytes())?;
     let payload = sig.payload.as_bytes();
-    if payload.len() > MAX_PAYLOAD_BYTES || layer.size != payload.len() as u64 {
-        return Err(Error::Format("the payload isn't the size its layer says".into()));
+    if payload.len() > MAX_PAYLOAD_BYTES {
+        return Err(Error::Format("the payload is too large".into()));
     }
-    if !digest_eq(&layer.digest, &digest(payload)) {
-        return Err(Error::Format("the payload isn't the layer's".into()));
+    let payload_digest = digest(payload);
+    let layer = signing_layers(sig.manifest.as_bytes())?
+        .into_iter()
+        .find(|l| digest_eq(&l.digest, &payload_digest))
+        .ok_or_else(|| Error::Format("the payload isn't one of the layers".into()))?;
+    if layer.size != payload.len() as u64 {
+        return Err(Error::Format(
+            "the payload isn't the size its layer says".into(),
+        ));
     }
     let b64 = layer
         .annotations
@@ -241,7 +261,10 @@ pub fn verify(
     // Only a verified payload is read.
     let p: Payload = serde_json::from_slice(payload).map_err(|e| Error::Format(e.to_string()))?;
     if p.critical.kind != SIGNATURE_TYPE {
-        return Err(Error::Format(format!("unknown signature type {:?}", p.critical.kind)));
+        return Err(Error::Format(format!(
+            "unknown signature type {:?}",
+            p.critical.kind
+        )));
     }
     let fetched = digest(manifest);
     if !digest_eq(&p.critical.image.digest, &fetched) {

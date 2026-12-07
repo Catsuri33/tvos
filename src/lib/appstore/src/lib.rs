@@ -1,0 +1,47 @@
+//! appd's store (decision 0038): verifying OCI apps (decision 0036),
+//! installing, updating, rolling back and removing them.
+
+pub mod head;
+#[cfg(any(test, feature = "signing"))]
+pub mod pack;
+
+use std::fmt;
+
+#[derive(Debug)]
+pub enum Error {
+    Oci(tvos_oci::Error),
+    /// Not a TV OS app artifact.
+    Artifact(String),
+    Manifest(tvos_app_manifest::Error),
+    Trust(tvos_app_trust::Error),
+    /// The payload's content.
+    Payload(String),
+    Io(String),
+    /// Refused by the state of the box (already installed, running...).
+    State(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Error::Oci(e) => write!(f, "{e}"),
+            Error::Artifact(e) => write!(f, "the artifact is wrong: {e}"),
+            Error::Manifest(e) => write!(f, "{e}"),
+            Error::Trust(e) => write!(f, "{e}"),
+            Error::Payload(e) => write!(f, "the payload is wrong: {e}"),
+            Error::Io(e) => write!(f, "{e}"),
+            Error::State(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests;

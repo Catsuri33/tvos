@@ -4,7 +4,7 @@
 use super::*;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::SigningKey;
-use p256::pkcs8::{EncodePublicKey, LineEnding};
+use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey, LineEnding};
 
 pub struct KeyPair {
     key: SigningKey,
@@ -22,6 +22,20 @@ impl KeyPair {
         Self {
             key: SigningKey::from_bytes(bytes.into()).expect("a valid scalar"),
         }
+    }
+
+    /// An unencrypted PKCS#8 PEM private key.
+    pub fn from_pkcs8_pem(pem: &str) -> Result<Self, String> {
+        SigningKey::from_pkcs8_pem(pem.trim())
+            .map(|key| Self { key })
+            .map_err(|e| format!("the key can't be read: {e}"))
+    }
+
+    pub fn to_pkcs8_pem(&self) -> String {
+        self.key
+            .to_pkcs8_pem(LineEnding::LF)
+            .map(|p| p.to_string())
+            .expect("PEM")
     }
 
     pub fn public_pem(&self) -> String {

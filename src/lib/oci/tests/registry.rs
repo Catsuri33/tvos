@@ -73,7 +73,11 @@ fn registry_with_referrers_api() {
     let dir = tempdir("reg-ref");
     let (md, pd, payload) = layout_with_artifact(&dir);
     let reg = TestRegistry::start(&dir, true);
-    let mut src = open(&format!("{}/example/app:1.0.0", reg.host), &[reg.host.clone()]).unwrap();
+    let mut src = open(
+        &format!("{}/example/app:1.0.0", reg.host),
+        &[reg.host.clone()],
+    )
+    .unwrap();
     check(src.as_mut(), &md, &pd, &payload, true);
 }
 
@@ -82,7 +86,11 @@ fn registry_without_referrers_api() {
     let dir = tempdir("reg-noref");
     let (md, pd, payload) = layout_with_artifact(&dir);
     let reg = TestRegistry::start(&dir, false);
-    let mut src = open(&format!("{}/example/app:1.0.0", reg.host), &[reg.host.clone()]).unwrap();
+    let mut src = open(
+        &format!("{}/example/app:1.0.0", reg.host),
+        &[reg.host.clone()],
+    )
+    .unwrap();
     check(src.as_mut(), &md, &pd, &payload, false);
 }
 
@@ -91,7 +99,11 @@ fn pinned_digest_must_match() {
     let dir = tempdir("pinned");
     let (md, _, _) = layout_with_artifact(&dir);
     let reg = TestRegistry::start(&dir, true);
-    let mut src = open(&format!("{}/example/app@{md}", reg.host), &[reg.host.clone()]).unwrap();
+    let mut src = open(
+        &format!("{}/example/app@{md}", reg.host),
+        &[reg.host.clone()],
+    )
+    .unwrap();
     assert_eq!(src.manifest().unwrap().digest, md);
 }
 

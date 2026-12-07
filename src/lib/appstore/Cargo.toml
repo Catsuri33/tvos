@@ -1,0 +1,26 @@
+[package]
+name = "tvos-appstore"
+description = "appd's store: verifying, installing, updating and removing OCI apps (decision 0038)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Building signed test artifacts (tvos-appctl pack, tests).
+signing = ["tvos-app-trust/signing"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+libc.workspace = true
+tvos-app-manifest.workspace = true
+tvos-app-trust.workspace = true
+tvos-oci.workspace = true
+# The payload: zstd in pure Rust (untrusted input), tar entries checked
+# one by one before mkfs.erofs sees them.
+ruzstd = "0.8"
+tar = { version = "0.4", default-features = false }
+
+[dev-dependencies]
+tvos-app-trust = { workspace = true, features = ["signing"] }
