@@ -1,5 +1,5 @@
 import { Theme, Icons } from "@tvos/theme.slint";
-import { QuickTileData, ChoiceRow, NotificationRow } from "types.slint";
+import { BatteryRow, QuickTileData, ChoiceRow, NotificationRow } from "types.slint";
 import { AppIcon, Icon, IconButton, OptionRow, QuickTile } from "@tvos/components.slint";
 
 // Side panel over the current screen. Opens with Menu or from Home's top bar.
@@ -8,6 +8,9 @@ export component QuickSettingsPanel {
     in property <bool> open;
     in property <int> focus-index;
     in property <[QuickTileData]> tiles;
+    // Connected devices, the emptiest first; only shown, never focused.
+    in property <[BatteryRow]> batteries;
+    in property <int> batteries-more;
     // Focus indices after the tiles: power off, restart, sleep, settings.
     in property <bool> audio-open;
     in property <int> audio-focus;
@@ -99,6 +102,70 @@ export component QuickSettingsPanel {
                     available: o.available;
                     selected: o.selected;
                     focused: root.open && root.audio-focus == i;
+                }
+            }
+            if !root.audio-open && root.batteries.length > 0: VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 8px;
+                for b in root.batteries: HorizontalLayout {
+                    height: 36px;
+                    spacing: 16px;
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        size: 24px;
+                        data: b.icon;
+                        color: Theme.text-2;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: b.name;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        color: Theme.text;
+                        font-family: Theme.ui-font;
+                        font-size: 20px;
+                    }
+                    Rectangle {
+                        width: 20px;
+                        if b.charging: Icon {
+                            size: 20px;
+                            filled: true;
+                            data: Icons.bolt;
+                            color: Theme.success;
+                        }
+                    }
+                    VerticalLayout {
+                        width: 88px;
+                        alignment: center;
+                        Rectangle {
+                            height: 8px;
+                            border-radius: 4px;
+                            background: Theme.surface-3;
+                            Rectangle {
+                                x: 0;
+                                width: max(8px, parent.width * b.fill);
+                                border-radius: 4px;
+                                background: b.low ? Theme.warning : b.charging ? Theme.success : Theme.text-2;
+                            }
+                        }
+                    }
+                    Text {
+                        width: 84px;
+                        text: b.level;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        color: b.low ? Theme.warning : Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 20px;
+                        font-weight: 500;
+                    }
+                }
+                if root.batteries-more > 0: Text {
+                    text: "+" + root.batteries-more + " more in Settings";
+                    color: Theme.text-3;
+                    font-family: Theme.ui-font;
+                    font-size: 18px;
                 }
             }
             // Notifications, between the tiles and the buttons.

@@ -8,6 +8,7 @@
 //! Writes are atomic (write to a temp file, fsync, rename) so a power cut
 //! never leaves a half-written file.
 
+pub mod batteries;
 pub mod labels;
 pub mod outputs;
 pub mod zones;

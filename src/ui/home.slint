@@ -1,5 +1,5 @@
 import { Theme, Icons } from "@tvos/theme.slint";
-import { AppEntry, FeaturedItem, HomeRow } from "types.slint";
+import { AppEntry, BatteryRow, FeaturedItem, HomeRow } from "types.slint";
 import { Icon, IconButton, AppTile, FocusRing } from "@tvos/components.slint";
 
 // Watch, under the featured title: white when focused, as every button.
@@ -53,6 +53,8 @@ export component HomeScreen {
     in property <string> network-icon;
     in property <bool> vpn-connected; // a padlock by the network's icon
     in property <bool> vpn-blocked;   // its kill switch blocks the internet: amber
+    in property <bool> battery-low;   // a device should be charged: this one
+    in property <BatteryRow> battery;
     in property <[FeaturedItem]> featured;
     in property <int> featured-index;
     in property <[HomeRow]> rows;
@@ -216,7 +218,7 @@ export component HomeScreen {
         HorizontalLayout {
             alignment: end;
             spacing: 16px;
-            // Quick settings: network and VPN status + clock
+            // Quick settings: network and VPN status, a low battery, the clock
             quick := Rectangle {
                 property <bool> f: root.f-top && root.top-focus == 0;
                 width: ql.preferred-width;
@@ -245,6 +247,22 @@ export component HomeScreen {
                         font-family: Theme.ui-font;
                         font-size: 22px;
                         font-weight: 500;
+                    }
+                    if root.battery-low: HorizontalLayout {
+                        spacing: 10px;
+                        Icon {
+                            y: (parent.height - self.height) / 2;
+                            data: root.battery.icon;
+                            color: quick.f ? Theme.ground : Theme.warning;
+                        }
+                        Text {
+                            text: root.battery.level;
+                            vertical-alignment: center;
+                            color: quick.f ? Theme.ground : Theme.warning;
+                            font-family: Theme.ui-font;
+                            font-size: 22px;
+                            font-weight: 500;
+                        }
                     }
                     Text {
                         text: root.clock;

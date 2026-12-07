@@ -56,6 +56,16 @@ export struct NotificationRow {
     icon: image,
 }
 
+// The battery of a connected device (decision 0036).
+export struct BatteryRow {
+    name: string,
+    icon: string,
+    level: string, // "65%", "Low"
+    fill: float,   // 0 to 1
+    low: bool,     // and not charging
+    charging: bool,
+}
+
 // One row of a player list (audio, subtitles, chapters): "English" with
 // "DTS · 5.1" after it; `selected` is the one in use.
 export struct PanelRow {

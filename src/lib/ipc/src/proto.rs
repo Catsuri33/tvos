@@ -1341,6 +1341,68 @@ pub enum DevEvent {
         #[serde(default)]
         error: Option<String>,
     },
+    /// The batteries of the devices connected, as the kernel reports them
+    /// (decision 0036). Sent once they were read, and after any change.
+    Batteries {
+        batteries: Vec<Battery>,
+    },
+}
+
+/// The battery of a device: a controller, a keyboard, a mouse, a headset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Battery {
+    /// The same each time the device comes back, where it has a serial
+    /// number or an address.
+    pub id: String,
+    pub name: String,
+    pub kind: BtDeviceKind,
+    /// Its Bluetooth address, upper case, if it has one (a DualSense has,
+    /// also over USB).
+    pub address: Option<String>,
+    /// `None` while unknown: not reported yet, or the device is off and
+    /// only its receiver is there.
+    pub level: Option<BatteryLevel>,
+    pub charging: bool,
+}
+
+/// How full a battery is, as precisely as the device says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BatteryLevel {
+    Percent(u8),
+    /// Devices that give no percentage (Switch controllers, some
+    /// Logitech ones).
+    Critical,
+    Low,
+    Normal,
+    High,
+    Full,
+}
+
+impl BatteryLevel {
+    /// In percent; about, for the devices that don't say.
+    pub fn percent(self) -> u8 {
+        match self {
+            BatteryLevel::Percent(p) => p,
+            BatteryLevel::Critical => 5,
+            BatteryLevel::Low => 20,
+            BatteryLevel::Normal => 50,
+            BatteryLevel::High => 75,
+            BatteryLevel::Full => 100,
+        }
+    }
+
+    /// "65%", or a word where the device gives no percentage.
+    pub fn label(self) -> String {
+        match self {
+            BatteryLevel::Percent(p) => format!("{p}%"),
+            BatteryLevel::Critical => "Very low".into(),
+            BatteryLevel::Low => "Low".into(),
+            BatteryLevel::Normal => "Medium".into(),
+            BatteryLevel::High => "High".into(),
+            BatteryLevel::Full => "Full".into(),
+        }
+    }
 }
 
 /// A filesystem on a drive that is not part of the system.

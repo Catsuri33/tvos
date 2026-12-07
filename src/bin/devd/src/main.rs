@@ -9,7 +9,10 @@
 //! part of the system are mounted as `policy/storage.toml` says and
 //! published to subscribers as a volume list. Without it (development) it
 //! only reports.
+//!
+//! It also publishes the batteries of connected devices (see `battery.rs`).
 
+mod battery;
 mod storage;
 
 use std::collections::HashMap;
@@ -18,20 +21,28 @@ use std::sync::{Arc, Mutex};
 use tvos_ipc::*;
 use tvos_policy::StoragePolicy;
 
-type Volumes = Arc<Mutex<Vec<Volume>>>;
+/// What subscribers are told when they come.
+#[derive(Default)]
+struct State {
+    volumes: Vec<Volume>,
+    /// `None` until they were read.
+    batteries: Option<Vec<Battery>>,
+}
+
+type Shared = Arc<Mutex<State>>;
 
 /// Replace the published volume list and tell every subscriber.
-fn publish(volumes: &Volumes, subs: &Publisher, list: Vec<Volume>) {
-    let mut v = volumes.lock().unwrap();
-    *v = list;
-    subs.publish(&DevEvent::Volumes { volumes: v.clone() });
+fn publish(state: &Shared, subs: &Publisher, volumes: Vec<Volume>) {
+    let mut s = state.lock().unwrap();
+    s.volumes = volumes.clone();
+    subs.publish(&DevEvent::Volumes { volumes });
 }
 
 /// Eject the disc in volume `id`; the new volume list and the outcome go to
 /// every subscriber (the shell says when it failed). Returns the outcome.
 fn eject(
     storage: &Mutex<storage::Storage>,
-    volumes: &Volumes,
+    state: &Shared,
     subs: &Publisher,
     id: &str,
 ) -> DevEvent {
@@ -40,7 +51,7 @@ fn eject(
     if let Some(e) = &error {
         log::warn!("storage: {id}: not ejected: {e}");
     }
-    publish(volumes, subs, storage.volumes());
+    publish(state, subs, storage.volumes());
     let ev = DevEvent::Ejected {
         id: id.to_string(),
         error,
@@ -190,12 +201,12 @@ fn main() {
         }
     };
     let subs = Publisher::new();
-    let volumes: Volumes = Arc::new(Mutex::new(Vec::new()));
+    let state = Shared::default();
     let storage = Arc::new(Mutex::new(storage::Storage::new(storage_policy, manage)));
 
     {
         let subs = subs.clone();
-        let volumes = volumes.clone();
+        let state = state.clone();
         let storage = storage.clone();
         std::thread::spawn(move || {
             let server = match Server::bind("devd") {
@@ -204,13 +215,21 @@ fn main() {
             };
             server.serve(move |mut c| match c.recv::<DevRequest>() {
                 Ok(Some(DevRequest::Subscribe)) => {
-                    // Under the volumes lock, as in publish: nothing
+                    // Under the state's lock, as in publish: nothing
                     // published in between is missed.
-                    let v = volumes.lock().unwrap();
-                    subs.subscribe(&c, &DevEvent::Volumes { volumes: v.clone() });
+                    let s = state.lock().unwrap();
+                    let mut first = vec![DevEvent::Volumes {
+                        volumes: s.volumes.clone(),
+                    }];
+                    first.extend(
+                        s.batteries
+                            .clone()
+                            .map(|batteries| DevEvent::Batteries { batteries }),
+                    );
+                    subs.subscribe_all(&c, &first);
                 }
                 Ok(Some(DevRequest::Eject { id })) => {
-                    let ev = eject(&storage, &volumes, &subs, &id);
+                    let ev = eject(&storage, &state, &subs, &id);
                     let _ = c.send(&ev);
                 }
                 _ => {}
@@ -225,6 +244,17 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let batteries = Wake::new();
+    {
+        let (wake, state, subs) = (batteries.clone(), state.clone(), subs.clone());
+        std::thread::spawn(move || {
+            battery::follow(wake, |list| {
+                let mut s = state.lock().unwrap();
+                s.batteries = Some(list.clone());
+                subs.publish(&DevEvent::Batteries { batteries: list });
+            })
+        });
+    }
     // Open the socket before coldplug so nothing plugged in meanwhile is missed.
     coldplug();
     if !manage {
@@ -233,7 +263,7 @@ fn main() {
     {
         let mut storage = storage.lock().unwrap();
         storage.scan();
-        publish(&volumes, &subs, storage.volumes());
+        publish(&state, &subs, storage.volumes());
     }
 
     let mut buf = vec![0u8; 8192];
@@ -248,7 +278,7 @@ fn main() {
                 revents: 0,
             };
             if unsafe { libc::poll(&mut pfd, 1, 300) } == 0 {
-                publish(&volumes, &subs, storage.lock().unwrap().volumes());
+                publish(&state, &subs, storage.lock().unwrap().volumes());
                 dirty = false;
                 continue;
             }
@@ -256,9 +286,11 @@ fn main() {
         let n = unsafe { libc::recv(fd, buf.as_mut_ptr() as *mut _, buf.len(), 0) };
         if n <= 0 {
             if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOBUFS) {
-                // Uevents were lost: a drive may have come or gone unseen.
+                // Uevents were lost: a drive or a battery may have come
+                // or gone unseen.
                 log::warn!("netlink: uevents lost; looking at the drives again");
                 dirty |= storage.lock().unwrap().rescan();
+                batteries.wake();
             }
             continue;
         }
@@ -270,7 +302,7 @@ fn main() {
             let name = get("DEVNAME").trim_start_matches("/dev/");
             if get("DISK_EJECT_REQUEST") == "1" {
                 // The drive's button, while its disc is mounted.
-                eject(&storage, &volumes, &subs, name);
+                eject(&storage, &state, &subs, name);
                 continue;
             }
             let mut storage = storage.lock().unwrap();
@@ -281,6 +313,10 @@ fn main() {
                 _ => false,
             };
             dirty |= changed;
+            continue;
+        }
+        if get("SUBSYSTEM") == "power_supply" {
+            batteries.wake();
             continue;
         }
         if get("SUBSYSTEM") != "usb" || get("DEVTYPE") != "usb_device" {
