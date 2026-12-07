@@ -1,0 +1,13 @@
+[package]
+name = "tvos-sandbox"
+description = "The app sandbox (decision 0037): an OCI runtime spec from an app manifest, its seccomp profile, Landlock scoping, crun"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+log.workspace = true
+tvos-app-manifest.workspace = true

@@ -32,9 +32,6 @@ impl Default for Limits {
 /// adds them empty; a payload can't bring its own.
 pub const RESERVED: &[&str] = &["data", "cache", "tmp", "proc", "dev", "run", "sys", ".tvos"];
 
-/// Where the container's first process is (decision 0037).
-pub const INIT_PATH: &str = ".tvos/init";
-
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Stats {
     pub files: usize,
@@ -108,13 +105,8 @@ fn bad(s: impl Into<String>) -> Error {
 }
 
 /// Read the compressed payload from `blob`, write the checked tar to `out`,
-/// with the skeleton folders and the container init (`init`) added.
-pub fn convert(
-    blob: impl Read,
-    init: &[u8],
-    out: impl Write,
-    limits: Limits,
-) -> Result<Stats, Error> {
+/// with the skeleton folders added.
+pub fn convert(blob: impl Read, out: impl Write, limits: Limits) -> Result<Stats, Error> {
     let decoder =
         ruzstd::decoding::StreamingDecoder::new(blob).map_err(|e| bad(format!("not zstd: {e}")))?;
     // Headers and padding on top of the files: 1 KiB per entry is plenty.
@@ -136,11 +128,6 @@ pub fn convert(
         )?;
         seen.insert((*d).to_string());
     }
-    w.append_data(
-        &mut header(tar::EntryType::Regular, 0o755, init.len() as u64),
-        INIT_PATH,
-        init,
-    )?;
 
     let entries = archive
         .entries()
@@ -284,7 +271,7 @@ mod tests {
 
     fn run(blob: &[u8]) -> Result<Vec<u8>, Error> {
         let mut out = Vec::new();
-        convert(blob, b"INIT", &mut out, Limits::default())?;
+        convert(blob, &mut out, Limits::default())?;
         Ok(out)
     }
 
@@ -310,7 +297,6 @@ mod tests {
         assert_eq!(find("app/share/x.png").2, 0o644); // world-write gone
         assert_eq!(find("app/bin").1, tar::EntryType::Directory); // parent added
         assert_eq!(find("app/current").1, tar::EntryType::Symlink);
-        assert_eq!(find(".tvos/init").2, 0o755);
         for d in RESERVED {
             assert_eq!(find(d).1, tar::EntryType::Directory);
         }
@@ -378,7 +364,7 @@ mod tests {
             total_bytes: 8 * 1024 * 1024,
             entries: 10,
         };
-        assert!(convert(&blob[..], b"", &mut out, limits).is_err());
+        assert!(convert(&blob[..], &mut out, limits).is_err());
         assert!(out.len() < 16 * 1024 * 1024);
         // Too many entries.
         let blob = tar_of(|b| {
@@ -386,7 +372,7 @@ mod tests {
                 file(b, &format!("app/{i}"), 0o644, b"");
             }
         });
-        assert!(convert(&blob[..], b"", &mut Vec::new(), limits).is_err());
+        assert!(convert(&blob[..], &mut Vec::new(), limits).is_err());
     }
 
     #[test]

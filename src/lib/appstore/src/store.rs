@@ -37,8 +37,6 @@ pub trait Converter {
 /// appd runs it inside its unpack worker (decision 0038).
 pub struct MkfsErofs {
     pub mkfs: PathBuf,
-    /// The container's init (`/.tvos/init`), added to every image.
-    pub init: Vec<u8>,
     pub limits: unpack::Limits,
 }
 
@@ -59,12 +57,7 @@ impl Converter for MkfsErofs {
             .take()
             .ok_or_else(|| Error::Io("no stdin".into()))?;
         let blob = std::io::BufReader::new(std::fs::File::open(blob)?);
-        let r = unpack::convert(
-            blob,
-            &self.init,
-            std::io::BufWriter::new(stdin),
-            self.limits,
-        );
+        let r = unpack::convert(blob, std::io::BufWriter::new(stdin), self.limits);
         let out = child.wait_with_output()?;
         let stats = r?;
         if !out.status.success() {
@@ -115,7 +108,10 @@ pub struct Launchable {
     pub version: String,
     pub manifest: am::Manifest,
     pub image: PathBuf,
+    /// The app's own host uid (1000 inside).
     pub uid: u32,
+    /// The host uid of root inside its user namespace.
+    pub root_uid: u32,
     pub data: PathBuf,
     pub cache: PathBuf,
     /// The version's first launch after an update: it must send Ready.
@@ -646,7 +642,7 @@ impl Store {
             }
             (None, _) => {}
         }
-        let uid = *self
+        let root_uid = *self
             .db
             .uids
             .get(&id)
@@ -656,7 +652,8 @@ impl Store {
             version,
             manifest,
             image,
-            uid,
+            uid: root_uid + 1,
+            root_uid,
             data: self.app_dir(&id).join("data"),
             cache: self.app_dir(&id).join("cache"),
             unproven: rec.unproven,

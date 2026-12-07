@@ -24,7 +24,6 @@ fn converter() -> Box<dyn Converter> {
         if !c.is_empty() && Path::new(&c).exists() {
             return Box::new(MkfsErofs {
                 mkfs: c.into(),
-                init: b"#!/init".to_vec(),
                 limits: unpack::Limits::default(),
             });
         }
@@ -37,12 +36,7 @@ struct TarOnly;
 impl Converter for TarOnly {
     fn convert(&self, blob: &Path, image: &Path) -> Result<unpack::Stats, Error> {
         let out = std::fs::File::create(image)?;
-        unpack::convert(
-            std::fs::File::open(blob)?,
-            b"#!/init",
-            out,
-            unpack::Limits::default(),
-        )
+        unpack::convert(std::fs::File::open(blob)?, out, unpack::Limits::default())
     }
 }
 
@@ -161,7 +155,8 @@ fn install_lays_out_the_version() {
     assert!(f.store.app_dir(ID).join("cache").is_dir());
     let l = f.launch().unwrap();
     assert_eq!(l.version, "1.0.0");
-    assert_eq!(l.uid, crate::db::UID_BASE);
+    assert_eq!(l.uid, crate::db::UID_BASE + 1);
+    assert_eq!(l.root_uid, crate::db::UID_BASE);
     assert!(!l.unproven);
     // The same artifact again: nothing to do.
     assert!(matches!(
@@ -209,7 +204,6 @@ fn the_image_is_a_real_erofs_with_the_skeleton() {
         assert!(root.contains(d), "{d} in {root}");
     }
     assert!(ls("/app/bin").contains("player"));
-    assert!(ls("/.tvos").contains("init"));
 }
 
 #[test]
@@ -375,7 +369,7 @@ fn remove_and_clear_data() {
             .count(),
         0
     );
-    let uid = f.store.db.uids[ID];
+    let uid = f.store.db.uids[ID] + 1;
     f.store.remove(ID).unwrap();
     assert!(!f.store.app_dir(ID).exists());
     assert!(f.launch().is_err());

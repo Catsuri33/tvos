@@ -16,8 +16,11 @@ pub const UID_LAST: u32 = 2_000_000_000;
 #[serde(deny_unknown_fields)]
 pub struct Db {
     pub format: u32,
-    /// Every app id that was ever installed keeps its uid here, even after
-    /// it is removed, so a uid never changes hands.
+    /// Every app id that was ever installed keeps its uids here, even after
+    /// it is removed, so a uid never changes hands. Two per app (decision
+    /// 0037): this one is root inside its user namespace (owns nothing,
+    /// never has a capability), the next one is the app's own (1000
+    /// inside, owner of its data).
     pub uids: BTreeMap<String, u32>,
     pub next_uid: u32,
     pub apps: BTreeMap<String, AppRecord>,
@@ -85,8 +88,13 @@ impl Db {
         write_atomic(path, &bytes)
     }
 
-    /// The app's uid, given now if it never had one.
+    /// The app's own uid, its pair given now if it never had one.
     pub fn uid(&mut self, id: &str) -> Result<u32, Error> {
+        Ok(self.root_uid(id)? + 1)
+    }
+
+    /// The host uid of root inside the app's user namespace.
+    pub fn root_uid(&mut self, id: &str) -> Result<u32, Error> {
         if let Some(u) = self.uids.get(id) {
             return Ok(*u);
         }
@@ -97,7 +105,7 @@ impl Db {
             return Err(Error::State("no uid left".into()));
         }
         let u = self.next_uid;
-        self.next_uid += 1;
+        self.next_uid += 2;
         self.uids.insert(id.to_string(), u);
         Ok(u)
     }
@@ -140,11 +148,12 @@ mod tests {
         let mut db = Db::load(Path::new("/nonexistent/db.json")).unwrap();
         let a = db.uid("a.b").unwrap();
         let b = db.uid("c.d").unwrap();
-        assert_eq!(a, UID_BASE);
-        assert_eq!(b, UID_BASE + 1);
+        assert_eq!(a, UID_BASE + 1);
+        assert_eq!(db.root_uid("a.b").unwrap(), UID_BASE);
+        assert_eq!(b, UID_BASE + 3);
         assert_eq!(db.uid("a.b").unwrap(), a);
         db.apps.remove("a.b");
-        assert_eq!(db.uid("e.f").unwrap(), UID_BASE + 2);
+        assert_eq!(db.uid("e.f").unwrap(), UID_BASE + 5);
     }
 
     #[test]

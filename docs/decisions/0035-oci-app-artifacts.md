@@ -49,11 +49,12 @@ so a manifest written from it still installs.
 
 **The payload** is one tar, zstd-compressed, whose root is the container's
 `/`. Regular files, folders and symlinks (relative or absolute, resolved
-inside the image by the kernel). Hard links, devices, FIFOs, sockets,
-setuid/setgid bits and world-writable files are refused. It must be
+inside the image by the kernel). Hard links, devices, FIFOs and sockets
+are refused; modes are normalized to `0644`/`0755` (no setuid, nothing
+writable), owner root. It must be
 self-contained (glibc or static), as 0029 already asked. The system adds
 the folders the sandbox mounts over (`/data`, `/cache`, `/tmp`, `/proc`,
-`/dev`, `/run`) at conversion (decision 0038), so the app doesn't need to.
+`/dev`, `/run`, `/sys`, `/.tvos`) at conversion, and refuses a payload that brings any of them (decision 0038), so the app doesn't need to.
 
 **Why not keep app.toml.** The OCI config blob is JSON by the spec's
 tooling, and `oras push --config` takes it as is. The two formats live side

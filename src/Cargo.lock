@@ -5827,6 +5827,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-sandbox"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "tvos-app-manifest",
+]
+
+[[package]]
 name = "tvos-settings"
 version = "0.1.0"
 dependencies = [

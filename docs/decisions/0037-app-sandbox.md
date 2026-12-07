@@ -20,10 +20,13 @@ hand, and is small: crun creates the app's cgroup itself
 
 - Namespaces: user, mount, pid, ipc, uts, cgroup. **Not network**: apps
   share the host's (open question O1, decided for v1).
-- User namespace with one mapping: uid/gid 1000 inside is the app's own
-  host uid outside, allocated by appd from 200000 up, stored, never given
-  to another id. The payload's files (owned by root in the image) show as
-  `nobody` inside, readable, never writable.
+- User namespace with two mappings: uid/gid 1000 inside, which the app
+  runs as, is the app's own host uid; 0 inside is a second host uid of the
+  app's that owns nothing (runtimes need root mapped to set the container
+  up; with no capability and `no_new_privs` the app can never become it).
+  appd allocates the pair from 200000 up, stores it, never gives it to
+  another id. The payload's files are root's inside, readable, never
+  writable (read-only erofs).
 - `noNewPrivileges`, no capability in any set, `oomScoreAdj` set by appd.
 - Mounts and only these: `/` the payload's erofs, read-only; `/data` and
   `/cache` bound from the app's folders (decision 0038); `/run` a small
@@ -32,7 +35,13 @@ hand, and is small: crun creates the app's cgroup itself
   `zero`, `urandom` (and `random`, its alias) only; `/tmp` a 64 MiB tmpfs.
 - Masked: the OCI defaults (`/proc/kcore`, `/proc/keys`, ...) plus
   `/proc/net`, `/proc/sys/net`, `/sys/class/net`. `/sys` itself is not
-  mounted at all.
+  mounted at all. **Known hole, v1:** `/proc/net` is a link to
+  `/proc/self/net`, so the mask only hides it for the container's first
+  process; any process can still read the host's sockets and interfaces in
+  its own `/proc/<pid>/net`. No procfs option hides a per-process entry
+  (`subset=pid` keeps them, and drops `/proc/meminfo` and `/proc/cpuinfo`
+  which libraries read). Only a network namespace closes it, which is O1's
+  later step. `tests/apps/escape.sh` reports it as *known*, not as a pass.
 - Seccomp: an allowlist derived from crun/podman's default, without the
   syscalls that need capabilities we never grant, and without `ptrace`,
   `process_vm_*`, `personality` except the default persona, `userfaultfd`,
@@ -40,25 +49,26 @@ hand, and is small: crun creates the app's cgroup itself
   `setns`/`clone` with namespace flags. `socket()` is allowed for
   `AF_UNIX` only; with `network`, also `AF_INET`/`AF_INET6` with
   `SOCK_STREAM`/`SOCK_DGRAM` (flags masked). `AF_NETLINK`, `AF_PACKET`,
-  `AF_VSOCK`, `AF_BLUETOOTH`, raw sockets: always `EACCES`. Default action
+  `AF_VSOCK`, `AF_BLUETOOTH`, raw sockets: always refused (`EPERM`, the
+  default action). Default action
   `ERRNO(EPERM)`, so a library probing a syscall gets an error, not a kill.
 - cgroup v2: `memory.max` = `limits.memory_mib`, `memory.swap.max` = 0,
   `pids.max` = `limits.pids`, `cpu.weight` 100 on screen, 20 frozen.
 - Suspend is `crun pause` (cgroup freezer); a frozen app gets the highest
   `oom_score_adj` so the kernel kills it before the app on screen.
 
-**Abstract Unix sockets.** With the host network namespace an app can
-connect to any `@name` socket. TV OS's own services use paths in
-`/run/tvos` only; `tools/audit-sockets.sh` lists listening sockets in a
+**Abstract Unix sockets and signals.** With the host network namespace
+an app can connect to any `@name` socket. TV OS's own services use paths
+in `/run/tvos` only; `tools/audit-sockets.sh` lists listening sockets in a
 booted image and fails on an abstract or a TCP/UDP listener not in its
-list. Landlock's `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` (ABI 6, kernel 6.12)
-is applied by `tvos-app-init`, the container's first process (below), when
-the kernel has it.
-
-**tvos-app-init.** crun runs `/.tvos/init` — a small static binary appd
-adds to every image at conversion — which applies Landlock scoping, then
-`execve`s the manifest's entrypoint. (crun has no Landlock support.) It is
-the only thing in the container the app didn't ship.
+list. On kernels with Landlock ABI 6 (6.12+), appd puts crun in a Landlock
+domain scoped for abstract Unix sockets and signals
+(`LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | LANDLOCK_SCOPE_SIGNAL`) right
+before it starts it. A Landlock domain is inherited by every child, so the
+app's processes can't connect to an abstract socket or signal a process
+created outside it. crun itself has no Landlock support, and a program of
+ours inside the image would have to be static (payloads bring their own
+libraries, none of ours): scoping crun from outside needs neither.
 
 **Kernel.** The images had none of it. `external/board/common/linux.fragment`
 now turns on: `NAMESPACES` (`USER_NS`, `PID_NS`, `IPC_NS`, `UTS_NS`,
