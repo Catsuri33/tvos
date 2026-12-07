@@ -19,6 +19,8 @@ pub struct Lease {
     pub netmask: Ipv4Addr,
     pub router: Option<Ipv4Addr>,
     pub dns: Vec<Ipv4Addr>,
+    /// Time servers (option 42).
+    pub ntp: Vec<Ipv4Addr>,
     pub server: Ipv4Addr,
     pub lease_secs: u32,
     /// T1 and T2 if the server gave them (options 58 and 59).
@@ -39,6 +41,7 @@ impl Lease {
             netmask: ack.netmask.unwrap_or(Ipv4Addr::new(255, 255, 255, 0)),
             router: ack.router,
             dns: ack.dns.clone(),
+            ntp: ack.ntp.clone(),
             server: ack.server.unwrap_or(server),
             lease_secs: ack.lease_secs.unwrap_or(3600),
             renew_secs: ack.renew_secs,
@@ -103,6 +106,7 @@ impl Lease {
             && self.netmask == other.netmask
             && self.router == other.router
             && self.dns == other.dns
+            && self.ntp == other.ntp
     }
 }
 
@@ -127,6 +131,7 @@ pub struct Reply {
     pub netmask: Option<Ipv4Addr>,
     pub router: Option<Ipv4Addr>,
     pub dns: Vec<Ipv4Addr>,
+    pub ntp: Vec<Ipv4Addr>,
     pub lease_secs: Option<u32>,
     pub renew_secs: Option<u32>,
     pub rebind_secs: Option<u32>,
@@ -203,8 +208,9 @@ fn build(
         p.extend_from_slice(&[12, hostname.len() as u8]);
         p.extend_from_slice(hostname.as_bytes());
     }
-    // Parameter request list: subnet, router, DNS, lease time, T1, T2.
-    p.extend_from_slice(&[55, 6, 1, 3, 6, 51, 58, 59]);
+    // Parameter request list: subnet, router, DNS, time servers, lease
+    // time, T1, T2.
+    p.extend_from_slice(&[55, 7, 1, 3, 6, 42, 51, 58, 59]);
     p.push(255);
     p
 }
@@ -226,6 +232,7 @@ pub fn parse(p: &[u8], mac: [u8; 6]) -> Option<Reply> {
         netmask: None,
         router: None,
         dns: Vec::new(),
+        ntp: Vec::new(),
         lease_secs: None,
         renew_secs: None,
         rebind_secs: None,
@@ -248,6 +255,7 @@ pub fn parse(p: &[u8], mac: [u8; 6]) -> Option<Reply> {
             1 => r.netmask = ip(v),
             3 => r.router = ip(v),
             6 => r.dns = v.chunks_exact(4).filter_map(ip).collect(),
+            42 => r.ntp = v.chunks_exact(4).filter_map(ip).collect(),
             51 => r.lease_secs = v.try_into().ok().map(u32::from_be_bytes),
             58 => r.renew_secs = v.try_into().ok().map(u32::from_be_bytes),
             59 => r.rebind_secs = v.try_into().ok().map(u32::from_be_bytes),
@@ -316,7 +324,9 @@ mod tests {
         assert_eq!(p[10], 0x80);
         let opts = &p[240..];
         assert_eq!(&opts[..3], &[53, 1, DISCOVER]);
-        assert!(opts.windows(8).any(|w| w == [55, 6, 1, 3, 6, 51, 58, 59]));
+        assert!(opts
+            .windows(9)
+            .any(|w| w == [55, 7, 1, 3, 6, 42, 51, 58, 59]));
         assert!(!has(opts, 50) && !has(opts, 54) && !has(opts, 12));
     }
 
@@ -422,6 +432,18 @@ mod tests {
         p.extend_from_slice(&[58, 4, 0, 0, 0, 100, 59, 4, 0, 0, 0, 200, 255]);
         let r = parse(&p, MAC).unwrap();
         assert_eq!((r.renew_secs, r.rebind_secs), (Some(100), Some(200)));
+    }
+
+    #[test]
+    fn parses_time_servers() {
+        assert!(parse(&server_reply(ACK, 1), MAC).unwrap().ntp.is_empty());
+        let mut p = server_reply(ACK, 3);
+        p.pop();
+        p.extend_from_slice(&[42, 8, 10, 0, 2, 4, 10, 0, 2, 5, 255]);
+        assert_eq!(
+            parse(&p, MAC).unwrap().ntp,
+            [Ipv4Addr::new(10, 0, 2, 4), Ipv4Addr::new(10, 0, 2, 5)]
+        );
     }
 
     #[test]

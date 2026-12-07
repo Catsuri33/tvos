@@ -75,4 +75,7 @@ echo "127.0.0.1 localhost" > "$DATA/etc/hosts"
 mount --bind "$DATA/etc" /etc
 mount --bind "$DATA/run" /run
 export VPN_SERVER_PID="$SERVER"
-TVOS_DATA_DIR="$DATA" TVOS_RUN_DIR="$DATA/run/tvos" "$2" --ignored --exact "vpn::tests::$3" --nocapture
+# Time servers by address: the kill switch keeps names in anyway.
+mkdir "$DATA/policy"
+echo 'servers = ["192.0.2.123"]' > "$DATA/policy/time.toml"
+TVOS_POLICY_DIR="$DATA/policy" TVOS_DATA_DIR="$DATA" TVOS_RUN_DIR="$DATA/run/tvos" "$2" --ignored --exact "vpn::tests::$3" --nocapture

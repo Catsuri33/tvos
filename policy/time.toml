@@ -1,0 +1,7 @@
+# Where the box gets the time (decision 0035): the servers the router gives
+# (DHCP), then these, in order, until one answers. A server chosen in
+# Settings > System > Advanced is asked instead of all of them.
+#
+# "host" or "host:port" (123 if not given). No server that spreads leap
+# seconds over the day (Google's): mixed with others, the clock would wander.
+servers = ["time.cloudflare.com", "ptbtime1.ptb.de"]

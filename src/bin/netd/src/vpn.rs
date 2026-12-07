@@ -1205,6 +1205,9 @@ mod tests {
         assert_eq!(leaks.take(), (0, 0), "no name either");
         let runner = shared.clone();
         std::thread::spawn(move || run(runner));
+        // The time is asked for all along too, and never past the barrier.
+        let clock = shared.clone();
+        std::thread::spawn(move || crate::sntp::run(clock));
         wait("connected", 30, &connected);
         pause();
         assert_eq!(leaks.take(), (0, 0), "connecting");

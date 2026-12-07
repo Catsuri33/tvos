@@ -665,6 +665,7 @@ pub fn run(script: &str, connect: bool) {
                     }),
                     _ => None,
                 },
+                clock: None,
             };
             with_shell(|s| s.update(services::Update::Net(Some(status))));
             advance(300);

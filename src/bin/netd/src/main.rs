@@ -13,6 +13,7 @@
 //!   (100 vs 600) and its DNS servers are the ones written.
 //! - VPN: a WireGuard tunnel over the preferred link (see vpn.rs). Its DNS
 //!   servers, if it has any, replace the link's while it works.
+//! - The clock is set from the network (see sntp.rs).
 //! - DNS servers from DHCP are written to /run/dns/resolv.conf (the read-only
 //!   root links /etc/resolv.conf there).
 //!
@@ -21,6 +22,7 @@
 
 mod dhcp;
 mod links;
+mod sntp;
 mod testbed;
 mod vpn;
 mod wg;
@@ -52,6 +54,8 @@ pub struct State {
     /// DNS servers per interface from its lease; the preferred link's go
     /// to /run/dns/resolv.conf.
     dns: Vec<(String, LinkKind, Vec<Ipv4Addr>)>,
+    /// Time servers per interface, from its lease.
+    ntp: Vec<(String, LinkKind, Vec<Ipv4Addr>)>,
     /// The VPN's DNS servers while it works: used instead.
     vpn_dns: Vec<Ipv4Addr>,
     /// The kill switch blocks everything: no DNS servers at all, or names
@@ -61,7 +65,57 @@ pub struct State {
     vpn_since: Option<Instant>,
 }
 
+/// What asking for the time depends on.
+#[derive(Debug, Clone, PartialEq)]
+struct ClockNetwork {
+    /// The box's addresses, one per connected link.
+    addresses: Vec<String>,
+    /// The preferred link's time servers.
+    servers: Vec<String>,
+    vpn: Option<(VpnState, VpnBlocked)>,
+}
+
 impl State {
+    fn set_ntp(&mut self, name: &str, kind: LinkKind, servers: Vec<Ipv4Addr>) {
+        self.ntp.retain(|(n, _, _)| n != name);
+        if !servers.is_empty() {
+            self.ntp.push((name.to_string(), kind, servers));
+        }
+        sntp::wake();
+    }
+
+    fn clock_network(&self) -> ClockNetwork {
+        ClockNetwork {
+            addresses: self
+                .status
+                .interfaces
+                .iter()
+                .filter(|i| i.state == LinkState::Connected)
+                .filter_map(|i| Some(i.ipv4.as_ref()?.address.clone()))
+                .collect(),
+            // Ethernet's, then Wi-Fi's.
+            servers: self
+                .ntp
+                .iter()
+                .find(|n| n.1 == LinkKind::Ethernet)
+                .or_else(|| self.ntp.first())
+                .map(|n| n.2.iter().map(|a| a.to_string()).collect())
+                .unwrap_or_default(),
+            vpn: self
+                .status
+                .vpn
+                .as_ref()
+                .map(|v| (v.state.clone(), v.blocked)),
+        }
+    }
+
+    fn set_clock(&mut self, clock: ClockStatus) {
+        if self.status.clock.as_ref() != Some(&clock) {
+            self.status.clock = Some(clock);
+            self.notify();
+        }
+    }
+
     fn set_dns(&mut self, name: &str, kind: LinkKind, servers: Vec<Ipv4Addr>) {
         self.dns.retain(|(n, _, _)| n != name);
         if !servers.is_empty() {
@@ -110,6 +164,7 @@ impl State {
         if self.status.vpn.as_ref() != Some(&vpn) {
             self.status.vpn = Some(vpn);
             self.notify();
+            sntp::wake();
         }
     }
 
@@ -139,6 +194,7 @@ impl State {
         }
         self.notify();
         vpn::wake();
+        sntp::wake();
     }
 
     /// A Wi-Fi connection failed: shown with the next status.
@@ -154,6 +210,7 @@ impl State {
         if self.status.interfaces.len() != before {
             self.notify();
             vpn::wake();
+            sntp::wake();
         }
     }
 
@@ -580,10 +637,9 @@ impl Link<'_> {
             let _ = self
                 .ctl
                 .set_addr(&self.name, Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED);
-            self.shared
-                .lock()
-                .unwrap()
-                .set_dns(&self.name, self.kind, vec![]);
+            let mut st = self.shared.lock().unwrap();
+            st.set_dns(&self.name, self.kind, vec![]);
+            st.set_ntp(&self.name, self.kind, vec![]);
         }
     }
 
@@ -625,6 +681,12 @@ impl Link<'_> {
                 .lock()
                 .unwrap()
                 .set_dns(&self.name, self.kind, new.dns.clone());
+        }
+        if old.as_ref().is_none_or(|o| o.ntp != new.ntp) {
+            self.shared
+                .lock()
+                .unwrap()
+                .set_ntp(&self.name, self.kind, new.ntp.clone());
         }
         if old.as_ref().is_none_or(|o| !o.same_config(&new)) {
             log::info!(
@@ -935,6 +997,10 @@ fn main() {
         {
             let shared = shared.clone();
             std::thread::spawn(move || vpn::run(shared));
+        }
+        {
+            let shared = shared.clone();
+            std::thread::spawn(move || sntp::run(shared));
         }
         let shared = shared.clone();
         std::thread::spawn(move || wifi::run(shared));
