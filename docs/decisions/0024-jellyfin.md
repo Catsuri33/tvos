@@ -75,10 +75,10 @@ films and shows with the system's player.
 
 Transcoding, searching episodes or people, server discovery, several users of one server,
 external subtitle files, music and live TV, choosing between versions of a
-film, next-episode autoplay. The box has no NTP client: HTTPS certificates
-are checked against the hardware clock, so a box whose clock is wrong can
-only use HTTP. A certificate signed by a private authority is refused.
-Either way the app says the certificate isn't accepted, and doesn't advise
+film, next-episode autoplay. HTTPS certificates are checked against the
+box's clock, which the network sets (decision 0035): until it has, a box whose
+clock is wrong can only use HTTP. A certificate signed by a private authority
+is refused. Either way the app says the certificate isn't accepted, and doesn't advise
 typing `http://`.
 
 **Next up on Home.** The server's Next up list (the next episode of each

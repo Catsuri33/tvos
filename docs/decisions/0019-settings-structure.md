@@ -14,7 +14,9 @@ place. In order, most used first:
    maps, Keyboard layout last.
 5. **Accessibility**: Reduce motion.
 6. **System**: About, Standby (Screen saver), Power (Power button, Restart,
-   Power off). Power button: Sleep (default), Power off or Show menu.
+   Power off), then Advanced, a page for what hardly anyone changes (Time
+   server, decision 0035). Power button: Sleep (default), Power off or Show
+   menu.
 7. **Diagnostics**: what the TV, audio devices and Bluetooth report,
    then init's services, each restartable.
 
