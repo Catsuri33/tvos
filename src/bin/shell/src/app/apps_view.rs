@@ -193,6 +193,7 @@ impl Shell {
         self.home_rows_changed();
         self.load_featured();
         self.reload_poster();
+        self.music_art_load();
         self.player.seeking.shown = None;
         self.player.seeking.asked = None;
     }
@@ -415,7 +416,10 @@ impl Shell {
             self.nav.close_keyboard();
             self.text_entered(None);
         }
-        if self.player.state.is_some() {
+        if self.music_on() {
+            // It goes on behind what comes.
+            self.nav.leave_player();
+        } else if self.player.state.is_some() {
             self.stop_playback();
         }
     }
@@ -695,6 +699,10 @@ impl Shell {
             AppRequest::Play(_) => {
                 log::info!("apps: {id} asked to play while not on screen; ignored")
             }
+            AppRequest::PlayMusic(m) if top => self.play_music(generation, m),
+            AppRequest::PlayMusic(_) => {
+                log::info!("apps: {id} asked for music while not on screen; ignored")
+            }
             AppRequest::Publish { channel } => match self.apps.content.publish(&id, channel) {
                 Ok(true) => self.content_changed(),
                 Ok(false) => {}
@@ -778,10 +786,7 @@ impl Shell {
             p.chapters.len()
         );
         // A file URI is escaped (`%20`); the player opens the path as it is.
-        let url = match matte_app::uri::file_path(&p.url) {
-            Some(path) => format!("file://{}", path.display()),
-            None => p.url,
-        };
+        let url = player_url(&p.url);
         let mut skip = p.skip;
         skip.sort_by_key(|r| r.start_ms);
         let input = play_input(url, p.headers, p.audio, p.subtitles);

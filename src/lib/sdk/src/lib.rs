@@ -25,7 +25,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
 pub use matte_api::notify::Tone;
 use matte_api::rpc::{self, CallError, Reply};
-pub use matte_api::{content, player};
+pub use matte_api::{content, music, player};
 use matte_api::{lifecycle, storage, ui, Connection, Empty};
 
 pub use matte_api::storage::{Entry, Kind};
@@ -289,6 +289,26 @@ impl App {
         Ok(Storage {
             c: connect("storage")?,
         })
+    }
+
+    /// The system's music player (`min_api` names `music`): a queue of
+    /// http(s) URLs, which goes on once the app is left. Covers are paths
+    /// under `/data` or `/cache`.
+    pub fn play_music(&self, request: &matte_api::music::Play) -> Result<(), Error> {
+        let mut c = connect("music")?;
+        rpc::call::<_, Empty>(&mut c, matte_api::music::PLAY, request, &[]).map(|_| ())
+    }
+
+    /// Which item plays and where it is, then how it ended, one event at a
+    /// time (`music`).
+    pub fn music_events(&self) -> Result<impl Iterator<Item = matte_api::music::Event>, Error> {
+        let mut c = connect("music")?;
+        rpc::send_call(&mut c, matte_api::music::EVENTS, &Empty {}, true, &[])?;
+        Ok(std::iter::from_fn(move || {
+            rpc::recv_reply::<matte_api::music::Event>(&mut c)
+                .ok()
+                .map(|r| r.parameters)
+        }))
     }
 
     /// The system player (`min_api` names `player`): it plays an http(s)

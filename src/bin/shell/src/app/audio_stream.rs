@@ -110,6 +110,10 @@ impl Shell {
         if self.app_audio.is_some() {
             self.audio_stop(None);
         }
+        // One player: the music gives it up.
+        if self.music_on() {
+            self.stop_playback();
+        }
         if !self.player.connected && !self.try_player() {
             return self.audio_refused(generation, "The player service isn't running");
         }

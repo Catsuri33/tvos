@@ -43,6 +43,15 @@ impl Link {
                         redacted = AppRequest::Play(p);
                         &redacted
                     }
+                    AppRequest::PlayMusic(m) => {
+                        let mut m = m.clone();
+                        m.items
+                            .iter_mut()
+                            .flat_map(|i| &mut i.headers)
+                            .for_each(|h| h.1 = "…".into());
+                        redacted = AppRequest::PlayMusic(m);
+                        &redacted
+                    }
                     r => r,
                 };
                 log::info!(
@@ -368,6 +377,7 @@ fn event(e: AppEvent) {
         AppEvent::TextEntered { id, text } => Event::TextEntered { id, text },
         AppEvent::System(s) => Event::System(s),
         AppEvent::Audio(a) => Event::Audio(a),
+        AppEvent::Music(m) => Event::Music(m),
         AppEvent::Stop => Event::Stop,
         AppEvent::ResolveChannel { id, channel } => Event::ResolveChannel { id, channel },
         AppEvent::RefreshLineup { id } => Event::RefreshLineup { id },
@@ -437,7 +447,7 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
                 preferences: Preferences::default(),
                 // What this SDK's shell offers: a scripted run logs the
                 // requests instead.
-                features: vec![FEATURE_AUDIO_STREAM.to_string()],
+                features: vec![FEATURE_AUDIO_STREAM.to_string(), FEATURE_MUSIC.to_string()],
                 // Pictures are taken of the CPU's frames.
                 render_node: None,
             };

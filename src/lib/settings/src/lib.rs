@@ -441,6 +441,12 @@ pub struct Settings {
     /// VPN's still come first (decision 0051). A link not listed: Automatic.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub dns_servers: std::collections::BTreeMap<String, Vec<String>>,
+    /// What music is (names, covers) may be looked up on the internet
+    /// (MusicBrainz, the Cover Art Archive) when a file or a CD doesn't say,
+    /// and its lyrics on LRCLIB (decision 0061). Off by default: the box
+    /// asks no one about the viewer's music unless told to.
+    pub music_lookup_online: bool,
+    pub lyrics_lookup_online: bool,
     /// Bluetooth on. Off powers the adapter down (btd tells BlueZ): devices
     /// disconnect and can't reconnect, paired devices are kept.
     pub bluetooth_enabled: bool,
@@ -505,6 +511,8 @@ impl Default for Settings {
             time_zone: None,
             time_server: None,
             dns_servers: Default::default(),
+            music_lookup_online: false,
+            lyrics_lookup_online: false,
             bluetooth_enabled: true,
             bt_auto_connect_off: Vec::new(),
             bt_profiles_off: Default::default(),

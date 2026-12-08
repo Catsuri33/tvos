@@ -219,6 +219,7 @@ impl Iptv {
             | Event::PlaybackEnded(_)
             | Event::System(_)
             | Event::Audio(_)
+            | Event::Music(_)
             | Event::Stop => {}
         }
     }

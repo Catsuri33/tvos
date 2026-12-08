@@ -499,6 +499,7 @@ impl Settings {
             | Event::PlaybackProgress(_)
             | Event::PlaybackEnded(_)
             | Event::Audio(_)
+            | Event::Music(_)
             | Event::ResolveChannel { .. }
             | Event::RefreshLineup { .. } => {}
         }

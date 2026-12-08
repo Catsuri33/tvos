@@ -7,6 +7,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+matte-cdda.workspace = true
+matte-lookup.workspace = true
 log.workspace = true
 libc.workspace = true
 matte-ipc.workspace = true

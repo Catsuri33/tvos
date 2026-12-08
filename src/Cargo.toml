@@ -19,6 +19,8 @@ members = [
     "lib/storage",
     "lib/picture",
     "lib/disc",
+    "lib/cdda",
+    "lib/lookup",
     "lib/live",
     "lib/app",
     "lib/app-build",
@@ -79,6 +81,8 @@ matte-http = { path = "lib/http" }
 matte-storage = { path = "lib/storage" }
 matte-picture = { path = "lib/picture" }
 matte-disc = { path = "lib/disc" }
+matte-cdda = { path = "lib/cdda" }
+matte-lookup = { path = "lib/lookup" }
 matte-live = { path = "lib/live" }
 matte-app = { path = "lib/app" }
 matte-app-build = { path = "lib/app-build" }
