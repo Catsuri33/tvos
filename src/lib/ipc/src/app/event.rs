@@ -51,6 +51,8 @@ pub enum AppEvent {
     RefreshLineup { id: u32 },
     /// The app's audio stream.
     Audio(AudioEvent),
+    /// The music the app asked for (decision 0042).
+    Music(MusicEvent),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

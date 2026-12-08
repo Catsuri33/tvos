@@ -263,6 +263,161 @@ pub(super) fn open_disc(at: &tvos_disc::Location) -> Result<Media, String> {
     )
 }
 
+/// An audio CD's track (`cdda://…`), as a WAV file.
+pub(super) struct CdTrack {
+    reader: tvos_cdda::Reader,
+    error: Option<String>,
+}
+
+impl tvos_av::Source for CdTrack {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        let r = self.reader.read(buf);
+        self.error = r.as_ref().err().cloned();
+        r
+    }
+    fn position(&self) -> u64 {
+        self.reader.position()
+    }
+    fn seek(&mut self, pos: u64) {
+        self.error = None;
+        self.reader.seek(pos);
+    }
+    fn size(&self) -> Option<u64> {
+        Some(self.reader.size())
+    }
+    fn error(&self) -> Option<String> {
+        self.error.clone()
+    }
+}
+
+pub(super) fn open_cd(reader: tvos_cdda::Reader) -> Result<Media, String> {
+    Media::open_source_with(
+        Box::new(CdTrack {
+            reader,
+            error: None,
+        }),
+        &tvos_av::OpenOptions {
+            format: Some("wav".into()),
+            ..Default::default()
+        },
+    )
+}
+
+/// What the title opened from `uri` is. `live`: a stream made in real time.
+pub(super) fn describe(media: &Pipeline, uri: &str, live: bool) -> Description {
+    let remote = is_remote(uri);
+    let path = uri.strip_prefix("file://").unwrap_or(uri);
+    let tracks = media.tracks();
+    let i = media.info();
+    let duration_us = i.duration_us;
+    let title = i
+        .title
+        .clone()
+        .or_else(|| {
+            std::path::Path::new(path)
+                .file_stem()
+                .filter(|_| !remote)
+                .map(|s| s.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "Untitled".into());
+    let (fps_num, fps_den) = i.fps;
+    let decoder = if i.video.is_some() {
+        format!(
+            "{} ({})",
+            i.video_codec,
+            if i.hw { "GPU" } else { "software" }
+        )
+    } else {
+        String::new()
+    };
+    // Music: what it is and its cover art. A live stream has none.
+    let (tags, cover) = if i.video.is_none() && !live {
+        let m = media.music();
+        (
+            tvos_media::tags::parse(&m.tags()),
+            music::Cover::of(m, (!remote).then(|| std::path::Path::new(path))),
+        )
+    } else {
+        Default::default()
+    };
+    let info = MediaInfo {
+        uri: uri.into(),
+        title,
+        duration_ms: duration_us.map(|d| d as u64 / 1000).unwrap_or(0),
+        width: i.video.map(|v| v.0).unwrap_or(0),
+        height: i.video.map(|v| v.1).unwrap_or(0),
+        frame_rate_num: fps_num,
+        frame_rate_den: fps_den.max(1),
+        dynamic_range: match i.transfer {
+            Transfer::Pq => DynamicRange::Hdr10,
+            Transfer::Hlg => DynamicRange::Hlg,
+            Transfer::Sdr => DynamicRange::Sdr,
+        },
+        mastering: i.mastering.map(|m| HdrMastering {
+            primaries: m.primaries,
+            white: m.white,
+            max_nits: m.max_nits,
+            min_nits: m.min_nits,
+            max_cll: m.max_cll,
+            max_fall: m.max_fall,
+        }),
+        audio_tracks: tracks.iter().filter(|t| t.audio).map(to_track).collect(),
+        subtitle_tracks: tracks.iter().filter(|t| !t.audio).map(to_track).collect(),
+        decoder,
+        tags,
+        sample_rate: i.audio.as_ref().map_or(0, |a| a.2),
+        sample_bits: i.details.audio_bits,
+        cover: cover.as_ref().map(|c| c.path().to_string_lossy().into()),
+    };
+    Description {
+        title: 0,
+        info,
+        duration_us,
+        selected: media.selected(),
+        cover,
+    }
+}
+
+/// Open music to follow on without a gap (`PlayerCommand::Preload`).
+pub(super) fn open_next(
+    input: &PlayerInput,
+    title: u64,
+    closed: Cancel,
+) -> Result<NextTitle, String> {
+    let PlayerInput::Container {
+        uri,
+        headers,
+        live: false,
+    } = input
+    else {
+        return Err("only containers follow without a gap".into());
+    };
+    let media = if tvos_http::hls::is_playlist_url(uri) {
+        return Err("a live stream".into());
+    } else if is_remote(uri) {
+        Media::open_source(
+            Box::new(Remote {
+                stream: Stream::open(uri, headers.clone(), closed)?,
+                error: None,
+            }),
+            false,
+        )?
+    } else if let Some(at) = tvos_cdda::Location::parse(uri) {
+        open_cd(tvos_cdda::Reader::open(&at)?)?
+    } else {
+        Media::open(uri.strip_prefix("file://").unwrap_or(uri), false)?
+    };
+    let media = Pipeline::container(media);
+    let about = Description {
+        title,
+        ..describe(&media, uri, false)
+    };
+    if about.info.width > 0 {
+        return Err("it has pictures".into());
+    }
+    Ok(NextTitle { media, about })
+}
+
 pub(super) struct Session {
     pub(super) sh: Arc<Shared>,
     pub(super) threads: Vec<JoinHandle<()>>,
@@ -278,6 +433,8 @@ pub(super) struct Session {
     pub(super) audio_sources: Vec<SourceSpec>,
     /// Raw video: a seek starts over from its first frame.
     pub(super) no_timestamps: bool,
+    /// The cover art copied out for the shell: goes with the title.
+    pub(super) _cover: Option<music::Cover>,
 }
 
 impl Session {
@@ -355,6 +512,8 @@ impl Session {
                     Media::open_source(source, true)?
                 } else if let Some(at) = tvos_disc::Location::parse(uri) {
                     open_disc(&at)?
+                } else if let Some(at) = tvos_cdda::Location::parse(uri) {
+                    open_cd(tvos_cdda::Reader::open(&at)?)?
                 } else {
                     Media::open(path, true)?
                 };
@@ -423,53 +582,18 @@ impl Session {
                 message: "No audio output: playing without sound".into(),
             });
         }
-        let i = media.info();
-        let duration_us = i.duration_us;
-        let title = i
-            .title
-            .clone()
-            .or_else(|| {
-                std::path::Path::new(path)
-                    .file_stem()
-                    .filter(|_| !remote)
-                    .map(|s| s.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| "Untitled".into());
-        let (fps_num, fps_den) = i.fps;
-        let decoder = if i.video.is_some() {
-            format!(
-                "{} ({})",
-                i.video_codec,
-                if i.hw { "GPU" } else { "software" }
-            )
-        } else {
-            String::new()
-        };
-        let info = MediaInfo {
-            uri: uri.into(),
-            title,
-            duration_ms: duration_us.map(|d| d as u64 / 1000).unwrap_or(0),
-            width: i.video.map(|v| v.0).unwrap_or(0),
-            height: i.video.map(|v| v.1).unwrap_or(0),
-            frame_rate_num: fps_num,
-            frame_rate_den: fps_den.max(1),
-            dynamic_range: match i.transfer {
-                Transfer::Pq => DynamicRange::Hdr10,
-                Transfer::Hlg => DynamicRange::Hlg,
-                Transfer::Sdr => DynamicRange::Sdr,
-            },
-            mastering: i.mastering.map(|m| HdrMastering {
-                primaries: m.primaries,
-                white: m.white,
-                max_nits: m.max_nits,
-                min_nits: m.min_nits,
-                max_cll: m.max_cll,
-                max_fall: m.max_fall,
-            }),
-            audio_tracks: tracks.iter().filter(|t| t.audio).map(to_track).collect(),
-            subtitle_tracks: tracks.iter().filter(|t| !t.audio).map(to_track).collect(),
-            decoder,
-        };
+        let Description {
+            info,
+            duration_us,
+            selected,
+            cover,
+            ..
+        } = describe(
+            &media,
+            uri,
+            live || matches!(input, PlayerInput::Custom(c) if c.live),
+        );
+        let has_video = info.width > 0;
         let settings = tvos_settings::Reader::new().get().clone();
         let volume = sink
             .as_ref()
@@ -514,7 +638,7 @@ impl Session {
             volume_policy,
             gain: AtomicU32::new(gain.to_bits()),
             output: Mutex::new(sink.clone()),
-            has_video: i.video.is_some(),
+            has_video,
             live,
             timeshift: timeshift.filter(|_| keep.is_some()),
             anchor: Mutex::new(None),
@@ -528,6 +652,11 @@ impl Session {
             tone_mapping: AtomicU8::new(tone_mapping(settings.tone_mapping) as u8),
             track_req: Mutex::new(Vec::new()),
             sent_volume: Mutex::new(None),
+            sound_end_us: AtomicI64::new(0),
+            base_us: AtomicI64::new(0),
+            next: Mutex::new(None),
+            next_wanted: AtomicU64::new(0),
+            handover: Mutex::new(None),
         });
         let no_timestamps = media.video_has_no_timestamps();
         let audio_sources = match input {
@@ -563,6 +692,7 @@ impl Session {
             title: 0,
             audio_sources,
             no_timestamps,
+            _cover: cover,
         })
     }
 
@@ -575,7 +705,8 @@ impl Session {
     }
 
     pub(super) fn position_ms(&self) -> u64 {
-        let p = self.sh.now_us().max(0) as u64 / 1000;
+        let base = self.sh.base_us.load(Ordering::Relaxed);
+        let p = (self.sh.now_us() - base).max(0) as u64 / 1000;
         match self.duration_us {
             Some(d) => p.min(d as u64 / 1000),
             None => p,
@@ -663,7 +794,7 @@ impl Session {
         let to = match self.duration_us {
             Some(d) => (ms as i64 * 1000).min(d),
             None => ms as i64 * 1000,
-        };
+        } + self.sh.base_us.load(Ordering::Relaxed);
         self.ended = false;
         self.sh.audio_clock.store(false, Ordering::Relaxed);
         *self.sh.seek_to.lock().unwrap() = Some(to);
@@ -852,6 +983,43 @@ impl Session {
         }
     }
 
+    /// The music that follows without a gap is heard now: it is this
+    /// session's title from here on.
+    pub(super) fn take_over(&mut self) -> bool {
+        let mut h = self.sh.handover.lock().unwrap();
+        if h.as_ref().is_none_or(|(at, _)| self.sh.now_us() < *at) {
+            return false;
+        }
+        let Some((at, d)) = h.take() else {
+            return false;
+        };
+        self.sh.base_us.store(at, Ordering::Relaxed);
+        self.info = d.info;
+        self.duration_us = d.duration_us;
+        self.selected = d.selected;
+        self.title = d.title;
+        self._cover = d.cover;
+        true
+    }
+
+    /// `title` is what follows from now on (0: nothing). One already being
+    /// decoded is let go of, from where it plays.
+    pub(super) fn want_next(&mut self, title: u64) {
+        self.sh.next_wanted.store(title, Ordering::SeqCst);
+        *self.sh.next.lock().unwrap() = None;
+        let started = self
+            .sh
+            .handover
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(_, d)| d.title != title);
+        if started {
+            let pos = self.position_ms();
+            self.seek(pos);
+        }
+    }
+
     /// Ended: everything decoded, heard and shown.
     pub(super) fn check_ended(&mut self) -> bool {
         if self.ended
@@ -860,9 +1028,15 @@ impl Session {
         {
             return false;
         }
-        let audio_ok = self.sh.fmt().channels == 0
-            || self.sh.audio_done.load(Ordering::Relaxed)
-            || self.sh.sink.lock().unwrap().is_none();
+        let audio_ok = if !self.sh.has_video && !self.sh.pcm_open.load(Ordering::Relaxed) {
+            // No device takes the sound: it lasts as long as it would be
+            // heard (a queue of music must not race by).
+            self.sh.now_us() >= self.sh.sound_end_us.load(Ordering::Relaxed)
+        } else {
+            self.sh.fmt().channels == 0
+                || self.sh.audio_done.load(Ordering::Relaxed)
+                || self.sh.sink.lock().unwrap().is_none()
+        };
         let video_ok = !self.sh.has_video
             || self.sh.now_us() >= self.sh.last_video_pts.load(Ordering::Relaxed);
         if audio_ok && video_ok {

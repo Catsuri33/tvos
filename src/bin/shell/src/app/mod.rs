@@ -31,6 +31,7 @@ mod home_apps;
 mod host;
 mod keyboard_view;
 mod live_view;
+mod music;
 mod player;
 mod preview;
 mod setup;
@@ -47,6 +48,7 @@ use home_apps::*;
 pub use host::*;
 use keyboard_view::*;
 use live_view::*;
+use music::*;
 use player::*;
 use preview::*;
 use stats::*;
@@ -149,6 +151,8 @@ pub struct Shell {
     input_devices: Option<Vec<tvos_input::InputDevice>>,
 
     player: PlayerView,
+    /// The music that plays, and how it shows (decision 0042).
+    music: MusicView,
     /// An app's audio stream (decision 0041).
     app_audio: Option<AudioStream>,
     revert_mode_at: Option<Instant>,
@@ -209,6 +213,7 @@ struct PlayerModels {
     info_left: Rc<VecModel<InfoRow>>,
     info_right: Rc<VecModel<InfoRow>>,
     credits: Rc<VecModel<InfoRow>>,
+    lyrics: Rc<VecModel<crate::LyricsRow>>,
 }
 
 /// What `counts` and `sync` both need and is slow to build (the audio
@@ -305,6 +310,7 @@ impl Shell {
             home_move: None,
             input_devices: None,
             player: PlayerView::default(),
+            music: MusicView::default(),
             app_audio: None,
             revert_mode_at: None,
             mode_switched: false,
@@ -347,6 +353,7 @@ impl Shell {
         ui.set_player_info_left(ModelRc::from(m.info_left.clone()));
         ui.set_player_info_right(ModelRc::from(m.info_right.clone()));
         ui.set_player_about_credits(ModelRc::from(m.credits.clone()));
+        ui.set_player_lyrics(ModelRc::from(m.lyrics.clone()));
         ui.set_quick_tiles(ModelRc::from(s.m_quick.clone()));
         ui.set_quick_audio_options(ModelRc::from(s.m_quick_audio.clone()));
         ui.set_notifications(ModelRc::from(s.m_notifications.clone()));
@@ -400,7 +407,10 @@ impl Shell {
             notifications: self.notifications.len(),
             player_buttons: self.player_buttons(),
             scrubbing: self.player.seeking.scrub.is_some(),
+            lyrics: self.lyrics_lines(),
+            music: self.music_on(),
             player_controls: self.player_controls_shown()
+                && !self.music_look()
                 && matches!(
                     self.player.state,
                     Some(PlaybackState::Playing | PlaybackState::Paused)
@@ -455,8 +465,17 @@ impl Shell {
     /// again.
     pub(super) fn settings_file_changed(&mut self) {
         let zone = self.store.get().time_zone.clone();
+        let look_up = |s: &Store| {
+            let s = s.get();
+            (s.music_lookup_online, s.lyrics_lookup_online)
+        };
+        let before = look_up(&self.store);
         if !self.store.refresh() {
             return;
+        }
+        let now = look_up(&self.store);
+        if (now.0 && !before.0) || (now.1 && !before.1) {
+            self.music_look_again();
         }
         if self.store.get().time_zone != zone {
             tvos_settings::zones::apply(self.store.get().time_zone.as_deref());
@@ -656,12 +675,14 @@ impl Shell {
                 let cmd = if self.player.state == Some(PlaybackState::Playing) {
                     PlayerCommand::Pause
                 } else {
+                    self.music_look_again();
                     PlayerCommand::Play
                 };
                 self.services.player(cmd);
                 self.show_controls();
             }
             Effect::Play => {
+                self.music_look_again();
                 self.services.player(PlayerCommand::Play);
                 self.show_controls();
             }
@@ -679,6 +700,10 @@ impl Shell {
             Effect::Zap(d) => self.zap(d),
             Effect::Tune(i) => self.tune(i),
             Effect::StopPlayback => self.stop_playback(),
+            Effect::LeavePlayer => self.nav.leave_player(),
+            Effect::OpenPlayer => self.nav.open_player(),
+            Effect::LyricsFocus => self.lyrics_focus(),
+            Effect::Skip(d) => self.music_skip(d),
             Effect::Sleep => self.sleep(true),
             Effect::PowerButton => match self.store.get().power_button {
                 PowerButton::Sleep => self.apply(Effect::Sleep),
@@ -738,9 +763,10 @@ impl Shell {
     }
 
     /// Screen off (`cec_standby`: the TV too, Power > Sleep; not for the
-    /// screen saver). What plays pauses: nobody is watching.
+    /// screen saver). What plays pauses: nobody is watching. Music goes on
+    /// with the screen saver: it is listened to.
     fn sleep(&mut self, cec_standby: bool) {
-        if self.player.state == Some(PlaybackState::Playing) {
+        if self.player.state == Some(PlaybackState::Playing) && (cec_standby || !self.music_on()) {
             self.services.player(PlayerCommand::Pause);
             // Paused, with its controls, when the screen is on again.
             self.show_controls();
@@ -924,6 +950,12 @@ impl Shell {
                 // Asked by an app or by the drive's button: said here
                 // either way.
                 DevEvent::Ejected { error: Some(e), .. } => self.toast(e, 2),
+                DevEvent::Ejecting { id } => {
+                    let v = self.volumes.iter().flatten().find(|v| v.id == id).cloned();
+                    if let Some(v) = v {
+                        self.music_volume_gone(&v);
+                    }
+                }
                 DevEvent::Volumes { volumes } => self.volumes_changed(volumes),
                 DevEvent::Batteries { batteries } => {
                     let first = self.batteries.replace(batteries).is_none();
@@ -935,10 +967,11 @@ impl Shell {
             Update::Shell(ShellMessage::Toast { text }) => self.toast(text, 1),
             Update::PlayerConnected(c) => {
                 self.player.connected = c;
-                if !c && self.nav.screen == Screen::Player {
+                if !c && self.title_wanted() {
                     self.toast("Playback stopped: the player exited", 2);
                     self.player.state = None;
                     self.nav.leave_player();
+                    self.music_over(Some("The player stopped".into()));
                     self.playback_ended(false, Some("The player stopped".into()));
                 }
             }
@@ -1065,7 +1098,9 @@ impl Shell {
             self.mode_revert("no answer");
             changed = true;
         }
-        if self.revert_mode_at.is_some_and(|t| now >= t) && self.nav.screen != Screen::Player {
+        if self.revert_mode_at.is_some_and(|t| now >= t)
+            && (self.nav.screen != Screen::Player || self.music_on())
+        {
             self.revert_mode_at = None;
             self.mode_switched = false;
             if let Err(e) = self.switch_mode(None) {
@@ -1264,6 +1299,7 @@ impl Shell {
     /// Push the state to the window, after anything changed; then the
     /// timer for the next deadline.
     pub fn sync(&mut self) {
+        self.lyrics_follow();
         self.housekeeping();
         self.sync_window();
     }
@@ -1322,13 +1358,23 @@ impl Shell {
 
         // Quick settings
         // Focus in the notifications: no tile or button has it.
-        ui.set_quick_focus(if n.quick_notif.is_some() {
+        ui.set_quick_focus(if n.quick_notif.is_some() || n.quick_music.is_some() {
             -1
         } else {
             n.quick as i32
         });
         ui.set_quick_audio_open(n.quick_audio.is_some());
         ui.set_quick_audio_focus(n.quick_audio.map(|i| i as i32).unwrap_or(-1));
+        ui.set_quick_music(self.music_on());
+        if let Some(now) = self.player.now.as_ref().filter(|_| self.music_on()) {
+            ui.set_quick_music_title(now.title.as_str().into());
+            ui.set_quick_music_subtitle(now.subtitle.as_str().into());
+            let art = self.music.art.as_ref();
+            ui.set_quick_music_has_cover(art.is_some());
+            ui.set_home_music_cover(art.map(|a| a.home.clone()).unwrap_or_default());
+            ui.set_quick_music_cover(art.map(|a| a.quick.clone()).unwrap_or_default());
+        }
+        ui.set_quick_music_focus(n.quick_music.map(|i| i as i32).unwrap_or(-1));
         ui.set_quick_notif_focus(n.quick_notif.map(|i| i as i32).unwrap_or(-1));
         if n.quick_open {
             let page = cached_quick.unwrap_or_else(|| self.audio_page());

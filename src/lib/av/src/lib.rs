@@ -47,6 +47,7 @@ struct RawInfo {
     max_cll: c_int,
     max_fall: c_int,
     decode_errors: i64,
+    audio_bits: c_int,
 }
 
 #[repr(C)]
@@ -185,6 +186,12 @@ extern "C" {
     fn tav_audio(t: *mut tav, data: *mut *const u8) -> c_int;
     fn tav_seek(t: *mut tav, us: i64) -> c_int;
     fn tav_seek_byte(t: *mut tav, pos: i64) -> c_int;
+    fn tav_tags(
+        t: *mut tav,
+        cb: extern "C" fn(*mut c_void, *const c_char, *const c_char),
+        opaque: *mut c_void,
+    );
+    fn tav_cover(t: *mut tav, data: *mut *const u8) -> c_int;
     fn tav_tracks(t: *mut tav, out: *mut RawTrack, max: c_int) -> c_int;
     fn tav_selected(t: *mut tav, audio: *mut c_int, subtitle: *mut c_int);
     fn tav_select_audio(t: *mut tav, id: c_int) -> c_int;
@@ -397,6 +404,8 @@ pub struct Details {
     pub tone_map: String,
     /// Corrupt packets or frames the decoders skipped so far.
     pub decode_errors: u64,
+    /// Bits a sample as the file has them (16, 24); 0 for lossy codecs.
+    pub audio_bits: u32,
 }
 
 /// HDR mastering metadata as the container gives it (SMPTE ST 2086,
@@ -763,6 +772,7 @@ impl Media {
                 gpu_frames: r.gpu_frames.max(0) as u64,
                 tone_map: cstr(&r.tone_map),
                 decode_errors: r.decode_errors.max(0) as u64,
+                audio_bits: r.audio_bits.max(0) as u32,
             },
         }
     }
@@ -1000,6 +1010,26 @@ impl Media {
     /// Has an audio stream (set_audio_output was accepted).
     pub fn has_audio_output(&self) -> bool {
         self.channels > 0
+    }
+
+    /// Every tag of the file, then of its audio stream, as FFmpeg names
+    /// them ("artist", "album_artist", "TBPM"...): a key may come twice.
+    pub fn tags(&self) -> Vec<(String, String)> {
+        extern "C" fn push(out: *mut c_void, key: *const c_char, value: *const c_char) {
+            let out = unsafe { &mut *(out as *mut Vec<(String, String)>) };
+            let text = |p| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
+            out.push((text(key), text(value)));
+        }
+        let mut out: Vec<(String, String)> = Vec::new();
+        unsafe { tav_tags(self.t, push, &mut out as *mut _ as *mut c_void) };
+        out
+    }
+
+    /// The cover art the file carries, as it has it (JPEG, PNG...).
+    pub fn cover(&self) -> Option<&[u8]> {
+        let mut p: *const u8 = std::ptr::null();
+        let n = unsafe { tav_cover(self.t, &mut p) };
+        (n > 0 && !p.is_null()).then(|| unsafe { std::slice::from_raw_parts(p, n as usize) })
     }
 
     /// Every audio and subtitle track, subtitle files last.

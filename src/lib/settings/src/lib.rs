@@ -321,6 +321,12 @@ pub struct Settings {
     /// the router's, then policy/time.toml's (decision 0035).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_server: Option<String>,
+    /// What music is (names, covers) may be looked up on the internet
+    /// (MusicBrainz, the Cover Art Archive) when a file or a CD doesn't say,
+    /// and its lyrics on LRCLIB (decision 0042). Off by default: the box
+    /// asks no one about the viewer's music unless told to.
+    pub music_lookup_online: bool,
+    pub lyrics_lookup_online: bool,
     /// Bluetooth on. Off powers the adapter down (btd tells BlueZ): devices
     /// disconnect and can't reconnect, paired devices are kept.
     pub bluetooth_enabled: bool,
@@ -379,6 +385,8 @@ impl Default for Settings {
             vpn_kill_switch: Vec::new(),
             time_zone: None,
             time_server: None,
+            music_lookup_online: false,
+            lyrics_lookup_online: false,
             bluetooth_enabled: true,
             bt_auto_connect_off: Vec::new(),
             bt_profiles_off: Default::default(),

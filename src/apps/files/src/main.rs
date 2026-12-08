@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use tvos_app::{Action, App, Event, PlayRequest, Tone};
+use tvos_app::{Action, App, Event, MusicItem, MusicRequest, PlayRequest, Tone};
 use tvos_ipc::{Connection, DevEvent, DevRequest, Volume, VolumeState};
 
 /// List geometry, matching ui/screen.slint: rows are 88px tall with 8px
@@ -219,6 +219,7 @@ impl Files {
             | Event::TextEntered { .. }
             | Event::System(_)
             | Event::Audio(_)
+            | Event::Music(_)
             | Event::Stop
             | Event::ResolveChannel { .. }
             | Event::RefreshLineup { .. } => {}
@@ -295,7 +296,8 @@ impl Files {
                 self.row = 0;
                 self.load();
             }
-            fs::Kind::Video | fs::Kind::Audio => {
+            fs::Kind::Audio => self.play_music(i),
+            fs::Kind::Video => {
                 let Some(Volume {
                     state: VolumeState::Mounted { path, .. },
                     ..
@@ -315,6 +317,42 @@ impl Files {
                 .app
                 .flash("TV OS can't open this kind of file", Tone::Info),
         }
+    }
+
+    /// Play entry `i` and the folder's other music, in the order listed,
+    /// with the system player. What each is comes from the files' tags.
+    fn play_music(&mut self, i: usize) {
+        let Some(VolumeState::Mounted { path, .. }) = self.volume().map(|v| v.state.clone()) else {
+            return;
+        };
+        let mut dir = PathBuf::from(path);
+        dir.extend(&self.path);
+        let music: Vec<(usize, &fs::Entry)> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.kind == fs::Kind::Audio)
+            .collect();
+        // A folder with more than the player takes: from this one on.
+        let at = music.iter().position(|(n, _)| *n == i).unwrap_or(0);
+        let from = if music.len() > tvos_app::MAX_MUSIC_ITEMS {
+            at
+        } else {
+            0
+        };
+        let items = music[from..]
+            .iter()
+            .take(tvos_app::MAX_MUSIC_ITEMS)
+            .map(|(_, e)| MusicItem {
+                url: tvos_app::uri::file_uri(&dir.join(&e.name)),
+                ..Default::default()
+            })
+            .collect();
+        self.app.play_music(MusicRequest {
+            items,
+            start: at - from,
+            start_ms: 0,
+        });
     }
 
     /// Play `file` (on the focused drive) with the system player, from

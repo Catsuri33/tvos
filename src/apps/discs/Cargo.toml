@@ -1,6 +1,6 @@
 [package]
 name = "tvos-discs"
-description = "DVD/Blu-ray: the system app that plays DVD-Video and Blu-ray discs"
+description = "CD/DVD/Blu-ray: the system app that plays audio CDs, DVD-Video and Blu-ray discs"
 version.workspace = true
 publish.workspace = true
 edition.workspace = true
@@ -8,6 +8,8 @@ license.workspace = true
 
 [dependencies]
 slint.workspace = true
+tvos-lookup.workspace = true
+tvos-cdda.workspace = true
 log.workspace = true
 tvos-app.workspace = true
 tvos-ipc.workspace = true

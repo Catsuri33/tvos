@@ -2,7 +2,7 @@
 // this file only renders it.
 
 import { Theme, Icons } from "@tvos/theme.slint";
-import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow } from "types.slint";
+import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow, LyricsRow } from "types.slint";
 import { Icon, Toast, DialogButton, VolumeBar, ActivityIndicator } from "@tvos/components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
@@ -10,7 +10,7 @@ import { QuickSettingsPanel } from "quick.slint";
 import { PlayerScreen } from "player.slint";
 import { KeyboardScreen } from "keyboard.slint";
 
-export { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow, Icons }
+export { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow, LyricsRow, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
@@ -149,6 +149,25 @@ export component AppWindow inherits Window {
     in property <int> player-live-guide-focus: -1;
     in property <bool> player-live-shift;
     in property <string> player-live-behind;
+    in property <bool> player-music;
+    in property <image> player-cover;
+    in property <bool> player-has-cover;
+    in property <image> player-backdrop;
+    in property <bool> player-about-square;
+    in property <[LyricsRow]> player-lyrics;
+    in property <float> player-lyrics-scroll;
+    in property <bool> player-lyrics-on;
+    in property <image> player-thumb;
+    in property <bool> player-shuffle;
+    in property <bool> player-repeat;
+    // The music that plays, in quick settings.
+    in property <bool> quick-music;
+    in property <string> quick-music-title;
+    in property <string> quick-music-subtitle;
+    in property <image> quick-music-cover;
+    in property <image> home-music-cover;
+    in property <bool> quick-music-has-cover;
+    in property <int> quick-music-focus: -1;
 
     in property <string> kb-title;
     in property <string> kb-subtitle;
@@ -216,6 +235,12 @@ export component AppWindow inherits Window {
                 card-focus: root.home-card;
                 clock: root.clock;
                 unread: root.unread-notifications;
+                music: root.quick-music;
+                music-title: root.quick-music-title;
+                music-subtitle: root.quick-music-subtitle;
+                music-cover: root.home-music-cover;
+                music-has-cover: root.quick-music-has-cover;
+                music-playing: root.player-playing;
                 network-icon: root.network-icon;
                 vpn-connected: root.vpn-connected;
                 vpn-blocked: root.vpn-blocked;
@@ -334,6 +359,17 @@ export component AppWindow inherits Window {
                 live-guide-focus: root.player-live-guide-focus;
                 live-shift: root.player-live-shift;
                 live-behind: root.player-live-behind;
+                music: root.player-music;
+                cover: root.player-cover;
+                has-cover: root.player-has-cover;
+                backdrop: root.player-backdrop;
+                about-square: root.player-about-square;
+                lyrics: root.player-lyrics;
+                lyrics-scroll: root.player-lyrics-scroll;
+                lyrics-on: root.player-lyrics-on;
+                thumb: root.player-thumb;
+                shuffle: root.player-shuffle;
+                repeat: root.player-repeat;
             }
         }
 
@@ -360,6 +396,13 @@ export component AppWindow inherits Window {
             audio-options: root.quick-audio-options;
             notifications: root.notifications;
             notif-focus: root.quick-notif-focus;
+            music: root.quick-music;
+            music-title: root.quick-music-title;
+            music-subtitle: root.quick-music-subtitle;
+            music-cover: root.quick-music-cover;
+            music-has-cover: root.quick-music-has-cover;
+            music-playing: root.player-playing;
+            music-focus: root.quick-music-focus;
             clock: root.clock;
             date: root.date;
         }

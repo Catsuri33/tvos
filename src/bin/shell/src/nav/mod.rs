@@ -64,6 +64,8 @@ impl HomeZone {
 pub const TOP_QUICK: usize = 0;
 pub const TOP_SETTINGS: usize = 1;
 pub const TOP_COUNT: usize = 2;
+/// The music that plays, at the other end of the bar: left of the others.
+pub const TOP_MUSIC: usize = 2;
 
 /// Quick settings layout: two tiles side by side, then a row of buttons:
 /// power off, restart and sleep on the left, Settings on the right.
@@ -91,13 +93,30 @@ pub enum PlayerButton {
     Info,
     /// Live TV behind live: back to it (no panel).
     Live,
+    /// Music (decision 0042): these act at once, no panel.
+    Previous,
+    Next,
+    Shuffle,
+    Repeat,
+    /// Music: what plays after.
+    Queue,
+    /// Music: its lyrics in place of the cover, or not (no panel).
+    Lyrics,
 }
 
 impl PlayerButton {
     /// Its panel is a list to choose from (OK picks a row); the others
     /// only scroll.
     pub fn is_list(self) -> bool {
-        matches!(self, Self::Subtitles | Self::Audio | Self::Chapters)
+        matches!(
+            self,
+            Self::Subtitles | Self::Audio | Self::Chapters | Self::Queue
+        )
+    }
+
+    /// OK opens its panel; the others act at once.
+    pub fn has_panel(self) -> bool {
+        self.is_list() || matches!(self, Self::About | Self::Info)
     }
 }
 
@@ -165,6 +184,11 @@ pub struct Counts {
     /// The viewer is moving the playhead (decision 0030): OK seeks there,
     /// Back leaves it.
     pub scrubbing: bool,
+    /// Lines of the lyrics shown in place of the cover (0: none are).
+    pub lyrics: usize,
+    /// Music plays (decision 0042), on the player's screen or behind
+    /// another: leaving the screen doesn't stop it.
+    pub music: bool,
     /// The player's controls are up and Back hides them (a title still
     /// opening has none to hide: Back leaves it).
     pub player_controls: bool,
@@ -230,6 +254,14 @@ pub enum Effect {
     /// Back while moving the playhead: stay where it plays.
     ScrubCancel,
     StopPlayback,
+    /// Music: leave the player's screen, the music goes on.
+    LeavePlayer,
+    /// Music: its screen again.
+    OpenPlayer,
+    /// Up from the buttons: into the lyrics (the shell picks the line).
+    LyricsFocus,
+    /// Music: the next piece (1) or the one before (-1).
+    Skip(i32),
     Sleep,
     Restart,
     Poweroff,
@@ -281,6 +313,9 @@ pub struct Nav {
     /// Focus is in the quick settings' notifications: 0 = "Clear all",
     /// i + 1 = notification i (newest first).
     pub quick_notif: Option<usize>,
+    /// Focus is in the quick settings' music card: 0 = the card (opens the
+    /// player), 1 = play or pause, 2 = next.
+    pub quick_music: Option<usize>,
     /// Focus is on this player button; None: on the progress bar (Left
     /// and Right seek, OK plays or pauses).
     pub player_button: Option<PlayerButton>,
@@ -288,6 +323,8 @@ pub struct Nav {
     pub player_panel: bool,
     /// In that panel: the focused row (lists) or the scroll step.
     pub player_row: usize,
+    /// Focus is in the lyrics, over the buttons, on this line.
+    pub player_lyrics: Option<usize>,
     /// Live TV: the channel list is open over the picture, on this row.
     pub live_guide: Option<usize>,
     /// Focused on-screen keyboard key (row, col).
@@ -321,9 +358,11 @@ impl Nav {
             quick: QS_NETWORK,
             quick_audio: None,
             quick_notif: None,
+            quick_music: None,
             player_button: None,
             player_panel: false,
             player_row: 0,
+            player_lyrics: None,
             live_guide: None,
             keyboard_focus: (1, 0),
             back_stack: Vec::new(),
@@ -436,6 +475,7 @@ impl Nav {
     pub fn open_player(&mut self) {
         self.quick_open = false;
         self.player_button = None;
+        self.player_lyrics = None;
         self.live_guide = None;
         self.close_player_panel();
         self.go(Screen::Player);
@@ -454,6 +494,7 @@ impl Nav {
         self.quick = QS_NETWORK;
         self.quick_audio = None;
         self.quick_notif = None;
+        self.quick_music = None;
     }
 
     /// Home held (decision 0025): quick settings over whatever is on
@@ -487,6 +528,16 @@ impl Nav {
 
     /// Keep focus valid after list sizes change (e.g. a network disappears).
     pub fn clamp(&mut self, c: &Counts) {
+        self.player_lyrics = self
+            .player_lyrics
+            .filter(|_| c.lyrics > 0)
+            .map(|l| l.min(c.lyrics - 1));
+        if !c.music {
+            self.quick_music = None;
+            if self.home_top == TOP_MUSIC {
+                self.home_top = TOP_QUICK;
+            }
+        }
         let clamp = |i: &mut usize, len: usize| *i = (*i).min(len.saturating_sub(1));
         // A button that went (the title changed): back to the progress bar.
         if self
@@ -535,7 +586,7 @@ impl Nav {
             Action::Home => {
                 // Leaving the player stops what plays, as Back does; the
                 // apps are left too.
-                let playing = self.screen == Screen::Player;
+                let playing = self.screen == Screen::Player && !c.music;
                 self.go_home();
                 return if playing {
                     vec![Effect::StopPlayback, Effect::WentHome]
@@ -548,9 +599,25 @@ impl Nav {
             Action::Mute => return vec![Effect::Mute],
             // What it does is the viewer's setting (power_button).
             Action::Power => return vec![Effect::PowerButton],
+            // The music, from anywhere (on the player's screen, its own
+            // keys; on the keyboard, Space is typed).
+            _ if c.music && self.screen != Screen::Keyboard => {
+                let player = self.screen == Screen::Player && !self.quick_open;
+                match action {
+                    Action::Next => return vec![Effect::Skip(1)],
+                    Action::Previous => return vec![Effect::Skip(-1)],
+                    Action::PlayPause if !player => return vec![Effect::PlayPause],
+                    Action::Play if !player => return vec![Effect::Play],
+                    Action::Pause if !player => return vec![Effect::Pause],
+                    Action::Stop if !player => return vec![Effect::StopPlayback],
+                    _ => {}
+                }
+            }
+            // Never an app's: one built before them couldn't read them.
+            Action::Next | Action::Previous => return vec![],
             _ => {}
         }
-        if self.screen == Screen::Splash {
+        if self.screen == Screen::Splash || matches!(action, Action::Next | Action::Previous) {
             return vec![];
         }
         if let Some(d) = self.dialog {

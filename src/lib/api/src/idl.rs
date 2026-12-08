@@ -8,6 +8,7 @@ pub const STORAGE: &str = include_str!("../../../../api/org.tvos.storage.v1.varl
 pub const APPD: &str = include_str!("../../../../api/org.tvos.appd.v1.varlink");
 pub const SERVICE: &str = include_str!("../../../../api/org.tvos.service.v1.varlink");
 pub const PLAYER: &str = include_str!("../../../../api/org.tvos.player.v1.varlink");
+pub const MUSIC: &str = include_str!("../../../../api/org.tvos.music.v1.varlink");
 pub const CONTENT: &str = include_str!("../../../../api/org.tvos.content.v1.varlink");
 pub const NOTIFY: &str = include_str!("../../../../api/org.tvos.notify.v1.varlink");
 

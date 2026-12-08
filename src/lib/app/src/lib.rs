@@ -44,9 +44,10 @@ use tvos_ipc::app::*;
 
 pub use tvos_ipc::app::{
     AppInfo, AppSource, AudioEvent, Channel, ChannelKind, ChannelRef, ChannelSource, Chapter,
-    ContentItem, DisplayInfo, FeaturedDetails, InputDeviceInfo, LiveChannel, LiveStream, PlayAbout,
-    PlayRequest, PlaybackProgress, PlaybackResult, PowerAction, Preferences, Programme, Rect,
-    SystemEvent, SystemRequest, TextLayout, Tone, TrickplayImage, WireMode,
+    ContentItem, DisplayInfo, FeaturedDetails, InputDeviceInfo, LiveChannel, LiveStream,
+    MusicEvent, MusicItem, MusicRequest, PlayAbout, PlayRequest, PlaybackProgress, PlaybackResult,
+    PowerAction, Preferences, Programme, Rect, SystemEvent, SystemRequest, TextLayout, Tone,
+    TrickplayImage, WireMode,
 };
 pub use tvos_ipc::Action;
 pub use tvos_storage::{CacheStorage, LocalStorage};
@@ -77,6 +78,8 @@ pub enum Event {
     System(SystemEvent),
     /// The app's audio stream ([`App::audio_start`]) started or ended.
     Audio(AudioEvent),
+    /// The music the app asked for ([`App::play_music`]).
+    Music(MusicEvent),
     /// The app is being stopped: save now. [`App::run`] returns after this
     /// event's handler; the process is killed if it doesn't exit soon after.
     Stop,
@@ -301,6 +304,14 @@ impl App {
         self.send(AppRequest::Play(request));
     }
 
+    /// Play music with the system player (docs/apps/music.md). The player
+    /// takes the screen; the music goes on once the viewer leaves it, even
+    /// after the app is closed. [`Event::Music`] says how it goes while
+    /// the app runs. Only where [`App::has_feature`]`(`[`MUSIC_FEATURE`]`)`.
+    pub fn play_music(&self, request: MusicRequest) {
+        self.send(AppRequest::PlayMusic(request));
+    }
+
     /// Show a channel on Home, replacing the app's channel with the same
     /// id (docs/apps/content.md).
     pub fn publish(&self, channel: Channel) {
@@ -410,7 +421,8 @@ impl App {
     }
 }
 
-pub use tvos_ipc::app::TextRequest;
+pub use tvos_ipc::app::{TextRequest, FEATURE_MUSIC as MUSIC_FEATURE, MAX_MUSIC_ITEMS};
+pub use tvos_ipc::MusicTags;
 
 /// Move `index` by `delta` within `0..len`: `None` at either end. The
 /// usual focus step in a list.

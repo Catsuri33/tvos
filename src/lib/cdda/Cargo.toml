@@ -1,0 +1,11 @@
+[package]
+name = "tvos-cdda"
+description = "Audio CDs: their tracks, their CD-Text, and a track's sound for the player, through the kernel's CD-ROM driver"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+log.workspace = true

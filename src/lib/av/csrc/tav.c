@@ -751,6 +751,38 @@ void tav_close(tav *t) {
     free(t);
 }
 
+static void each_tag(const AVDictionary *d, void (*cb)(void *, const char *, const char *), void *opaque) {
+    const AVDictionaryEntry *e = NULL;
+    while ((e = av_dict_get(d, "", e, AV_DICT_IGNORE_SUFFIX)))
+        cb(opaque, e->key, e->value);
+}
+
+void tav_tags(tav *t, void (*cb)(void *opaque, const char *key, const char *value), void *opaque) {
+    each_tag(t->fmt->metadata, cb, opaque);
+    if (t->ai >= 0)
+        each_tag(t->fmt->streams[t->ai]->metadata, cb, opaque);
+}
+
+int tav_cover(tav *t, const uint8_t **data) {
+    const AVPacket *best = NULL;
+    for (unsigned i = 0; i < t->fmt->nb_streams; i++) {
+        AVStream *st = t->fmt->streams[i];
+        if (!(st->disposition & AV_DISPOSITION_ATTACHED_PIC) || st->attached_pic.size <= 0)
+            continue;
+        /* FFmpeg keeps the picture's role as the stream's comment. */
+        AVDictionaryEntry *role = av_dict_get(st->metadata, "comment", NULL, 0);
+        int front = role && !strcmp(role->value, "Cover (front)");
+        if (!best || front)
+            best = &st->attached_pic;
+        if (front)
+            break;
+    }
+    if (!best)
+        return 0;
+    *data = best->data;
+    return best->size;
+}
+
 void tav_info(tav *t, struct tav_info *i) {
     memset(i, 0, sizeof *i);
     i->duration_us = t->fmt->duration > 0 ? t->fmt->duration : 0;
@@ -843,6 +875,9 @@ void tav_info(tav *t, struct tav_info *i) {
         const char *f = av_get_sample_fmt_name(p->format);
         snprintf(i->audio_sample_format, sizeof i->audio_sample_format, "%s", f ? f : "");
         i->audio_bitrate = p->bit_rate;
+        const AVCodecDescriptor *cd = avcodec_descriptor_get(p->codec_id);
+        if (cd && (cd->props & AV_CODEC_PROP_LOSSLESS))
+            i->audio_bits = p->bits_per_raw_sample > 0 ? p->bits_per_raw_sample : p->bits_per_coded_sample;
     }
 }
 

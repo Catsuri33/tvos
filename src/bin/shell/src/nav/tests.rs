@@ -16,6 +16,8 @@ fn counts() -> Counts {
             PlayerButton::Info,
         ],
         player_rows: 4,
+        lyrics: 0,
+        music: false,
         scrubbing: false,
         player_controls: false,
         keyboard: keyboard::rows(keyboard::Page::Letters, false),
@@ -29,6 +31,131 @@ fn booted() -> Nav {
     let mut n = Nav::new();
     n.splash_done();
     n
+}
+
+#[test]
+fn music_goes_on_when_its_screen_is_left() {
+    let c = Counts {
+        music: true,
+        player_buttons: vec![
+            PlayerButton::Previous,
+            PlayerButton::Next,
+            PlayerButton::About,
+            PlayerButton::Queue,
+            PlayerButton::Info,
+        ],
+        ..counts()
+    };
+    let mut n = booted();
+    n.open_player();
+    assert_eq!(n.handle(Action::Back, &c), vec![Effect::LeavePlayer]);
+    assert_eq!(n.handle(Action::Home, &c), vec![Effect::WentHome]);
+    assert_eq!(n.screen, Screen::Home);
+    // Its keys work from anywhere, and only Stop ends it.
+    assert_eq!(n.handle(Action::PlayPause, &c), vec![Effect::PlayPause]);
+    assert_eq!(n.handle(Action::Next, &c), vec![Effect::Skip(1)]);
+    assert_eq!(n.handle(Action::Stop, &c), vec![Effect::StopPlayback]);
+    n.open_app();
+    assert_eq!(n.handle(Action::Previous, &c), vec![Effect::Skip(-1)]);
+    assert_eq!(
+        n.handle(Action::Next, &counts()),
+        vec![],
+        "never sent to an app"
+    );
+    // A video still stops when it is left.
+    n.go_home();
+    n.open_player();
+    assert_eq!(
+        n.handle(Action::Home, &counts()),
+        vec![Effect::StopPlayback, Effect::WentHome]
+    );
+}
+
+#[test]
+fn the_lyrics_are_over_the_buttons() {
+    let c = Counts {
+        music: true,
+        lyrics: 3,
+        player_buttons: vec![PlayerButton::Lyrics, PlayerButton::Info],
+        ..counts()
+    };
+    let mut n = booted();
+    n.open_player();
+    n.handle(Action::Up, &c);
+    assert_eq!(n.player_button, Some(PlayerButton::Lyrics));
+    assert_eq!(n.handle(Action::Up, &c), vec![Effect::LyricsFocus]);
+    n.player_lyrics = Some(1);
+    n.handle(Action::Down, &c);
+    assert_eq!(
+        n.handle(Action::Ok, &c),
+        vec![Effect::PlayerPick(PlayerButton::Lyrics, 2)]
+    );
+    n.handle(Action::Down, &c);
+    assert_eq!(n.player_lyrics, None, "past the last: the buttons again");
+    // The next piece has none.
+    n.player_lyrics = Some(2);
+    n.clamp(&Counts { lyrics: 0, ..c });
+    assert_eq!(n.player_lyrics, None);
+}
+
+#[test]
+fn home_has_the_music_at_the_left_of_its_bar() {
+    let c = Counts {
+        music: true,
+        ..counts()
+    };
+    let mut n = booted();
+    n.handle(Action::Up, &c);
+    n.handle(Action::Left, &c);
+    assert_eq!((n.home_zone, n.home_top), (HomeZone::Top, TOP_MUSIC));
+    assert!(n.handle(Action::Left, &c).is_empty());
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::OpenPlayer]);
+    // The music ends: the focus isn't left on nothing.
+    n.clamp(&counts());
+    assert_eq!(n.home_top, TOP_QUICK);
+    assert!(n.handle(Action::Left, &counts()).is_empty());
+    assert_eq!(n.home_top, TOP_QUICK);
+}
+
+#[test]
+fn a_panel_next_to_a_button_without_one_closes() {
+    let c = Counts {
+        music: true,
+        player_buttons: vec![PlayerButton::Next, PlayerButton::About],
+        ..counts()
+    };
+    let mut n = booted();
+    n.open_player();
+    n.open_player_panel(PlayerButton::About, 0);
+    assert_eq!(n.handle(Action::Left, &c), vec![Effect::Moved]);
+    assert_eq!(n.player_button, Some(PlayerButton::Next));
+    assert!(!n.player_panel);
+}
+
+#[test]
+fn quick_settings_have_the_music_over_the_tiles() {
+    let c = Counts {
+        music: true,
+        ..counts()
+    };
+    let mut n = booted();
+    n.open_quick();
+    n.handle(Action::Up, &c);
+    assert_eq!(n.quick_music, Some(0));
+    n.handle(Action::Right, &c);
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::PlayPause]);
+    n.handle(Action::Right, &c);
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Skip(1)]);
+    n.handle(Action::Down, &c);
+    assert_eq!((n.quick_music, n.quick), (None, QS_NETWORK));
+    n.handle(Action::Up, &c);
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::OpenPlayer]);
+    assert!(!n.quick_open);
+    // The music ended while its card had the focus.
+    n.open_quick();
+    n.handle(Action::Up, &c);
+    n.clamp(&counts());
+    assert_eq!(n.quick_music, None);
 }
 
 #[test]

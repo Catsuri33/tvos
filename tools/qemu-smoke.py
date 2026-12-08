@@ -834,7 +834,7 @@ try:
     check(wait_for("apps: tvos.files drew its first frame", 15, launched), "Files started as its own process and drew")
     time.sleep(0.8)
     q.shot("12-files-drives")
-    q.key("right", "down", "down", "ret")  # TV Shows (folders: Movies, Photos, TV Shows)
+    q.key("right", "down", "down", "down", "ret")  # TV Shows (folders: Movies, Music, Photos, TV Shows)
     time.sleep(0.8)
     q.shot("13-files-folder")
     q.key("ret", "ret")  # Night Shift, Season 2
@@ -890,6 +890,47 @@ try:
     check(wait_for("cannot open", 10, at), "a broken file is refused")
     time.sleep(1)
     q.shot("19-files-broken-file")
+    # Music (decision 0042): the stick's album, one piece after the other
+    # without a gap; it goes on behind Home, and a video ends it.
+    q.key("home", *["left"] * 8, "ret")  # Files
+    time.sleep(2)
+    q.key("right", "down", "ret")  # MOVIES: Movies, [Music]
+    time.sleep(0.8)
+    at = mark()
+    q.key("ret")  # 01.flac
+    check(wait_for("music: 3 pieces, from 0", 5, at), "Files handed the folder's music to the player")
+    check(wait_for("player info: opened", 10, at), "the player opened the first piece")
+    time.sleep(1.5)
+    q.shot("20a-music")
+    q.key("up", "right", "right", "right", "right", "ret")  # Previous, Next, Shuffle, Repeat, [About]
+    time.sleep(0.8)
+    q.shot("20b-music-about")
+    q.key("esc", "esc", "esc")  # the panel, the button, the screen
+    time.sleep(0.5)
+    home = mark()
+    q.key("home")
+    check(wait_for("player info: now file:///run/media/sda1/Music/02.flac", 12, at), "the second piece followed without a gap")
+    check(wait_for("player info: now file:///run/media/sda1/Music/03.flac", 12, home), "the music goes on behind Home")
+    q.key("compose", "up")
+    time.sleep(0.8)
+    q.shot("20c-music-quick")
+    q.key("esc")
+    check(wait_for("music: over", 12, home), "the music ended with its folder")
+    at = mark()
+    q.key("home", *["left"] * 8, "ret")
+    time.sleep(2)
+    q.key("right", "down", "ret")
+    time.sleep(0.8)
+    q.key("ret")
+    check(wait_for("player info: opened", 10, at), "the music plays again")
+    q.key("home", *["left"] * 8, "ret")  # Files again, the music behind it
+    time.sleep(2)
+    q.key("right", "ret")  # MOVIES, [Movies]
+    time.sleep(0.8)
+    q.key("down", "down", "ret")
+    check(wait_for("music: over", 10, at), "a video ends the music")
+    check(wait_for("shell info: video: showing frames", 10, at), "and plays")
+    q.key("esc", "esc")
     # Live TV (decision 0034): IPTV adds the playlist on the stick; its
     # channels and guide come from the host (tools/live-testbed.py).
     at = mark()

@@ -60,6 +60,36 @@ pub enum PlayerCommand {
         #[serde(default)]
         gpu_compose: bool,
     },
+    /// Music: what plays after this title, without a gap if both sound the
+    /// same way to the output (`PlayerEvent::Next`); else, or if it can't
+    /// be opened, the title ends as any other. Replaces the one given
+    /// before; None: nothing does. Only containers, without pictures.
+    Preload {
+        input: Option<PlayerInput>,
+        /// As `Open::title`.
+        title: u64,
+    },
+    /// Music: look up online what isn't known of a piece, as far as the
+    /// viewer's settings let: answered with `PlayerEvent::LookedUp`, once
+    /// for each thing found. A newer one replaces it.
+    LookUp {
+        /// The consumer's, echoed.
+        id: u64,
+        uri: String,
+        /// What is known of it.
+        tags: MusicTags,
+        has_cover: bool,
+        /// 0: unknown.
+        duration_ms: u64,
+    },
+    /// Read the tags of `uri` (a file) without playing it, for a list of
+    /// what comes next: answered with `PlayerEvent::Probed`. What plays
+    /// isn't disturbed.
+    Probe {
+        /// The consumer's, echoed.
+        id: u64,
+        uri: String,
+    },
     Play,
     Pause,
     Seek {
@@ -392,6 +422,76 @@ pub struct MediaInfo {
     /// empty without video.
     #[serde(default)]
     pub decoder: String,
+    /// What a piece of music is, as its file says (empty for a video).
+    #[serde(default)]
+    pub tags: MusicTags,
+    /// Its cover art: a picture file the shell can read (the file's own,
+    /// copied out, or the one in its folder), there while the title is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    /// The sound as the file has it: its rate (Hz) and the bits of a
+    /// sample (0: a lossy codec, which has none).
+    #[serde(default)]
+    pub sample_rate: u32,
+    #[serde(default)]
+    pub sample_bits: u32,
+}
+
+/// What a piece of music is: its file's tags (ID3, Vorbis comments, MP4...),
+/// a CD's text, or what an app says. Empty: not said. Made from a file's
+/// tags by `tvos_media::tags`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MusicTags {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub album: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub album_artist: String,
+    /// Its place on the disc, and how many there are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_total: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disc: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disc_total: Option<u32>,
+    /// As written: "1973", "1973-03-01".
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub date: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub genres: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub composer: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub isrc: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub comment: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub lyrics: String,
+    /// ReplayGain of the track and the album, as written ("-7.42 dB").
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub track_gain: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub album_gain: String,
+    /// Every other tag, under the file's own names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other: Vec<(String, String)>,
+}
+
+impl MusicTags {
+    /// The year of `date`, if it starts with one.
+    pub fn year(&self) -> Option<&str> {
+        self.date
+            .get(..4)
+            .filter(|y| y.bytes().all(|b| b.is_ascii_digit()))
+    }
 }
 
 impl MediaInfo {
@@ -504,6 +604,13 @@ pub enum PlayerEvent {
         #[serde(default)]
         title: u64,
     },
+    /// The title given with `Preload` is heard from now on: it is the title
+    /// that plays, as if it had been opened and played.
+    Next {
+        info: MediaInfo,
+        /// `PlayerCommand::Preload::title`.
+        title: u64,
+    },
     /// The subtitle tracks on offer changed (`SetSubtitles`, or another
     /// audio track with subtitles of its own): the whole list, as
     /// `MediaInfo::subtitle_tracks` was.
@@ -556,6 +663,21 @@ pub enum PlayerEvent {
     },
     Position {
         position_ms: u64,
+    },
+    /// Something found for `LookUp`: what `tags` holds that wasn't known,
+    /// and a cover.
+    LookedUp {
+        id: u64,
+        tags: MusicTags,
+        #[serde(default)]
+        cover: Option<String>,
+    },
+    /// The answer to `Probe`: empty tags if the file can't be read.
+    Probed {
+        id: u64,
+        tags: MusicTags,
+        /// 0: unknown.
+        duration_ms: u64,
     },
     Error {
         message: String,

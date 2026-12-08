@@ -18,6 +18,8 @@ members = [
     "lib/storage",
     "lib/picture",
     "lib/disc",
+    "lib/cdda",
+    "lib/lookup",
     "lib/live",
     "lib/app",
     "lib/app-build",
@@ -72,6 +74,8 @@ tvos-http = { path = "lib/http" }
 tvos-storage = { path = "lib/storage" }
 tvos-picture = { path = "lib/picture" }
 tvos-disc = { path = "lib/disc" }
+tvos-cdda = { path = "lib/cdda" }
+tvos-lookup = { path = "lib/lookup" }
 tvos-live = { path = "lib/live" }
 tvos-app = { path = "lib/app" }
 tvos-app-build = { path = "lib/app-build" }

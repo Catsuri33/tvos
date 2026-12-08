@@ -309,15 +309,19 @@ impl Running {
             data_dir: data.to_string_lossy().into_owned(),
             cache_dir: cache.to_string_lossy().into_owned(),
             preferences: start.preferences,
-            features: std::iter::once(tvos_ipc::app::FEATURE_AUDIO_STREAM)
-                .chain(
-                    start
-                        .render_node
-                        .is_some()
-                        .then_some(tvos_ipc::app::FEATURE_GPU_SURFACE),
-                )
-                .map(String::from)
-                .collect(),
+            features: [
+                tvos_ipc::app::FEATURE_AUDIO_STREAM,
+                tvos_ipc::app::FEATURE_MUSIC,
+            ]
+            .into_iter()
+            .chain(
+                start
+                    .render_node
+                    .is_some()
+                    .then_some(tvos_ipc::app::FEATURE_GPU_SURFACE),
+            )
+            .map(String::from)
+            .collect(),
             render_node: start.render_node,
         };
         let (acks, id) = (writer.clone(), m.id.clone());

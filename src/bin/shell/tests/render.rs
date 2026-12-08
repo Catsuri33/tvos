@@ -163,6 +163,39 @@ fn player_buttons_follow_what_the_app_gave() {
 }
 
 #[test]
+fn music_shows_its_cover_and_goes_on_behind_home() {
+    const SURFACE_2: [u8; 3] = [0x1E, 0x21, 0x29];
+    // The cover, 560 px in the middle; without one, a plain square.
+    let p = render("music", "boot music-demo");
+    assert!(!near(pixel(&p, 760, 200), SURFACE_2), "the cover");
+    let p = render("music-bare", "boot music-demo-bare");
+    assert!(
+        near(pixel(&p, 760, 200), SURFACE_2),
+        "{:?}",
+        pixel(&p, 760, 200)
+    );
+    // Eight buttons, Previous first.
+    let p = render("music-buttons", "boot music-demo up wait:300");
+    assert_eq!(pixel(&p, 964, 873), FOCUS, "Previous focused");
+    // The lyrics take the cover's place; Up goes into them.
+    let p = render("music-lyrics", "boot music-demo tracks wait:900");
+    let px = pixels(&p);
+    let white = (96..900).any(|x| px[(348 * 1920 + x) * 3..][..3].iter().all(|c| *c > 235));
+    assert!(white, "the line sung is bright");
+    let p = render("music-lyrics-in", "boot music-demo tracks up up wait:700");
+    assert_ne!(pixel(&p, 964, 873), FOCUS, "no button has the focus");
+    // Home says what plays at the left of its bar: OK there opens it.
+    let p = render("music-home", "boot music-demo back up left wait:300");
+    assert_eq!(pixel(&p, 160, 54), FOCUS, "what plays, focused on Home");
+    let p = render("music-none", "boot up left wait:300");
+    assert_eq!(pixel(&p, 160, 54), GROUND, "nothing plays: nothing there");
+    // Back leaves the screen; quick settings have the music over the tiles.
+    let p = render("music-quick", "boot music-demo back menu up wait:500");
+    assert_eq!(pixel(&p, 1900, 700), SURFACE_1, "quick settings");
+    assert_eq!(pixel(&p, 1445, 310), FOCUS, "the music's card focused");
+}
+
+#[test]
 fn seeking_shows_the_apps_picture_above_the_playhead() {
     // Right moves the playhead 30 s on: the demo's trickplay picture (cut
     // out of its poster) shows above it, framed in white, kept on screen

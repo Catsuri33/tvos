@@ -189,6 +189,7 @@ pub fn volume_info(v: &Volume) -> String {
 pub fn unavailable_reason(v: &Volume, supported: &str) -> Option<String> {
     match &v.state {
         VolumeState::Mounted { .. } => None,
+        VolumeState::AudioCd { .. } => Some("This is an audio CD: the CD/DVD/Blu-ray app plays it.".into()),
         VolumeState::Unsupported => {
             Some(format!("This drive is formatted as {}, which TV OS doesn't read. Supported formats: {supported}.", v.format))
         }

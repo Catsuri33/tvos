@@ -29,6 +29,9 @@ pub(super) enum RowId {
     /// Opens the Choice screen for this setting.
     Choice(ChoiceKind),
     ReduceMotion,
+    /// What music is, and its lyrics, looked up on the internet or not.
+    MusicLookup,
+    LyricsLookup,
     ShowUiFps,
     ShowSystemStats,
     /// The Wi-Fi switch.
@@ -442,6 +445,12 @@ impl Settings {
             RowId::ReduceMotion => self
                 .store
                 .update(move |s| s.reduce_motion = !s.reduce_motion),
+            RowId::MusicLookup => self
+                .store
+                .update(|s| s.music_lookup_online = !s.music_lookup_online),
+            RowId::LyricsLookup => self
+                .store
+                .update(|s| s.lyrics_lookup_online = !s.lyrics_lookup_online),
             RowId::ShowUiFps => self.store.update(|s| s.show_ui_fps = !s.show_ui_fps),
             RowId::ShowSystemStats => self
                 .store

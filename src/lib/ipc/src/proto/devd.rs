@@ -31,6 +31,11 @@ pub enum DevEvent {
     Volumes {
         volumes: Vec<Volume>,
     },
+    /// The disc in this volume is about to be ejected: whoever reads it
+    /// lets go of it now.
+    Ejecting {
+        id: String,
+    },
     /// How an `Eject` went: `error` says why the disc stays in.
     Ejected {
         id: String,
@@ -126,6 +131,11 @@ pub enum VolumeState {
         path: String,
         read_only: bool,
         free_bytes: u64,
+    },
+    /// An audio CD (decision 0042): no files, its tracks are read from the
+    /// drive, `device` ("/dev/sr0").
+    AudioCd {
+        device: String,
     },
     /// A format storage.toml doesn't list.
     Unsupported,

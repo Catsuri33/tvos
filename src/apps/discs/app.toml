@@ -1,7 +1,7 @@
-# DVD/Blu-ray: a system app (decision 0022, docs/apps/manifest.md) that
-# plays DVD-Video and Blu-ray discs (decision 0033).
+# CD/DVD/Blu-ray: a system app (decision 0022, docs/apps/manifest.md) that
+# plays DVD-Video and Blu-ray discs (decision 0033), and audio CDs (0042).
 id = "tvos.discs"
-name = "DVD/Blu-ray"
+name = "CD/DVD/Blu-ray"
 version = "0.2.0"
 exec = "tvos-discs"
 color = "#8C3A55"

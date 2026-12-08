@@ -5731,6 +5731,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-cdda"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+]
+
+[[package]]
 name = "tvos-cecd"
 version = "0.2.0"
 dependencies = [
@@ -5757,6 +5765,7 @@ version = "0.2.0"
 dependencies = [
  "libc",
  "log",
+ "tvos-cdda",
  "tvos-ipc",
  "tvos-policy",
 ]
@@ -5777,8 +5786,10 @@ dependencies = [
  "slint",
  "tvos-app",
  "tvos-app-build",
+ "tvos-cdda",
  "tvos-disc",
  "tvos-ipc",
+ "tvos-lookup",
  "tvos-media",
 ]
 
@@ -5897,6 +5908,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-lookup"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "log",
+ "ring",
+ "serde",
+ "serde_json",
+ "tvos-cdda",
+ "tvos-http",
+ "tvos-ipc",
+ "tvos-media",
+ "tvos-settings",
+]
+
+[[package]]
 name = "tvos-media"
 version = "0.2.0"
 dependencies = [
@@ -5947,10 +5974,12 @@ dependencies = [
  "libc",
  "log",
  "tvos-av",
+ "tvos-cdda",
  "tvos-disc",
  "tvos-display",
  "tvos-http",
  "tvos-ipc",
+ "tvos-lookup",
  "tvos-media",
  "tvos-policy",
  "tvos-settings",
@@ -6052,6 +6081,7 @@ dependencies = [
  "tvos-app",
  "tvos-app-build",
  "tvos-app-manifest",
+ "tvos-cdda",
  "tvos-display",
  "tvos-gl",
  "tvos-input",

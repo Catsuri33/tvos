@@ -7,6 +7,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+tvos-cdda.workspace = true
+tvos-lookup.workspace = true
 log.workspace = true
 libc.workspace = true
 tvos-ipc.workspace = true

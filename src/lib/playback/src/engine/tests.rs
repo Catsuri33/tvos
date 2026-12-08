@@ -62,6 +62,37 @@ fn plays_a_blu_ray_title() {
 }
 
 #[test]
+fn a_cd_track_plays_whole_and_seeks() {
+    struct Tone;
+    impl tvos_cdda::Sectors for Tone {
+        fn read_sectors(&mut self, lba: u32, buf: &mut [u8]) -> std::io::Result<()> {
+            buf.fill(lba as u8);
+            Ok(())
+        }
+    }
+    let track = tvos_cdda::Track {
+        number: 1,
+        start: 0,
+        sectors: 4 * tvos_cdda::RATE,
+    };
+    let mut m = super::open_cd(tvos_cdda::Reader::new(Box::new(Tone), track)).unwrap();
+    let i = m.info();
+    assert_eq!(i.duration_us, Some(4_000_000));
+    assert_eq!((i.video, i.details.audio_bits), (None, 16));
+    m.set_audio_output(44_100, 2, 16).unwrap();
+    let heard = |m: &mut tvos_av::Media| {
+        let mut bytes = 0;
+        while m.next_frame().unwrap() != tvos_av::Frame::End {
+            bytes += m.audio().unwrap().len();
+        }
+        bytes as f64 / 176_400.0
+    };
+    assert!((heard(&mut m) - 4.0).abs() < 0.01);
+    m.seek(3_000_000).unwrap();
+    assert!((heard(&mut m) - 1.0).abs() < 0.1);
+}
+
+#[test]
 fn playback_summary_says_how_frames_get_to_the_screen() {
     let v = VideoStats {
         codec: "hevc".into(),
@@ -452,6 +483,183 @@ const LATE: [&str; 14] = [
     "-map",
     "1",
 ];
+
+/// `secs` of a tone at `rate`, as a file.
+fn tone(name: &str, secs: u32, rate: u32) -> Option<String> {
+    let dir = std::env::temp_dir().join(format!("tvos-player-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!("sine=duration={secs}:sample_rate={rate}"))
+        .arg(&path)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        eprintln!("no ffmpeg CLI: skipped");
+    }
+    ok.then(|| path.to_string_lossy().into_owned())
+}
+
+/// Music opened on ALSA's null device (which takes sound as fast as it
+/// comes: what is to be seen happens while it is paused).
+fn open_music(path: &str) -> Session {
+    let input = tvos_ipc::PlayerInput::container(path, vec![]);
+    let mut s = Session::open(&input, Arc::new(|| false), Arc::new(|_| {})).unwrap();
+    *s.sh.sink.lock().unwrap() = Some(Sink {
+        pcm: "null".into(),
+        delay_ms: 0,
+    });
+    assert!(wait(|| s.sh.pcm_open.load(Ordering::Relaxed)));
+    s.title = 1;
+    s
+}
+
+/// `path` follows, as title 2.
+fn then(s: &mut Session, path: &str) {
+    s.want_next(2);
+    let input = tvos_ipc::PlayerInput::container(path, vec![]);
+    let n = super::open_next(&input, 2, Arc::new(|| false)).unwrap();
+    *s.sh.next.lock().unwrap() = Some(n);
+}
+
+fn following(s: &Session) -> bool {
+    !s.sh.seeking() && s.sh.handover.lock().unwrap().is_some()
+}
+
+#[test]
+fn music_follows_without_a_gap() {
+    let (Some(a), Some(b)) = (tone("ga.flac", 1, 48_000), tone("gb.flac", 2, 48_000)) else {
+        return;
+    };
+    let mut s = open_music(&a);
+    then(&mut s, &b);
+    // The second is decoded ahead: still the first's turn.
+    assert!(wait(|| following(&s)));
+    assert_eq!((s.take_over(), s.title), (false, 1));
+    assert!(wait(|| s.sh.audio.lock().unwrap().queued_us > 1_500_000));
+    // The sound queued runs on: no hole, no overlap where they meet.
+    {
+        let f = s.sh.fmt();
+        let q = s.sh.audio.lock().unwrap();
+        let mut end = q.chunks[0].1;
+        for (_, pts, data) in &q.chunks {
+            assert!((pts - end).abs() < 100, "{pts} after {end}");
+            end = pts + f.us(data.len());
+        }
+        assert!(end > 1_100_000, "into the second: {end}");
+    }
+    // Back in the first: what follows waits for its end again.
+    s.seek(500);
+    assert!(wait(|| following(&s)));
+    assert_eq!((s.take_over(), s.title, s.position_ms()), (false, 1, 500));
+    s.play();
+    assert!(wait(|| s.take_over()), "the second is heard");
+    s.pause();
+    assert_eq!((s.title, s.info.duration_ms), (2, 2000));
+    assert_eq!(s.info.uri, b);
+    // Seeking is in the second from now on.
+    s.seek(1000);
+    assert!(wait(|| !s.sh.seeking()));
+    assert_eq!(s.position_ms(), 1000);
+    s.play();
+    assert!(wait(|| s.check_ended()));
+    assert_eq!(s.title, 2);
+}
+
+#[test]
+fn a_queue_plays_through_the_api_at_its_pace() {
+    use tvos_ipc::{PlaybackState, PlayerCommand, PlayerEvent, PlayerInput};
+    let (Some(a), Some(b)) = (tone("qa.flac", 1, 48_000), tone("qb.mp3", 1, 48_000)) else {
+        return;
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    let p = super::Playback::new(move |ev| {
+        let _ = tx.lock().unwrap().send(ev);
+    });
+    p.submit(PlayerCommand::Open {
+        input: PlayerInput::container(&a, vec![]),
+        start_ms: 0,
+        title: 7,
+        muted: false,
+    });
+    p.submit(PlayerCommand::Preload {
+        input: Some(PlayerInput::container(&b, vec![])),
+        title: 8,
+    });
+    p.submit(PlayerCommand::Probe {
+        id: 3,
+        uri: format!("file://{b}"),
+    });
+    let mut seen = Vec::new();
+    let mut began = None;
+    while let Ok(ev) = rx.recv_timeout(Duration::from_secs(8)) {
+        match ev {
+            PlayerEvent::DisplayPlan { title: 7, .. } => {
+                p.submit(PlayerCommand::Play);
+                began = Some(Instant::now());
+            }
+            PlayerEvent::Next { title, info } => {
+                assert_eq!((title, info.uri.as_str()), (8, b.as_str()));
+                seen.push("next");
+            }
+            PlayerEvent::Probed {
+                id: 3, duration_ms, ..
+            } => assert!(duration_ms > 900),
+            PlayerEvent::Error { message } => panic!("{message}"),
+            PlayerEvent::State {
+                state: PlaybackState::Ended,
+            } => {
+                seen.push("ended");
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(seen, ["next", "ended"]);
+    // Two seconds of sound, device or not.
+    let took = began.unwrap().elapsed();
+    assert!(took > Duration::from_millis(1800), "{took:?}");
+}
+
+#[test]
+fn another_format_or_another_choice_ends_the_title() {
+    let (Some(a), Some(b)) = (tone("gc.flac", 1, 48_000), tone("gd.flac", 1, 48_000)) else {
+        return;
+    };
+    // The output is to get another rate from the second on: the device
+    // has to be opened again.
+    let mut s = open_music(&a);
+    *s.sh.output.lock().unwrap() = Some(super::ActiveOutput {
+        sink: Sink {
+            pcm: "null".into(),
+            delay_ms: 0,
+        },
+        max_channels: 2,
+        rates: vec![],
+        bits: vec![],
+        fixed_rate: Some(44_100),
+        fixed_bits: None,
+        passthrough: vec![],
+        id: String::new(),
+        kind: tvos_ipc::OutputKind::Analog,
+        software_volume: false,
+    });
+    then(&mut s, &b);
+    s.play();
+    assert!(wait(|| s.take_over() || s.check_ended()));
+    assert_eq!(s.title, 1, "a gap for another rate");
+    // Nothing is to follow after all, when it is already decoded.
+    let mut s = open_music(&a);
+    then(&mut s, &b);
+    assert!(wait(|| following(&s)));
+    s.want_next(0);
+    assert!(wait(|| !s.sh.seeking()));
+    s.play();
+    assert!(wait(|| s.take_over() || s.check_ended()));
+    assert_eq!(s.title, 1);
+}
 
 #[test]
 fn sound_that_starts_late_does_not_hold_the_picture() {

@@ -121,6 +121,9 @@ impl Shell {
         let Some(now) = &self.player.now else {
             return vec![];
         };
+        if self.music_look() {
+            return self.music_buttons();
+        }
         let mut out = Vec::new();
         // Behind live: back to it, first.
         if self.live_span().is_some_and(|(at, len)| at < len) {
@@ -132,6 +135,45 @@ impl Shell {
         out.extend([PlayerButton::Subtitles, PlayerButton::Audio]);
         if !now.chapters.is_empty() {
             out.push(PlayerButton::Chapters);
+        }
+        out.push(PlayerButton::Info);
+        out
+    }
+
+    /// Music's: the keys of a music player, then the panels.
+    fn music_buttons(&self) -> Vec<PlayerButton> {
+        let mut out = Vec::new();
+        if let Some(s) = &self.music.session {
+            if s.queue.items.len() > 1 {
+                out.extend([
+                    PlayerButton::Previous,
+                    PlayerButton::Next,
+                    PlayerButton::Shuffle,
+                ]);
+            }
+            out.push(PlayerButton::Repeat);
+        }
+        if self.player.now.as_ref().is_some_and(|n| n.about.is_some()) {
+            out.push(PlayerButton::About);
+        }
+        if self
+            .music
+            .session
+            .as_ref()
+            .is_some_and(|s| s.queue.items.len() > 1)
+        {
+            out.push(PlayerButton::Queue);
+        }
+        if !self.music.lyrics.is_empty() {
+            out.push(PlayerButton::Lyrics);
+        }
+        if self
+            .player
+            .info
+            .as_ref()
+            .is_some_and(|i| i.audio_tracks.len() > 1)
+        {
+            out.push(PlayerButton::Audio);
         }
         out.push(PlayerButton::Info);
         out
@@ -190,15 +232,49 @@ impl Shell {
                     })
                     .collect()
             }
-            PlayerButton::About | PlayerButton::Info | PlayerButton::Live => vec![],
+            PlayerButton::Queue => self
+                .music
+                .session
+                .iter()
+                .flat_map(|s| s.queue.in_order())
+                .map(|(item, on)| {
+                    // The length first: a long name is what gets cut.
+                    let mut detail = Vec::new();
+                    if item.duration_ms > 0 {
+                        detail.push(data::fmt_duration(item.duration_ms));
+                    }
+                    if !item.tags.artists.is_empty() {
+                        detail.push(item.tags.artists.join(", "));
+                    }
+                    PanelLine {
+                        label: super::music::name(&item.tags, &item.url),
+                        detail: detail.join(" · "),
+                        selected: on,
+                    }
+                })
+                .collect(),
+            PlayerButton::About
+            | PlayerButton::Info
+            | PlayerButton::Live
+            | PlayerButton::Previous
+            | PlayerButton::Next
+            | PlayerButton::Shuffle
+            | PlayerButton::Repeat
+            | PlayerButton::Lyrics => vec![],
         }
     }
 
     /// Open a button's panel: a list on the row in use, the others at the
     /// top.
     pub(super) fn open_panel(&mut self, b: PlayerButton) {
-        if b == PlayerButton::Live {
-            return self.go_live();
+        match b {
+            PlayerButton::Live => return self.go_live(),
+            PlayerButton::Previous => return self.music_skip(-1),
+            PlayerButton::Next => return self.music_skip(1),
+            PlayerButton::Shuffle => return self.music_shuffle(),
+            PlayerButton::Repeat => return self.music_repeat(),
+            PlayerButton::Lyrics => return self.lyrics_toggle(),
+            _ => {}
         }
         let row = self
             .panel_lines(b)
@@ -261,7 +337,15 @@ impl Shell {
                 self.seek_to(start);
                 self.nav.close_player_panel();
             }
-            PlayerButton::About | PlayerButton::Info | PlayerButton::Live => {}
+            PlayerButton::Queue => self.music_jump(row),
+            PlayerButton::Lyrics => self.lyrics_pick(row),
+            PlayerButton::About
+            | PlayerButton::Info
+            | PlayerButton::Live
+            | PlayerButton::Previous
+            | PlayerButton::Next
+            | PlayerButton::Shuffle
+            | PlayerButton::Repeat => {}
         }
     }
 
@@ -335,6 +419,11 @@ impl Shell {
             .tracks
             .0
             .and_then(|i| info.audio_tracks.iter().find(|t| t.index == i));
+        if self.music_look() {
+            return track
+                .map(|t| super::music::badges(info, &t.codec, t.channels))
+                .unwrap_or_default();
+        }
         if let Some(t) = track {
             let title = t.title.as_deref().unwrap_or_default().to_ascii_lowercase();
             if title.contains("atmos") {

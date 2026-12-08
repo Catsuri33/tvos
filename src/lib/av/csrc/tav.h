@@ -62,6 +62,7 @@ struct tav_info {
     double mastering_max, mastering_min;
     int max_cll, max_fall;
     int64_t decode_errors; /* corrupt packets or frames skipped */
+    int audio_bits; /* a sample as the file has it: 16, 24; 0 for lossy codecs */
 };
 
 /* ---- Frames for a display plane (no copy) ------------------------------
@@ -191,6 +192,14 @@ void tav_set_tone_mapping(tav *t, int profile);
  * 2 HLG: frames in that transfer are sent as they are, XRGB2101010 BT.2020,
  * subtitles converted into it. */
 void tav_set_hdr_output(tav *t, int transfer);
+
+/* Every tag of the file, then of the audio stream in use (Ogg and Opus keep
+ * theirs there), as FFmpeg names them: `cb` is called for each. */
+void tav_tags(tav *t, void (*cb)(void *opaque, const char *key, const char *value), void *opaque);
+/* The picture the file carries (cover art), as the file has it (JPEG,
+ * PNG...): the front cover if one says it is, else the first. Returns its
+ * length, 0 without one; `data` is valid until tav_close. */
+int tav_cover(tav *t, const uint8_t **data);
 
 /* Audio and subtitle tracks, up to `max`; returns how many. */
 int tav_tracks(tav *t, struct tav_track *out, int max);

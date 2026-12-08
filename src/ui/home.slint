@@ -50,6 +50,13 @@ export component HomeScreen {
     in property <string> unread; // unread notifications, "" when none
     // Where the quick settings button starts, for the toast beside it.
     out property <length> quick-left: Theme.margin-x + quick.x;
+    // The music that plays (decision 0042), at the left of the top bar.
+    in property <bool> music;
+    in property <string> music-title;
+    in property <string> music-subtitle;
+    in property <image> music-cover;
+    in property <bool> music-has-cover;
+    in property <bool> music-playing;
     in property <string> network-icon;
     in property <bool> vpn-connected; // a padlock by the network's icon
     in property <bool> vpn-blocked;   // its kill switch blocks the internet: amber
@@ -214,6 +221,53 @@ export component HomeScreen {
         y: 48px;
         width: root.width - 2 * Theme.margin-x;
         height: 64px;
+
+        // What plays, quietly: its cover and its name. OK opens its screen.
+        if root.music: now := Rectangle {
+            property <bool> f: root.f-top && root.top-focus == 2;
+            x: 0;
+            width: min(now-row.preferred-width, 620px);
+            border-radius: 32px;
+            background: self.f ? Theme.focus : Theme.ground.with-alpha(0.55);
+            now-row := HorizontalLayout {
+                padding: 8px;
+                padding-right: 28px;
+                spacing: 16px;
+                Rectangle {
+                    width: 48px;
+                    border-radius: 24px;
+                    clip: true;
+                    background: Theme.surface-3;
+                    if root.music-has-cover: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.music-cover;
+                    }
+                    if !root.music-has-cover: Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.music;
+                        color: Theme.text-2;
+                        size: 22px;
+                    }
+                }
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    data: root.music-playing ? Icons.waveform : Icons.pause;
+                    color: now.f ? Theme.ground : root.music-playing ? Theme.accent : Theme.text-2;
+                    size: 20px;
+                }
+                Text {
+                    text: root.music-title + (root.music-subtitle != "" ? "  ·  " + root.music-subtitle : "");
+                    vertical-alignment: center;
+                    overflow: elide;
+                    color: now.f ? Theme.ground : Theme.text;
+                    font-family: Theme.ui-font;
+                    font-size: 22px;
+                    font-weight: 500;
+                }
+            }
+        }
 
         HorizontalLayout {
             alignment: end;

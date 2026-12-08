@@ -46,6 +46,10 @@ pub enum AppRequest {
     /// Play a video or a song with the system player. The shell takes the
     /// screen; `PlaybackEnded` says when and where it stopped.
     Play(PlayRequest),
+    /// Play music with the system player (decision 0042): a queue the
+    /// shell keeps, which goes on once the player's screen, and the app,
+    /// are left. Only when `Welcome::features` has [`FEATURE_MUSIC`].
+    PlayMusic(MusicRequest),
     /// Show `channel` on Home, in place of the app's channel with the same
     /// id. Kept by the shell (on the data partition) until the app removes
     /// or replaces it, whether the app is running or not.
@@ -105,6 +109,67 @@ pub const FEATURE_AUDIO_STREAM: &str = "audio-stream";
 /// `Welcome::features`: the shell takes frames the app's GPU drew
 /// ([`AppRequest::GpuFrame`]), on `Welcome::render_node`.
 pub const FEATURE_GPU_SURFACE: &str = "gpu-surface";
+
+/// `Welcome::features`: the shell plays music ([`AppRequest::PlayMusic`]).
+pub const FEATURE_MUSIC: &str = "music-player";
+
+/// The most pieces a queue takes: the shell drops those past it.
+pub const MAX_MUSIC_ITEMS: usize = 2000;
+
+/// Music to play, in order, in place of whatever plays.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct MusicRequest {
+    pub items: Vec<MusicItem>,
+    /// The piece it starts with (its place in `items`), and where in it.
+    #[serde(default)]
+    pub start: usize,
+    #[serde(default)]
+    pub start_ms: u64,
+}
+
+/// One piece of music.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct MusicItem {
+    /// `file:///…`, `http(s)://…`, or a CD's track,
+    /// `cdda:///dev/sr0?track=3` (`tvos_cdda::Location`).
+    pub url: String,
+    /// Sent with every request for `url` (see `PlayRequest::headers`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<(String, String)>,
+    /// What the app knows of it: wins over the file's own tags, which fill
+    /// in the rest.
+    #[serde(default)]
+    pub tags: crate::MusicTags,
+    /// Its cover art, like `PlayAbout::poster` but square; without, the
+    /// file's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    /// Its length if known, for the queue's list.
+    #[serde(default)]
+    pub duration_ms: u64,
+}
+
+/// What happens to the music an app asked for, while the app runs. Tagged
+/// `news`, as `AudioEvent`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "news", rename_all = "kebab-case")]
+pub enum MusicEvent {
+    /// Where it is: when a piece has opened, when it starts or pauses, and
+    /// every 10 s while it plays. `index`: its place in the request.
+    Progress {
+        index: usize,
+        position_ms: u64,
+        /// 0 when unknown.
+        duration_ms: u64,
+        paused: bool,
+    },
+    /// The music is over: the queue ended, the viewer stopped it, something
+    /// else plays, or it couldn't be played (`error`, for the viewer).
+    Ended {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+}
 
 /// An app's audio stream (decision 0041). Tagged `call`: it travels inside
 /// an `AppRequest`, whose tag is `type`.

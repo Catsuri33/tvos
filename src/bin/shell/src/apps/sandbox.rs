@@ -25,8 +25,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tvos_api::rpc::{self, Fault, Request};
-use tvos_api::{appd, content, idl, lifecycle, notify, player, ui, Connection, Empty};
-use tvos_ipc::app::{AppEvent, AppRequest, Rect};
+use tvos_api::{appd, content, idl, lifecycle, music, notify, player, ui, Connection, Empty};
+use tvos_ipc::app::{AppEvent, AppRequest, MusicEvent, Rect};
 
 /// Writes to an app that stops reading may not hold the shell up.
 const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
@@ -165,6 +165,8 @@ struct Streams {
     /// `org.tvos.player.v1.Events`, if it listens: playback news is
     /// dropped otherwise (it can't be missed: it asked to play).
     player: Option<Connection>,
+    /// `org.tvos.music.v1.Events`, likewise.
+    music: Option<Connection>,
     queued: Vec<AppEvent>,
 }
 
@@ -206,7 +208,7 @@ impl Link {
         let Ok(mut s) = self.streams.lock() else {
             return false;
         };
-        if let AppEvent::PlaybackProgress(_) | AppEvent::PlaybackEnded(_) = e {
+        if let AppEvent::PlaybackProgress(_) | AppEvent::PlaybackEnded(_) | AppEvent::Music(_) = e {
             return Self::deliver(&mut s, e);
         }
         let is_lifecycle = matches!(e, AppEvent::Open { .. } | AppEvent::Stop);
@@ -284,7 +286,33 @@ impl Link {
                     error: r.error.clone(),
                 },
             ),
-            // Nothing in v1 for the rest (player, system news, ...).
+            AppEvent::Music(m) => {
+                let ev = match m {
+                    MusicEvent::Progress {
+                        index,
+                        position_ms,
+                        duration_ms,
+                        paused,
+                    } => music::Event {
+                        kind: music::EventKind::Progress,
+                        index: Some(*index as i64),
+                        position_ms: Some(*position_ms as i64),
+                        duration_ms: Some(*duration_ms as i64),
+                        paused: Some(*paused),
+                        error: None,
+                    },
+                    MusicEvent::Ended { error } => music::Event {
+                        kind: music::EventKind::Ended,
+                        index: None,
+                        position_ms: None,
+                        duration_ms: None,
+                        paused: None,
+                        error: error.clone(),
+                    },
+                };
+                send_on(&mut s.music, &ev)
+            }
+            // Nothing in v1 for the rest (system news, ...).
             other => {
                 log::debug!("apps: no v1 event for {other:?}");
                 true
@@ -399,7 +427,7 @@ fn accept_loop(
                 match api.as_str() {
                     "lifecycle" => serve_lifecycle(s, &link, generation, &sink),
                     "ui" => serve_ui(s, &link, generation, size, &sink),
-                    "player" | "content" | "notify" => {
+                    "player" | "content" | "notify" | "music" => {
                         serve_media(s, &api, &link, generation, &sink)
                     }
                     _ => {}
@@ -462,14 +490,15 @@ fn take_stream(
     Ok(())
 }
 
-/// `org.tvos.player.v1`, `org.tvos.content.v1`, `org.tvos.notify.v1`
-/// (decision 0040, `sandbox_apis`): one per socket.
+/// `org.tvos.player.v1`, `org.tvos.content.v1`, `org.tvos.notify.v1`,
+/// `org.tvos.music.v1` (decisions 0040 and 0042, `sandbox_apis`): one per socket.
 fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Sink) {
-    use super::sandbox_apis::{channel, pictures_dir, play_request, Pictures};
+    use super::sandbox_apis::{channel, music_request, pictures_dir, play_request, Pictures};
     let mut c = Connection::new(s);
     let (interface, idl_text) = match api {
         "player" => (player::INTERFACE, idl::PLAYER),
         "content" => (content::INTERFACE, idl::CONTENT),
+        "music" => (music::INTERFACE, idl::MUSIC),
         _ => (notify::INTERFACE, idl::NOTIFY),
     };
     let app_dir = Path::new(super::SANDBOXED_APPS).join(&link.id);
@@ -501,24 +530,35 @@ fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Si
                 to_shell(AppRequest::Play(p));
                 ok(&mut c)
             }),
-            player::EVENTS if req.more => {
+            music::PLAY => req.params::<music::Play>().and_then(|p| {
+                let mut pics =
+                    Pictures::new(&app_dir, &pictures_dir(&link.id), music::MAX_PICTURE_FILES);
+                let m = music_request(p, &mut pics)?;
+                to_shell(AppRequest::PlayMusic(m));
+                ok(&mut c)
+            }),
+            method @ (player::EVENTS | music::EVENTS) if req.more => {
                 let stream = c
                     .stream()
                     .try_clone()
                     .map_err(|_| Fault::permission_denied());
                 match (stream, link.streams.lock()) {
-                    (Ok(st), Ok(mut s)) if s.player.is_none() => {
-                        s.player = Some(Connection::new(st));
-                        return;
+                    (Ok(st), Ok(mut s)) => {
+                        let (slot, taken) = if method == player::EVENTS {
+                            (&mut s.player, player::ERROR_ALREADY_LISTENING)
+                        } else {
+                            (&mut s.music, music::ERROR_ALREADY_LISTENING)
+                        };
+                        if slot.is_none() {
+                            *slot = Some(Connection::new(st));
+                            return;
+                        }
+                        Err(Fault::new(taken, serde_json::json!({})))
                     }
-                    (Ok(_), Ok(_)) => Err(Fault::new(
-                        player::ERROR_ALREADY_LISTENING,
-                        serde_json::json!({}),
-                    )),
                     _ => Err(Fault::permission_denied()),
                 }
             }
-            player::EVENTS => Err(Fault::expected_more()),
+            player::EVENTS | music::EVENTS => Err(Fault::expected_more()),
             content::PUBLISH => req.params::<content::Publish>().and_then(|p| {
                 let mut pics = Pictures::new(
                     &app_dir,
@@ -1182,7 +1222,7 @@ mod tests {
                 let _ = tx.lock().unwrap().send(format!("{req:?}"));
             }
         });
-        for api in ["player", "notify"] {
+        for api in ["player", "notify", "music"] {
             let l = UnixListener::bind(dir.join(format!("{api}.sock"))).unwrap();
             let (link, sink) = (link.clone(), sink.clone());
             std::thread::spawn(move || accept_loop(l, api, link, 7, (1920, 1080, 1.0), sink));
@@ -1237,6 +1277,46 @@ mod tests {
         assert_eq!(
             (ev.parameters.position_ms, ev.parameters.finished),
             (5000, Some(false))
+        );
+
+        // Music has its own socket and its own news.
+        let mut m = Connection::connect(&dir.join("music.sock")).unwrap();
+        let play = |url: &str| music::Play {
+            items: vec![music::Item {
+                url: url.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let e = rpc::call::<_, Empty>(&mut m, music::PLAY, &play("cdda:///dev/sr0?track=1"), &[])
+            .unwrap_err();
+        assert!(matches!(e, tvos_api::CallError::Remote(f) if f.error == music::ERROR_BAD_URL));
+        rpc::call::<_, Empty>(
+            &mut m,
+            music::PLAY,
+            &play("https://example.org/a.flac"),
+            &[],
+        )
+        .unwrap();
+        assert!(rx.recv().unwrap().starts_with("PlayMusic("));
+        let mut events = Connection::connect(&dir.join("music.sock")).unwrap();
+        rpc::send_call(&mut events, music::EVENTS, &Empty {}, true, &[]).unwrap();
+        for _ in 0..100 {
+            if link.streams.lock().unwrap().music.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        link.send(&AppEvent::Music(MusicEvent::Progress {
+            index: 2,
+            position_ms: 10,
+            duration_ms: 20,
+            paused: false,
+        }));
+        let ev: rpc::Reply<music::Event> = rpc::recv_reply(&mut events).unwrap();
+        assert_eq!(
+            (ev.parameters.kind, ev.parameters.index),
+            (music::EventKind::Progress, Some(2))
         );
 
         let mut n = Connection::connect(&dir.join("notify.sock")).unwrap();

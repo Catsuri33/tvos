@@ -25,6 +25,7 @@
 
 mod control;
 mod decode;
+mod music;
 mod pipeline;
 mod session;
 mod sound;
@@ -34,6 +35,7 @@ mod tests;
 pub use control::Playback;
 pub use decode::summary;
 use decode::*;
+pub use music::remove_stale_covers;
 use pipeline::Pipeline;
 use session::*;
 use sound::*;
@@ -220,6 +222,33 @@ struct Shared {
     /// The level the shell last sent (`PlayerCommand::Volume`), until the
     /// settings file has it too.
     sent_volume: Mutex<Option<SentVolume>>,
+    /// Where the sound decoded so far ends (µs on the clock).
+    sound_end_us: AtomicI64,
+    /// Where the title heard starts on the clock's time line (µs): 0,
+    /// except for music that followed on without a gap.
+    base_us: AtomicI64,
+    /// What follows without a gap (`PlayerCommand::Preload`), opened; and
+    /// the id of the one wanted: another one is never used.
+    next: Mutex<Option<NextTitle>>,
+    next_wanted: AtomicU64,
+    /// It is being decoded, and will be heard from this time on: the
+    /// session takes it then.
+    handover: Mutex<Option<(i64, Description)>>,
+}
+
+/// What a title is, as the session keeps it.
+struct Description {
+    title: u64,
+    info: MediaInfo,
+    duration_us: Option<i64>,
+    selected: (Option<usize>, Option<usize>),
+    cover: Option<music::Cover>,
+}
+
+/// A title opened ahead of its time.
+struct NextTitle {
+    media: Pipeline,
+    about: Description,
 }
 
 /// A volume the shell sent for an output, and when.

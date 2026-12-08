@@ -134,6 +134,47 @@ impl Nav {
                 _ => vec![],
             };
         }
+        // Over the tiles: the music that plays.
+        if let Some(f) = self.quick_music {
+            return match action {
+                Action::Left if f > 0 => {
+                    self.quick_music = Some(f - 1);
+                    vec![Effect::Moved]
+                }
+                Action::Right if f < 2 => {
+                    self.quick_music = Some(f + 1);
+                    vec![Effect::Moved]
+                }
+                Action::Down => {
+                    self.quick_music = None;
+                    self.quick = QS_NETWORK;
+                    vec![Effect::Moved]
+                }
+                Action::Ok => match f {
+                    0 => {
+                        self.quick_music = None;
+                        self.quick_open = false;
+                        vec![Effect::OpenPlayer]
+                    }
+                    1 => vec![Effect::PlayPause],
+                    _ => vec![Effect::Skip(1)],
+                },
+                Action::Back | Action::Menu => {
+                    self.quick_music = None;
+                    self.quick_open = false;
+                    vec![Effect::Moved]
+                }
+                _ => vec![],
+            };
+        }
+        if c.music
+            && action == Action::Up
+            && self.quick_notif.is_none()
+            && self.quick < QS_POWER_OFF
+        {
+            self.quick_music = Some(0);
+            return vec![Effect::Moved];
+        }
         // Between the tiles and the buttons: "Clear all", then the list.
         if let Some(f) = self.quick_notif {
             let n = c.notifications;

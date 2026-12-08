@@ -204,6 +204,10 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
             decoder: String::new(),
+            tags: Default::default(),
+            cover: None,
+            sample_rate: 0,
+            sample_bits: 0,
         }
     }
 

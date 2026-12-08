@@ -157,6 +157,15 @@ impl Settings {
             r.header = " ".into();
             r.description = "Devices you disabled. Open one to use it again.".into();
         }
+        let r = rows.push(RowId::MusicLookup, "Look up music info online", "");
+        r.header = "MUSIC".into();
+        r.kind = kind::SWITCH;
+        r.on = s.music_lookup_online;
+        r.description = "Names and covers that a file or a CD doesn't have, from musicbrainz.org and coverartarchive.org. They are sent what is known of it: title and artist, or the CD's identifier. Off: nothing is sent.".into();
+        let r = rows.push(RowId::LyricsLookup, "Look up lyrics online", "");
+        r.kind = kind::SWITCH;
+        r.on = s.lyrics_lookup_online;
+        r.description = "Lyrics that a file doesn't have, from lrclib.net. It is sent the title, artist, album and length. Off: nothing is sent.".into();
         rows.finish()
     }
 

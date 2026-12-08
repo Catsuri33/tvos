@@ -36,10 +36,14 @@ pub enum Action {
     ChannelDown,
     /// The remote's Guide (EPG) key: the channel list over live TV.
     Guide,
+    /// The Next and Previous track keys. The shell's alone: never sent to
+    /// an app (one built before them couldn't read the message).
+    Next,
+    Previous,
 }
 
 impl Action {
-    pub const ALL: [Action; 23] = [
+    pub const ALL: [Action; 25] = [
         Action::Up,
         Action::Down,
         Action::Left,
@@ -63,6 +67,8 @@ impl Action {
         Action::ChannelUp,
         Action::ChannelDown,
         Action::Guide,
+        Action::Next,
+        Action::Previous,
     ];
 
     pub fn name(self) -> &'static str {
@@ -90,6 +96,8 @@ impl Action {
             Action::ChannelUp => "channel-up",
             Action::ChannelDown => "channel-down",
             Action::Guide => "guide",
+            Action::Next => "next",
+            Action::Previous => "previous",
         }
     }
 

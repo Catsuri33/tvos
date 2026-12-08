@@ -10,6 +10,10 @@
 
 use super::*;
 
+/// What follows without a gap is opened this long before the end: not as a
+/// title starts (a CD drive would go back and forth), in time for a server.
+const PRELOAD_BEFORE_MS: u64 = 15_000;
+
 /// Where it is is told this often while playing.
 const PROGRESS_EVERY: Duration = Duration::from_secs(10);
 
@@ -23,6 +27,13 @@ struct Inner {
     /// When `Progress` is next told, while it plays.
     progress_at: Mutex<Option<std::time::Instant>>,
     alive: AtomicBool,
+    /// What follows without a gap, to open near the end (`Preload`): its
+    /// place in the commands, the input and its id.
+    preload: Mutex<Option<(u64, PlayerInput, u64)>>,
+    titles: Arc<AtomicU64>,
+    /// Counts `LookUp`s, `Open`s and `Stop`s: an older look-up asks nothing
+    /// more.
+    looking_up: AtomicU64,
 }
 
 impl Inner {
@@ -70,6 +81,7 @@ pub struct Playback {
 
 impl Playback {
     pub fn new(emit: impl Fn(PlayerEvent) + Send + Sync + 'static) -> Self {
+        let titles = Arc::new(AtomicU64::new(0));
         let inner = Arc::new(Inner {
             emit: Arc::new(emit),
             session: Mutex::new(None),
@@ -77,9 +89,11 @@ impl Playback {
             caps: Mutex::new(None),
             progress_at: Mutex::new(None),
             alive: AtomicBool::new(true),
+            preload: Mutex::new(None),
+            titles: titles.clone(),
+            looking_up: AtomicU64::new(0),
         });
         follow_audiod();
-        let titles = Arc::new(AtomicU64::new(0));
         let (tx, rx) = std::sync::mpsc::channel();
         let ticker = {
             let inner = inner.clone();
@@ -110,6 +124,7 @@ impl Playback {
     pub fn submit(&self, cmd: PlayerCommand) {
         if matches!(cmd, PlayerCommand::Open { .. } | PlayerCommand::Stop) {
             self.titles.fetch_add(1, Ordering::SeqCst);
+            self.inner.looking_up.fetch_add(1, Ordering::SeqCst);
         }
         if let Some(tx) = &self.tx {
             let _ = tx.send((self.titles.load(Ordering::SeqCst), cmd));
@@ -207,6 +222,15 @@ fn tick_loop(inner: Arc<Inner>) {
             }
             inner.send(PlayerEvent::Stats { stats });
         }
+        preload(&inner, s);
+        if s.take_over() {
+            let (info, title) = (s.info.clone(), s.title);
+            let (audio, subtitle) = s.selected;
+            log::info!("now {}", info.uri);
+            inner.send(PlayerEvent::Next { info, title });
+            inner.send(PlayerEvent::Tracks { audio, subtitle });
+            inner.progress(s, false);
+        }
         if s.check_ended() {
             let p = s.position_ms();
             *inner.progress_at.lock().unwrap() = None;
@@ -231,6 +255,36 @@ fn tick_loop(inner: Arc<Inner>) {
     }
 }
 
+/// Near the end of a title, open what follows it, on a thread of its own.
+fn preload(inner: &Arc<Inner>, s: &Session) {
+    let left = match s.info.duration_ms {
+        0 => return,
+        d => d.saturating_sub(s.position_ms()),
+    };
+    if left > PRELOAD_BEFORE_MS {
+        return;
+    }
+    let Some((count, input, title)) = inner.preload.lock().unwrap().take() else {
+        return;
+    };
+    let (sh, titles) = (s.sh.clone(), inner.titles.clone());
+    let closed: Cancel = Arc::new(move || titles.load(Ordering::SeqCst) != count);
+    let spawned =
+        std::thread::Builder::new()
+            .name("preload".into())
+            .spawn(move || match open_next(&input, title, closed.clone()) {
+                Ok(n) if !closed() && sh.next_wanted.load(Ordering::SeqCst) == title => {
+                    *sh.next.lock().unwrap() = Some(n)
+                }
+                Ok(_) => {}
+                // Said when its turn comes and it is opened as any other.
+                Err(e) => log::info!("{}: not ahead of time: {e}", input.uri()),
+            });
+    if let Err(e) = spawned {
+        log::warn!("preload: {e}");
+    }
+}
+
 /// Commands are run in the order they came; closing a title is known at
 /// once (see `Playback::submit`).
 fn command_loop(
@@ -246,6 +300,59 @@ fn command_loop(
                 title: id,
                 muted,
             } => open(&inner, &titles, title, input, start_ms, id, muted),
+            PlayerCommand::Preload { input, title: id } => {
+                let wanted = if input.is_some() { id } else { 0 };
+                *inner.preload.lock().unwrap() = input.map(|i| (title, i, id));
+                if let Some(s) = inner.session.lock().unwrap().as_mut() {
+                    s.want_next(wanted);
+                }
+            }
+            PlayerCommand::LookUp {
+                id,
+                uri,
+                tags,
+                has_cover,
+                duration_ms,
+            } => {
+                let inner = inner.clone();
+                let turn = inner.looking_up.fetch_add(1, Ordering::SeqCst) + 1;
+                let spawned = std::thread::Builder::new()
+                    .name("lookup".into())
+                    .spawn(move || {
+                        let wanted = || inner.looking_up.load(Ordering::SeqCst) == turn;
+                        music::look_up(
+                            &uri,
+                            &tags,
+                            has_cover,
+                            duration_ms,
+                            &wanted,
+                            |tags, cover| inner.send(PlayerEvent::LookedUp { id, tags, cover }),
+                        );
+                    });
+                if let Err(e) = spawned {
+                    log::warn!("lookup: {e}");
+                }
+            }
+            // On its own thread: a slow drive holds up no other command.
+            PlayerCommand::Probe { id, uri } => {
+                let inner = inner.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("probe".into())
+                    .spawn(move || {
+                        let (tags, duration_ms) = music::probe(&uri).unwrap_or_else(|e| {
+                            log::info!("tags of {uri}: {e}");
+                            Default::default()
+                        });
+                        inner.send(PlayerEvent::Probed {
+                            id,
+                            tags,
+                            duration_ms,
+                        });
+                    });
+                if let Err(e) = spawned {
+                    log::warn!("tags: {e}");
+                }
+            }
             PlayerCommand::Output {
                 width,
                 height,
@@ -399,6 +506,7 @@ fn open(
         Arc::new(move || titles.load(Ordering::SeqCst) != title)
     };
     *inner.session.lock().unwrap() = None; // stops the previous title
+    *inner.preload.lock().unwrap() = None;
     *inner.progress_at.lock().unwrap() = None;
     inner.send(PlayerEvent::State {
         state: PlaybackState::Opening,

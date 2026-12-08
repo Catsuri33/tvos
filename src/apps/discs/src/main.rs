@@ -1,5 +1,5 @@
-//! DVD/Blu-ray: plays DVD-Video and Blu-ray discs with the system player. A
-//! system app (decisions 0022 and 0033).
+//! CD/DVD/Blu-ray: plays audio CDs, DVD-Video and Blu-ray discs with the
+//! system player. A system app (decisions 0022, 0033 and 0042).
 //!
 //! Discs come from devd, which mounts them like any drive: a disc in an
 //! optical drive, or a copy of one (a `BDMV` or `VIDEO_TS` folder at the
@@ -8,6 +8,12 @@
 //! film), the other titles are listed below it, and the player's Chapters
 //! button has the disc's chapters. Where the viewer stopped in a title is
 //! kept, per disc, and Play resumes there.
+//!
+//! An audio CD isn't mounted: its tracks are read from the drive (`cd`), and
+//! named by the disc itself or, if the viewer wants it, looked up
+//! (`tvos-lookup`).
+
+mod cd;
 
 slint::include_modules!();
 
@@ -16,7 +22,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use tvos_app::{Action, App, Chapter, Event, PlayRequest, Tone};
+use tvos_app::{Action, App, Chapter, Event, MusicRequest, PlayRequest, Tone};
 use tvos_disc::{Disc, Kind, Location, Title};
 use tvos_ipc::{Connection, DevEvent, DevRequest, Volume, VolumeState};
 
@@ -32,6 +38,7 @@ enum Content {
     /// Being looked at (a drive spins up first).
     Reading,
     Video(Disc),
+    Music(cd::Cd),
     /// A data disc: no film on it.
     NotVideo,
     Failed(String),
@@ -40,7 +47,7 @@ enum Content {
 #[derive(Debug, Clone)]
 struct Entry {
     volume: Volume,
-    /// Where it is mounted.
+    /// Where it is mounted; an audio CD's drive.
     root: PathBuf,
     content: Content,
 }
@@ -52,6 +59,8 @@ enum RowAction {
     PlayMain,
     /// A title, by its index in the disc's list.
     Play(usize),
+    /// An audio CD from its nth track on.
+    Track(usize),
     Eject,
 }
 
@@ -127,6 +136,10 @@ fn main() {
         // there (read as on the box); `disc-demo`, a Blu-ray without
         // reading one.
         app.on_script_step(|step| {
+            if step == "cd-demo" {
+                with(|d| d.demo_cd());
+                return true;
+            }
             if step == "disc-demo" {
                 with(|d| d.demo());
                 return true;
@@ -180,6 +193,22 @@ fn follow_devd() {
             std::thread::sleep(Duration::from_secs(1));
         })
         .expect("spawn");
+}
+
+/// What the audio CD in `device` is, and what is known of it already.
+fn read_cd(device: &std::path::Path, data: &std::path::Path) -> Content {
+    match cd::Cd::read(device) {
+        Ok(mut cd) => {
+            cd.found =
+                tvos_lookup::disc::Lookup::new(data, &tvos_lookup::info_allowed).kept(&cd.toc);
+            cd.asking = cd.found.is_none() && tvos_lookup::info_allowed();
+            Content::Music(cd)
+        }
+        Err(e) => {
+            log::warn!("{}: {e}", device.display());
+            Content::Failed(e)
+        }
+    }
 }
 
 /// What the volume at `root` holds: whether it is a video disc, and what
@@ -244,7 +273,12 @@ impl Entry {
         if let Content::Video(Disc { name: Some(n), .. }) = &self.content {
             return n.clone();
         }
+        if let Content::Music(cd) = &self.content {
+            return cd.album().unwrap_or("Audio CD").to_string();
+        }
         match &self.volume.label {
+            Some(l) if matches!(self.volume.state, VolumeState::AudioCd { .. }) => l.clone(),
+            None if matches!(self.volume.state, VolumeState::AudioCd { .. }) => "Audio CD".into(),
             Some(l) => pretty_label(l),
             None if self.volume.optical => "Disc".into(),
             None => "Drive".into(),
@@ -296,6 +330,7 @@ impl Discs {
             | Event::TextEntered { .. }
             | Event::System(_)
             | Event::Audio(_)
+            | Event::Music(_)
             | Event::Stop
             | Event::ResolveChannel { .. }
             | Event::RefreshLineup { .. } => {}
@@ -345,6 +380,15 @@ impl Discs {
         };
         match a {
             RowAction::Eject => eject(entry.volume.id.clone()),
+            RowAction::Track(start) => {
+                if let Content::Music(cd) = &entry.content {
+                    self.app.play_music(MusicRequest {
+                        items: cd.items(&entry.root),
+                        start,
+                        start_ms: 0,
+                    });
+                }
+            }
             RowAction::Resume | RowAction::PlayMain | RowAction::Play(_) => {
                 let Content::Video(disc) = &entry.content else {
                     return;
@@ -428,17 +472,19 @@ impl Discs {
         let focused = self.entry().map(|e| e.volume.id.clone());
         let mut entries = Vec::new();
         for v in volumes {
-            let VolumeState::Mounted { path, .. } = &v.state else {
+            let (root, music) = match &v.state {
+                VolumeState::Mounted { path, .. } => (PathBuf::from(path), false),
+                VolumeState::AudioCd { device } => (PathBuf::from(device), true),
                 // A disc devd couldn't mount: said in Files.
-                continue;
+                _ => continue,
             };
-            let root = PathBuf::from(path);
             // The same disc as before keeps what was read of it.
-            if let Some(old) = self
-                .entries
-                .iter()
-                .find(|e| e.volume.id == v.id && e.root == root && e.volume.label == v.label)
-            {
+            if let Some(old) = self.entries.iter().find(|e| {
+                e.volume.id == v.id
+                    && e.root == root
+                    && e.volume.label == v.label
+                    && e.volume.size_bytes == v.size_bytes
+            }) {
                 entries.push(Entry {
                     volume: v,
                     ..old.clone()
@@ -463,11 +509,32 @@ impl Discs {
                 content: Content::Reading,
             });
             let id = v.id;
+            let data = self.app.data_dir().to_path_buf();
             std::thread::Builder::new()
                 .name("disc".into())
                 .spawn(move || {
-                    let content = read(&root);
-                    later(move |d| d.read_done(&id, &root, content));
+                    if !music {
+                        let content = read(&root);
+                        return later(move |d| d.read_done(&id, &root, content));
+                    }
+                    let content = read_cd(&root, &data);
+                    let ask = match &content {
+                        Content::Music(cd) if cd.asking => Some(cd.toc.clone()),
+                        _ => None,
+                    };
+                    let (i, r) = (id.clone(), root.clone());
+                    later(move |d| d.read_done(&i, &r, content));
+                    // Listed already: its names come when they come.
+                    if let Some(toc) = ask {
+                        let found =
+                            tvos_lookup::disc::Lookup::new(&data, &tvos_lookup::info_allowed)
+                                .ask(&toc)
+                                .unwrap_or_else(|e| {
+                                    log::info!("the CD wasn't found online: {e}");
+                                    None
+                                });
+                        later(move |d| d.found(&id, &toc, found));
+                    }
                 })
                 .expect("spawn");
         }
@@ -502,6 +569,40 @@ impl Discs {
         } else {
             self.entries[i].content = content;
         }
+        self.clamp();
+    }
+
+    /// What was found online of the CD in volume `id`, if it is still the
+    /// one with these tracks.
+    fn found(&mut self, id: &str, toc: &tvos_cdda::Toc, found: Option<tvos_lookup::disc::Found>) {
+        for e in self.entries.iter_mut().filter(|e| e.volume.id == id) {
+            if let Content::Music(cd) = &mut e.content {
+                if cd.toc == *toc {
+                    cd.asking = false;
+                    cd.found = found;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// An audio CD, without reading one: for screenshots and tests.
+    fn demo_cd(&mut self) {
+        self.entries.push(Entry {
+            volume: Volume {
+                id: "sr0".into(),
+                label: None,
+                fstype: "cdda".into(),
+                format: "Audio CD".into(),
+                size_bytes: 115_000_000,
+                state: VolumeState::AudioCd {
+                    device: "/dev/sr0".into(),
+                },
+                optical: true,
+            },
+            root: "/dev/sr0".into(),
+            content: Content::Music(cd::Cd::demo()),
+        });
         self.clamp();
     }
 
@@ -603,6 +704,27 @@ impl Discs {
                 }
             }
         }
+        if let Content::Music(cd) = &entry.content {
+            let play = row(
+                "Play".into(),
+                duration(cd.toc.duration_ms()),
+                icons.get_play(),
+            );
+            rows.push(play);
+            actions.push(RowAction::Track(0));
+            for (i, t) in cd.toc.tracks.iter().enumerate() {
+                let mut r = row(
+                    format!("{}. {}", t.number, cd.tags(t).title),
+                    clock(t.duration_ms()),
+                    icons.get_music(),
+                );
+                if i == 0 {
+                    r.header = "TRACKS".into();
+                }
+                rows.push(r);
+                actions.push(RowAction::Track(i));
+            }
+        }
         if entry.volume.optical {
             rows.push(row("Eject".into(), String::new(), icons.get_eject()));
             actions.push(RowAction::Eject);
@@ -655,13 +777,29 @@ impl Discs {
             None => (
                 "No disc".into(),
                 String::new(),
-                "Put a DVD or a Blu-ray in a drive connected to the box. A copy of a disc on a USB drive (its BDMV or VIDEO_TS folder) shows here too."
+                "Put a CD, a DVD or a Blu-ray in a drive connected to the box. A copy of a disc on a USB drive (its BDMV or VIDEO_TS folder) shows here too."
                     .into(),
             ),
             Some(e) => {
                 let info = match &e.content {
                     Content::Reading => "Reading the disc…".into(),
                     Content::NotVideo => "No film on this disc: its files are in Files.".into(),
+                    Content::Music(cd) => {
+                        let mut parts: Vec<String> = cd.artist().map(String::from).into_iter().collect();
+                        if let Some(y) = cd.found.as_ref().and_then(|f| f.date.get(..4)) {
+                            parts.push(y.into());
+                        }
+                        parts.push(match cd.toc.tracks.len() {
+                            1 => "1 track".into(),
+                            n => format!("{n} tracks"),
+                        });
+                        if cd.asking {
+                            parts.push("Looking it up online…".into());
+                        } else if !cd.named() && !tvos_lookup::info_allowed() {
+                            parts.push("Names can be looked up online: Settings › Sound".into());
+                        }
+                        parts.join("  ·  ")
+                    }
                     Content::Failed(why) => format!("This disc can't be read: {why}."),
                     Content::Video(d) if d.encrypted => format!(
                         "{} · Copy-protected: TV OS can't play protected discs yet.",

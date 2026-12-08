@@ -1,0 +1,20 @@
+[package]
+name = "tvos-lookup"
+description = "What music is, looked up online when the viewer lets it: names and covers (MusicBrainz, Cover Art Archive), lyrics (LRCLIB)"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+base64 = "0.22"
+# SHA-1 for MusicBrainz's disc ids; already in the image (rustls uses it).
+ring = { version = "0.17", default-features = false }
+tvos-cdda.workspace = true
+tvos-http.workspace = true
+tvos-ipc.workspace = true
+tvos-media.workspace = true
+tvos-settings.workspace = true

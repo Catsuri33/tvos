@@ -164,6 +164,28 @@ impl Shell {
         start_ms: u64,
         now: NowPlaying,
     ) -> bool {
+        if !self.begin_title(input, start_ms, now) {
+            return false;
+        }
+        self.revert_mode_at = None;
+        // Zapping: the player is up already, its buttons and panels close.
+        if self.nav.screen == Screen::Player {
+            self.nav.player_button = None;
+            self.nav.close_player_panel();
+        } else {
+            self.nav.open_player();
+        }
+        self.show_controls();
+        true
+    }
+
+    /// Have the player open `input`, whatever screen is up.
+    pub(super) fn begin_title(
+        &mut self,
+        input: PlayerInput,
+        start_ms: u64,
+        now: NowPlaying,
+    ) -> bool {
         if !self.player.connected && !self.try_player() {
             self.toast("The player service isn't running", 2);
             return false;
@@ -186,6 +208,7 @@ impl Shell {
         self.player.linger_secs = None;
         self.player.seeking.reset();
         self.player.timeshift = None;
+        self.music_no_preload();
         // Never 0: events without an id aren't this title's.
         self.player.title = self.player.title.wrapping_add(1).max(1);
         // Frames are made at the screen's size, SDR until an HDR video opens.
@@ -196,15 +219,6 @@ impl Shell {
             title: self.player.title,
             muted: false,
         });
-        self.revert_mode_at = None;
-        // Zapping: the player is up already, its buttons and panels close.
-        if self.nav.screen == Screen::Player {
-            self.nav.player_button = None;
-            self.nav.close_player_panel();
-        } else {
-            self.nav.open_player();
-        }
-        self.show_controls();
         true
     }
 
@@ -344,7 +358,8 @@ impl Shell {
         // of the title is dropped).
         let finished = self.player.state == Some(PlaybackState::Ended);
         let error = self.player.error.take();
-        self.playback_ended(finished, error);
+        self.playback_ended(finished, error.clone());
+        self.music_over(error);
         self.services.player(PlayerCommand::Stop);
         self.host.video(None);
         self.player.video = false;
@@ -384,7 +399,7 @@ impl Shell {
         }
         match ev {
             PlayerEvent::Video { path, .. } => {
-                if self.nav.screen == Screen::Player {
+                if self.nav.screen == Screen::Player && !self.music_on() {
                     self.host.video(Some(&path));
                     self.player.video = true;
                 }
@@ -402,26 +417,27 @@ impl Shell {
                 // left (Back or Home while it opened, or another title
                 // since) must not switch the TV's refresh rate or HDR under
                 // the menus, nor play.
-                if title != self.player.title
-                    || self.player.info.is_some()
-                    || self.nav.screen != Screen::Player
+                if title != self.player.title || self.player.info.is_some() || !self.title_wanted()
                 {
                     log::info!("player: {} opened after it was left; ignored", info.uri);
                     return;
                 }
+                if !self.music_opened(&info) {
+                    return;
+                }
                 self.player.info = Some(info);
+                self.music_preload();
                 // Live: the banner again as the picture comes (tuning took
                 // the time it shows for).
                 if self.live.session.is_some() {
                     self.show_controls();
                 }
             }
+            PlayerEvent::Next { info, title } => self.music_followed(info, title),
             // What the display should do for it, decided by the playback:
             // done here, which owns the display.
             PlayerEvent::DisplayPlan { plan, title } => {
-                if title != self.player.title
-                    || self.player.info.is_none()
-                    || self.nav.screen != Screen::Player
+                if title != self.player.title || self.player.info.is_none() || !self.title_wanted()
                 {
                     return;
                 }
@@ -439,12 +455,23 @@ impl Shell {
             } => {
                 if title == self.player.title {
                     self.playback_progress(position_ms, duration_ms, paused);
+                    self.music_progress(position_ms, duration_ms, paused);
                 }
             }
             PlayerEvent::State { state } => {
                 if state == PlaybackState::Ended
                     && self.live_player_failed("The channel stopped broadcasting".into())
                 {
+                    return;
+                }
+                if self.music_on() {
+                    match state {
+                        // Of the piece before, while the next one opens: the
+                        // viewer skipped as it ended.
+                        PlaybackState::Ended if self.player.info.is_none() => {}
+                        PlaybackState::Ended => self.music_ended(),
+                        s => self.player.state = Some(s),
+                    }
                     return;
                 }
                 self.player.state = Some(state);
@@ -471,6 +498,13 @@ impl Shell {
             PlayerEvent::Error { message } if self.live.session.is_some() => {
                 self.live_player_failed(message);
             }
+            PlayerEvent::LookedUp { id, tags, cover } => self.music_looked_up(id, tags, cover),
+            PlayerEvent::Probed {
+                id,
+                tags,
+                duration_ms,
+            } => self.music_probed(id, tags, duration_ms),
+            PlayerEvent::Error { message } if self.music_on() => self.music_failed(message),
             PlayerEvent::Error { message } => {
                 self.toast(message.clone(), 2);
                 if self.nav.screen == Screen::Player {
@@ -647,6 +681,8 @@ impl Shell {
             return out;
         };
         let disp = self.display();
+        let music = self.music_look();
+        let many = p.info.as_ref().is_some_and(|i| i.audio_tracks.len() > 1);
 
         match &st.video {
             Some(v) => {
@@ -767,10 +803,13 @@ impl Shell {
                     ),
                 }
             }
+            None if music => {}
             None => line("VIDEO", "Video", "None".into(), false),
         }
 
-        if let Some(d) = &disp {
+        if music {
+            // Music has nothing to do with the display.
+        } else if let Some(d) = &disp {
             let tv = d.tv_name.clone().unwrap_or_else(|| "Unknown".into());
             line(
                 "DISPLAY",
@@ -822,8 +861,11 @@ impl Shell {
                 if let Some(k) = a.bitrate_kbps {
                     t.push(kbps_text(k));
                 }
-                if let Some(which) = self.audio_track_summary() {
+                if let Some(which) = self.audio_track_summary().filter(|_| !music || many) {
                     line("AUDIO", "Language", which, false);
+                }
+                if let Some(i) = p.info.as_ref().filter(|i| i.sample_bits > 0) {
+                    t.push(format!("{}-bit", i.sample_bits));
                 }
                 line("AUDIO", "Track", t.join(" · "), false);
                 let out = self.audio.as_ref().and_then(|s| {
@@ -882,7 +924,9 @@ impl Shell {
                     }
                     (Some(_), Some(_)) => "Not supported by the device",
                 };
-                line("AUDIO", "Passthrough", pass.into(), false);
+                if !music || pass != "n/a" {
+                    line("AUDIO", "Passthrough", pass.into(), false);
+                }
                 if a.device.is_some() {
                     line(
                         "AUDIO",
@@ -890,7 +934,9 @@ impl Shell {
                         format!("{} ms", a.device_delay_ms),
                         false,
                     );
-                    line("AUDIO", "Lip-sync", format!("{} ms", a.lipsync_ms), false);
+                    if !music {
+                        line("AUDIO", "Lip-sync", format!("{} ms", a.lipsync_ms), false);
+                    }
                 }
             }
             None => line("AUDIO", "Track", "None".into(), false),
@@ -929,6 +975,10 @@ impl Shell {
     /// Something plays, or live TV is paused (what is kept would go with
     /// the screen saver's wait): the screen saver waits.
     pub(super) fn watching(&self) -> bool {
+        // Music needs no screen.
+        if self.music_on() {
+            return false;
+        }
         match self.player.state {
             Some(PlaybackState::Playing) => true,
             Some(PlaybackState::Paused) => self.live_span().is_some(),
@@ -941,6 +991,7 @@ impl Shell {
     pub(super) fn player_controls_shown(&self) -> bool {
         let p = &self.player;
         self.nav.player_button.is_some()
+            || self.music_look()
             || self.nav.live_guide.is_some()
             || self.live_error().is_some()
             || p.seeking.scrub.is_some()
@@ -1009,8 +1060,22 @@ impl Shell {
         }
         let Some(ui) = self.ui.upgrade() else { return };
         self.sync_player_controls(&ui);
+        self.lyrics_follow();
+        if self.nav.screen == Screen::Player {
+            self.sync_lyrics(&ui);
+        }
         if self.info_panel_open() {
             self.sync_player_info();
+        }
+    }
+
+    /// The lyrics in place of the cover, if they are.
+    pub(super) fn sync_lyrics(&self, ui: &AppWindow) {
+        let v = self.lyrics_view();
+        ui.set_player_lyrics_on(v.is_some());
+        if let Some(v) = v {
+            update_model(&self.m_player.lyrics, v.rows);
+            ui.set_player_lyrics_scroll(v.scroll);
         }
     }
 
@@ -1024,6 +1089,7 @@ impl Shell {
     /// rest on the right.
     pub(super) fn sync_player_info(&self) {
         let (mut left, mut right) = (Vec::new(), Vec::new());
+        let music = self.music_look();
         let mut last = "";
         for l in self.player_info_lines() {
             let header = if l.header != last { l.header } else { "" };
@@ -1034,7 +1100,7 @@ impl Shell {
                 value: l.value.into(),
                 warn: l.warn,
             };
-            if matches!(l.header, "VIDEO" | "DISPLAY") {
+            if matches!(l.header, "VIDEO" | "DISPLAY") || (music && l.header == "AUDIO") {
                 left.push(row)
             } else {
                 right.push(row)
@@ -1108,13 +1174,24 @@ impl Shell {
                 }
                 None => update_model(&m.credits, vec![]),
             }
-            ui.set_player_about_has_poster(p.poster.is_some());
-            ui.set_player_about_poster(p.poster.clone().unwrap_or_default());
+            let music = self.music_look();
+            let art = self.music.art.as_ref().filter(|_| music);
+            // The app's own picture, else the cover.
+            let poster = p.poster.as_ref().or(art.map(|a| &a.about));
+            ui.set_player_about_has_poster(poster.is_some());
+            ui.set_player_about_poster(poster.cloned().unwrap_or_default());
+            ui.set_player_about_square(p.poster.is_none() && art.is_some());
+            ui.set_player_music(music);
+            ui.set_player_has_cover(art.is_some());
+            ui.set_player_thumb(art.map(|a| a.quick.clone()).unwrap_or_default());
+            ui.set_player_cover(art.map(|a| a.cover.clone()).unwrap_or_default());
+            ui.set_player_backdrop(art.map(|a| a.backdrop.clone()).unwrap_or_default());
         }
         ui.set_player_video(p.video && screen == Screen::Player);
         ui.set_player_playing(p.state == Some(PlaybackState::Playing));
         ui.set_player_opening(p.state == Some(PlaybackState::Opening));
         self.sync_player_controls(ui);
+        self.sync_lyrics(ui);
 
         let buttons = self.player_buttons();
         let kind = |b: PlayerButton| match b {
@@ -1124,13 +1201,29 @@ impl Shell {
             PlayerButton::Chapters => 3,
             PlayerButton::Info => 4,
             PlayerButton::Live => 5,
+            PlayerButton::Previous => 6,
+            PlayerButton::Next => 7,
+            PlayerButton::Shuffle => 8,
+            PlayerButton::Repeat => match self.music.session.as_ref().map(|s| s.queue.repeat) {
+                Some(Repeat::One) => 10,
+                _ => 9,
+            },
+            PlayerButton::Queue => 11,
+            PlayerButton::Lyrics => 12,
         };
+        let queue = self.music.session.as_ref().map(|s| &s.queue);
+        ui.set_player_shuffle(queue.is_some_and(|q| q.shuffle));
+        ui.set_player_repeat(queue.is_some_and(|q| q.repeat != Repeat::Off));
         update_model(&m.buttons, buttons.iter().map(|b| kind(*b)).collect());
         let focus = self
             .nav
             .player_button
             .and_then(|b| buttons.iter().position(|x| *x == b));
-        ui.set_player_button_focus(focus.map_or(-1, |i| i as i32));
+        // In the lyrics: neither a button nor the progress bar (-1) has it.
+        ui.set_player_button_focus(match self.nav.player_lyrics {
+            Some(_) => buttons.len() as i32,
+            None => focus.map_or(-1, |i| i as i32),
+        });
         let open = self.nav.player_panel && screen == Screen::Player;
         ui.set_player_panel_open(open);
         ui.set_player_list_focus(self.nav.player_row as i32);

@@ -21,7 +21,7 @@ trap 'rm -rf "$TMP"' EXIT
 truncate -s $((327680 * 512)) "$TMP/p1"
 mkfs.vfat -F 32 -n MOVIES "$TMP/p1" >/dev/null
 export MTOOLS_SKIP_CHECK=1
-mmd -i "$TMP/p1" ::Movies "::Movies/Copper Coast" "::TV Shows" "::TV Shows/Night Shift" "::TV Shows/Night Shift/Season 2" ::Photos "::System Volume Information"
+mmd -i "$TMP/p1" ::Movies "::Movies/Copper Coast" "::TV Shows" "::TV Shows/Night Shift" "::TV Shows/Night Shift/Season 2" ::Music ::Photos "::System Volume Information"
 # A real clip for the player: 12 s, 1280x720 at 24000/1001, H.264, two AAC
 # tracks (English, French) and English subtitles (SRT), plus French
 # subtitles in a file next to it. The other "videos" are random bytes: the
@@ -41,6 +41,16 @@ mcopy -i "$TMP/p1" "$TMP/fr.srt" "::Movies/Arrival at Dawn.fr.srt"
 for f in "Movies/Copper Coast/Copper Coast.mp4" "Movies/Copper Coast/Copper Coast.en.srt" "Photos/IMG_2001.jpg" "README.txt"; do
     head -c 4096 /dev/urandom > "$TMP/f"
     mcopy -i "$TMP/p1" "$TMP/f" "::$f"
+done
+# An album for the music player (decision 0042): three FLAC files of 6 s,
+# tagged, with a cover.
+ffmpeg -v error -f lavfi -i "testsrc2=size=600x600" -frames:v 1 "$TMP/cover.png"
+for i in 1 2 3; do
+    ffmpeg -v error -y -f lavfi -i "sine=frequency=$((220 * i)):sample_rate=48000:duration=6" -i "$TMP/cover.png" \
+        -map 0 -map 1 -c:a flac -c:v copy -disposition:v attached_pic \
+        -metadata title="Tone $i" -metadata artist="The Breakwaters" -metadata album="Test Tones" \
+        -metadata track="$i/3" -metadata date=2026 "$TMP/tone.flac"
+    mcopy -i "$TMP/p1" "$TMP/tone.flac" "::Music/0$i.flac"
 done
 # A VPN for Settings to import: the box's end of the QEMU board's test
 # server (services.d/vpn-testbed.toml). Test keys, used nowhere else.

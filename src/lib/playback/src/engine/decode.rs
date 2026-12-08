@@ -229,6 +229,12 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
     // Why frames can't go on a plane although the shell takes them (a
     // surface the driver can't export): for the whole title.
     let mut export_failed: Option<String> = None;
+    // Music without gaps: where the media decoded starts on the time line,
+    // where the sound decoded ends, and the title before (with its start),
+    // kept until it isn't heard any more: a seek may still be for it.
+    let mut base_us = 0i64;
+    let mut audio_end_us = 0i64;
+    let mut before: Option<(Pipeline, i64)> = None;
     *sh.details.lock().unwrap() = Some(media.info());
     let mut details_at = std::time::Instant::now();
     loop {
@@ -246,6 +252,27 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
         }
         if sh.stop.load(Ordering::Relaxed) {
             return;
+        }
+        if before.is_some() {
+            let mut handover = sh.handover.lock().unwrap();
+            if handover.is_none() {
+                before = None; // the new one is heard
+            } else if sh.seeking() {
+                // In the title still heard: back to it. What was to follow
+                // starts over later.
+                let (old, at) = before.take().unwrap();
+                let mut ahead = std::mem::replace(&mut media, old);
+                base_us = at;
+                if let Some((_, about)) = handover.take() {
+                    if about.title == sh.next_wanted.load(Ordering::SeqCst) && ahead.seek(0).is_ok()
+                    {
+                        *sh.next.lock().unwrap() = Some(NextTitle {
+                            media: ahead,
+                            about,
+                        });
+                    }
+                }
+            }
         }
         let reqs = std::mem::take(&mut *sh.track_req.lock().unwrap());
         // Subtitles fetched from servers meanwhile (a custom input's).
@@ -317,7 +344,7 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
             let r = if live {
                 media.seek_byte(to as u64)
             } else {
-                media.seek(to)
+                media.seek((to - base_us).max(0))
             };
             if let Err(e) = r {
                 if live {
@@ -392,7 +419,17 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
             out_size = want;
         }
         if sh.eof.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(50));
+            // What follows was opened only now (a short title, a slow
+            // server), with sound still to be heard: no gap all the same.
+            let heard = sh.now_us() >= audio_end_us;
+            match take_next(&sh).filter(|_| before.is_none() && !heard) {
+                Some(n) => {
+                    follow(&sh, &mut media, &mut before, &mut base_us, audio_end_us, n);
+                    sh.eof.store(false, Ordering::Relaxed);
+                    sh.audio_done.store(false, Ordering::Relaxed);
+                }
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
             continue;
         }
         // Don't run further ahead of the sound than the queue allows.
@@ -615,7 +652,7 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 if f.channels == 0 || samples.is_empty() || wait_picture {
                     continue;
                 }
-                let mut pts = pts.unwrap_or(preroll_us.max(0));
+                let mut pts = pts.map_or(preroll_us.max(0), |p| p + base_us);
                 let mut samples = samples;
                 // Live sound alone: it starts at its first frame.
                 if anchor_due && !sh.has_video {
@@ -652,12 +689,18 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                         pts = preroll_us;
                     }
                 }
+                audio_end_us = pts + f.us(samples.len());
+                sh.sound_end_us.store(audio_end_us, Ordering::Relaxed);
                 merger.push(pts, samples, f, |p, d| {
                     queue_audio(&sh, gen, p, d, &f);
                     stats.1 += 1;
                 });
             }
             Ok(Frame::End) => {
+                if let Some(n) = take_next(&sh).filter(|_| before.is_none()) {
+                    follow(&sh, &mut media, &mut before, &mut base_us, audio_end_us, n);
+                    continue;
+                }
                 if let Some((p, d)) = merger.take() {
                     queue_audio(&sh, gen, p, d, &merger.fmt);
                     stats.1 += 1;
@@ -674,6 +717,17 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 // The file can't be read further, or the decoder failed
                 // everything for a long run (single corrupt packets are
                 // skipped in tav.c).
+                // What was to follow, while the title before is still
+                // heard: that one ends as any other.
+                if before.is_some() && sh.handover.lock().unwrap().take().is_some() {
+                    log::warn!("what follows can't be decoded: {e}");
+                    if let Some((old, at)) = before.take() {
+                        (media, base_us) = (old, at);
+                    }
+                    sh.eof.store(true, Ordering::Relaxed);
+                    sh.audio_cv.notify_all();
+                    continue;
+                }
                 if !(sh.closed)() {
                     log::error!("decode error: {e}");
                     (sh.send)(PlayerEvent::Error {
@@ -684,6 +738,49 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 sh.stop.store(true, Ordering::Relaxed);
                 return;
             }
+        }
+    }
+}
+
+/// Decode `n` from now on, heard from `at` (where the sound so far ends).
+fn follow(
+    sh: &Shared,
+    media: &mut Pipeline,
+    before: &mut Option<(Pipeline, i64)>,
+    base_us: &mut i64,
+    at: i64,
+    n: NextTitle,
+) {
+    log::info!("{} follows without a gap", n.about.info.uri);
+    *before = Some((std::mem::replace(media, n.media), *base_us));
+    *base_us = at;
+    *sh.handover.lock().unwrap() = Some((at, n.about));
+}
+
+/// What follows without a gap, if it is opened, still wanted, and sounds
+/// the same way to the output: the device stays as it is.
+fn take_next(sh: &Shared) -> Option<NextTitle> {
+    if sh.has_video || sh.live {
+        return None;
+    }
+    let mut n = sh.next.lock().unwrap().take()?;
+    let f = sh.fmt();
+    if n.about.title != sh.next_wanted.load(Ordering::SeqCst)
+        || f.channels == 0
+        || f.passthrough.is_some()
+    {
+        return None;
+    }
+    let out = sh.output.lock().unwrap().clone();
+    match choose_audio(&mut n.media, out.as_ref(), sh.pcm_rates.as_deref()) {
+        Ok(g) if g == f => Some(n),
+        Ok(_) => {
+            log::info!("{} sounds another way: a gap", n.about.info.uri);
+            None
+        }
+        Err(e) => {
+            log::warn!("{}: {e}", n.about.info.uri);
+            None
         }
     }
 }

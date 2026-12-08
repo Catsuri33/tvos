@@ -1,6 +1,6 @@
 import { Theme, Icons } from "@tvos/theme.slint";
 import { Icon, IconButton, ActivityIndicator } from "@tvos/components.slint";
-import { InfoRow, PanelRow, BarSegment, LiveRow } from "types.slint";
+import { InfoRow, PanelRow, BarSegment, LiveRow, LyricsRow } from "types.slint";
 
 // The player's controls (decision 0026): what plays and its badges at the
 // bottom left, the buttons at the right, the progress bar in chapters under
@@ -24,8 +24,10 @@ global Layout {
 
 // Button kinds, as the shell sends them.
 global Buttons {
-    out property <[string]> icons: [Icons.info, Icons.subtitles, Icons.waveform, Icons.chapters, Icons.more, Icons.skip-forward];
-    out property <[string]> titles: ["ABOUT", "SUBTITLES", "AUDIO", "CHAPTERS", "INFO", "GO TO LIVE"];
+    out property <[string]> icons: [Icons.info, Icons.subtitles, Icons.waveform, Icons.chapters, Icons.more, Icons.skip-forward,
+        Icons.skip-back, Icons.skip-forward, Icons.shuffle, Icons.repeat, Icons.repeat-one, Icons.queue, Icons.lyrics];
+    out property <[string]> titles: ["ABOUT", "SUBTITLES", "AUDIO", "CHAPTERS", "INFO", "GO TO LIVE",
+        "PREVIOUS", "NEXT", "SHUFFLE", "REPEAT", "REPEAT", "QUEUE", "LYRICS"];
 }
 
 // A panel's frame: dark glass with its title at the top.
@@ -121,6 +123,7 @@ component ListPanel inherits Popover {
 component InfoColumn inherits VerticalLayout {
     in property <[InfoRow]> rows;
     spacing: 8px;
+    alignment: start;
     for r in root.rows: VerticalLayout {
         spacing: 8px;
         if r.header != "": Text {
@@ -198,9 +201,13 @@ component AboutPanel inherits Popover {
     in property <[InfoRow]> credits;
     in property <image> poster;
     in property <bool> has-poster;
+    // The picture is a cover (1:1), not a poster (2:3).
+    in property <bool> square;
+    // What is said are tags: their names in a column.
+    in property <bool> tags;
     in property <int> scroll;
     property <length> poster-w: 208px;
-    property <length> poster-h: 312px;
+    property <length> poster-h: root.square ? 208px : 312px;
     width: 1392px;
     height: min(Layout.panel-bottom - Layout.panel-top, Layout.panel-head + max(root.has-poster ? root.poster-h : 0px, text.preferred-height) + Layout.panel-pad);
 
@@ -256,18 +263,56 @@ component AboutPanel inherits Popover {
                 spacing: 12px;
                 alignment: start;
                 Text {
+                    width: root.tags ? 240px : self.preferred-width;
                     text: c.label;
+                    overflow: elide;
                     color: Theme.text-3;
                     font-family: Theme.ui-font;
                     font-size: 24px;
                 }
                 Text {
+                    width: root.tags ? viewport.width - 252px : self.preferred-width;
                     text: c.value;
                     color: Theme.text;
                     font-family: Theme.ui-font;
                     font-size: 24px;
                     wrap: word-wrap;
                 }
+            }
+        }
+    }
+}
+
+// The lyrics, large, in place of the cover. The line sung is bright; they
+// fade out at the top and the bottom.
+component Lyrics inherits Rectangle {
+    in property <[LyricsRow]> rows;
+    in property <float> scroll;
+    clip: true;
+    page := Rectangle {
+        y: -root.scroll * 1px;
+        animate y { duration: 450ms; easing: Theme.ease; }
+        for r in root.rows: Rectangle {
+            property <length> at: page.y + r.y * 1px;
+            x: 0;
+            y: r.y * 1px;
+            height: 68px;
+            visible: self.at > -self.height && self.at < root.height;
+            opacity: clamp(min(self.at + self.height, root.height - self.at) / 130px, 0, 1);
+            border-radius: 16px;
+            background: r.focused ? Theme.text.with-alpha(0.16) : transparent;
+            Text {
+                x: 24px;
+                width: parent.width - 48px;
+                height: parent.height;
+                text: r.text;
+                vertical-alignment: center;
+                overflow: elide;
+                color: r.focused || r.state == 1 ? Theme.text : Theme.text.with-alpha(r.state == 0 ? 0.3 : r.state == 2 ? 0.5 : 0.9);
+                animate color { duration: 250ms; easing: Theme.ease; }
+                font-family: Theme.display-font;
+                font-size: 50px;
+                font-weight: 600;
             }
         }
     }
@@ -488,6 +533,20 @@ export component PlayerScreen {
     // in it, and the pill says how far behind live it plays ("" at live).
     in property <bool> live-shift;
     in property <string> live-behind;
+    // Music (decision 0042): its cover in the middle, over the cover
+    // blurred; the title over who plays it; the controls stay up.
+    in property <bool> music;
+    in property <image> cover;
+    in property <bool> has-cover;
+    in property <image> backdrop;
+    in property <bool> about-square;
+    in property <[LyricsRow]> lyrics;
+    in property <float> lyrics-scroll;
+    // They are in place of the cover, which is small beside the title.
+    in property <bool> lyrics-on;
+    in property <image> thumb;
+    in property <bool> shuffle;
+    in property <bool> repeat;
     width: 1920px;
     height: 1080px;
 
@@ -499,6 +558,48 @@ export component PlayerScreen {
     property <length> head-x: Theme.margin-x + root.head * root.bar-w;
     // The picture takes the place of the title and the buttons.
     property <bool> picture: root.scrubbing && root.has-trick && root.button-focus < 0;
+
+    if root.music && root.has-cover: Image {
+        width: root.width;
+        height: root.height;
+        source: root.backdrop;
+        image-fit: fill;
+    }
+    if root.music && root.lyrics-on: Lyrics {
+        x: Theme.margin-x - 24px;
+        y: 84px;
+        width: root.width - 2 * self.x;
+        height: 660px;
+        rows: root.lyrics;
+        scroll: root.lyrics-scroll;
+    }
+    if root.music && !root.lyrics-on: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: 140px;
+        width: 560px;
+        height: 560px;
+        border-radius: Theme.radius-panel;
+        background: Theme.surface-2;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-blur: 64px;
+        drop-shadow-color: #00000099;
+        if !root.has-cover: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            data: Icons.music;
+            color: Theme.text-3;
+            size: 192px;
+        }
+        if root.has-cover: Rectangle {
+            border-radius: parent.border-radius;
+            clip: true;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.cover;
+            }
+        }
+    }
 
     if root.opening && !root.live: ActivityIndicator {
         x: (root.width - self.width) / 2;
@@ -647,7 +748,43 @@ export component PlayerScreen {
             alignment: start;
             for b in root.badges: Badge { text: b; }
         }
-        HorizontalLayout {
+        if root.music && root.lyrics-on && root.has-cover: Rectangle {
+            x: Theme.margin-x;
+            y: 833px;
+            width: 88px;
+            height: 88px;
+            border-radius: 12px;
+            clip: true;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.thumb;
+            }
+        }
+        if root.music: VerticalLayout {
+            x: Theme.margin-x + (root.lyrics-on && root.has-cover ? 108px : 0px);
+            y: 824px;
+            width: Layout.right - root.buttons-w - 48px - self.x;
+            height: 92px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                overflow: elide;
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-size: 42px;
+                font-weight: 600;
+            }
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                overflow: elide;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 26px;
+            }
+        }
+        if !root.music: HorizontalLayout {
             opacity: root.picture ? 0 : 1;
             animate opacity { duration: Theme.panel-out; easing: Theme.ease; }
             x: Theme.margin-x;
@@ -677,6 +814,16 @@ export component PlayerScreen {
         }
 
         // The buttons, right-aligned on the title's line.
+        // A dot under Shuffle, Repeat and Lyrics while they are on (focused too).
+        for k[i] in root.buttons: Rectangle {
+            x: Layout.right - root.buttons-w + i * Layout.button-step + (Layout.button - self.width) / 2;
+            y: Layout.buttons-y + Layout.button + 8px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.accent;
+            visible: (k == 8 && root.shuffle) || (k == 12 && root.lyrics-on) || ((k == 9 || k == 10) && root.repeat);
+        }
         for k[i] in root.buttons: IconButton {
             opacity: root.picture ? 0 : 1;
             animate opacity { duration: Theme.panel-out; easing: Theme.ease; }
@@ -685,6 +832,8 @@ export component PlayerScreen {
             size: Layout.button;
             icon: Buttons.icons[k];
             background: transparent;
+            // Shuffle, Repeat and Lyrics, while they are on.
+            color: (k == 8 && root.shuffle) || (k == 12 && root.lyrics-on) || ((k == 9 || k == 10) && root.repeat) ? Theme.accent : Theme.text;
             focused: root.button-focus == i;
         }
 
@@ -759,7 +908,7 @@ export component PlayerScreen {
         }
         elapsed := HorizontalLayout {
             // Live: the programme's start, at the bar's start.
-            x: root.live && !root.live-shift ? Theme.margin-x : clamp(root.head-x - self.width / 2, Theme.margin-x, Layout.right - self.width);
+            x: root.live && !root.live-shift ? Theme.margin-x : max(Theme.margin-x, min(root.head-x - self.width / 2, (root.live-shift || root.remaining == "" ? Layout.right : left.x - 24px) - self.width));
             y: 972px;
             width: self.preferred-width;
             height: 36px;
@@ -779,34 +928,39 @@ export component PlayerScreen {
                 font-weight: 500;
             }
         }
-        HorizontalLayout {
+        // The time left, which the time played stops short of near the end;
+        // when it ends, which makes room for it.
+        left := Text {
             x: Layout.right - self.width;
             y: 972px;
             width: self.preferred-width;
             height: 36px;
-            spacing: 28px;
-            // Live, behind it: the time under the playhead wins near the end.
+            // Live, behind it: the time under the playhead wins.
             visible: !root.live-shift || elapsed.x + elapsed.width + 24px <= self.x;
-            Text {
-                text: root.ends-at;
-                vertical-alignment: center;
-                color: Theme.text-2;
-                font-family: Theme.ui-font;
-                font-size: 26px;
-            }
-            Text {
-                text: root.remaining;
-                vertical-alignment: center;
-                color: Theme.text;
-                font-family: Theme.ui-font;
-                font-size: 26px;
-                font-weight: 500;
-            }
+            text: root.remaining;
+            vertical-alignment: center;
+            color: Theme.text;
+            font-family: Theme.ui-font;
+            font-size: 26px;
+            font-weight: 500;
+        }
+        Text {
+            x: left.x - 28px - self.width;
+            y: 972px;
+            width: self.preferred-width;
+            height: 36px;
+            opacity: elapsed.x + elapsed.width + 24px <= self.x ? 1 : 0;
+            animate opacity { duration: Theme.panel-out; easing: Theme.ease; }
+            text: root.ends-at;
+            vertical-alignment: center;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 26px;
         }
 
         // The focused button's panel, above it.
         ListPanel {
-            open: root.panel-open && (root.kind == 1 || root.kind == 2 || root.kind == 3);
+            open: root.panel-open && (root.kind == 1 || root.kind == 2 || root.kind == 3 || root.kind == 11);
             title: root.kind >= 0 ? Buttons.titles[root.kind] : "";
             rows: root.list-rows;
             focus-row: root.list-focus;
@@ -831,6 +985,8 @@ export component PlayerScreen {
             credits: root.about-credits;
             poster: root.about-poster;
             has-poster: root.about-has-poster;
+            square: root.about-square;
+            tags: root.music;
             scroll: root.scroll;
             x: Theme.margin-x;
             y: Layout.panel-bottom - self.height;

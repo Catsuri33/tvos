@@ -15,6 +15,15 @@ export component QuickSettingsPanel {
     // Newest first. Focus: 0 = "Clear all", i + 1 = notification i.
     in property <[NotificationRow]> notifications;
     in property <int> notif-focus;
+    // The music that plays (decision 0042). Focus: 0 = the card (opens the
+    // player), 1 = play or pause, 2 = next.
+    in property <bool> music;
+    in property <string> music-title;
+    in property <string> music-subtitle;
+    in property <image> music-cover;
+    in property <bool> music-has-cover;
+    in property <bool> music-playing;
+    in property <int> music-focus: -1;
     in property <string> clock;
     in property <string> date;
     width: 1920px;
@@ -59,6 +68,72 @@ export component QuickSettingsPanel {
                     color: Theme.text-2;
                     font-family: Theme.ui-font;
                     font-size: 24px;
+                }
+            }
+            if root.music && !root.audio-open: Rectangle {
+                property <bool> f: root.open && root.music-focus == 0;
+                height: 120px;
+                border-radius: Theme.radius-tile;
+                background: self.f ? Theme.focus : Theme.surface-2;
+                Rectangle {
+                    x: 16px;
+                    y: 16px;
+                    width: 88px;
+                    height: 88px;
+                    border-radius: 12px;
+                    clip: true;
+                    background: Theme.surface-3;
+                    if root.music-has-cover: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.music-cover;
+                    }
+                    if !root.music-has-cover: Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.music;
+                        color: Theme.text-2;
+                        size: 36px;
+                    }
+                }
+                VerticalLayout {
+                    x: 124px;
+                    width: parent.width - self.x - 160px;
+                    alignment: center;
+                    spacing: 4px;
+                    Text {
+                        text: root.music-title;
+                        overflow: elide;
+                        color: f ? Theme.ground : Theme.text;
+                        font-family: Theme.ui-font;
+                        font-size: 24px;
+                        font-weight: 600;
+                    }
+                    if root.music-subtitle != "": Text {
+                        text: root.music-subtitle;
+                        overflow: elide;
+                        color: f ? Theme.on-focus-2 : Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 20px;
+                    }
+                }
+                IconButton {
+                    x: parent.width - 148px;
+                    y: (parent.height - self.height) / 2;
+                    size: 60px;
+                    icon: root.music-playing ? Icons.pause : Icons.play;
+                    background: transparent;
+                    color: f ? Theme.ground : Theme.text;
+                    focused: root.open && root.music-focus == 1;
+                }
+                IconButton {
+                    x: parent.width - 76px;
+                    y: (parent.height - self.height) / 2;
+                    size: 60px;
+                    icon: Icons.skip-forward;
+                    background: transparent;
+                    color: f ? Theme.ground : Theme.text;
+                    focused: root.open && root.music-focus == 2;
                 }
             }
             if !root.audio-open: GridLayout {

@@ -317,6 +317,45 @@ fn watch_media(disk: &str) {
 }
 
 /// Open `dev`'s tray (CDROMEJECT).
+/// Try `f` again while something still has the disc open: whoever reads it
+/// was told to let go.
+fn while_busy<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match f() {
+            Err(e)
+                if e.raw_os_error() == Some(libc::EBUSY) && std::time::Instant::now() < until =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            r => return r,
+        }
+    }
+}
+
+/// An audio CD in optical drive `dev`: its tracks, and the album's name if
+/// the disc says.
+fn audio_cd(dev: &Path) -> Option<(tvos_cdda::Toc, Option<String>)> {
+    let drive = tvos_cdda::Drive::open(dev).ok()?;
+    if !drive.has_audio() {
+        return None;
+    }
+    match drive.toc() {
+        Ok(toc) if !toc.tracks.is_empty() => {
+            let album = drive.text().map(|t| t.album).filter(|a| !a.is_empty());
+            Some((toc, album))
+        }
+        Ok(_) => None,
+        Err(e) => {
+            log::warn!(
+                "storage: {}: the CD's tracks can't be read: {e}",
+                dev.display()
+            );
+            None
+        }
+    }
+}
+
 fn eject_drive(dev: &Path) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     const CDROMEJECT: libc::c_ulong = 0x5309;
@@ -375,6 +414,8 @@ pub struct Storage {
     manage: bool,
     system: HashSet<String>,
     volumes: BTreeMap<String, Volume>,
+    /// The audio CDs among them, by volume: another disc has other tracks.
+    cds: BTreeMap<String, tvos_cdda::Toc>,
 }
 
 impl Storage {
@@ -384,6 +425,7 @@ impl Storage {
             manage,
             system: HashSet::new(),
             volumes: BTreeMap::new(),
+            cds: BTreeMap::new(),
         }
     }
 
@@ -455,6 +497,37 @@ impl Storage {
         if optical && self.manage {
             // Empty or not, so the disc that goes in is seen.
             watch_media(name);
+        }
+        // No filesystem to find on an audio CD, and the size the kernel gives
+        // it means nothing: looked for first.
+        if optical && !self.volumes.contains_key(name) {
+            let dev = Path::new("/dev").join(name);
+            if let Some((toc, label)) = audio_cd(&dev) {
+                log::info!(
+                    "storage: {name}: audio CD, {} tracks, {label:?}",
+                    toc.tracks.len()
+                );
+                self.volumes.insert(
+                    name.to_string(),
+                    Volume {
+                        id: name.to_string(),
+                        label,
+                        fstype: "cdda".into(),
+                        format: "Audio CD".into(),
+                        size_bytes: toc
+                            .tracks
+                            .iter()
+                            .map(|t| t.sectors as u64 * tvos_cdda::SECTOR as u64)
+                            .sum(),
+                        state: VolumeState::AudioCd {
+                            device: dev.to_string_lossy().into_owned(),
+                        },
+                        optical,
+                    },
+                );
+                self.cds.insert(name.to_string(), toc);
+                return true;
+            }
         }
         if self.volumes.contains_key(name) || !is_candidate(&Sysfs, &self.system, name) {
             return false;
@@ -574,6 +647,7 @@ impl Storage {
             }
             let _ = std::fs::remove_dir(path);
         }
+        self.cds.remove(name);
         log::info!("storage: {name} removed");
         true
     }
@@ -584,6 +658,10 @@ impl Storage {
         let Some(v) = self.volumes.get(disk) else {
             return false;
         };
+        if let Some(toc) = self.cds.get(disk) {
+            return tvos_cdda::Drive::open(&Path::new("/dev").join(disk))
+                .is_ok_and(|d| d.has_audio() && d.toc().is_ok_and(|t| t == *toc));
+        }
         if !v.optical || !matches!(v.state, VolumeState::Mounted { .. }) {
             return false;
         }
@@ -612,8 +690,11 @@ impl Storage {
         }
         if let VolumeState::Mounted { path, .. } = &v.state {
             let c = CString::new(path.as_str()).map_err(|e| e.to_string())?;
-            if unsafe { libc::umount2(c.as_ptr(), 0) } != 0 {
-                let e = io::Error::last_os_error();
+            let r = while_busy(|| match unsafe { libc::umount2(c.as_ptr(), 0) } {
+                0 => Ok(()),
+                _ => Err(io::Error::last_os_error()),
+            });
+            if let Err(e) = r {
                 if e.raw_os_error() == Some(libc::EBUSY) {
                     return Err("Something is still reading the disc".into());
                 }
@@ -624,12 +705,17 @@ impl Storage {
             let _ = std::fs::remove_dir(path);
         }
         self.volumes.remove(id);
+        self.cds.remove(id);
         let disk = Sysfs.disk_of(id).unwrap_or_else(|| id.to_string());
         log::info!("storage: {id} unmounted, ejecting {disk}");
-        if let Err(e) = eject_drive(&Path::new("/dev").join(&disk)) {
+        let dev = Path::new("/dev").join(&disk);
+        if let Err(e) = while_busy(|| eject_drive(&dev)) {
             log::warn!("storage: {disk}: eject: {e}");
             // Still in: back in the list, mounted again.
             self.add(id);
+            if e.raw_os_error() == Some(libc::EBUSY) {
+                return Err("Something is still reading the disc".into());
+            }
             return Err(format!("The drive didn't open: {e}"));
         }
         Ok(())

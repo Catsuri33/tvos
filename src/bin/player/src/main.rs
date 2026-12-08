@@ -47,6 +47,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    tvos_playback::remove_stale_covers();
     log::info!("listening on {}", server.path().display());
     server.serve(handle);
 }

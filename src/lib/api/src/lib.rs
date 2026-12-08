@@ -12,6 +12,7 @@ pub mod wire;
 pub mod appd;
 pub mod content;
 pub mod lifecycle;
+pub mod music;
 pub mod notify;
 pub mod player;
 pub mod service;

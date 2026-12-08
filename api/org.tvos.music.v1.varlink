@@ -1,0 +1,59 @@
+# The system's music player, for sandboxed apps (decision 0042): the shell
+# plays a queue of URLs with its own player and screen. The queue is the
+# shell's: the music goes on once the viewer leaves the screen, and once the
+# app is closed. On the app's own socket, /run/tvos/music.sock, when its
+# manifest's min_api names "music".
+#
+# Covers are paths inside the app's container, under /data or /cache, copied
+# when Play is called, as org.tvos.player.v1's pictures. Without one, the
+# player shows the music file's own.
+interface org.tvos.music.v1
+
+type Header (name: string, value: string)
+
+# What is left out comes from the music file's own tags.
+type Item (
+  # http or https only
+  url: string,
+  title: ?string,
+  artists: ?[]string,
+  album: ?string,
+  album_artist: ?string,
+  # its place on the disc
+  track: ?int,
+  # "1973", "1973-03-01"
+  date: ?string,
+  genres: ?[]string,
+  cover: ?string,
+  # for the queue's list, until it plays
+  duration_ms: ?int
+)
+
+# Play items in order, in place of whatever plays, from item start (0: the
+# first) at start_ms. Ignored while the app isn't on screen. headers are sent
+# with each request for an item (credentials): never logged nor shown.
+method Play(
+  items: []Item,
+  start: ?int,
+  start_ms: ?int,
+  headers: ?[]Header
+) -> ()
+
+# With "more", while the app runs: progress (when an item opens, starts or
+# pauses, and every 10 s while it plays), then ended.
+method Events() -> (
+  kind: (progress, ended),
+  # the item's place in Play's items
+  index: ?int,
+  position_ms: ?int,
+  # 0 when unknown
+  duration_ms: ?int,
+  paused: ?bool,
+  # why it couldn't be played, for the viewer
+  error: ?string
+)
+
+error BadUrl (reason: string)
+error BadPicture (path: string, reason: string)
+error TooMuch (what: string, max: int)
+error AlreadyListening ()
