@@ -37,7 +37,8 @@ Checks, in order:
      to the test server (services.d/vpn-testbed.toml), its key never
      logged; IPTV adds the playlist on it (its channels and guide served
      from the host by tools/live-testbed.py), Live TV plays a channel,
-     pauses it and goes back to live, and zaps to the other; unplugging unmounts it,
+     pauses it and goes back to live, and zaps to the other; the search
+     finds the film on it and plays it; unplugging unmounts it,
   9. the notification history is cleared and the power-off button shuts
      the box down cleanly; settings, the audio device's setting and the
      Wi-Fi network are on the data partition, and the next boot starts at
@@ -940,6 +941,28 @@ try:
     check(wait_for("live: stopped", 5, at), "Back stopped live TV")
     time.sleep(1)
     q.shot("21e-live-tv-after")
+    # The search (decision 0037): Files finds the film on the stick, the
+    # shell finds the channel; the film opens, and pauses under the search.
+    at = mark()
+    q.key("home", "s")
+    q.key(*"qrrivql")  # arrival: the layout is AZERTY by now
+    check(wait_for("search: tvos.files found 1", 15, at), "Files, without a screen, found the film on the stick")
+    time.sleep(1)
+    q.shot("22a-search-film")
+    at = mark()
+    q.key("ret")  # to the results
+    q.key("ret")
+    check(wait_for("shell info: video: showing frames", 20, at), "the film found plays")
+    q.key("s")
+    time.sleep(1)
+    q.shot("22b-search-over-film")
+    q.key(*"test")
+    time.sleep(1.5)
+    q.shot("22c-search-channels")
+    q.key("esc")
+    time.sleep(1)
+    q.shot("22d-film-again")
+    check("arrival" not in serial_text()[at:].replace("Arrival", ""), "what is searched isn't logged")
     # The VPN on the stick: Settings > Network & internet > VPN (the last
     # row) > Add a VPN > From a USB drive > Test VPN > Add and connect.
     at = mark()
