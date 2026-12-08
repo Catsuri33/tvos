@@ -123,6 +123,7 @@ try:
     q.key("home", *["left"] * 10, *["right"] * 7, "ret")
     check(wait_for("in its sandbox", 15, launched), "the shell launched OCI Hello through appd")
     check(wait_for("drew its first frame", 15, launched), "OCI Hello's first frame reached the shell")
+    check(wait_for("oci-hello: toast shown", 5, launched), "its toast went through org.tvos.notify.v1")
     time.sleep(3)
     q.shot("apps-02-oci-hello")
     check(wait_re(r"oci-hello: drive entry|oci-hello: no storage", 5, launched) or True, "storage listed (see the app log)")

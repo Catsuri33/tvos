@@ -25,6 +25,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
 use tvos_api::rpc::{self, CallError, Reply};
 use tvos_api::{lifecycle, storage, ui, Connection, Empty};
+pub use tvos_api::notify::Tone;
+pub use tvos_api::{content, player};
 
 pub use tvos_api::storage::{Entry, Kind};
 pub use tvos_api::ui::Rect;

@@ -59,6 +59,11 @@ fn main() {
             0
         }
     };
+    // A toast, through org.tvos.notify.v1 (decision 0040).
+    match app.notify("OCI Hello is running in its sandbox", tvos_sdk::Tone::Info, false) {
+        Ok(()) => eprintln!("oci-hello: toast shown"),
+        Err(e) => eprintln!("oci-hello: no toast: {e}"),
+    }
     let mut surface = app.create_surface(W, H).expect("a surface");
     let start = Instant::now();
     let mut free = vec![true; surface.buffer_count()];
