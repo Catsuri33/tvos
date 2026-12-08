@@ -117,6 +117,11 @@ struct MountSpec {
     /// Mount a tmpfs instead if this fails (keeps the UI usable).
     #[serde(default)]
     fallback_tmpfs: bool,
+    /// ext4 features the filesystem must have (`verity`, `quota`,
+    /// `project`): added with tune2fs before it is mounted, when it lacks
+    /// them (a data partition made before sandboxed apps, decision 0038).
+    #[serde(default)]
+    ext4_features: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -230,6 +235,75 @@ fn label_allowed(disk: Option<&str>, root_disk: Option<&str>) -> bool {
     }
 }
 
+/// An ext4 feature's bit in the superblock's `s_feature_ro_compat`
+/// (fs/ext4/ext4.h), and the inode size it needs.
+fn ro_compat_bit(feature: &str) -> Option<(u32, u16)> {
+    match feature {
+        "quota" => Some((0x0100, 0)),
+        // Project ids live in the inode's extra space.
+        "project" => Some((0x2000, 256)),
+        "verity" => Some((0x8000, 0)),
+        _ => None,
+    }
+}
+
+/// The features of `wanted` that the ext4 superblock `sb` (its first 1024
+/// bytes) lacks and can take; the ones it can't, with why.
+fn missing_features(sb: &[u8], wanted: &[String]) -> (Vec<String>, Vec<String>) {
+    let ro_compat = u32::from_le_bytes([sb[0x64], sb[0x65], sb[0x66], sb[0x67]]);
+    let inode_size = u16::from_le_bytes([sb[0x58], sb[0x59]]);
+    let (mut add, mut cannot) = (Vec::new(), Vec::new());
+    for f in wanted {
+        match ro_compat_bit(f) {
+            None => cannot.push(format!("{f}: not a feature init knows")),
+            Some((bit, _)) if ro_compat & bit != 0 => {}
+            Some((_, need)) if inode_size < need => cannot.push(format!(
+                "{f}: needs {need}-byte inodes, this filesystem has {inode_size}"
+            )),
+            Some(_) => add.push(f.clone()),
+        }
+    }
+    (add, cannot)
+}
+
+/// Give the unmounted ext4 filesystem on `dev` the features it lacks.
+/// Failing leaves it as it was: it is mounted anyway, and what needs the
+/// features says so (appd refuses installs without fs-verity).
+fn add_ext4_features(dev: &str, wanted: &[String]) {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut sb = [0u8; 1024];
+    let read = std::fs::File::open(dev).and_then(|mut f| {
+        f.seek(SeekFrom::Start(1024))?;
+        f.read_exact(&mut sb)
+    });
+    if let Err(e) = read {
+        return log::error!("{dev}: can't read its superblock: {e}");
+    }
+    if u16::from_le_bytes([sb[0x38], sb[0x39]]) != 0xEF53 {
+        return;
+    }
+    let (add, cannot) = missing_features(&sb, wanted);
+    for c in cannot {
+        log::warn!("{dev}: {c}");
+    }
+    if add.is_empty() {
+        return;
+    }
+    log::info!("{dev}: adding ext4 features {}", add.join(","));
+    match Command::new("/usr/sbin/tune2fs")
+        .args(["-O", &add.join(","), dev])
+        .output()
+    {
+        Ok(o) if o.status.success() => log::info!("{dev}: now has {}", add.join(",")),
+        Ok(o) => log::error!(
+            "{dev}: tune2fs -O {} failed: {}",
+            add.join(","),
+            String::from_utf8_lossy(&o.stderr).trim()
+        ),
+        Err(e) => log::error!("{dev}: no tune2fs ({e})"),
+    }
+}
+
 /// Find the block device whose ext4 filesystem has this label. No udev, so
 /// no /dev/disk/by-label: read each superblock ourselves.
 fn find_by_label(label: &str) -> Option<String> {
@@ -321,6 +395,9 @@ fn early_mounts(cfg: &Config) {
             }),
             None => m.source.clone(),
         };
+        if !m.ext4_features.is_empty() && source.starts_with("/dev/") {
+            add_ext4_features(&source, &m.ext4_features);
+        }
         match mount(&source, &m.target, &m.fstype, flags, &data.join(",")) {
             Ok(()) => log::info!("mounted {source} on {}", m.target),
             Err(e) if m.fallback_tmpfs => {
@@ -1010,6 +1087,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ext4_features_missing_and_impossible() {
+        let sb = |ro_compat: u32, inode_size: u16| {
+            let mut b = [0u8; 1024];
+            b[0x64..0x68].copy_from_slice(&ro_compat.to_le_bytes());
+            b[0x58..0x5A].copy_from_slice(&inode_size.to_le_bytes());
+            b
+        };
+        let want: Vec<String> = ["verity", "quota", "project"].map(String::from).into();
+        // A data partition from before: all three to add.
+        assert_eq!(missing_features(&sb(0, 256), &want), (want.clone(), vec![]));
+        // Already there: nothing.
+        assert_eq!(
+            missing_features(&sb(0x8000 | 0x0100 | 0x2000, 256), &want).0,
+            Vec::<String>::new()
+        );
+        // Small inodes: no project quota, the rest still.
+        let (add, cannot) = missing_features(&sb(0x8000, 128), &want);
+        assert_eq!(add, vec!["quota".to_string()]);
+        assert!(
+            cannot[0].starts_with("project: needs 256-byte inodes"),
+            "{cannot:?}"
+        );
+        assert!(!missing_features(&sb(0, 256), &["casefold".into()])
+            .1
+            .is_empty());
+    }
+
+    #[test]
     fn data_partition_only_from_the_boot_disk() {
         // Booted from a USB stick (sda2): the PC's nvme0n1p3 "data" is off limits.
         assert!(label_allowed(Some("sda"), Some("sda")));
@@ -1101,6 +1206,7 @@ mod tests {
             fstype: "ext4".into(),
             options: String::new(),
             fallback_tmpfs: false,
+            ext4_features: vec![],
         };
         assert_eq!(
             remount_order(&[m("/data"), m("/data/media"), m("/var")]),

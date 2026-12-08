@@ -85,3 +85,6 @@ BR2_PACKAGE_FFMPEG_FILTERS=""
 # BR2_PACKAGE_FFMPEG_INDEVS is not set
 # BR2_PACKAGE_FFMPEG_OUTDEVS is not set
 BR2_PACKAGE_FFMPEG_EXTRACONF="--disable-avfilter --disable-avdevice --disable-network"
+# tune2fs: init adds the ext4 features sandboxed apps need to an older
+# data partition (decision 0038).
+BR2_PACKAGE_E2FSPROGS=y

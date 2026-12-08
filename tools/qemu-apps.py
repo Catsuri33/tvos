@@ -53,8 +53,10 @@ with open(bundle, "r+b") as f:
 HOST = os.path.join(IMAGES, "..", "host", "sbin")
 DATA = os.path.join(OUT, "data.ext4")
 with open(DATA, "wb") as f:
-    f.truncate(256 * 1024 * 1024)
-subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", "-O", "verity,quota,project", DATA], check=True)
+    f.truncate(600 * 1024 * 1024)
+# A data partition from before sandboxed apps (no verity, quota or project
+# feature): init adds them at boot (decision 0038).
+subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", DATA], check=True)
 if os.path.exists(QMP):
     os.remove(QMP)
 env = dict(os.environ, QMP_SOCKET=QMP, DATA_DISK=DATA)
@@ -75,6 +77,7 @@ def sh(cmd, done, timeout=60):
 try:
     q = Qmp(QMP)
     check(wait_for("first frame on screen", 40), "shell drew its first frame")
+    check("now has verity,quota,project" in serial_text(), "init gave the old data partition verity, quota and project")
     check(wait_for("appd info: listening on /run/tvos/appd.varlink", 20), "appd started")
     check(wait_for("storaged info: listening", 5), "storaged started")
     time.sleep(2)
@@ -114,7 +117,7 @@ try:
     # 4. The shell follows appd's changes: no restart.
     check("apps: dev.tvos.ocihello changed (appd)" in serial_text(), "the shell saw the install (appd's Changes)")
     time.sleep(1)
-    q.shot("apps-01-home")
+    q.shot("apps-01-home")  # OCI Hello's tile: its banner layer
     launched = mark()
     # Files, Live TV, Discs, IPTV, Settings, App Store, Escape probes, [OCI Hello]
     q.key("home", *["left"] * 10, *["right"] * 7, "ret")

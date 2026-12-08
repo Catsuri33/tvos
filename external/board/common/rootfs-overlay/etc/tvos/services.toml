@@ -22,6 +22,9 @@ target = "/data"
 fstype = "ext4"
 options = "noexec"
 fallback_tmpfs = true
+# Sandboxed apps need fs-verity and project quotas (decision 0038): a data
+# partition made before them gets the features at its next boot.
+ext4_features = ["verity", "quota", "project"]
 
 # Installed apps (decisions 0022, 0028): their programs run from here, so
 # this folder alone is mounted again without noexec (still nosuid,nodev).

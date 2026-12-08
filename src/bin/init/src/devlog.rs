@@ -128,19 +128,30 @@ pub struct DrmTrace {
 
 impl DrmTrace {
     pub fn new() -> Self {
-        Self { before: VecDeque::new(), after_left: 0 }
+        Self {
+            before: VecDeque::new(),
+            after_left: 0,
+        }
     }
 
     /// A DRM debug record: kernel level 7 and "[drm:function]" in it.
     fn is_debug(rec: &str) -> bool {
-        let Some((head, msg)) = rec.split_once(';') else { return false };
-        let level = head.split(',').next().and_then(|p| p.parse::<u32>().ok()).map(|p| p & 7);
+        let Some((head, msg)) = rec.split_once(';') else {
+            return false;
+        };
+        let level = head
+            .split(',')
+            .next()
+            .and_then(|p| p.parse::<u32>().ok())
+            .map(|p| p & 7);
         level == Some(7) && msg.contains("[drm:")
     }
 
     fn is_trigger(msg: &str) -> bool {
         let m = msg.to_ascii_lowercase();
-        ["busy", "timed out", "underrun", "*error*"].iter().any(|t| m.contains(t))
+        ["busy", "timed out", "underrun", "*error*"]
+            .iter()
+            .any(|t| m.contains(t))
     }
 
     /// `allow_new`: a new trace may be started (not too many saved).
@@ -152,7 +163,11 @@ impl DrmTrace {
         let trigger = Self::is_trigger(&line);
         if self.after_left > 0 {
             // Another event while saving: more is saved after it.
-            self.after_left = if trigger { TRACE_AFTER } else { self.after_left - 1 };
+            self.after_left = if trigger {
+                TRACE_AFTER
+            } else {
+                self.after_left - 1
+            };
             return Trace::Line(line);
         }
         if trigger && allow_new {
@@ -225,8 +240,10 @@ pub fn start(root: &Path) -> Option<PathBuf> {
     // (its records carry their own time). Everything else is stamped.
     let kernel_log = SyncedFile::create(&dir.join("kernel.log"));
     STAMP.store(true, std::sync::atomic::Ordering::Relaxed);
-    let drm_mask = std::fs::read_to_string("/proc/cmdline").map_or(DRM_DEBUG, |c| drm_debug_mask(&c));
-    let drm_on = drm_mask != 0 && std::fs::write("/sys/module/drm/parameters/debug", format!("{drm_mask}\n")).is_ok();
+    let drm_mask =
+        std::fs::read_to_string("/proc/cmdline").map_or(DRM_DEBUG, |c| drm_debug_mask(&c));
+    let drm_on = drm_mask != 0
+        && std::fs::write("/sys/module/drm/parameters/debug", format!("{drm_mask}\n")).is_ok();
     let trace_dir = dir.clone();
     if let (Ok(kmsg), Some(mut out)) = (File::open("/dev/kmsg"), kernel_log) {
         let _ = std::thread::Builder::new()
@@ -392,36 +409,81 @@ mod tests {
     fn drm_debug_is_held_and_saved_around_a_trigger() {
         let mut t = DrmTrace::new();
         // Ordinary kernel lines, even from the GPU driver, aren't touched.
-        assert_eq!(t.feed(&rec(6, 1, "i915 0000:00:02.0: [drm] fb0: frame buffer device"), true), Trace::NotDebug);
-        assert_eq!(t.feed(&rec(7, 2, "some debug line without the marker"), true), Trace::NotDebug);
+        assert_eq!(
+            t.feed(
+                &rec(6, 1, "i915 0000:00:02.0: [drm] fb0: frame buffer device"),
+                true
+            ),
+            Trace::NotDebug
+        );
+        assert_eq!(
+            t.feed(&rec(7, 2, "some debug line without the marker"), true),
+            Trace::NotDebug
+        );
         for i in 0..3 {
-            assert_eq!(t.feed(&rec(7, 10 + i, &format!("i915 0000:00:02.0: [drm:drm_mode_atomic_ioctl] commit {i}")), true), Trace::Held);
+            assert_eq!(
+                t.feed(
+                    &rec(
+                        7,
+                        10 + i,
+                        &format!("i915 0000:00:02.0: [drm:drm_mode_atomic_ioctl] commit {i}")
+                    ),
+                    true
+                ),
+                Trace::Held
+            );
         }
         let busy = rec(7, 20, "i915 0000:00:02.0: [drm:drm_atomic_helper_setup_commit] [PLANE:173:plane 1A] busy with a previous commit");
-        let Trace::Start(lines) = t.feed(&busy, true) else { panic!("no trace started") };
+        let Trace::Start(lines) = t.feed(&busy, true) else {
+            panic!("no trace started")
+        };
         assert_eq!(lines.len(), 4);
         assert!(lines[0].contains("commit 0") && lines[3].contains("busy with a previous commit"));
         assert!(lines[3].starts_with("[    0.021000]"), "{}", lines[3]);
         // The next lines belong to it, up to TRACE_AFTER, and then it is over.
         for i in 0..TRACE_AFTER {
-            assert!(matches!(t.feed(&rec(7, 30 + i as u32, "[drm:x] after"), true), Trace::Line(_)), "line {i}");
+            assert!(
+                matches!(
+                    t.feed(&rec(7, 30 + i as u32, "[drm:x] after"), true),
+                    Trace::Line(_)
+                ),
+                "line {i}"
+            );
         }
         assert_eq!(t.feed(&rec(7, 999, "[drm:x] later"), true), Trace::Held);
         // Not too many traces: past the limit a trigger is only held.
-        assert_eq!(t.feed(&rec(7, 1000, "[drm:x] flip_done timed out"), false), Trace::Held);
+        assert_eq!(
+            t.feed(&rec(7, 1000, "[drm:x] flip_done timed out"), false),
+            Trace::Held
+        );
     }
 
     #[test]
     fn a_second_event_while_saving_extends_the_trace() {
         let mut t = DrmTrace::new();
-        assert!(matches!(t.feed(&rec(7, 1, "[drm:x] CRTC busy"), true), Trace::Start(_)));
+        assert!(matches!(
+            t.feed(&rec(7, 1, "[drm:x] CRTC busy"), true),
+            Trace::Start(_)
+        ));
         for i in 0..TRACE_AFTER - 10 {
             t.feed(&rec(7, 2 + i as u32, "[drm:x] more"), true);
         }
         // Another one near the end: the count starts again, in the same file.
-        assert!(matches!(t.feed(&rec(7, 9000, "[drm:x] [PLANE:1:p] busy with a previous commit"), true), Trace::Line(_)));
+        assert!(matches!(
+            t.feed(
+                &rec(7, 9000, "[drm:x] [PLANE:1:p] busy with a previous commit"),
+                true
+            ),
+            Trace::Line(_)
+        ));
         for i in 0..TRACE_AFTER {
-            assert!(matches!(t.feed(&rec(7, 9001 + i as u32, "[drm:x] more"), true), Trace::Line(_)), "line {i}");
+            assert!(
+                matches!(
+                    t.feed(&rec(7, 9001 + i as u32, "[drm:x] more"), true),
+                    Trace::Line(_)
+                ),
+                "line {i}"
+            );
         }
         assert_eq!(t.feed(&rec(7, 20000, "[drm:x] later"), true), Trace::Held);
     }
@@ -432,8 +494,14 @@ mod tests {
         for i in 0..TRACE_BEFORE as u32 + 100 {
             t.feed(&rec(7, i, &format!("[drm:x] line {i}")), true);
         }
-        let Trace::Start(lines) = t.feed(&rec(7, 5000, "[drm:x] underrun"), true) else { panic!() };
+        let Trace::Start(lines) = t.feed(&rec(7, 5000, "[drm:x] underrun"), true) else {
+            panic!()
+        };
         assert_eq!(lines.len(), TRACE_BEFORE + 1);
-        assert!(lines[0].contains("line 100"), "oldest dropped first: {}", lines[0]);
+        assert!(
+            lines[0].contains("line 100"),
+            "oldest dropped first: {}",
+            lines[0]
+        );
     }
 }
