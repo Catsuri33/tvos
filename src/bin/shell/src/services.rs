@@ -40,6 +40,8 @@ pub enum Update {
     },
     /// settings.toml changed (another process wrote it).
     SettingsFile,
+    /// appd installed, updated, rolled back or removed an app.
+    AppsInstalled,
 }
 
 pub type Sink = Arc<dyn Fn(Update) + Send + Sync>;
@@ -101,6 +103,7 @@ impl Services {
         );
         spawn_shell_server(sink.clone());
         watch_settings(sink.clone());
+        watch_appd(sink.clone());
         let (player_tx, player_rx) = mpsc::channel();
         spawn_player(sink, player_rx);
         Self { player_tx }
@@ -189,6 +192,37 @@ fn spawn_subscription<Req, Msg>(
 
 /// The Settings app (and anything else) writes settings.toml too: the
 /// shell reads it again when it changes.
+/// appd's `Changes` (decision 0038): the sandboxed apps on Home follow
+/// installs at once. After a lost connection (appd restarted, maybe rolled
+/// an update back meanwhile) the apps are read again too.
+fn watch_appd(sink: Sink) {
+    use tvos_api::{appd, rpc, Connection, Empty};
+    let _ = std::thread::Builder::new()
+        .name("appd changes".into())
+        .spawn(move || {
+            let mut connected_before = false;
+            loop {
+                let watch = Connection::connect(std::path::Path::new(tvos_api::APPD_SOCKET))
+                    .ok()
+                    .and_then(|mut c| {
+                        rpc::send_call(&mut c, appd::CHANGES, &Empty {}, true, &[]).ok()?;
+                        Some(c)
+                    });
+                if let Some(mut c) = watch {
+                    if connected_before {
+                        sink(Update::AppsInstalled);
+                    }
+                    connected_before = true;
+                    while let Ok(r) = rpc::recv_reply::<appd::Id>(&mut c) {
+                        log::info!("apps: {} changed (appd)", r.parameters.id);
+                        sink(Update::AppsInstalled);
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+}
+
 fn watch_settings(sink: Sink) {
     let path = tvos_settings::data_dir().join("settings.toml");
     if let Err(e) = tvos_watch::on_change(&path, move || sink(Update::SettingsFile)) {

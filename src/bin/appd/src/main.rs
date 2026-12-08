@@ -149,6 +149,7 @@ fn main() {
         },
         allowed_uid: unsafe { libc::getuid() },
         exit_watchers: Mutex::new(Vec::new()),
+        change_watchers: Mutex::new(Vec::new()),
         system_apps: system,
         service_dir: a.service_dir.clone(),
         as_root,

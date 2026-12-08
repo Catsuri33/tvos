@@ -982,6 +982,7 @@ impl Shell {
                 ok,
                 how,
             } => self.app_exited(generation, ok, how),
+            Update::AppsInstalled => self.apps_reload(),
             Update::SettingsFile => {
                 // Another process (Settings) changed them.
                 if !self.store.refresh() {

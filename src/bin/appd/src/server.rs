@@ -22,6 +22,8 @@ pub struct Appd {
     pub allowed_uid: u32,
     /// Connections waiting on `Exits`.
     pub exit_watchers: Mutex<Vec<Connection>>,
+    /// Connections waiting on `Changes`.
+    pub change_watchers: Mutex<Vec<Connection>>,
     /// Ids of system apps (decision 0037: listed, not containerized).
     pub system_apps: Vec<(String, String, String)>,
     /// Where services listen for `org.tvos.service.v1`.
@@ -177,8 +179,13 @@ impl Appd {
                 .map_err(|e| fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()))?;
         }
         log::info!("{r:?}");
+        let app = self.app_info(&store, &id);
+        drop(store);
+        if !matches!(r, Installed::Unchanged { .. }) {
+            self.notify_change(&id);
+        }
         Ok(InstallReply {
-            app: self.app_info(&store, &id),
+            app,
             downloaded: None,
             total: None,
         })
@@ -301,11 +308,29 @@ impl Appd {
     }
 
     fn roll_back(&self, id: &str, why: &str) {
-        if let Ok(mut store) = self.store.lock() {
-            match store.rollback(id) {
-                Ok(v) => log::warn!("{id}: rolled back to {v}: {why}"),
-                Err(e) => log::error!("{id}: can't roll back: {e}"),
-            }
+        let done = match self.store.lock() {
+            Ok(mut store) => match store.rollback(id) {
+                Ok(v) => {
+                    log::warn!("{id}: rolled back to {v}: {why}");
+                    true
+                }
+                Err(e) => {
+                    log::error!("{id}: can't roll back: {e}");
+                    false
+                }
+            },
+            Err(_) => false,
+        };
+        if done {
+            self.notify_change(id);
+        }
+    }
+
+    /// An app was installed, updated, rolled back or uninstalled.
+    pub fn notify_change(&self, id: &str) {
+        let reply = Id { id: id.into() };
+        if let Ok(mut w) = self.change_watchers.lock() {
+            w.retain_mut(|c| rpc::reply(c, &reply, true, &[]).is_ok());
         }
     }
 
@@ -412,6 +437,8 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                     match req.method.as_str() {
                         UNINSTALL => {
                             store.remove(&id).map_err(err)?;
+                            drop(store);
+                            appd.notify_change(&id);
                             rpc::reply(&mut c, &Empty {}, false, &[])
                         }
                         CLEAR_DATA => {
@@ -420,6 +447,8 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                         }
                         _ => {
                             let v = store.rollback(&id).map_err(err)?;
+                            drop(store);
+                            appd.notify_change(&id);
                             rpc::reply(&mut c, &VersionReply { version: v }, false, &[])
                         }
                     }
@@ -445,7 +474,7 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                     r.map_err(|_| fault(ERROR_NOT_RUNNING, "id", &id))?;
                     rpc::reply(&mut c, &Empty {}, false, &[])
                 }
-                EXITS => {
+                EXITS | CHANGES => {
                     if !req.more {
                         return Err(Fault::expected_more());
                     }
@@ -454,7 +483,12 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                         .stream()
                         .try_clone()
                         .map_err(|_| Fault::permission_denied())?;
-                    if let Ok(mut w) = appd.exit_watchers.lock() {
+                    let watchers = if req.method == EXITS {
+                        &appd.exit_watchers
+                    } else {
+                        &appd.change_watchers
+                    };
+                    if let Ok(mut w) = watchers.lock() {
                         w.push(Connection::new(s));
                     }
                     Ok(())
@@ -478,7 +512,7 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                 return;
             }
         }
-        if req.method == EXITS && req.more {
+        if (req.method == EXITS || req.method == CHANGES) && req.more {
             // Kept by the watchers; this thread is done with it.
             return;
         }

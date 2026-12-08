@@ -15,6 +15,7 @@ pub const STOP: &str = "org.tvos.appd.v1.Stop";
 pub const SUSPEND: &str = "org.tvos.appd.v1.Suspend";
 pub const RESUME: &str = "org.tvos.appd.v1.Resume";
 pub const EXITS: &str = "org.tvos.appd.v1.Exits";
+pub const CHANGES: &str = "org.tvos.appd.v1.Changes";
 pub const SET_REPOSITORY_KEYS: &str = "org.tvos.appd.v1.SetRepositoryKeys";
 
 pub const ERROR_NO_SUCH_APP: &str = "org.tvos.appd.v1.NoSuchApp";

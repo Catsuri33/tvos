@@ -109,6 +109,9 @@ fn install_update_rollback_remove() {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Installs, updates, rollbacks and removals are announced.
+    let mut changes = Connection::connect(&sock).unwrap();
+    rpc::send_call(&mut changes, CHANGES, &Empty {}, true, &[]).unwrap();
     let key = KeyPair::generate();
     let r1 = publish(&dir, &key, "1.0.0");
     let r2 = publish(&dir, &key, "1.1.0");
@@ -208,6 +211,12 @@ fn install_update_rollback_remove() {
     call::<Empty>(&sock, UNINSTALL, Id { id: ID.into() }).unwrap();
     let e = call::<Empty>(&sock, UNINSTALL, Id { id: ID.into() }).unwrap_err();
     assert_eq!(remote(e), ERROR_NO_SUCH_APP);
+    // Install, update, rollback, uninstall: four; clearing data isn't one.
+    for _ in 0..4 {
+        let r: Reply<Id> = rpc::recv_reply(&mut changes).unwrap();
+        assert_eq!(r.parameters.id, ID);
+        assert!(r.continues);
+    }
     let e = call::<Empty>(
         &sock,
         UNINSTALL,

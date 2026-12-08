@@ -111,12 +111,9 @@ try:
     passes = len(re.findall(r"^PASS ", text, re.M))
     check("escape: 0 failures" in text, f"escape probes: all {passes} pass in the real sandbox")
 
-    # 4. The shell reads the registry when it starts: restart it.
-    at = mark()
-    qemu.stdin.write(b"\nkill $(pidof tvos-shell)\n")
-    qemu.stdin.flush()
-    check(wait_for("first frame on screen", 30, at), "shell restarted")
-    time.sleep(2)
+    # 4. The shell follows appd's changes: no restart.
+    check("apps: dev.tvos.ocihello changed (appd)" in serial_text(), "the shell saw the install (appd's Changes)")
+    time.sleep(1)
     q.shot("apps-01-home")
     launched = mark()
     # Files, Live TV, Discs, IPTV, Settings, App Store, Escape probes, [OCI Hello]

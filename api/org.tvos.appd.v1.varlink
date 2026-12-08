@@ -50,6 +50,10 @@ method Resume(id: string) -> ()
 # Exits, with "more": id and how it ended.
 method Exits() -> (id: string, code: ?int, signal: ?int, oom: bool)
 
+# With "more": the id of each app installed, updated, rolled back or
+# uninstalled (the shell reads its apps again).
+method Changes() -> (id: string)
+
 # The keys of a repository changed (the App Store refreshed it).
 method SetRepositoryKeys(repository: string, text: string) -> ()
 
