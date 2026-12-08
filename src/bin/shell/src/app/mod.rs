@@ -13,7 +13,7 @@ use crate::keyboard::{self, Key, Page};
 use crate::nav::*;
 use crate::services::{Services, Update};
 use crate::{
-    AppEntry, AppWindow, BarSegment, BatteryRow, ChoiceRow, DialogOption, HomeRow, InfoRow, KeyCap,
+    AppEntry, AppWindow, BarSegment, ChoiceRow, DialogOption, HomeRow, InfoRow, KeyCap,
     NotificationRow, PanelRow, QuickTileData,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -228,7 +228,6 @@ pub struct Shell {
     /// told about them and Bluetooth's (decision 0036).
     batteries: Option<Vec<Battery>>,
     battery_watch: tvos_settings::batteries::Watch,
-    m_batteries: Rc<VecModel<BatteryRow>>,
     apps: AppsView,
     /// Live TV (decision 0034).
     live: LiveView,
@@ -408,7 +407,6 @@ impl Shell {
             volumes: None,
             batteries: None,
             battery_watch: Default::default(),
-            m_batteries: Rc::new(VecModel::default()),
             apps: AppsView::default(),
             live: LiveView::default(),
             repeat: false,
@@ -464,7 +462,6 @@ impl Shell {
         ui.set_player_about_credits(ModelRc::from(m.credits.clone()));
         ui.set_quick_tiles(ModelRc::from(s.m_quick.clone()));
         ui.set_quick_audio_options(ModelRc::from(s.m_quick_audio.clone()));
-        ui.set_batteries(ModelRc::from(s.m_batteries.clone()));
         ui.set_notifications(ModelRc::from(s.m_notifications.clone()));
         ui.set_featured(ModelRc::from(s.m_featured.clone()));
         let mut s = s;
@@ -1642,7 +1639,7 @@ impl Shell {
             update_model(&self.m_quick, self.quick_tiles(&ui, &page));
             update_model(&self.m_quick_audio, page.rows());
         }
-        self.sync_batteries(&ui);
+        self.sync_low_battery(&ui);
         self.sync_volume(&ui);
 
         let screen = n.screen;

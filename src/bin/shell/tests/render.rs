@@ -256,7 +256,7 @@ fn live_tv_paused_behind_live() {
 }
 
 #[test]
-fn batteries_in_quick_settings_and_a_low_one_on_home() {
+fn a_low_battery_shows_on_home() {
     // The warning colour somewhere in a rectangle.
     let amber = |p: &Path, xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| {
         let buf = pixels(p);
@@ -265,11 +265,8 @@ fn batteries_in_quick_settings_and_a_low_one_on_home() {
                 .any(|x| buf[(y * 1920 + x) * 3..][..3] == [0xF2, 0xB6, 0x5A])
         })
     };
-    // A controller at 15%: its gauge in quick settings, and by Home's
-    // clock once the toast is gone.
+    // A controller at 15%: by Home's clock, once the toast is gone.
     let low = "boot battery-demo:0 battery-demo:1 wait:5000";
-    let p = render("battery-low", &format!("{low} menu wait:400"));
-    assert!(amber(&p, 1676..1690, 370..390), "the gauge of the low one");
     let p = render("battery-home", low);
     assert!(amber(&p, 1480..1580, 64..96), "the low one on Home");
     // Nothing connected: nothing there.

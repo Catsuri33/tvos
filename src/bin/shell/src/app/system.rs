@@ -47,9 +47,6 @@ impl AudioPage {
     }
 }
 
-/// How many batteries quick settings list: the notifications need room too.
-const BATTERIES_SHOWN: usize = 4;
-
 fn battery_icon(kind: BtDeviceKind) -> &'static str {
     match kind {
         BtDeviceKind::Controller => "gamepad",
@@ -312,32 +309,15 @@ impl Shell {
         }
     }
 
-    /// Quick settings' list of batteries, and the low one on Home.
-    pub(super) fn sync_batteries(&self, ui: &AppWindow) {
-        let rows: Vec<BatteryRow> = self
-            .all_batteries()
-            .iter()
-            .filter_map(|b| {
-                let level = b.level?;
-                Some(BatteryRow {
-                    name: b.name.as_str().into(),
-                    icon: icon(battery_icon(b.kind), ui),
-                    level: level.label().into(),
-                    fill: f32::from(level.percent()) / 100.0,
-                    low: batteries::is_low(b),
-                    charging: b.charging,
-                })
-            })
-            .collect();
-        // The emptiest one that isn't charging.
-        let low = rows.iter().find(|r| r.low).cloned();
-        ui.set_battery_low(low.is_some());
-        ui.set_battery_low_row(low.unwrap_or_default());
-        ui.set_batteries_more(rows.len().saturating_sub(BATTERIES_SHOWN) as i32);
-        update_model(
-            &self.m_batteries,
-            rows.into_iter().take(BATTERIES_SHOWN).collect(),
-        );
+    /// The emptiest device that isn't charging, by Home's clock, if it is low.
+    pub(super) fn sync_low_battery(&self, ui: &AppWindow) {
+        let low = self.all_batteries().into_iter().find(batteries::is_low);
+        let (picture, level) = match low.as_ref().and_then(|b| Some((b.kind, b.level?))) {
+            Some((kind, level)) => (icon(battery_icon(kind), ui), level.label().into()),
+            None => Default::default(),
+        };
+        ui.set_battery_low_icon(picture);
+        ui.set_battery_low_level(level);
     }
 
     /// New audio status: remember devices seen for the first time (they
