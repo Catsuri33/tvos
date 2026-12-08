@@ -1,0 +1,17 @@
+# cargo deny (.github/workflows/apps.yml): advisories, bans and sources.
+# Licenses are not checked yet: the workspace predates this file and its
+# dependency tree hasn't been reviewed for an allowlist.
+
+[advisories]
+yanked = "deny"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# Path dependencies of the workspace have no version.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

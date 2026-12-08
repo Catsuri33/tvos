@@ -1,0 +1,46 @@
+# cargo fuzz targets for what sandboxed apps (and registries) control
+# (plan section 6): the Varlink framing and requests, the app manifest,
+# the payload's tar, the ui buffer checks' arithmetic.
+#   cd src/fuzz && cargo +nightly fuzz run <target>
+[package]
+name = "tvos-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+tvos-api = { path = "../lib/api" }
+tvos-app-manifest = { path = "../lib/app-manifest" }
+tvos-appstore = { path = "../lib/appstore" }
+tvos-app-trust = { path = "../lib/app-trust" }
+
+[workspace]
+
+[[bin]]
+name = "varlink_wire"
+path = "fuzz_targets/varlink_wire.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "app_manifest"
+path = "fuzz_targets/app_manifest.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "payload_tar"
+path = "fuzz_targets/payload_tar.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "cosign_signature"
+path = "fuzz_targets/cosign_signature.rs"
+test = false
+doc = false

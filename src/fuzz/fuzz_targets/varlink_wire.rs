@@ -1,0 +1,25 @@
+//! Bytes a hostile app writes to a system API socket: the framing and the
+//! request parser must end in a message or an error, never a panic, and
+//! never hold more than the bounds.
+#![no_main]
+use libfuzzer_sys::fuzz_target;
+use std::io::Write;
+
+fuzz_target!(|data: &[u8]| {
+    let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+    b.set_read_timeout(Some(std::time::Duration::from_millis(10))).unwrap();
+    let mut w = a;
+    let _ = w.write_all(data);
+    drop(w);
+    let mut c = tvos_api::Connection::new(b);
+    for _ in 0..64 {
+        match tvos_api::rpc::recv_request(&mut c) {
+            Ok(req) => {
+                let _ = req.params::<tvos_api::ui::Commit>();
+                let _ = req.params::<tvos_api::ui::AttachBuffer>();
+                let _ = req.params::<tvos_api::storage::List>();
+            }
+            Err(_) => break,
+        }
+    }
+});
