@@ -2,7 +2,7 @@
 // this file only renders it.
 
 import { Theme, Icons } from "@tvos/theme.slint";
-import { FeaturedItem, AppEntry, HomeRow, HomeCard, BatteryRow, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow } from "types.slint";
+import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow } from "types.slint";
 import { Icon, Toast, DialogButton, VolumeBar } from "@tvos/components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
@@ -10,7 +10,7 @@ import { QuickSettingsPanel } from "quick.slint";
 import { PlayerScreen } from "player.slint";
 import { KeyboardScreen } from "keyboard.slint";
 
-export { FeaturedItem, AppEntry, HomeRow, HomeCard, BatteryRow, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow, Icons }
+export { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
@@ -92,10 +92,9 @@ export component AppWindow inherits Window {
 
     in property <int> quick-focus;
     in property <[QuickTileData]> quick-tiles;
-    in property <[BatteryRow]> batteries;
-    in property <int> batteries-more; // how many aren't listed
-    in property <bool> battery-low;
-    in property <BatteryRow> battery-low-row; // the emptiest, if one is low
+    // The emptiest device, if one is low; no level: none is.
+    in property <string> battery-low-icon;
+    in property <string> battery-low-level; // "15%", "Low"
     in property <bool> quick-audio-open;
     in property <[NotificationRow]> notifications;
     in property <int> quick-notif-focus;
@@ -215,8 +214,8 @@ export component AppWindow inherits Window {
                 network-icon: root.network-icon;
                 vpn-connected: root.vpn-connected;
                 vpn-blocked: root.vpn-blocked;
-                battery-low: root.battery-low;
-                battery: root.battery-low-row;
+                battery-low-icon: root.battery-low-icon;
+                battery-low-level: root.battery-low-level;
             }
         }
         Layer {
@@ -344,8 +343,6 @@ export component AppWindow inherits Window {
             open: root.quick-open;
             focus-index: root.quick-focus;
             tiles: root.quick-tiles;
-            batteries: root.batteries;
-            batteries-more: root.batteries-more;
             audio-open: root.quick-audio-open;
             audio-focus: root.quick-audio-focus;
             audio-options: root.quick-audio-options;

@@ -40,15 +40,14 @@ can ask the device and wait for it, which mustn't hold up the drives.
 
 - *Connecting*: a toast with the level, once it is known. Not for what was
   there at boot.
-- *Quick settings*: the four emptiest, between the tiles and the
-  notifications. They only show: focus doesn't stop on them.
 - *Home*: the emptiest one by the clock, only while it is low and not
   charging.
 - *A warning* at 20% and at 10%, over a film too, kept in the notifications.
   Each is said once, until the device charges or is 5 points above the limit;
   switching it off and on isn't enough. This is kept for the boot.
 - *Settings > Remotes & devices*: with each Bluetooth device, and under
-  Batteries for the others.
+  Batteries for the others. The only list: in Quick settings too, it was
+  one too many.
 
 **Not done.** Xbox controllers over USB or their own receiver (xpad gives no
 level), other brands' headset receivers (no kernel driver), each earbud's
