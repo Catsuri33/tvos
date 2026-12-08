@@ -2957,6 +2957,7 @@ dependencies = [
  "matte-gl",
  "matte-ipc",
  "matte-storage",
+ "memmap2",
  "png 0.17.16",
  "serde",
  "serde_json",

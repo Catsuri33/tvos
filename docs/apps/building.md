@@ -34,7 +34,8 @@ fn main() {
 
 It compiles the `.slint` files with the design system importable as
 `@matte` (the Inter and Space Grotesk fonts come with it, built into the
-program):
+program; what they lack, Korean, Japanese and Chinese among others, comes
+from the box's Noto Sans CJK, which `matte_app::start` loads):
 
 ```slint
 import { Theme, Icons } from "@matte/theme.slint";

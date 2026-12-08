@@ -563,6 +563,7 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
     };
     slint::platform::set_platform(Box::new(platform))
         .map_err(|e| Error::Platform(e.to_string()))?;
+    crate::fonts::load();
     set_scale(scale_window.window(), size, welcome.scale);
     Ok((link, welcome))
 }
