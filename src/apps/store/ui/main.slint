@@ -18,6 +18,7 @@ export component StoreWindow inherits Window {
     in property <[CardData]> cards;
     in property <int> focused;
     in property <string> empty-text;
+    in property <bool> loading;
     in property <string> name;
     in property <string> summary;
     in property <[string]> facts;
@@ -28,6 +29,7 @@ export component StoreWindow inherits Window {
     in property <string> status;
     in property <int> status-tone;
     in property <float> progress: -1;
+    in property <bool> busy;
     in property <[ButtonData]> buttons;
     in property <int> button;
     in property <[image]> shots;
@@ -51,6 +53,7 @@ export component StoreWindow inherits Window {
         cards: root.cards;
         focused: root.focused;
         empty-text: root.empty-text;
+        loading: root.loading;
         name: root.name;
         summary: root.summary;
         facts: root.facts;
@@ -61,6 +64,7 @@ export component StoreWindow inherits Window {
         status: root.status;
         status-tone: root.status-tone;
         progress: root.progress;
+        busy: root.busy;
         buttons: root.buttons;
         button: root.button;
         shots: root.shots;

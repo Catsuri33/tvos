@@ -711,6 +711,10 @@ impl Discs {
         };
         ui.set_heading(heading.into());
         ui.set_info(info.into());
+        ui.set_reading(
+            self.entry()
+                .is_some_and(|e| matches!(e.content, Content::Reading)),
+        );
         ui.set_empty_text(empty.into());
     }
 }

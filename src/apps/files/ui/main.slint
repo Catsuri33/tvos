@@ -25,6 +25,7 @@ export component FilesWindow inherits Window {
     in property <string> info;
     in property <string> path;
     in property <string> empty-text;
+    in property <bool> loading;
 
     init => {
         Theme.reduce-motion = root.reduce-motion;
@@ -46,5 +47,6 @@ export component FilesWindow inherits Window {
         info: root.info;
         path: root.path;
         empty-text: root.empty-text;
+        loading: root.loading;
     }
 }

@@ -557,6 +557,7 @@ impl Iptv {
             Some(s) => {
                 let mut status = row(String::new(), String::new(), icons.get_tv(), 4);
                 if s.updated_at == 0 {
+                    status.busy = self.refreshing;
                     status.label = if self.refreshing {
                         "Getting its channels…"
                     } else {
@@ -593,6 +594,7 @@ impl Iptv {
                 let mut update = row("Update now".into(), String::new(), icons.get_restart(), 3);
                 if self.refreshing {
                     update.value = "Updating…".into();
+                    update.busy = true;
                 }
                 rows.push(update);
                 actions.push(Some(RowAction::Update));

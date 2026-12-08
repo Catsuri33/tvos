@@ -379,13 +379,16 @@ impl Settings {
             })
         };
         let r = rows.info("App", size(|u| u.program));
+        r.busy = usage.is_none();
         r.header = "STORAGE".into();
         r.description = "The app itself.".into();
         let r = rows.info("Local storage", size(|u| u.local));
+        r.busy = usage.is_none();
         r.description =
             "What the app keeps: sign-ins, settings, where you stopped. Kept until the app is removed."
                 .into();
         let r = rows.info("Cache", size(|u| u.cache));
+        r.busy = usage.is_none();
         r.description =
             "What the app can fetch again. TV OS empties it by itself when space runs short."
                 .into();

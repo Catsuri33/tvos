@@ -4,7 +4,7 @@
 // On now scroll away and the guide takes the screen under the top.
 
 import { Theme, Icons } from "@tvos/theme.slint";
-import { Icon, FocusRing } from "@tvos/components.slint";
+import { Icon, FocusRing, ActivityIndicator } from "@tvos/components.slint";
 
 export struct FilterChip {
     label: string,
@@ -196,7 +196,13 @@ export component TvScreen {
         width: self.preferred-width;
         height: 30px;
         spacing: 24px;
-        if root.refreshing: Text {
+        // (With no channels yet, the empty state says it instead.)
+        if root.refreshing && !root.empty: ActivityIndicator {
+            y: (parent.height - self.height) / 2;
+            size: 24px;
+            color: Theme.text-3;
+        }
+        if root.refreshing && !root.empty: Text {
             text: "Updating channels…";
             vertical-alignment: center;
             color: Theme.text-3;
@@ -659,6 +665,10 @@ export component TvScreen {
         width: 1100px;
         spacing: 32px;
         alignment: start;
+        // While channel apps publish, the wait has a moving sign.
+        if root.refreshing && root.empty-action == "": ActivityIndicator {
+            size: 36px;
+        }
         Text {
             text: root.empty-text;
             wrap: word-wrap;

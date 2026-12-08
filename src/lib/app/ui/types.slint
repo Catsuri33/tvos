@@ -14,6 +14,9 @@ export struct SettingRow {
     kind: int,           // see ListRow
     on: bool,
     tone: int,
+    // Something about this row is under way ("Connecting…"): an
+    // ActivityIndicator before its value.
+    busy: bool,
 }
 
 export struct ChoiceRow {

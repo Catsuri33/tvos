@@ -206,6 +206,76 @@ export component SectionHeader inherits Text {
     letter-spacing: 1px;
 }
 
+// Something is under way and how long it takes is unknown: eight dots in a
+// ring, the bright one stepping clockwise ten times a second. Every wait
+// that shows a word like "Connecting…" shows this beside it, so a screen
+// that waits never looks frozen. It steps rather than spins (one redraw
+// per step, of its own square only), and keeps stepping with Reduce
+// motion on: a still indicator reads as a stalled box.
+// `delay`: shown only once the wait has lasted that long, so a wait too
+// short to notice flashes nothing.
+export component ActivityIndicator {
+    in property <length> size: 28px;
+    in property <color> color: Theme.text-2;
+    in property <duration> delay: 0ms;
+    property <bool> late: root.delay <= 0ms;
+    property <int> step: root.late ? mod(floor(animation-tick() / 100ms), 8) : 0;
+    width: root.size;
+    height: root.size;
+    Timer {
+        interval: max(root.delay, 1ms);
+        running: !root.late;
+        triggered => { root.late = true; }
+    }
+    if root.late: Rectangle {
+        for i in 8: Rectangle {
+            // 0 for the bright dot, 7 for the one just ahead of it.
+            property <int> age: mod(root.step - i + 8, 8);
+            width: round(root.size * 0.2 / 1px) * 1px;
+            height: self.width;
+            x: root.size / 2 + root.size * 0.38 * sin(i * 45deg) - self.width / 2;
+            y: root.size / 2 - root.size * 0.38 * cos(i * 45deg) - self.height / 2;
+            border-radius: self.width / 2;
+            background: root.color.with-alpha(1 - self.age * 0.11);
+        }
+    }
+}
+
+// A task's progress as a bar. `value` 0 to 1 when how far it is is known;
+// below 0 when it is under way but how far is unknown (installing after a
+// download, removing): a stretch of the fill sweeps along the track, so
+// the bar never stands still at 100% while work goes on. Switch between
+// the two on the same bar, never to the ring above (one shape per task).
+export component ProgressBar {
+    in property <float> value;
+    in property <color> track: Theme.surface-3;
+    in property <color> fill: Theme.accent;
+    height: 8px;
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.track;
+        clip: true;
+        if root.value >= 0: Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.value, 0, 1);
+            border-radius: self.height / 2;
+            background: root.fill;
+            animate width { duration: Theme.row-scroll; easing: Theme.ease; }
+        }
+        if root.value < 0: Rectangle {
+            // One sweep every 1.4 s, in and out of the ends; with Reduce
+            // motion, four steps that stay inside the track.
+            property <float> t: mod(animation-tick() / 1ms, 1400) / 1400;
+            width: parent.width * 0.3;
+            x: Theme.reduce-motion
+                ? (parent.width - self.width) * floor(self.t * 4) / 3
+                : (parent.width + self.width) * self.t - self.width;
+            border-radius: self.height / 2;
+            background: root.fill;
+        }
+    }
+}
+
 // Settings list row. kind: 0 value + chevron, 1 switch, 2 plain value,
 // 3 action (chevron, danger tint optional), 4 status card.
 export component ListRow {
@@ -221,6 +291,9 @@ export component ListRow {
     in property <bool> on;
     in property <int> tone; // 0 normal, 1 success, 2 warning, 3 danger
     in property <bool> focused;
+    // Under way: an ActivityIndicator before the value, the switch or the
+    // chevron.
+    in property <bool> busy;
     property <bool> card: root.kind == 4;
     property <color> tone-color: root.tone == 1 ? Theme.success : root.tone == 2 ? Theme.warning : root.tone == 3 ? Theme.danger : Theme.text-2;
     property <length> grow: root.focused ? root.width * 0.0075 : 0px;
@@ -292,6 +365,11 @@ export component ListRow {
                 font-weight: root.card ? 500 : 400;
                 wrap: word-wrap;
             }
+        }
+        if root.busy: ActivityIndicator {
+            y: (parent.height - self.height) / 2;
+            size: 24px;
+            color: root.focused ? Theme.on-focus-2 : Theme.text-2;
         }
         if root.kind != 1 && root.kind != 4 && root.value != "": Text {
             text: root.value;

@@ -22,6 +22,7 @@ export component DiscsWindow inherits Window {
     in property <[SettingRow]> rows;
     in property <string> heading;
     in property <string> info;
+    in property <bool> reading;
     in property <string> empty-text;
 
     init => {
@@ -40,6 +41,7 @@ export component DiscsWindow inherits Window {
         rows: root.rows;
         title: root.heading;
         info: root.info;
+        reading: root.reading;
         empty-text: root.empty-text;
     }
 }

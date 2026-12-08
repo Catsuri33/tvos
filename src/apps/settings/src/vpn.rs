@@ -534,6 +534,7 @@ impl Settings {
         let used = s.profiles.iter().find(|p| Some(p.id.as_str()) == active);
         let (value, t, why) = used.map_or(("Off", tone::NORMAL, None), |p| self.vpn_state(&p.id));
         let r = rows.push(RowId::VpnOpen(VpnPage::List), "VPN", value);
+        r.busy = value.ends_with('…');
         r.header = "VPN".into();
         r.icon = icon("lock", ui);
         r.tone = t;
@@ -555,6 +556,7 @@ impl Settings {
         for p in &s.profiles {
             let (value, t, why) = self.vpn_state(&p.id);
             let r = rows.push(RowId::Vpn(p.id.clone()), &p.name, value);
+            r.busy = value.ends_with('…');
             r.header = header.take().unwrap_or_default().into();
             r.icon = icon("lock", ui);
             r.tone = t;
@@ -602,7 +604,7 @@ impl Settings {
             }
             VpnPage::Usb => match &self.vpn.files {
                 None => {
-                    rows.info("Looking for files…", "");
+                    rows.info("Looking for files…", "").busy = true;
                 }
                 Some(files) if files.is_empty() => {
                     rows.info("No configuration found", "").description =
@@ -699,6 +701,7 @@ impl Settings {
         };
         let (value, t, why) = self.vpn_state(id);
         let r = rows.push(RowId::VpnSwitch(id.into()), "Use this VPN", value);
+        r.busy = value.ends_with('…');
         r.kind = kind::SWITCH;
         r.on = self.store.get().vpn_active.as_deref() == Some(id);
         r.description = why

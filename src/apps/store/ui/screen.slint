@@ -5,7 +5,7 @@
 // with what each holds or why it failed, and adds or removes one.
 
 import { Theme, Icons } from "@tvos/theme.slint";
-import { AppTile, Icon, Hint } from "@tvos/components.slint";
+import { AppTile, Icon, Hint, ActivityIndicator, ProgressBar } from "@tvos/components.slint";
 
 export struct CardData {
     name: string,
@@ -39,6 +39,8 @@ export struct RepoRow {
     tone: int,
     // A row that adds one (the last).
     add: bool,
+    // Being read: an ActivityIndicator at its end.
+    busy: bool,
 }
 
 component Pill {
@@ -69,22 +71,6 @@ component Pill {
             font-weight: 600;
             vertical-alignment: center;
         }
-    }
-}
-
-component Progress {
-    in property <float> value;
-    height: 8px;
-    Rectangle {
-        border-radius: 4px;
-        background: Theme.surface-3;
-    }
-    Rectangle {
-        x: 0;
-        width: parent.width * max(0, min(1, root.value));
-        border-radius: 4px;
-        background: Theme.accent;
-        animate width { duration: Theme.row-scroll; easing: Theme.ease; }
     }
 }
 
@@ -176,6 +162,9 @@ export component StoreScreen {
     in property <[CardData]> cards;
     in property <int> focused;
     in property <string> empty-text;
+    // The repositories are being read: `empty-text` says so, after an
+    // ActivityIndicator.
+    in property <bool> loading;
 
     // The page
     in property <string> name;
@@ -188,6 +177,10 @@ export component StoreScreen {
     in property <string> status;
     in property <int> status-tone;
     in property <float> progress;
+    // Under way with no measure of how far (installing a download,
+    // removing): the bar sweeps instead of filling.
+    in property <bool> busy;
+    property <bool> bar: root.progress >= 0 || root.busy;
     in property <[ButtonData]> buttons;
     in property <int> button;
     in property <[image]> shots;
@@ -231,8 +224,13 @@ export component StoreScreen {
             }
         }
 
-        if root.empty-text != "": Text {
+        if root.empty-text != "" && root.loading: ActivityIndicator {
             x: Theme.margin-x;
+            y: root.grid-top + root.card-h + 20px + 2px;
+            size: 30px;
+        }
+        if root.empty-text != "": Text {
+            x: Theme.margin-x + (root.loading ? 30px + 16px : 0px);
             y: root.grid-top + root.card-h + 20px;
             width: 1100px;
             text: root.empty-text;
@@ -406,10 +404,10 @@ export component StoreScreen {
                 focused: root.active && root.button == i;
             }
         }
-        if root.buttons.length == 0 || root.progress >= 0: VerticalLayout {
+        if root.buttons.length == 0 || root.bar: VerticalLayout {
             alignment: start;
             x: parent.right;
-            y: Theme.margin-y + 80px + parent.th - (root.progress >= 0 ? 64px : 40px);
+            y: Theme.margin-y + 80px + parent.th - (root.bar ? 64px : 40px);
             width: min(760px, root.width - self.x - Theme.margin-x);
             spacing: 16px;
             Text {
@@ -420,9 +418,9 @@ export component StoreScreen {
                 font-weight: 600;
                 wrap: word-wrap;
             }
-            if root.progress >= 0: Progress { value: root.progress; }
+            if root.bar: ProgressBar { value: root.busy ? -1 : root.progress; }
         }
-        if root.buttons.length > 0 && root.progress < 0 && root.status != "": Text {
+        if root.buttons.length > 0 && !root.bar && root.status != "": Text {
             x: parent.right;
             y: Theme.margin-y + 80px + parent.th + 24px;
             text: root.status;
@@ -608,6 +606,11 @@ export component StoreScreen {
                 font-family: Theme.ui-font;
                 font-size: 26px;
                 font-weight: 600;
+            }
+            if r.busy: ActivityIndicator {
+                x: parent.width - 28px - self.width;
+                y: (parent.height - self.height) / 2;
+                color: entry.f ? Theme.on-focus-2 : Theme.text-2;
             }
             if r.detail != "": Text {
                 x: r.add ? 80px : 28px;

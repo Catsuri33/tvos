@@ -536,6 +536,8 @@ impl Files {
         ui.set_in_list(self.in_list);
         ui.set_row_index(self.row as i32);
 
+        // Reading the folder, for long enough to notice (200 ms).
+        let mut loading = false;
         let (title, info, empty) = match self.volume() {
             None => (
                 "No drives".to_string(),
@@ -549,7 +551,8 @@ impl Files {
                 } else if let Some(e) = &self.error {
                     format!("This folder couldn't be read: {e}.")
                 } else if let Some((_, since)) = self.loading {
-                    if since.elapsed() > Duration::from_millis(200) { "Loading…".into() } else { String::new() }
+                    loading = since.elapsed() > Duration::from_millis(200);
+                    if loading { "Reading the folder…".into() } else { String::new() }
                 } else if self.path.is_empty() {
                     "This drive is empty.".into()
                 } else {
@@ -574,6 +577,7 @@ impl Files {
         ui.set_info(info.into());
         ui.set_path(path.into());
         ui.set_empty_text(empty.into());
+        ui.set_loading(loading);
 
         // Only the rows near the viewport go to the UI: folders can hold
         // thousands of entries.

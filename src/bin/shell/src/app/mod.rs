@@ -1535,6 +1535,7 @@ impl Shell {
         }
         ui.set_player_video(p.video && screen == Screen::Player);
         ui.set_player_playing(p.state == Some(PlaybackState::Playing));
+        ui.set_player_opening(p.state == Some(PlaybackState::Opening));
         self.sync_player_controls(ui);
 
         let buttons = self.player_buttons();

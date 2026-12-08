@@ -1422,21 +1422,28 @@ impl Store {
             .flatten()
             .filter(|a| a.source != AppSource::System)
             .count();
+        // Nothing read yet: no count rather than "0 apps".
+        let loading = n_apps == 0 && self.repos.iter().any(|r| r.loading);
         ui.set_subtitle(
-            format!(
-                "{}  ·  {n_installed} installed",
-                match n_apps {
-                    1 => "1 app".to_string(),
-                    n => format!("{n} apps"),
-                }
-            )
+            if loading {
+                String::new()
+            } else {
+                format!(
+                    "{}  ·  {n_installed} installed",
+                    match n_apps {
+                        1 => "1 app".to_string(),
+                        n => format!("{n} apps"),
+                    }
+                )
+            }
             .into(),
         );
+        ui.set_loading(loading);
         ui.set_empty_text(
             if n_apps > 0 {
                 String::new()
             } else if self.repos.iter().any(|r| r.loading) {
-                "Loading the repositories…".into()
+                "Reading the repositories…".into()
             } else if let Some(r) = self.repos.iter().find(|r| r.error.is_some()) {
                 format!(
                     "{} can't be read: {}",
@@ -1455,7 +1462,7 @@ impl Store {
             .enumerate()
             .map(|(i, r)| {
                 let (detail, tone) = match (&r.index, &r.error) {
-                    _ if r.loading && r.index.is_none() => ("Loading…".to_string(), 0),
+                    _ if r.loading && r.index.is_none() => ("Reading…".to_string(), 0),
                     (None, Some(e)) => (format!("Can't be read: {e}"), 2),
                     (Some(_), Some(e)) => {
                         (format!("Couldn't refresh ({e}): showing the copy kept"), 2)
@@ -1487,6 +1494,7 @@ impl Store {
                     detail: detail.into(),
                     tone,
                     add: false,
+                    busy: r.loading,
                 }
             })
             .chain(std::iter::once(RepoRow {
@@ -1494,6 +1502,7 @@ impl Store {
                 detail: "owner/repository on GitHub, or an https link to a tvos-repo.toml".into(),
                 tone: 0,
                 add: true,
+                busy: false,
             }))
             .collect();
         update_model(&self.m_repos, rows);
@@ -1649,8 +1658,11 @@ impl Store {
             Screen::Grid | Screen::Repositories => return,
         };
         let mut progress = -1.0;
+        // Under way with nothing to measure: the bar sweeps.
+        let mut busy = false;
         if let Some(j) = self.job.clone() {
             if j.id == id {
+                busy = j.what == Do::Remove || j.done >= j.total;
                 status = match j.what {
                     Do::Remove => "Removing…".into(),
                     _ if j.done >= j.total => "Installing…".into(),
@@ -1680,6 +1692,7 @@ impl Store {
         ui.set_status(status.into());
         ui.set_status_tone(tone);
         ui.set_progress(progress);
+        ui.set_busy(busy);
         update_model(&self.m_shots, shots);
         let buttons: Vec<ButtonData> = self
             .actions()

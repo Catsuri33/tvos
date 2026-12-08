@@ -1,5 +1,5 @@
 import { Theme, Icons } from "@tvos/theme.slint";
-import { Icon, IconButton } from "@tvos/components.slint";
+import { Icon, IconButton, ActivityIndicator } from "@tvos/components.slint";
 import { InfoRow, PanelRow, BarSegment, LiveRow } from "types.slint";
 
 // The player's controls (decision 0026): what plays and its badges at the
@@ -470,6 +470,10 @@ export component PlayerScreen {
     // above the programme, the programme's time line from its start to its
     // end, what is next; a line in the middle while it tunes or can't.
     in property <bool> live;
+    // The title is opening (the player has no picture or sound yet): an
+    // ActivityIndicator in the middle, once the wait is long enough to
+    // notice. Live TV says "Tuning…" with it instead.
+    in property <bool> opening;
     in property <string> live-number;
     in property <string> live-name;
     in property <image> live-logo;
@@ -496,6 +500,14 @@ export component PlayerScreen {
     // The picture takes the place of the title and the buttons.
     property <bool> picture: root.scrubbing && root.has-trick && root.button-focus < 0;
 
+    if root.opening && !root.live: ActivityIndicator {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        size: 64px;
+        color: Theme.text;
+        delay: 400ms;
+    }
+
     // Live TV tuning, or a channel that can't play: said in the middle.
     if root.live && root.live-status != "" && !root.live-guide-open: VerticalLayout {
         y: 400px;
@@ -508,6 +520,13 @@ export component PlayerScreen {
                 data: Icons.alert;
                 color: Theme.warning;
                 size: 56px;
+            }
+        }
+        if !root.live-failed: HorizontalLayout {
+            alignment: center;
+            ActivityIndicator {
+                size: 56px;
+                color: Theme.text;
             }
         }
         Text {

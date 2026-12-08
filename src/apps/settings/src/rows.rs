@@ -343,6 +343,7 @@ impl Settings {
             "Not connected".into()
         };
         let r = rows.info("Status", state);
+        r.busy = d.busy;
         r.header = "DEVICE".into();
         r.tone = if d.connected {
             tone::SUCCESS
@@ -380,6 +381,7 @@ impl Settings {
                 if d.busy { "Connecting…" } else { "" },
             );
             r.kind = kind::ACTION;
+            r.busy = d.busy;
             r.description = "Switch the device on first.".into();
         }
         // What it may use (decision 0021): only the profiles it offers.
@@ -461,6 +463,7 @@ impl Settings {
                 if d.busy { "Pairing…" } else { "" },
             );
             r.icon = bt_device_icon(d, ui);
+            r.busy = d.busy;
             r.description = match d.rssi {
                 Some(dbm) => format!("{} · {}", bt_kind_label(d.kind), signal_label(dbm)),
                 None => bt_kind_label(d.kind).into(),
@@ -480,6 +483,7 @@ impl Settings {
                 ""
             },
         );
+        r.busy = adapter.discovering;
         r.kind = kind::ACTION;
         r.icon = icon("search", ui);
         r.description = "Put the device in pairing mode first: on an Xbox controller, hold the pair button until the logo flashes fast; \
@@ -530,6 +534,7 @@ impl Settings {
             .iter()
             .filter(|d| d.paired && d.connected)
             .count();
+        r.busy = want != adapter.powered;
         r.description = match (want, adapter.powered) {
             (true, false) => "Turning on…".to_string(),
             (false, true) => "Turning off…".into(),
@@ -564,6 +569,7 @@ impl Settings {
                 tone::NORMAL
             };
             r.icon = bt_device_icon(d, ui);
+            r.busy = d.busy;
             r.description = bt_kind_label(d.kind).into();
             if paired == 0 {
                 r.header = "PAIRED DEVICES".into();
@@ -950,6 +956,8 @@ impl Settings {
                 r.on = want;
                 r.header = "WI-FI".into();
                 r.icon = icon("wifi", ui);
+                r.busy = want != w.enabled
+                    || (want && matches!(w.state, WifiState::Connecting { .. }));
                 r.description = match (want, w.enabled, &w.state) {
                     (true, false, _) => "Turning on…".to_string(),
                     (false, true, _) => "Turning off…".into(),
@@ -988,7 +996,7 @@ impl Settings {
                         r.header = "CONNECTION".into();
                         if let Some(i) = wifi_iface {
                             if i.state == LinkState::Configuring {
-                                rows.info("IP address", "Getting an address…");
+                                rows.info("IP address", "Getting an address…").busy = true;
                             } else if i.state == LinkState::Failed {
                                 rows.info("IP address", "No DHCP server answered").tone =
                                     tone::WARNING;
@@ -1010,6 +1018,7 @@ impl Settings {
                         };
                         let r = rows.push(RowId::WifiNetwork(net.ssid.clone()), &net.ssid, value);
                         r.icon = icon("wifi", ui);
+                        r.busy = connecting;
                         r.tone = if net.connected {
                             tone::SUCCESS
                         } else {
@@ -1033,6 +1042,7 @@ impl Settings {
                         if w.scanning { "Searching…" } else { "" },
                     );
                     r.kind = kind::ACTION;
+                    r.busy = w.scanning;
                     r.icon = icon("search", ui);
                     if w.networks.is_empty() {
                         r.header = "NETWORKS".into();
@@ -1070,6 +1080,7 @@ impl Settings {
             r.kind = kind::CARD;
             r.tone = t;
             r.icon = icon("ethernet", ui);
+            r.busy = iface.state == LinkState::Configuring;
             if n == 0 {
                 r.header = "ETHERNET".into();
             }

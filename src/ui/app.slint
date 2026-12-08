@@ -3,7 +3,7 @@
 
 import { Theme, Icons } from "@tvos/theme.slint";
 import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow } from "types.slint";
-import { Icon, Toast, DialogButton, VolumeBar } from "@tvos/components.slint";
+import { Icon, Toast, DialogButton, VolumeBar, ActivityIndicator } from "@tvos/components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
 import { QuickSettingsPanel } from "quick.slint";
@@ -112,6 +112,7 @@ export component AppWindow inherits Window {
     in property <image> player-trick;
     in property <bool> player-has-trick;
     in property <bool> player-playing;
+    in property <bool> player-opening;
     in property <bool> player-controls: true;
     in property <bool> player-video;
     in property <[string]> player-badges;
@@ -254,6 +255,12 @@ export component AppWindow inherits Window {
                         font-size: 26px;
                         font-weight: 600;
                     }
+                    // An app that takes a while to start shows it is starting.
+                    HorizontalLayout {
+                        alignment: center;
+                        padding-top: 8px;
+                        ActivityIndicator { delay: 500ms; }
+                    }
                 }
                 if root.app-has-frame: Image {
                     width: parent.width;
@@ -291,6 +298,7 @@ export component AppWindow inherits Window {
                 trick: root.player-trick;
                 has-trick: root.player-has-trick;
                 playing: root.player-playing;
+                opening: root.player-opening;
                 controls: root.player-controls;
                 badges: root.player-badges;
                 ends-at: root.player-ends-at;
