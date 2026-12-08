@@ -22,16 +22,11 @@ description = "Sign in with the remote or with your phone, browse your films and
 color = "#6B4FC8"
 mono = "Je"
 icon = "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/jellyfin-tile.png"
-screenshots = [
-    "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/docs/screenshots/films.png",
-    "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/docs/screenshots/film.png",
-]
 categories = ["video"]
-# The key DimMarr's release workflow signs with (their cosign.pub). Until
-# the placeholder below is replaced by it, nothing verifies: the App Store
-# lists Jellyfin, and installing it fails with no usable key.
+# The key DimMarr's release workflow signs with (their cosign.pub).
 keys = [{ id = "2026-12", pem = """
 -----BEGIN PUBLIC KEY-----
-REPLACE-WITH-DIMMARR-COSIGN-PUB
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExWgV50u/MeZlQbtULAUqRzUtCcuT
+TXtIx0rJiYfQvIvKpNrubBpAe97uEcEBHhA8tNIUWWms0vGdJmCa67/vsA==
 -----END PUBLIC KEY-----
 """ }]
