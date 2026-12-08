@@ -22,14 +22,14 @@
 #           VM share a segment, so mDNS works between them (Spotify on the
 #           host finds the TV's Connect speaker). The LAN doesn't reach it.
 #           Needs libvirt's "default" network started and virbr0 allowed in
-#           /etc/qemu/bridge.conf. The default in a window.
+#           /etc/qemu/bridge.conf.
 #   host    the host's network (passt): the host's address, routes and DNS,
 #           and every TCP and UDP port the host isn't using forwarded to
 #           it, so the LAN reaches the box at the host's address. No
 #           multicast, so no mDNS.
 #   user    QEMU's private NAT (the guest at 10.0.2.15, nothing reaches
-#           it). The default headless, so the smoke test never takes the
-#           host's ports or its bridge.
+#           it). The default, so a run never takes the host's ports or
+#           its bridge.
 #
 # QEMU_AUDIO=driver picks the host audio backend (qemu-system-x86_64
 # -audiodev help lists them): pipewire in a window, none when headless.
@@ -41,7 +41,7 @@ QMP="${QMP_SOCKET:-$DIR/qmp.sock}"
 
 case "$MODE" in
     headless) DISPLAY_OPTS="-display none"; AUDIO_DRV="${QEMU_AUDIO:-none}"; NET="${NET:-user}" ;;
-    *)        DISPLAY_OPTS="-display gtk,zoom-to-fit=on"; AUDIO_DRV="${QEMU_AUDIO:-pipewire}"; NET="${NET:-bridge}" ;;
+    *)        DISPLAY_OPTS="-display gtk,zoom-to-fit=on"; AUDIO_DRV="${QEMU_AUDIO:-pipewire}"; NET="${NET:-user}" ;;
 esac
 
 case "$NET" in
