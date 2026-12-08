@@ -2,6 +2,7 @@
 name = "tvos-storaged"
 description = "org.tvos.storage.v1: the viewer's drives for sandboxed apps, by handle, as file descriptors (decision 0039)"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

@@ -2,6 +2,7 @@
 name = "tvos-dbus"
 description = "D-Bus helpers shared by the services that talk to iwd, BlueZ and bluez-alsa"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

@@ -4,6 +4,7 @@
 use super::*;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::SigningKey;
+use p256::elliptic_curve::Generate;
 use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey, LineEnding};
 
 pub struct KeyPair {
@@ -13,7 +14,7 @@ pub struct KeyPair {
 impl KeyPair {
     pub fn generate() -> Self {
         Self {
-            key: SigningKey::random(&mut rand_core::OsRng),
+            key: SigningKey::generate(),
         }
     }
 

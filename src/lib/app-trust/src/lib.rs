@@ -253,7 +253,7 @@ pub fn verify(
         Signature::from_der(&der).map_err(|e| Error::Format(format!("signature: {e}")))?;
     // Go's ECDSA (cosign) doesn't make low-S signatures; malleability
     // doesn't matter here, so accept either form.
-    let signature = signature.normalize_s().unwrap_or(signature);
+    let signature = signature.normalize_s();
     let key = keys
         .iter()
         .find(|k| k.key.verify(payload, &signature).is_ok())

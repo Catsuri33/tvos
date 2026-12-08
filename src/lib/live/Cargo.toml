@@ -2,6 +2,7 @@
 name = "tvos-live"
 description = "Live TV: the channels and guides channel providers publish, kept on disk by the shell and read by the TV app"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

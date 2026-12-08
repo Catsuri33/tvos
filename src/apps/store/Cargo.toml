@@ -2,6 +2,7 @@
 name = "tvos-store"
 description = "App Store: the system app that installs, updates and removes apps from repositories"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

@@ -2,6 +2,7 @@
 name = "tvos-settings"
 description = "Persistent user settings, with every default written down"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

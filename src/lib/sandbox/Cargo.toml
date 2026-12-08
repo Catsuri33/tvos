@@ -2,6 +2,7 @@
 name = "tvos-sandbox"
 description = "The app sandbox (decision 0037): an OCI runtime spec from an app manifest, its seccomp profile, Landlock scoping, crun"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

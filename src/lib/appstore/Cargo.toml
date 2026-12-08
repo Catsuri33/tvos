@@ -2,6 +2,7 @@
 name = "tvos-appstore"
 description = "appd's store: verifying, installing, updating and removing OCI apps (decision 0038)"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 
@@ -19,7 +20,7 @@ tvos-app-trust.workspace = true
 tvos-oci.workspace = true
 # The payload: zstd in pure Rust (untrusted input), tar entries checked
 # one by one before mkfs.erofs sees them.
-ruzstd = "0.8"
+ruzstd = "0.9"
 tar = { version = "0.4", default-features = false }
 
 [dev-dependencies]

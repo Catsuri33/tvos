@@ -39,13 +39,18 @@ jobs:
 
       # The Buildroot commit is the submodule's entry in the tree; a new
       # Buildroot starts a new download cache, so old tarballs don't pile up.
+      # The inputs are hashed from git's index, not with hashFiles(): some
+      # files in external/package are symlinks into the Buildroot submodule,
+      # which this job doesn't check out, and hashFiles() fails on them.
       - name: Compute
         id: keys
         run: |
           set -eu
           br=$(git rev-parse --short=12 HEAD:buildroot)
+          inputs=$(git ls-files -s -- external/configs external/package \
+            ':(glob)external/board/*/firmware.list' src/Cargo.lock | sha256sum | cut -c1-64)
           echo "dl-prefix=dl-$br-" >> "$GITHUB_OUTPUT"
-          echo "dl=dl-$br-${{ hashFiles('external/configs/**', 'external/package/**', 'external/board/*/firmware.list', 'src/Cargo.lock') }}" >> "$GITHUB_OUTPUT"
+          echo "dl=dl-$br-$inputs" >> "$GITHUB_OUTPUT"
 
   # One download for the three boards (they share most of it: the
   # toolchain, the kernel, linux-firmware, Rust, the crates), so the cache

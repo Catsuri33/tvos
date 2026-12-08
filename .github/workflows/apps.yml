@@ -18,11 +18,26 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y erofs-utils crun systemd
+          sudo apt-get install -y crun systemd autoconf automake libtool pkg-config uuid-dev
+      # The box's mkfs.erofs (Buildroot's version and hash). Ubuntu's 1.7
+      # can't read --tar=f from a pipe, which the store feeds it.
+      - name: mkfs.erofs
+        run: |
+          set -eu
+          v=1.8.10
+          cd "$RUNNER_TEMP"
+          curl -fsSLo erofs.tar.gz "https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/snapshot/erofs-utils-$v.tar.gz"
+          echo "05eb4edebe11decce6ecb34e98d2f80c8cd283c2f2967d8ba7efd58418570514  erofs.tar.gz" | sha256sum -c
+          tar xzf erofs.tar.gz
+          cd "erofs-utils-$v"
+          ./autogen.sh
+          ./configure --disable-lz4 --disable-lzma --without-selinux
+          make -j"$(nproc)"
+          sudo install -m755 mkfs/mkfs.erofs /usr/local/bin/mkfs.erofs
       - name: Test
         working-directory: src
         env:
-          TVOS_MKFS_EROFS: /usr/bin/mkfs.erofs
+          TVOS_MKFS_EROFS: /usr/local/bin/mkfs.erofs
         run: |
           cargo test --locked \
             -p tvos-app-manifest -p tvos-app-trust -p tvos-oci -p tvos-appstore \

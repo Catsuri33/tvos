@@ -2,6 +2,7 @@
 name = "tvos-http"
 description = "HTTP(S) for TV OS: small requests, and media read by range with read-ahead"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

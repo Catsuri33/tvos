@@ -2,6 +2,7 @@
 name = "tvos-tv"
 description = "Live TV: the system app that shows and plays the channels channel providers publish"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

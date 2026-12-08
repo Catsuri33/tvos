@@ -2,6 +2,7 @@
 name = "tvos-player"
 description = "The player service: the Video Playback API over a socket"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

@@ -2,6 +2,7 @@
 name = "tvos-policy"
 description = "Loads and validates the policy files that define what the box supports"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 

@@ -2,6 +2,7 @@
 name = "tvos-display"
 description = "Owns the display: KMS modes and buffers, EDID parsing, mode policy"
 version.workspace = true
+publish.workspace = true
 edition.workspace = true
 license.workspace = true
 
