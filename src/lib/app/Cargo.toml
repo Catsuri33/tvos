@@ -7,13 +7,15 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-slint = { workspace = true, features = ["renderer-software", "software-renderer-path", "renderer-femtovg"] }
+slint = { workspace = true, features = ["renderer-software", "software-renderer-path", "renderer-femtovg", "unstable-fontique-012"] }
 # Not used directly: loads fontconfig at run time in Slint's font stack
 # instead of linking it. The box ships no fontconfig, so an app linked to
 # it wouldn't start; within this workspace the shell turned it on for
 # everyone, but an app built in its own repository only gets it from here.
 fontique.workspace = true
 png.workspace = true
+# The font for what the design system's don't have, shared by all programs.
+memmap2 = "0.9"
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

@@ -30,6 +30,7 @@
 //! installs the platform that draws for the shell.
 
 pub mod audio;
+pub mod fonts;
 mod gpu;
 pub mod manifest;
 mod platform;

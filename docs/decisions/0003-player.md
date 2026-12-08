@@ -84,6 +84,8 @@ exactly the part we want to own.
   GPU first. The rest (software decoding, HLG or a tone mapping curve
   other than Natural for an SDR TV) is copied and converted by the CPU:
   fine at 1080p, heavy at 2160p.
+- Subtitles have only Inter: Korean, Japanese and Chinese text subtitles
+  need a font in the file (the UI falls back to Noto Sans CJK).
 - HDR video switches the TV to HDR (decision 0013), or is tone-mapped to
   SDR, on the GPU where it can, else the CPU (decision 0012).
 - Sound is decoded to PCM (2, 6 or 8 channels as the output and its

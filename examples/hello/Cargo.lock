@@ -4015,12 +4015,14 @@ dependencies = [
  "fontique",
  "libc",
  "log",
+ "memmap2",
  "png 0.17.16",
  "serde",
  "serde_json",
  "slint",
  "toml 0.8.23",
  "tvos-ipc",
+ "tvos-storage",
 ]
 
 [[package]]
@@ -4039,6 +4041,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tvos-watch",
+]
+
+[[package]]
+name = "tvos-storage"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

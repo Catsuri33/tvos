@@ -1,0 +1,9 @@
+config BR2_PACKAGE_NOTO_SANS_CJK
+	bool "noto-sans-cjk"
+	help
+	  Noto Sans CJK, medium weight: Korean, Japanese and Chinese, which
+	  the UI's own fonts (Inter, Space Grotesk) don't have. One font for
+	  all of them, Chinese characters in their simplified Chinese
+	  shapes. 16 MB (SIL Open Font License).
+
+	  https://github.com/notofonts/noto-cjk

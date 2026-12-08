@@ -1053,6 +1053,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    tvos_app::fonts::load();
     let app = AppWindow::new()?;
     app.show()?;
     let host = Rc::new(KmsHost {

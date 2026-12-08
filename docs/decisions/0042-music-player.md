@@ -68,6 +68,18 @@ one at a time (`PlayerCommand::Probe`) so that its list has names.
 
 ReplayGain is shown, not applied.
 
+## Names in any script
+
+Music made it plain that Inter and Space Grotesk have no Korean, Japanese
+or Chinese: names and lyrics were blank. The image now has Noto Sans CJK
+(one weight, 16 MB, 14 MB more in the image), which the shell and the apps
+built on `tvos-app` fall back to (`tvos_app::fonts`), for Cyrillic, Greek
+and signs (♪) that Space Grotesk lacks too. It is mapped from its file, not
+built into each program. It has one shape for each Chinese character, the
+simplified Chinese one: some Japanese and traditional ones look a little
+foreign. Arabic, Hebrew, Thai and Indic scripts still have no font, nor do
+text subtitles get this one.
+
 ## No gap between pieces
 
 The shell says what follows (`Preload`). The player opens it 15 s before

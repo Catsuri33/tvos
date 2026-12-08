@@ -11,6 +11,8 @@ config BR2_PACKAGE_TVOS
 	select BR2_PACKAGE_DAV1D # AV1 in software
 	# Text subtitles (SRT, ASS, WebVTT) are laid out by libass.
 	select BR2_PACKAGE_LIBASS
+	# Characters the UI's fonts don't have (Korean, Japanese, Chinese).
+	select BR2_PACKAGE_NOTO_SANS_CJK
 	# DVD/Blu-ray (decision 0033): titles, chapters and streams of
 	# DVDs (libdvdread, without libdvdcss) and Blu-rays (libbluray,
 	# which loads libaacs only if it is there: it isn't).

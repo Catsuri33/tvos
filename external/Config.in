@@ -1,6 +1,7 @@
 source "$BR2_EXTERNAL_TVOS_PATH/package/tvos/Config.in"
 source "$BR2_EXTERNAL_TVOS_PATH/package/bluez-btvirt/Config.in"
 source "$BR2_EXTERNAL_TVOS_PATH/package/libldac/Config.in"
+source "$BR2_EXTERNAL_TVOS_PATH/package/noto-sans-cjk/Config.in"
 source "$BR2_EXTERNAL_TVOS_PATH/package/libdvdread-nocss/Config.in"
 source "$BR2_EXTERNAL_TVOS_PATH/package/nvidia-gpu/Config.in"
 source "$BR2_EXTERNAL_TVOS_PATH/package/nv-codec-headers/Config.in"
