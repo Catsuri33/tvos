@@ -6,6 +6,8 @@
 //!   /data/log/boot-<n>/kernel.log   the kernel log (/dev/kmsg, from boot)
 //!   /data/log/boot-<n>/init.log     init's own messages
 //!   /data/log/boot-<n>/<service>.log
+//!   /data/log/boot-<n>/app-<id>.log   a sandboxed app's output (appd,
+//!                                   from `TVOS_LOG_DIR`)
 //!
 //!   /data/log/boot-<n>/drm-trace-<k>.log   what the GPU driver logged around
 //!                                   a failed or busy commit (below)

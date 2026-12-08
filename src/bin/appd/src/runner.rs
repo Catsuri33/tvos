@@ -112,10 +112,12 @@ impl Runner {
         container.write_spec(&spec).map_err(|e| e.to_string())?;
         let _ = container.delete(); // a leftover of a crash
         std::fs::create_dir_all(&self.log_dir).map_err(|e| e.to_string())?;
+        let log_path = self.log_dir.join(format!("app-{}.log", l.id));
+        rotate_log(&log_path);
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(self.log_dir.join(format!("app-{}.log", l.id)))
+            .open(&log_path)
             .map_err(|e| e.to_string())?;
         let child = container.run(log).map_err(|e| format!("crun: {e}"))?;
         let pid = child.id() as i32;
@@ -204,6 +206,18 @@ impl Runner {
 
     pub fn still_unproven(&self, id: &str) -> bool {
         self.with(id, |r| Ok(r.unproven)).unwrap_or(false)
+    }
+}
+
+/// An app's log grows past this, then moves to `app-<id>.log.1` at its next
+/// launch (one older generation kept, as init does for the services): the
+/// log directory may be the data partition (development builds) or the
+/// small /run tmpfs.
+pub const LOG_MAX_BYTES: u64 = 1 << 20;
+
+fn rotate_log(path: &Path) {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() >= LOG_MAX_BYTES) {
+        let _ = std::fs::rename(path, path.with_extension("log.1"));
     }
 }
 

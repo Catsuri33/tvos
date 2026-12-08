@@ -139,7 +139,11 @@ fn main() {
         runner: Arc::new(runner::Runner {
             crun: a.crun.clone(),
             run_root: a.run.clone(),
-            log_dir: PathBuf::from("/run/log"),
+            // init's choice: this boot's /data/log directory on a
+            // development build, so a failed app can be read off the stick.
+            log_dir: std::env::var_os("TVOS_LOG_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/run/log")),
             running: Mutex::new(Default::default()),
         }),
         worker: worker::Worker {

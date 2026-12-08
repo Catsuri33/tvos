@@ -14,7 +14,7 @@ freezes it with `crun pause`. What systemd would have given is done by
 hand, and is small: crun creates the app's cgroup itself
 (`linux.cgroupsPath = /tvos/apps/<id>`), init mounts cgroup2 on
 `/sys/fs/cgroup` and enables the `memory pids cpu` controllers for
-`/tvos`. Logs go to `/run/log/app-<id>.log`, rotated like a service's.
+`/tvos`. Logs go to `app-<id>.log` in init's log directory (`TVOS_LOG_DIR`: `/run/log`, or `/data/log/boot-<n>` on a development build), moved to `.log.1` at launch past 1 MiB.
 
 **The container** (from section 4.3 of the plan, unchanged unless said):
 
