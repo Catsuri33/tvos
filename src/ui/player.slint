@@ -92,6 +92,9 @@ component ListPanel inherits Popover {
                     padding-right: 20px;
                     spacing: 14px;
                     Text {
+                        // A long name leaves room for what it is.
+                        max-width: 400px;
+                        overflow: elide;
                         text: r.label;
                         vertical-alignment: center;
                         color: focused ? Theme.ground : Theme.text;
