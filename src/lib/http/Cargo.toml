@@ -7,8 +7,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-# rustls with ring and the Mozilla roots compiled in: the box ships no CA
-# bundle, and FFmpeg is built without network (decision 0024).
+# rustls with ring and the Mozilla roots compiled in, not the image's CA
+# bundle (which appd's registry client needs); FFmpeg is built without
+# network (decision 0024).
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 # Only to tell a refused certificate from no answer; the version ureq uses.
 rustls = { version = "0.23", default-features = false }

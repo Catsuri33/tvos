@@ -45,6 +45,10 @@ BR2_PACKAGE_LIBSECCOMP=y
 BR2_PACKAGE_LIBCAP=y
 BR2_PACKAGE_EROFS_UTILS=y
 BR2_PACKAGE_HOST_EROFS_UTILS=y
+# The Mozilla CA bundle (/etc/ssl/certs): appd pulls apps from registries
+# with oci-client, whose reqwest trusts only the system's roots, and
+# oci-client 0.18 panics building a client without them.
+BR2_PACKAGE_CA_CERTIFICATES=y
 
 # Time zones, for Settings > System > Time zone (decision 0035). No zone of
 # its own: post-build.sh points /etc/localtime to what the shell chose.
