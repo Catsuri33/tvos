@@ -44,3 +44,9 @@ fn a_blu_ray_with_play_focused() {
     let p = render("bluray", "disc-demo right");
     assert_eq!(pixel(&p, PLAY_ROW.0, PLAY_ROW.1), [0xFF, 0xFF, 0xFF]);
 }
+
+#[test]
+fn an_audio_cd_plays_from_the_track_chosen() {
+    let p = render("cd", "cd-demo right");
+    assert_eq!(pixel(&p, PLAY_ROW.0, PLAY_ROW.1), [0xFF, 0xFF, 0xFF]);
+}

@@ -577,6 +577,11 @@ impl Pipeline {
         i
     }
 
+    /// The source the sound comes from: its tags and cover art.
+    pub(super) fn music(&self) -> &Media {
+        &self.parts[self.audio.unwrap_or(0)].media
+    }
+
     // ---------------------------------------------------------- reading --
 
     /// The next frame, from the source that is behind.

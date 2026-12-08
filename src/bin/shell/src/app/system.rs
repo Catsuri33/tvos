@@ -367,9 +367,20 @@ impl Shell {
     pub(super) fn volumes_changed(&mut self, volumes: Vec<Volume>) {
         let name = |v: &Volume| match &v.label {
             Some(l) => l.clone(),
+            None if matches!(v.state, VolumeState::AudioCd { .. }) => "An audio CD".into(),
             None if v.optical => "A disc".into(),
             None => "A drive".into(),
         };
+        let gone: Vec<Volume> = self
+            .volumes
+            .iter()
+            .flatten()
+            .filter(|o| !volumes.iter().any(|v| v.id == o.id))
+            .cloned()
+            .collect();
+        for v in &gone {
+            self.music_volume_gone(v);
+        }
         if let Some(old) = &self.volumes {
             // One stick can carry several partitions: one toast for all.
             let names = |v: Vec<String>| match v.len() {

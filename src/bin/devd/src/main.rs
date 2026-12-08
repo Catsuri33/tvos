@@ -46,6 +46,9 @@ fn eject(
     subs: &Publisher,
     id: &str,
 ) -> DevEvent {
+    // Music may be playing from it behind another screen: the shell stops
+    // it (`Storage::eject` gives it a moment).
+    subs.publish(&DevEvent::Ejecting { id: id.to_string() });
     let mut storage = storage.lock().unwrap();
     let error = storage.eject(id).err();
     if let Some(e) = &error {

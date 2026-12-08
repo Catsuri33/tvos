@@ -3078,6 +3078,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "matte-cdda"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+]
+
+[[package]]
 name = "matte-cecd"
 version = "0.2.0"
 dependencies = [
@@ -3104,6 +3112,7 @@ version = "0.2.0"
 dependencies = [
  "libc",
  "log",
+ "matte-cdda",
  "matte-ipc",
  "matte-policy",
 ]
@@ -3122,8 +3131,10 @@ dependencies = [
  "log",
  "matte-app",
  "matte-app-build",
+ "matte-cdda",
  "matte-disc",
  "matte-ipc",
+ "matte-lookup",
  "matte-media",
  "png 0.17.16",
  "slint",
@@ -3252,6 +3263,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "matte-lookup"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "log",
+ "matte-cdda",
+ "matte-http",
+ "matte-ipc",
+ "matte-media",
+ "matte-settings",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "matte-media"
 version = "0.2.0"
 dependencies = [
@@ -3305,10 +3332,12 @@ dependencies = [
  "libc",
  "log",
  "matte-av",
+ "matte-cdda",
  "matte-disc",
  "matte-display",
  "matte-http",
  "matte-ipc",
+ "matte-lookup",
  "matte-media",
  "matte-policy",
  "matte-settings",
@@ -3412,6 +3441,7 @@ dependencies = [
  "matte-app",
  "matte-app-build",
  "matte-app-manifest",
+ "matte-cdda",
  "matte-display",
  "matte-gl",
  "matte-input",

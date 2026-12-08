@@ -7,6 +7,8 @@
 pub mod cadence;
 pub mod clock;
 pub mod lang;
+pub mod lyrics;
+pub mod tags;
 pub mod video;
 
 pub use cadence::Cadence;

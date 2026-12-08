@@ -106,6 +106,31 @@ impl Nav {
             Action::Pause => return vec![Effect::Pause],
             _ => {}
         }
+        if let Some(line) = self.player_lyrics {
+            return match action {
+                Action::Up | Action::Down => {
+                    match step(line, c.lyrics, if action == Action::Up { -1 } else { 1 }) {
+                        Some(i) => {
+                            self.player_lyrics = Some(i);
+                            vec![Effect::Moved]
+                        }
+                        None if action == Action::Down => {
+                            self.player_lyrics = None;
+                            vec![Effect::Moved]
+                        }
+                        None => vec![],
+                    }
+                }
+                Action::Ok => vec![Effect::PlayerPick(PlayerButton::Lyrics, line)],
+                Action::Back | Action::Menu => {
+                    self.player_lyrics = None;
+                    vec![Effect::Moved]
+                }
+                Action::Tracks => vec![Effect::PlayerPanel(PlayerButton::Lyrics)],
+                Action::Stop => vec![Effect::StopPlayback],
+                _ => vec![],
+            };
+        }
         let neighbour = |b: PlayerButton, d: i32| {
             let i = c.player_buttons.iter().position(|x| *x == b)?;
             step(i, c.player_buttons.len(), d).map(|n| c.player_buttons[n])
@@ -123,8 +148,13 @@ impl Nav {
                 Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => {
                     vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
                 }
+                // The words of music are its lyrics.
+                Action::Tracks if c.player_buttons.contains(&PlayerButton::Lyrics) => {
+                    vec![Effect::PlayerPanel(PlayerButton::Lyrics)]
+                }
                 Action::Ok if c.scrubbing => vec![Effect::ScrubCommit],
                 Action::Back if c.scrubbing => vec![Effect::ScrubCancel],
+                Action::Back if c.music => vec![Effect::LeavePlayer],
                 Action::Back if c.player_controls => vec![Effect::HideControls],
                 Action::Back | Action::Stop => vec![Effect::StopPlayback],
                 Action::Ok => vec![Effect::PlayPause],
@@ -144,12 +174,17 @@ impl Nav {
                         None => vec![],
                     }
                 }
+                Action::Up if c.lyrics > 0 => vec![Effect::LyricsFocus],
                 Action::Ok => vec![Effect::PlayerPanel(b)],
                 Action::Info if c.player_buttons.contains(&PlayerButton::Info) => {
                     vec![Effect::PlayerPanel(PlayerButton::Info)]
                 }
                 Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => {
                     vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
+                }
+                // The words of music are its lyrics.
+                Action::Tracks if c.player_buttons.contains(&PlayerButton::Lyrics) => {
+                    vec![Effect::PlayerPanel(PlayerButton::Lyrics)]
                 }
                 Action::Back if c.player_controls => {
                     self.player_button = None;
@@ -185,10 +220,10 @@ impl Nav {
             }
             Action::Left | Action::Right => {
                 match neighbour(b, if action == Action::Left { -1 } else { 1 }) {
-                    // Go to live has no panel: its button, panels closed.
-                    Some(PlayerButton::Live) => {
+                    // One without a panel: its button, panels closed.
+                    Some(n) if !n.has_panel() => {
                         self.close_player_panel();
-                        self.player_button = Some(PlayerButton::Live);
+                        self.player_button = Some(n);
                         vec![Effect::Moved]
                     }
                     Some(n) => vec![Effect::PlayerPanel(n)],

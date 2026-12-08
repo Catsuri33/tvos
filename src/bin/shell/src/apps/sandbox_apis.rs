@@ -14,11 +14,12 @@
 //! files for the app.
 
 use matte_api::rpc::Fault;
-use matte_api::{content, player};
+use matte_api::{content, music, player};
 use matte_ipc::app::{
-    Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, PlayAbout, PlayAudio, PlayRequest,
-    PlaySubtitle, SkipRange, TrickplayImage,
+    Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, MusicItem, MusicRequest,
+    PlayAbout, PlayAudio, PlayRequest, PlaySubtitle, SkipRange, TrickplayImage,
 };
+use matte_ipc::MusicTags;
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::io::Read;
@@ -157,11 +158,8 @@ fn short(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
-fn too_much(what: &str, max: usize) -> Fault {
-    Fault::new(
-        player::ERROR_TOO_MUCH,
-        serde_json::json!({ "what": what, "max": max }),
-    )
+fn too_much(error: &str, what: &str, max: usize) -> Fault {
+    Fault::new(error, serde_json::json!({ "what": what, "max": max }))
 }
 
 fn bad_picture(error: &str, path: &str, reason: String) -> Fault {
@@ -193,18 +191,18 @@ fn header_allowed(name: &str) -> bool {
         .contains(&name.to_ascii_lowercase().as_str())
 }
 
-/// A `Play` call, as the shell's player request.
-/// An http(s) URL the player may fetch, trimmed; else `BadUrl`.
-fn http_url(url: &str) -> Result<String, Fault> {
+/// An address the player may open: http or https, nothing on the box;
+/// trimmed, else `error`.
+fn web_url<'a>(url: &'a str, error: &str) -> Result<&'a str, Fault> {
     let url = url.trim();
     let scheme_ok = url.starts_with("https://") || url.starts_with("http://");
     if !scheme_ok || url.len() > 4096 || url.contains(char::is_control) || url.contains(' ') {
         return Err(Fault::new(
-            player::ERROR_BAD_URL,
+            error,
             serde_json::json!({ "reason": "an http or https URL" }),
         ));
     }
-    Ok(url.to_string())
+    Ok(url)
 }
 
 /// A language code as the player reads it ("en", "pt-BR"), or nothing.
@@ -216,26 +214,109 @@ fn language(l: Option<String>) -> Option<String> {
     })
 }
 
+fn web_headers(
+    headers: Option<Vec<player::Header>>,
+    bad_url: &str,
+    too_many: &str,
+) -> Result<Vec<(String, String)>, Fault> {
+    let headers = headers.unwrap_or_default();
+    if headers.len() > player::MAX_HEADERS {
+        return Err(too_much(too_many, "headers", player::MAX_HEADERS));
+    }
+    headers
+        .into_iter()
+        .map(|h| {
+            if !header_allowed(&h.name) || h.value.len() > 8192 || h.value.contains(['\r', '\n']) {
+                return Err(Fault::new(
+                    bad_url,
+                    serde_json::json!({ "reason": format!("header {} isn't allowed", short(&h.name, 64)) }),
+                ));
+            }
+            Ok((h.name, h.value))
+        })
+        .collect()
+}
+
+/// A music `Play` call, as the shell's request.
+pub fn music_request(p: music::Play, pics: &mut Pictures) -> Result<MusicRequest, Fault> {
+    if p.items.len() > music::MAX_ITEMS {
+        return Err(too_much(music::ERROR_TOO_MUCH, "items", music::MAX_ITEMS));
+    }
+    let headers = web_headers(p.headers, music::ERROR_BAD_URL, music::ERROR_TOO_MUCH)?;
+    let names = |v: Option<Vec<String>>| -> Vec<String> {
+        v.unwrap_or_default()
+            .iter()
+            .take(16)
+            .map(|n| short(n, 128))
+            .filter(|n| !n.is_empty())
+            .collect()
+    };
+    let text = |s: Option<String>| short(&s.unwrap_or_default(), MAX_TEXT);
+    let items = p
+        .items
+        .into_iter()
+        .map(|i| {
+            let url = web_url(&i.url, music::ERROR_BAD_URL)?.to_string();
+            let cover = i
+                .cover
+                .map(|c| {
+                    pics.import(&c)
+                        .map_err(|reason| bad_picture(music::ERROR_BAD_PICTURE, &c, reason))
+                })
+                .transpose()?;
+            Ok(MusicItem {
+                url,
+                headers: headers.clone(),
+                tags: MusicTags {
+                    title: text(i.title),
+                    artists: names(i.artists),
+                    album: text(i.album),
+                    album_artist: text(i.album_artist),
+                    track: i
+                        .track
+                        .and_then(|t| u32::try_from(t).ok())
+                        .filter(|t| *t > 0),
+                    date: short(&i.date.unwrap_or_default(), 32),
+                    genres: names(i.genres),
+                    ..Default::default()
+                },
+                cover,
+                duration_ms: non_negative(i.duration_ms.unwrap_or(0)),
+            })
+        })
+        .collect::<Result<_, Fault>>()?;
+    Ok(MusicRequest {
+        items,
+        start: non_negative(p.start.unwrap_or(0)) as usize,
+        start_ms: non_negative(p.start_ms.unwrap_or(0)),
+    })
+}
+
+/// A `Play` call, as the shell's player request.
 pub fn play_request(p: player::Play, pics: &mut Pictures) -> Result<PlayRequest, Fault> {
-    let url = http_url(&p.url)?;
-    let url = url.as_str();
+    let url = web_url(&p.url, player::ERROR_BAD_URL)?;
+    let headers = web_headers(p.headers, player::ERROR_BAD_URL, player::ERROR_TOO_MUCH)?;
     let audio = p.audio.unwrap_or_default();
     if audio.len() > player::MAX_AUDIO {
-        return Err(too_much("audio", player::MAX_AUDIO));
+        return Err(too_much(player::ERROR_TOO_MUCH, "audio", player::MAX_AUDIO));
     }
     let subtitles = p.subtitles.unwrap_or_default();
     if subtitles.len() > player::MAX_SUBTITLES {
-        return Err(too_much("subtitles", player::MAX_SUBTITLES));
+        return Err(too_much(
+            player::ERROR_TOO_MUCH,
+            "subtitles",
+            player::MAX_SUBTITLES,
+        ));
     }
     let skip = p.skip.unwrap_or_default();
     if skip.len() > player::MAX_SKIP {
-        return Err(too_much("skip", player::MAX_SKIP));
+        return Err(too_much(player::ERROR_TOO_MUCH, "skip", player::MAX_SKIP));
     }
     let audio = audio
         .into_iter()
         .map(|a| {
             Ok(PlayAudio {
-                url: http_url(&a.url)?,
+                url: web_url(&a.url, player::ERROR_BAD_URL)?.to_string(),
                 language: language(a.language),
                 name: short(&a.name.unwrap_or_default(), 100),
                 default: a.default.unwrap_or(false),
@@ -246,7 +327,7 @@ pub fn play_request(p: player::Play, pics: &mut Pictures) -> Result<PlayRequest,
         .into_iter()
         .map(|t| {
             Ok(PlaySubtitle {
-                url: http_url(&t.url)?,
+                url: web_url(&t.url, player::ERROR_BAD_URL)?.to_string(),
                 language: language(t.language),
                 name: short(&t.name.unwrap_or_default(), 100),
                 default: t.default.unwrap_or(false),
@@ -264,27 +345,21 @@ pub fn play_request(p: player::Play, pics: &mut Pictures) -> Result<PlayRequest,
             label: short(&r.label.unwrap_or_default(), 64),
         })
         .collect();
-    let headers = p.headers.unwrap_or_default();
-    if headers.len() > player::MAX_HEADERS {
-        return Err(too_much("headers", player::MAX_HEADERS));
-    }
-    let mut out_headers = Vec::new();
-    for h in headers {
-        if !header_allowed(&h.name) || h.value.len() > 8192 || h.value.contains(['\r', '\n']) {
-            return Err(Fault::new(
-                player::ERROR_BAD_URL,
-                serde_json::json!({ "reason": format!("header {} isn't allowed", short(&h.name, 64)) }),
-            ));
-        }
-        out_headers.push((h.name, h.value));
-    }
     let chapters = p.chapters.unwrap_or_default();
     if chapters.len() > player::MAX_CHAPTERS {
-        return Err(too_much("chapters", player::MAX_CHAPTERS));
+        return Err(too_much(
+            player::ERROR_TOO_MUCH,
+            "chapters",
+            player::MAX_CHAPTERS,
+        ));
     }
     let trickplay = p.trickplay.unwrap_or_default();
     if trickplay.len() > player::MAX_TRICKPLAY {
-        return Err(too_much("trickplay", player::MAX_TRICKPLAY));
+        return Err(too_much(
+            player::ERROR_TOO_MUCH,
+            "trickplay",
+            player::MAX_TRICKPLAY,
+        ));
     }
     let picture = |pics: &mut Pictures, path: &str| {
         pics.import(path)
@@ -348,7 +423,7 @@ pub fn play_request(p: player::Play, pics: &mut Pictures) -> Result<PlayRequest,
         title: short(&p.title, MAX_TEXT),
         subtitle: short(&p.subtitle.unwrap_or_default(), MAX_TEXT),
         start_ms: non_negative(p.start_ms.unwrap_or(0)),
-        headers: out_headers,
+        headers,
         about,
         chapters: chapters
             .into_iter()
@@ -630,6 +705,55 @@ mod tests {
             play_request(p, &mut pics).unwrap_err().error,
             player::ERROR_TOO_MUCH
         );
+    }
+
+    #[test]
+    fn music_is_http_only_bounded_and_copies_its_covers() {
+        let (app, out) = setup("music");
+        let mut pics = Pictures::new(&app, &out, 8);
+        let item = |url: &str| music::Item {
+            url: url.into(),
+            title: Some("One\n".into()),
+            artists: Some(vec!["A".into(), "".into()]),
+            cover: Some("/data/posters/a.jpg".into()),
+            ..Default::default()
+        };
+        let play = |items| music::Play {
+            items,
+            start: Some(-3),
+            headers: Some(vec![music::Header {
+                name: "X-Token".into(),
+                value: "secret".into(),
+            }]),
+            ..Default::default()
+        };
+        let r = music_request(
+            play(vec![item("https://h/1"), item("http://h/2")]),
+            &mut pics,
+        )
+        .unwrap();
+        assert_eq!((r.items.len(), r.start), (2, 0));
+        let i = &r.items[1];
+        assert_eq!((i.tags.title.as_str(), i.tags.artists.len()), ("One", 1));
+        assert_eq!(i.headers, [("X-Token".to_string(), "secret".to_string())]);
+        assert!(i.cover.as_ref().unwrap().starts_with(out.to_str().unwrap()));
+        for url in [
+            "file:///etc/shadow",
+            "cdda:///dev/sr0?track=1",
+            "/data/a.mp3",
+        ] {
+            // Wherever it is in the list.
+            let e =
+                music_request(play(vec![item("https://h/1"), item(url)]), &mut pics).unwrap_err();
+            assert_eq!(e.error, music::ERROR_BAD_URL, "{url}");
+        }
+        let many = vec![item("https://h/1"); music::MAX_ITEMS + 1];
+        let e = music_request(play(many), &mut pics).unwrap_err();
+        assert_eq!(e.error, music::ERROR_TOO_MUCH);
+        let mut linked = item("https://h/1");
+        linked.cover = Some("/data/link.jpg".into());
+        let e = music_request(play(vec![linked]), &mut pics).unwrap_err();
+        assert_eq!(e.error, music::ERROR_BAD_PICTURE);
     }
 
     #[test]

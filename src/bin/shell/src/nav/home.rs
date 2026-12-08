@@ -7,6 +7,17 @@ impl Nav {
         use HomeZone::*;
         let moved = vec![Effect::Moved];
         match (self.home_zone, action) {
+            (Top, Action::Left) if c.music && self.home_top == TOP_QUICK => {
+                self.home_top = TOP_MUSIC;
+                moved
+            }
+            (Top, Action::Left | Action::Right) if self.home_top == TOP_MUSIC => {
+                if action == Action::Left {
+                    return vec![];
+                }
+                self.home_top = TOP_QUICK;
+                moved
+            }
             (Top, Action::Left | Action::Right) => {
                 let d = if action == Action::Left { -1 } else { 1 };
                 match step(self.home_top, TOP_COUNT, d) {
@@ -39,6 +50,7 @@ impl Nav {
             (Featured, Action::Ok) => vec![Effect::Watch],
             (Top, Action::Ok) => match self.home_top {
                 TOP_SETTINGS => vec![Effect::OpenUri("settings:")],
+                TOP_MUSIC => vec![Effect::OpenPlayer],
                 _ => {
                     self.open_quick();
                     moved

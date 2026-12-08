@@ -25,6 +25,8 @@
 "46" = "pause"
 "48" = "rewind"
 "49" = "fast-forward"
+"4b" = "next"        # Forward
+"4c" = "previous"    # Backward
 "51" = "tracks"      # Sub Picture
 "53" = "guide"       # Electronic Program Guide
 "60" = "play"        # Play Function

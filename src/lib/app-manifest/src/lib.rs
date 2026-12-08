@@ -35,6 +35,7 @@ pub const SERVED_APIS: &[(&str, u32)] = &[
     ("player", 1),
     ("content", 1),
     ("notify", 1),
+    ("music", 1),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +139,7 @@ pub enum Api {
     /// `org.matte.apps.v1`, with the `apps.install` permission (decision
     /// 0060). Served by appd itself.
     Apps,
+    Music,
 }
 
 impl Api {
@@ -150,6 +152,7 @@ impl Api {
             Api::Content => "content",
             Api::Notify => "notify",
             Api::Apps => "apps",
+            Api::Music => "music",
         }
     }
 
@@ -188,15 +191,15 @@ impl Manifest {
     }
 
     /// The API sockets the app gets: `ui` and `lifecycle` always, `storage`
-    /// with a shared-storage permission, `player`, `content` and `notify`
-    /// when `min_api` names them (decision 0040), `apps` with
-    /// `apps.install` (decision 0060).
+    /// with a shared-storage permission, `player`, `content`, `notify`
+    /// (decision 0040) and `music` (0061) when `min_api` names them, `apps`
+    /// with `apps.install` (decision 0060).
     pub fn apis(&self) -> Vec<Api> {
         let mut v = vec![Api::Ui, Api::Lifecycle];
         if self.media_access() != Access::None {
             v.push(Api::Storage);
         }
-        for a in [Api::Player, Api::Content, Api::Notify] {
+        for a in [Api::Player, Api::Content, Api::Notify, Api::Music] {
             if self.min_api.contains_key(a.name()) {
                 v.push(a);
             }
