@@ -10,7 +10,10 @@ pub mod rpc;
 pub mod wire;
 
 pub mod appd;
+pub mod content;
 pub mod lifecycle;
+pub mod notify;
+pub mod player;
 pub mod service;
 pub mod storage;
 pub mod ui;

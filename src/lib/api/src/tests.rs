@@ -48,10 +48,152 @@ fn every_idl_names_its_interface_and_parses() {
         (idl::STORAGE, storage::INTERFACE),
         (idl::APPD, appd::INTERFACE),
         (idl::SERVICE, service::INTERFACE),
+        (idl::PLAYER, player::INTERFACE),
+        (idl::CONTENT, content::INTERFACE),
+        (idl::NOTIFY, notify::INTERFACE),
     ] {
         let i = idl::parse(text);
         assert_eq!(i.name, name);
         assert!(!i.methods.is_empty());
+    }
+}
+
+#[test]
+fn player_content_notify_match_their_idls() {
+    {
+        use player::*;
+        let i = idl::parse(idl::PLAYER);
+        let full = Play {
+            url: "u".into(),
+            title: "t".into(),
+            subtitle: Some("s".into()),
+            start_ms: Some(1),
+            headers: Some(vec![Header {
+                name: "a".into(),
+                value: "b".into(),
+            }]),
+            about: Some(About {
+                title: Some("x".into()),
+                year: Some(1),
+                runtime_min: Some(1),
+                score: Some(1.0),
+                rating: Some("r".into()),
+                genres: Some(vec![]),
+                overview: Some("o".into()),
+                credits: Some(vec![Credit {
+                    role: "r".into(),
+                    name: "n".into(),
+                }]),
+                poster: Some("/data/p.jpg".into()),
+            }),
+            chapters: Some(vec![Chapter {
+                title: None,
+                start_ms: 0,
+            }]),
+            trickplay: Some(vec![Trickplay {
+                start_ms: 0,
+                picture: "/data/t.jpg".into(),
+                crop: Some(vec![0, 0, 1, 1]),
+            }]),
+        };
+        check_method(&i, PLAY, &full, &Empty {});
+        let a = full.about.clone().unwrap();
+        assert_eq!(keys(&a), set(i.type_fields("About").unwrap()));
+        assert_eq!(
+            keys(&a.credits.unwrap()[0]),
+            set(i.type_fields("Credit").unwrap())
+        );
+        assert_eq!(
+            keys(&full.headers.unwrap()[0]),
+            set(i.type_fields("Header").unwrap())
+        );
+        assert_eq!(
+            keys(&full.chapters.unwrap()[0]),
+            set(i.type_fields("Chapter").unwrap())
+        );
+        assert_eq!(
+            keys(&full.trickplay.unwrap()[0]),
+            set(i.type_fields("Trickplay").unwrap())
+        );
+        let ev = Event {
+            kind: EventKind::Ended,
+            url: "u".into(),
+            position_ms: 0,
+            duration_ms: 0,
+            paused: Some(false),
+            finished: Some(true),
+            error: Some("e".into()),
+        };
+        check_method(&i, EVENTS, &Empty {}, &ev);
+        for e in [
+            ERROR_NOT_ON_SCREEN,
+            ERROR_BAD_URL,
+            ERROR_BAD_PICTURE,
+            ERROR_TOO_MUCH,
+            ERROR_ALREADY_LISTENING,
+        ] {
+            check_error(&i, e);
+        }
+        assert_eq!(i.methods.len(), 2);
+    }
+    {
+        use content::*;
+        let i = idl::parse(idl::CONTENT);
+        let item = Item {
+            id: "i".into(),
+            title: "t".into(),
+            subtitle: Some("s".into()),
+            uri: "u".into(),
+            picture: Some("/data/p".into()),
+            progress: Some(0.5),
+            featured: Some(Featured {
+                kind: FeaturedKind::Movie,
+                year: 2000,
+                genres: Some(vec![]),
+                runtime_min: Some(1),
+                seasons: Some(1),
+                rating: Some("r".into()),
+                overview: "o".into(),
+                backdrop: "/data/b".into(),
+                logo: Some("/data/l".into()),
+            }),
+        };
+        assert_eq!(keys(&item), set(i.type_fields("Item").unwrap()));
+        assert_eq!(
+            keys(item.featured.as_ref().unwrap()),
+            set(i.type_fields("Featured").unwrap())
+        );
+        let p = Publish {
+            id: "c".into(),
+            kind: Kind::ContinueWatching,
+            title: Some("t".into()),
+            items: vec![item],
+        };
+        assert_eq!(serde_json::to_value(p.kind).unwrap(), "continue_watching");
+        check_method(&i, PUBLISH, &p, &Empty {});
+        check_method(&i, UNPUBLISH, &Unpublish { id: "c".into() }, &Empty {});
+        for e in [ERROR_REFUSED, ERROR_BAD_PICTURE] {
+            check_error(&i, e);
+        }
+        assert_eq!(i.methods.len(), 2);
+    }
+    {
+        use notify::*;
+        let i = idl::parse(idl::NOTIFY);
+        check_method(
+            &i,
+            NOTIFY,
+            &Notify {
+                text: "t".into(),
+                tone: Tone::Info,
+                history: false,
+            },
+            &Empty {},
+        );
+        for e in [ERROR_TOO_LONG, ERROR_TOO_OFTEN] {
+            check_error(&i, e);
+        }
+        assert_eq!(i.methods.len(), 1);
     }
 }
 
@@ -317,6 +459,7 @@ fn appd_matches_its_idl() {
         },
         &Empty {},
     );
+    check_method(&i, CHANGES, &Empty {}, &Id { id: "a".into() });
     for e in [
         ERROR_NO_SUCH_APP,
         ERROR_NOT_VERIFIED,
@@ -328,7 +471,7 @@ fn appd_matches_its_idl() {
     ] {
         check_error(&i, e);
     }
-    assert_eq!(i.methods.len(), 13);
+    assert_eq!(i.methods.len(), 14);
 }
 
 fn pair() -> (Connection, Connection) {
