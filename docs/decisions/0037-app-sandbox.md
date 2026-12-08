@@ -90,3 +90,13 @@ missing, prints the optional ones.
 **Why crun.** C, small (one binary, ~400 KB), in Buildroot, cgroup v2
 and seccomp through libseccomp, `pause`/`resume`. youki would be Rust but
 isn't in Buildroot and brings more weight.
+
+**Addendum (phase 5): DNS.** An app with `network` needs the box's DNS
+servers. netd writes them to `/run/dns/resolv.conf`, a folder holding
+nothing else (the host's `/etc/resolv.conf` links there); the sandbox
+mounts `/run/dns` read-only at the same path with the `network`
+permission, and every payload gets `/etc/resolv.conf` as a link to it at
+conversion (a payload can't bring its own). A file bind mount wouldn't do:
+netd replaces the file by renaming, which a bind mount of the old one
+would never see. Certificates are the app's own (no `/etc/ssl` from the
+host): bundle the roots (`webpki-roots`) or a `cert.pem` in the payload.

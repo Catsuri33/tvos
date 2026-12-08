@@ -13,7 +13,7 @@
 //!   (100 vs 600) and its DNS servers are the ones written.
 //! - VPN: a WireGuard tunnel over the preferred link (see vpn.rs). Its DNS
 //!   servers, if it has any, replace the link's while it works.
-//! - DNS servers from DHCP are written to /run/resolv.conf (the read-only
+//! - DNS servers from DHCP are written to /run/dns/resolv.conf (the read-only
 //!   root links /etc/resolv.conf there).
 //!
 //! Only with `--manage` does netd change anything. Without it (desktop
@@ -50,7 +50,7 @@ pub struct State {
     /// status, so a poll that started before the failure can't erase it.
     wifi_error: Option<WifiError>,
     /// DNS servers per interface from its lease; the preferred link's go
-    /// to /run/resolv.conf.
+    /// to /run/dns/resolv.conf.
     dns: Vec<(String, LinkKind, Vec<Ipv4Addr>)>,
     /// The VPN's DNS servers while it works: used instead.
     vpn_dns: Vec<Ipv4Addr>,
@@ -487,14 +487,21 @@ fn renew(iface: &str, mac: [u8; 6], lease: &dhcp::Lease, phase: dhcp::Phase) -> 
     }
 }
 
+/// Where the DNS servers go: a folder of its own, so sandboxed apps with
+/// the network permission get it (read-only) and nothing else of /run
+/// (decision 0037). /etc/resolv.conf links here, on the host and in every
+/// app's payload.
+pub const RESOLV: &str = "/run/dns/resolv.conf";
+
 fn write_resolv(dns: &[Ipv4Addr]) {
     let text: String = dns.iter().map(|d| format!("nameserver {d}\n")).collect();
-    let tmp = "/run/resolv.conf.tmp";
-    if std::fs::write(tmp, text)
-        .and_then(|_| std::fs::rename(tmp, "/run/resolv.conf"))
+    let tmp = "/run/dns/resolv.conf.tmp";
+    if std::fs::create_dir_all("/run/dns")
+        .and_then(|_| std::fs::write(tmp, text))
+        .and_then(|_| std::fs::rename(tmp, RESOLV))
         .is_err()
     {
-        log::warn!("cannot write /run/resolv.conf");
+        log::warn!("cannot write {RESOLV}");
     }
 }
 

@@ -6,7 +6,7 @@ TARGET_DIR="$1"
 # Writable state lives on /data and /run; the root is read-only squashfs.
 mkdir -p "$TARGET_DIR/data" "$TARGET_DIR/run" "$TARGET_DIR/tmp" \
          "$TARGET_DIR/proc" "$TARGET_DIR/sys" "$TARGET_DIR/dev"
-ln -sfn ../run/resolv.conf "$TARGET_DIR/etc/resolv.conf"
+ln -sfn ../run/dns/resolv.conf "$TARGET_DIR/etc/resolv.conf"
 # /var/run is where D-Bus clients (iwd, netd) look for the system bus.
 mkdir -p "$TARGET_DIR/var"
 ln -sfn ../run "$TARGET_DIR/var/run"

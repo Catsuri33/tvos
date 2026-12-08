@@ -31,6 +31,10 @@ pub struct Input<'a> {
 
 /// Where in the container (decision 0037).
 pub const SOCKET_DIR: &str = "/run/tvos";
+/// The host's DNS servers: netd's folder, nothing else in it, mounted
+/// read-only (same path inside) with the `network` permission. Every
+/// payload's `/etc/resolv.conf` links to `resolv.conf` in it.
+pub const DNS_DIR: &str = "/run/dns";
 pub const TMP_BYTES: u64 = 64 * 1024 * 1024;
 
 pub fn cgroup_path(id: &str) -> String {
@@ -85,6 +89,9 @@ pub fn generate(i: &Input) -> Value {
         bind(&i.data, "/data", &["rw"]),
         bind(&i.cache, "/cache", &["rw"]),
     ];
+    if m.network() {
+        mounts.push(bind(Path::new(DNS_DIR), DNS_DIR, &["ro"]));
+    }
     for api in m.apis() {
         let name = api.name();
         mounts.push(bind(

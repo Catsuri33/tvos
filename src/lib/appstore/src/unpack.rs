@@ -28,6 +28,11 @@ impl Default for Limits {
     }
 }
 
+/// Every payload's `/etc/resolv.conf`: a link to the host's DNS servers.
+/// A payload can't bring its own.
+pub const RESOLV_CONF: &str = "etc/resolv.conf";
+const RESOLV_TARGET: &str = "/run/dns/resolv.conf";
+
 /// Top-level folders the sandbox mounts over (decision 0037): the system
 /// adds them empty; a payload can't bring its own.
 pub const RESERVED: &[&str] = &["data", "cache", "tmp", "proc", "dev", "run", "sys", ".tvos"];
@@ -83,7 +88,7 @@ pub fn clean_path(raw: &[u8]) -> Option<String> {
     if parts.is_empty() {
         return Some(String::new()); // the root itself
     }
-    if RESERVED.contains(&parts[0]) {
+    if RESERVED.contains(&parts[0]) || parts.join("/") == RESOLV_CONF {
         return None;
     }
     Some(parts.join("/"))
@@ -128,6 +133,20 @@ pub fn convert(blob: impl Read, out: impl Write, limits: Limits) -> Result<Stats
         )?;
         seen.insert((*d).to_string());
     }
+    // The host's DNS servers, there with the network permission (the
+    // sandbox mounts its folder, decision 0037).
+    w.append_data(
+        &mut header(tar::EntryType::Directory, 0o755, 0),
+        "etc",
+        std::io::empty(),
+    )?;
+    w.append_link(
+        &mut header(tar::EntryType::Symlink, 0o777, 0),
+        RESOLV_CONF,
+        RESOLV_TARGET,
+    )?;
+    seen.insert("etc".into());
+    seen.insert(RESOLV_CONF.into());
 
     let entries = archive
         .entries()
@@ -300,7 +319,19 @@ mod tests {
         for d in RESERVED {
             assert_eq!(find(d).1, tar::EntryType::Directory);
         }
+        assert_eq!(find(RESOLV_CONF).1, tar::EntryType::Symlink);
         assert!(e.iter().all(|x| x.3 == 0));
+    }
+
+    /// `/etc/resolv.conf` is the system's link; the rest of `/etc` is the
+    /// app's.
+    #[test]
+    fn resolv_conf_is_the_systems() {
+        let blob = tar_of(|b| file(b, "etc/resolv.conf", 0o644, b"nameserver 6.6.6.6"));
+        assert!(run(&blob).is_err());
+        let blob = tar_of(|b| file(b, "etc/ssl/cert.pem", 0o644, b"pem"));
+        let out = run(&blob).unwrap();
+        assert!(entries(&out).iter().any(|x| x.0 == "etc/ssl/cert.pem"));
     }
 
     #[test]

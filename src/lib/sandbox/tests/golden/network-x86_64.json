@@ -582,6 +582,18 @@
       "type": "bind"
     },
     {
+      "destination": "/run/dns",
+      "options": [
+        "rbind",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "ro"
+      ],
+      "source": "/run/dns",
+      "type": "bind"
+    },
+    {
       "destination": "/run/tvos/ui.sock",
       "options": [
         "rbind",

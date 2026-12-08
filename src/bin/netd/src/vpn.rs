@@ -950,7 +950,7 @@ mod tests {
                 .unwrap()
                 .success()
         };
-        let resolv = || std::fs::read_to_string("/run/resolv.conf").unwrap_or_default();
+        let resolv = || std::fs::read_to_string(crate::RESOLV).unwrap_or_default();
         let shared = Shared::default();
         let id = save(&dir(), "Test", &env("VPN_CONF")).unwrap();
         {

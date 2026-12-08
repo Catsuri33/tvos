@@ -185,9 +185,20 @@ fn spec_invariants() {
             "/run",
             "/data",
             "/cache",
+            "/run/dns",
             "/run/tvos/ui.sock",
             "/run/tvos/lifecycle.sock"
         ]
+    );
+    let dns = s["mounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["destination"] == "/run/dns")
+        .unwrap();
+    assert!(
+        dns["options"].as_array().unwrap().contains(&"ro".into()),
+        "DNS read-only"
     );
     // No storage socket without the permission; one with it.
     let m2 = manifest(r#""storage.shared.media:rw""#, "x86_64");
@@ -197,6 +208,12 @@ fn spec_invariants() {
         .unwrap()
         .iter()
         .any(|m| m["destination"] == "/run/tvos/storage.sock"));
+    // The DNS servers only with the network permission.
+    assert!(!s2["mounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["destination"] == "/run/dns"));
     // Bind mounts never allow exec or devices.
     for mnt in s["mounts"].as_array().unwrap() {
         if mnt["type"] == "bind" {

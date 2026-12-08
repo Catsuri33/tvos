@@ -23,10 +23,10 @@ use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
-use tvos_api::rpc::{self, CallError, Reply};
-use tvos_api::{lifecycle, storage, ui, Connection, Empty};
 pub use tvos_api::notify::Tone;
+use tvos_api::rpc::{self, CallError, Reply};
 pub use tvos_api::{content, player};
+use tvos_api::{lifecycle, storage, ui, Connection, Empty};
 
 pub use tvos_api::storage::{Entry, Kind};
 pub use tvos_api::ui::Rect;
@@ -143,6 +143,21 @@ impl App {
 
     pub fn next_event(&self) -> Option<Event> {
         self.events.recv().ok()
+    }
+
+    /// The next event if one comes within `timeout`: for an event loop that
+    /// also runs timers and animations (Slint's). `Err(Disconnected)`: the
+    /// system is gone.
+    pub fn next_event_timeout(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<Event, std::sync::mpsc::RecvTimeoutError> {
+        self.events.recv_timeout(timeout)
+    }
+
+    /// An event already waiting, without blocking.
+    pub fn try_next_event(&self) -> Option<Event> {
+        self.events.try_recv().ok()
     }
 
     fn lc<P: serde::Serialize>(&self, method: &str, p: &P) -> Result<(), Error> {
