@@ -1,0 +1,71 @@
+# Raspberry Pi 4 board
+
+For the Raspberry Pi 4 Model B (any memory size), the Pi 400 and the Compute
+Module 4. Booted by the Pi's own firmware from the SD card or a USB drive;
+no bootloader of ours. Raspberry Pi's kernel, not mainline
+([decision 0042](../../../docs/decisions/0042-raspberry-pi-4.md)).
+
+```sh
+just image rpi4                  # output/rpi4/images/disk.img
+just flash rpi4 /dev/sdX         # write it to an SD card or USB drive
+```
+
+Development variant, for when something doesn't work:
+
+```sh
+just image rpi4-dev              # output/rpi4-dev/images/disk.img
+just flash rpi4-dev /dev/sdX
+```
+
+It has a root shell on the serial console (GPIO 14 TX, GPIO 15 RX, ground on
+pin 6: `ttyS0`, 115200 8N1, 3.3 V, no password; the kernel log goes there
+too), shows the kernel and every service's log on screen, and keeps each
+boot's logs on the card's data partition (`log/boot-N/`, as on the PC
+boards: `just hw-logs` copies them with the card plugged into a PC).
+
+## The disk
+
+GPT, three partitions: `boot` (FAT, 64 MiB: the VideoCore firmware
+`start4.elf` and `fixup4.dat`, [`config.txt`](config.txt), the kernel
+`Image`, the device trees of the Pi 4, Pi 400 and CM4, and the
+`vc4-kms-v3d-pi4` overlay), `rootfs` (squashfs, read-only) and `data` (ext4,
+settings and apps). The Pi 4's bootloader reads GPT; a board that has never had its EEPROM
+updated may need that first (Raspberry Pi Imager, "Bootloader").
+
+The kernel's command line is built in (`CONFIG_CMDLINE_FORCE`): there is no
+`cmdline.txt`, and what the firmware adds to the command line (among it
+`cgroup_disable=memory`, which would break the app sandbox's limits) is
+ignored.
+
+## What works, what doesn't
+
+Built and configured, not yet run on hardware:
+
+| | |
+| --- | --- |
+| Display | Both HDMI ports through vc4 (KMS), up to 4Kp60 on HDMI 0 (`hdmi_enable_4kp60`). The UI draws on the CPU, as on every board. |
+| Sound | HDMI audio (vc4), the 3.5 mm jack (`snd_bcm2835`, through the firmware), USB audio, Bluetooth A2DP. |
+| HDMI-CEC | Built into vc4: `/dev/cec0` (HDMI 0) and `/dev/cec1` (HDMI 1). No adapter needed. |
+| Network | Gigabit Ethernet (GENET), Wi-Fi (CYW43455, `brcmfmac`), firmware built into the kernel. |
+| Bluetooth | The same chip, on the PL011 UART (`hci_uart`, BCM protocol). |
+| Storage | The SD card, USB drives (the VL805 USB 3 controller, whose firmware the kernel has the VideoCore load). |
+| Video decoding | **CPU only for now.** The kernel has both hardware decoders (HEVC: `rpi-hevc-dec`, H.264: `bcm2835-codec`); the player doesn't use them yet. Until it does, 1080p H.264 plays, HEVC and 4K won't keep up. |
+
+App Store apps are built per architecture: one published for `x86_64` only
+(Jellyfin, Encore so far) isn't offered here.
+
+QEMU's `raspi4b` machine has no PCIe (so no USB) and no HDMI: it can only
+show the kernel starting.
+
+## Kernel
+
+`raspberrypi/linux`, branch `rpi-7.3.y`, pinned to a commit in
+[`tvos_rpi4_defconfig`](../../configs/tvos_rpi4_defconfig). Configured
+like the other boards: `tinyconfig`, then
+[`board/common/linux.fragment`](../common/linux.fragment), then
+[`linux.fragment`](linux.fragment), firmware from
+[`firmware.list`](firmware.list). After moving the pin:
+
+```sh
+just kernel-config rpi4          # regenerates linux.config from the pinned tarball
+```

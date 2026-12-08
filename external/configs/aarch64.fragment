@@ -1,0 +1,11 @@
+# The 64-bit Arm boards (Raspberry Pi 4): their toolchain and kernel image.
+# Between common.fragment and the board's defconfig (tools/configure.sh),
+# for a defconfig that says BR2_aarch64=y. The board picks its CPU and its
+# kernel source.
+
+BR2_aarch64=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN_AARCH64_GLIBC_STABLE=y
+
+# The plain Image: arm64 kernels don't decompress themselves, and the
+# boards' firmware loads it as it is.
+BR2_LINUX_KERNEL_IMAGE=y

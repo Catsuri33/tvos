@@ -41,8 +41,8 @@ screenshots: build
     src/target/debug/tvos-settings --headless --script \
       "tv net-demo audio-demo apps-demo shot:shots/settings-display.png left down down down down right shot:shots/settings-apps.png"
 
-# Configure a board's Buildroot output directory: qemu, amd, intel, or a
-# development variant (amd-dev, intel-dev).
+# Configure a board's Buildroot output directory: qemu, amd, intel, rpi4, or
+# a development variant (amd-dev, intel-dev, rpi4-dev).
 configure board="qemu":
     tools/configure.sh {{board}}
 
@@ -58,7 +58,8 @@ image board="qemu":
     base="{{board}}"; base="${base%-dev}"
     cfg=output/{{board}}/tvos.defconfig
     if [ ! -f output/{{board}}/.config ] || [ ! -f "$cfg" ] || \
-       [ -n "$(find external/configs/common.fragment external/configs/dev.fragment "external/configs/tvos_${base}_defconfig" \
+       [ -n "$(find external/configs/common.fragment external/configs/x86.fragment external/configs/aarch64.fragment \
+               external/configs/dev.fragment "external/configs/tvos_${base}_defconfig" \
                external/package/*/Config.in buildroot/Makefile -newer "$cfg" 2>/dev/null)" ]; then
         just configure {{board}}
     fi
@@ -69,14 +70,24 @@ image-userspace board="qemu":
     make -C output/{{board}} tvos-rebuild all
 
 # Regenerate a board's full kernel config from its fragments, with a clean
-# copy of the kernel Buildroot downloaded (its build trees aren't clean).
+# copy of the kernel Buildroot downloaded (its build trees aren't clean):
+# the board's pinned tarball (rpi4: Raspberry Pi's kernel), or the latest
+# mainline one.
 kernel-config board="qemu":
     #!/bin/sh
     set -eu
-    tarball=$(ls dl/linux/linux-[0-9]*.tar.xz buildroot/dl/linux/linux-[0-9]*.tar.xz 2>/dev/null | sort -V | tail -1)
+    pinned=$(sed -n 's|^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=".*/\(linux-[^/"]*\)"$|\1|p' "external/configs/tvos_{{board}}_defconfig")
+    if [ -n "$pinned" ]; then
+        tarball=$(ls "dl/linux/$pinned" "buildroot/dl/linux/$pinned" 2>/dev/null | head -1)
+    else
+        tarball=$(ls dl/linux/linux-[0-9]*.tar.xz buildroot/dl/linux/linux-[0-9]*.tar.xz 2>/dev/null | sort -V | tail -1)
+    fi
     [ -n "$tarball" ] || { echo "no kernel tarball: build an image first"; exit 1; }
-    src="output/kernel-src/$(basename "$tarball" .tar.xz)"
+    name=$(basename "$tarball"); name=${name%.tar.*}
+    src="output/kernel-src/$name"
     [ -d "$src" ] || { mkdir -p output/kernel-src; tar -xf "$tarball" -C output/kernel-src; }
+    # A GitHub tarball unpacks to <repo>-<commit>, not to its own name.
+    [ -d "$src" ] || src=$(ls -d output/kernel-src/*-"${name#linux-}" | head -1)
     tools/kernel-config.sh {{board}} "$src"
 
 # Boot the QEMU image in a window.

@@ -137,4 +137,7 @@ Stated plainly so nothing pretends otherwise:
   sandboxed yet (decisions 0022, 0028, 0029).
 * **UI sounds.**
 * **Updates** (A/B with RAUC or SWUpdate).
+* **Hardware decoding on the Raspberry Pi 4.** The `rpi4` board's kernel
+  has its HEVC and H.264 decoders; the player still decodes on the CPU
+  there (decision 0042). Not run on hardware yet.
 * **Raspberry Pi 5 target.** Only the board notes exist.

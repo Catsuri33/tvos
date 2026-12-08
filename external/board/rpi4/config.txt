@@ -1,0 +1,29 @@
+# The Raspberry Pi 4's firmware settings (start4.elf reads this from the
+# boot partition). Everything else is the kernel's: its command line is
+# built in (board/rpi4/linux.fragment), so there is no cmdline.txt.
+
+# A 64-bit kernel, the plain Image Buildroot builds.
+arm_64bit=1
+kernel=Image
+
+# The firmware picks the device tree by model (bcm2711-rpi-4-b.dtb,
+# bcm2711-rpi-400.dtb, bcm2711-rpi-cm4.dtb). KMS: the kernel's vc4 driver
+# owns HDMI and its audio; the overlay also sizes the contiguous memory
+# the display and the decoders use. The firmware sets up no display of its
+# own.
+dtoverlay=vc4-kms-v3d-pi4
+disable_fw_kms_setup=1
+disable_overscan=1
+disable_splash=1
+# 4K at 60 Hz on HDMI 0 (raises the core clock).
+hdmi_enable_4kp60=1
+# No camera or DSI display probing: not a TV's.
+camera_auto_detect=0
+display_auto_detect=0
+
+# The analog jack (snd_bcm2835).
+dtparam=audio=on
+
+# The serial console on GPIO 14/15 (mini UART): its clock held steady.
+enable_uart=1
+boot_delay=0

@@ -57,14 +57,17 @@ don't include the artwork shown above: Home has a plain background.
 | --- | --- | --- |
 | `intel` | Intel integrated graphics, Skylake (2015) to Meteor Lake / Arrow Lake | GPU (VA-API) |
 | `amd` | Ryzen with a Radeon 780M; other GPUs need their firmware added | CPU |
+| `rpi4` | Raspberry Pi 4, Pi 400, Compute Module 4 (SD card or USB drive) | CPU for now |
 | `qemu` | Virtual machine | CPU |
 
 Wi-Fi works only on the `intel` board, with an Intel AX200, AX201, AX210 or
 AX211 card; so does that card's Bluetooth. The `amd` board has no Wi-Fi driver
 and no built-in Bluetooth firmware: use Ethernet.
 The [Intel board notes](external/board/intel/README.md) list what is and
-isn't covered. Raspberry Pi 5 is planned; only
-[notes](external/board/rpi5/README.md) exist.
+isn't covered. The `rpi4` board has Wi-Fi, Bluetooth and HDMI-CEC built in
+but hasn't run on hardware yet; its kernel has the Pi's hardware decoders,
+which the player doesn't use yet ([notes](external/board/rpi4/README.md)).
+Raspberry Pi 5 is planned; only [notes](external/board/rpi5/README.md) exist.
 
 TV OS runs from the USB stick and installs nothing on the PC's internal disk,
 but it mounts the partitions it can read there, read-only, and shows them in
@@ -203,14 +206,14 @@ just run-qemu           # boot it in a window
 just smoke              # boot it headless, drive it with keys, check it
 just libvirt            # install it as a VM in virt-manager
 
-just image intel        # or amd
+just image intel        # or amd, rpi4
 just efi-test intel     # boot it under UEFI in QEMU (no GPU there)
 just flash intel /dev/sdX
 ```
 
-`just image intel-dev` and `amd-dev` build development variants, with logs on
-screen and kept on the stick. They and the QEMU image have a root shell on
-the serial port; `intel` and `amd` release images have no shell at all.
+`just image intel-dev`, `amd-dev` and `rpi4-dev` build development variants,
+with logs on screen and kept on the stick. They and the QEMU image have a
+root shell on the serial port; the release images have no shell at all.
 
 Pushing a tag builds every board's image and attaches it to a
 [release](.github/workflows/release.yml).

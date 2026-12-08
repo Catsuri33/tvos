@@ -52,8 +52,8 @@ jobs:
           echo "dl-prefix=dl-$br-" >> "$GITHUB_OUTPUT"
           echo "dl=dl-$br-$inputs" >> "$GITHUB_OUTPUT"
 
-  # One download for the three boards (they share most of it: the
-  # toolchain, the kernel, linux-firmware, Rust, the crates), so the cache
+  # One download for every board (they share most of it: linux-firmware,
+  # Rust, the crates; the x86 boards also the toolchain and the kernel), so the cache
   # holds one copy. Runs on main only, and only when the inputs changed.
   download:
     name: Download sources
@@ -102,7 +102,7 @@ jobs:
         if: steps.exact.outputs.cache-hit != 'true'
         run: |
           set -eu
-          for board in intel amd qemu; do
+          for board in intel amd rpi4 qemu; do
             tools/configure.sh "$board"
             make -C "output/$board" source
           done
@@ -140,7 +140,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [intel, amd, qemu]
+        board: [intel, amd, rpi4, qemu]
     env:
       BR2_DL_DIR: ${{ github.workspace }}/dl
       BR2_CCACHE_DIR: ${{ github.workspace }}/ccache

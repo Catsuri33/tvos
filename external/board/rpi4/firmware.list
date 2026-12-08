@@ -1,0 +1,21 @@
+# Firmware built into the Raspberry Pi 4 kernel: tools/kernel-config.sh
+# turns this list into CONFIG_EXTRA_FIRMWARE. The image ships no
+# /lib/firmware (board/common/post-fakeroot.sh), so a file not listed here
+# can't load. The VideoCore's own firmware (start4.elf) is on the boot
+# partition, not here.
+#
+# Wi-Fi: the CYW43455 (brcmfmac43455-sdio), from LibreELEC's
+# brcmfmac_sdio-firmware-rpi. The driver asks for the board's name first
+# (brcmfmac43455-sdio.raspberrypi,4-model-b.bin), then these: the generic
+# names cover the Pi 4, Pi 400 and CM4 alike, with the same NVRAM file.
+brcm/brcmfmac43455-sdio.bin
+brcm/brcmfmac43455-sdio.txt
+brcm/brcmfmac43455-sdio.clm_blob
+# Regulatory database (wireless-regdb), so channels and power follow the
+# country the access point announces.
+regulatory.db
+regulatory.db.p7s
+
+# Bluetooth: the same chip's patch file (btbcm asks for the board's name
+# first, then this one).
+brcm/BCM4345C0.hcd

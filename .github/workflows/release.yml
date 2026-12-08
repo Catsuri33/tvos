@@ -4,6 +4,8 @@
 #   intel, amd  disk.img (EFI system partition, squashfs root, data), xz
 #               compressed: write it to a USB stick or a disk with
 #               `xz -d` then tools/flash.sh.
+#   rpi4        disk.img (the Pi's boot partition, squashfs root, data),
+#               the same way, to an SD card or a USB drive.
 #   qemu        bzImage, rootfs.squashfs, data.ext4, the EDID firmware
 #               and run-qemu.sh, in a tar.zst: unpack and run run-qemu.sh.
 #
