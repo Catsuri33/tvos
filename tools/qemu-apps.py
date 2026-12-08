@@ -63,7 +63,9 @@ qemu = subprocess.Popen([os.path.join(IMAGES, "run-qemu.sh"), "headless"],
 
 
 def sh(cmd, done, timeout=60):
-    """Run a command on the serial shell; True once `done` is printed."""
+    """Run a command on the serial shell; True once `done` is printed.
+    The command's own echo must not match: write markers as `echo
+    'ab''cd'` in `cmd` and wait for "abcd"."""
     at = mark()
     qemu.stdin.write(("\n" + cmd + "\n").encode())
     qemu.stdin.flush()
@@ -85,23 +87,23 @@ try:
     r = q.cmd("device_add", driver="usb-storage", id="apps0", drive="apps")
     check("error" not in r, "sample apps disk attached")
     ok, _ = sh("for i in 1 2 3 4 5; do [ -b /dev/sda ] && break; sleep 1; done; "
-               f"mkdir -p /run/apps && dd if=/dev/sda bs=512 count={(size + 511) // 512} 2>/dev/null | tar -x -C /run/apps && echo apps-copied", "apps-copied", 30)
+               f"mkdir -p /run/apps && dd if=/dev/sda bs=512 count={(size + 511) // 512} 2>/dev/null | tar -x -C /run/apps && echo 'app''s-copied'", "apps-copied", 30)
     check(ok, "sample apps copied into the guest")
 
     for name, app in [("oci-hello", "dev.tvos.ocihello"), ("oci-escape", "dev.tvos.escape")]:
-        ok, at = sh(f"tvos-appctl install oci:/run/apps/{name}:1.0.0 --repo /run/apps/tvos-repo.toml; echo install-rc-$?", "install-rc-", 90)
+        ok, at = sh(f"tvos-appctl install oci:/run/apps/{name}:1.0.0 --repo /run/apps/tvos-repo.toml; echo 'ins''tall-rc-'$?", "install-rc-", 90)
         text = serial_text()[at:]
         check("install-rc-0" in text, f"{app} installed ({text.strip().splitlines()[-2] if ok else 'timeout'})")
-    ok, at = sh("tvos-appctl list; echo list-done", "list-done", 10)
+    ok, at = sh("tvos-appctl list; echo 'lis''t-done'", "list-done", 10)
     text = serial_text()[at:]
     check(re.search(r"dev\.tvos\.ocihello\s+1\.0\.0\s+sandboxed", text) is not None, "appd lists OCI Hello as sandboxed")
     check(re.search(r"tvos\.files\s+\S+\s+system", text) is not None, "appd lists the system apps as system")
     ok, at = sh("dd if=/data/appd/apps/dev.tvos.escape/current/payload.erofs of=/dev/null bs=4k count=1 2>&1; "
-                "echo x >> /data/appd/apps/dev.tvos.escape/current/payload.erofs; echo verity-write-rc-$?", "verity-write-rc-", 10)
+                "echo x >> /data/appd/apps/dev.tvos.escape/current/payload.erofs; echo 'ver''ity-write-rc-'$?", "verity-write-rc-", 10)
     check("verity-write-rc-1" in serial_text()[at:], "the payload can't be written (fs-verity)")
 
     # 3. The escape probes, in their container.
-    ok, at = sh("tvos-appctl launch dev.tvos.escape; sleep 4; tvos-appctl logs dev.tvos.escape; echo logs-done", "logs-done", 40)
+    ok, at = sh("tvos-appctl launch dev.tvos.escape; sleep 4; tvos-appctl logs dev.tvos.escape; echo 'log''s-done'", "logs-done", 40)
     text = serial_text()[at:]
     for line in text.splitlines():
         if line.startswith(("FAIL", "known", "info")):
@@ -128,10 +130,10 @@ try:
     q.key("esc")
     check(wait_re(r"apps: dev\.tvos\.ocihello (exit status 0|exited)", 10, at), "Back closed it, and it exited cleanly")
     q.shot("apps-03-back-home")
-    ok, at = sh("tvos-appctl logs dev.tvos.ocihello | tail -5; echo hello-logs", "hello-logs", 10)
+    ok, at = sh("tvos-appctl logs dev.tvos.ocihello | tail -5; echo 'hel''lo-logs'", "hello-logs", 10)
 
     # 5. Sockets an app on the host network could reach.
-    ok, at = sh("sh /run/apps/audit-sockets.sh; echo audit-rc-$?", "audit-rc-", 10)
+    ok, at = sh("ALLOWED_UDP=67 sh /run/apps/audit-sockets.sh; echo 'aud''it-rc-'$?", "audit-rc-", 10)
     text = serial_text()[at:]
     for line in text.splitlines():
         if line.startswith("FAIL"):

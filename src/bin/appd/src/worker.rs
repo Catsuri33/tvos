@@ -141,7 +141,7 @@ pub fn main(mkfs: &str) -> ! {
                 "--all-root",
                 "--quiet",
                 "/proc/self/fd/3",
-                "/dev/stdin",
+                "/proc/self/fd/0",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -169,6 +169,16 @@ pub fn main(mkfs: &str) -> ! {
         );
         let out = child.wait_with_output()?;
         drop(image);
+        // mkfs.erofs stopping early shows here as a broken pipe: its own
+        // message says why.
+        if !out.status.success() {
+            return Err(Error::Payload(format!(
+                "mkfs.erofs ({}): {}{}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim(),
+                String::from_utf8_lossy(&out.stdout).trim()
+            )));
+        }
         let stats = r?;
         if !out.status.success() {
             return Err(Error::Payload(format!(

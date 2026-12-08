@@ -280,7 +280,7 @@ HOST = os.path.join(IMAGES, "..", "host", "sbin")
 DATA = os.path.join(OUT, "data.ext4")
 with open(DATA, "wb") as f:
     f.truncate(64 * 1024 * 1024)
-subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", "-O", "verity,quota,project", DATA], check=True)
+subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", "-b", "4096", "-O", "verity,quota,project", DATA], check=True)
 
 if os.path.exists(QMP):
     os.remove(QMP)

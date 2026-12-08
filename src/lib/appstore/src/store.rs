@@ -46,7 +46,7 @@ impl Converter for MkfsErofs {
         let mut child = Command::new(&self.mkfs)
             .args(["--tar=f", "-T0", "--all-root", "--quiet"])
             .arg(image)
-            .arg("/dev/stdin")
+            .arg("/proc/self/fd/0")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

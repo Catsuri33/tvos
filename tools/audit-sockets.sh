@@ -5,8 +5,11 @@
 #
 #   sh /usr/share/tvos/audit-sockets.sh      (or pipe this file to sh)
 set -eu
-# Expected: nothing on TCP/UDP but DHCP's client, and no abstract sockets.
-ALLOWED_UDP="68"
+# Expected: no abstract sockets, no TCP listener, and on UDP only DHCP's
+# client (68) and WireGuard (51820: the kernel's, every packet
+# authenticated). ALLOWED_UDP adds ports (the QEMU image's Wi-Fi testbed
+# runs a DHCP server on 67).
+ALLOWED_UDP="68 51820 ${ALLOWED_UDP:-}"
 bad=0
 # /proc/net/unix: path column; '@' starts an abstract name. Listening = 01.
 awk 'NR > 1 && $6 == "01" && $8 ~ /^@/ { print $8 }' /proc/net/unix | sort -u | while read -r s; do

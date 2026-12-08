@@ -52,10 +52,17 @@ struct FsXattr {
 /// every page read is checked.
 pub fn enable_verity(path: &Path) -> io::Result<()> {
     let f = File::open(path)?;
+    // The Merkle tree's block can't be larger than the filesystem's (a
+    // small ext4 has 1 KiB blocks) nor than a page.
+    let mut sfs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatfs(f.as_raw_fd(), &mut sfs) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let block_size = (sfs.f_bsize as u32).clamp(1024, 4096);
     let arg = EnableArg {
         version: 1,
         hash_algorithm: FS_VERITY_HASH_ALG_SHA256,
-        block_size: 4096,
+        block_size,
         salt_size: 0,
         salt_ptr: 0,
         sig_size: 0,

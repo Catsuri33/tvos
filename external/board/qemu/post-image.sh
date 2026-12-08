@@ -7,7 +7,7 @@ BINARIES_DIR="${BINARIES_DIR:?}"
 # settings survive rebuilds; delete it to reset the box.
 if [ ! -f "$BINARIES_DIR/data.ext4" ]; then
     dd if=/dev/zero of="$BINARIES_DIR/data.ext4" bs=1M count=64 status=none
-    "$HOST_DIR/sbin/mkfs.ext4" -q -L data -O verity,quota,project "$BINARIES_DIR/data.ext4"
+    "$HOST_DIR/sbin/mkfs.ext4" -q -L data -b 4096 -O verity,quota,project "$BINARIES_DIR/data.ext4"
 fi
 
 install -m 0755 "$BR2_EXTERNAL_TVOS_PATH/board/qemu/run-qemu.sh" "$BINARIES_DIR/run-qemu.sh"
