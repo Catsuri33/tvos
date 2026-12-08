@@ -182,6 +182,8 @@ pub struct Settings {
     app_page: Option<String>,
     /// What it takes on the disk, once measured (its id with it).
     app_usage: Option<(String, app_page::Usage)>,
+    /// The open page's app as appd describes it (a sandboxed app).
+    app_appd: Option<tvos_api::appd::App>,
     /// Clear local storage was pressed once on this app's page: the next
     /// OK on it clears. Any other key disarms it.
     clear_armed: Option<String>,
@@ -338,6 +340,7 @@ fn main() {
         apps: Vec::new(),
         app_page: None,
         app_usage: None,
+        app_appd: None,
         clear_armed: None,
         app_icons: Default::default(),
         choice: None,

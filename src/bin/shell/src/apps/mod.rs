@@ -165,7 +165,7 @@ impl Registry {
                 Err(e) => {
                     self.broken.push(Broken {
                         dir: app_dir,
-                        source: AppSource::Installed,
+                        source: AppSource::Sandboxed,
                         error: e.to_string(),
                     });
                     continue;
@@ -174,7 +174,7 @@ impl Registry {
             if let Some(first) = self.get(&m.id) {
                 self.broken.push(Broken {
                     dir: app_dir,
-                    source: AppSource::Installed,
+                    source: AppSource::Sandboxed,
                     error: format!(
                         "{} is already the id of {}",
                         m.id,
@@ -212,7 +212,7 @@ impl Registry {
                     provides: Vec::new(),
                     dir: app_dir,
                 },
-                source: AppSource::Installed,
+                source: AppSource::Sandboxed,
                 sandboxed: true,
             });
         }

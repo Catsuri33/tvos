@@ -5888,6 +5888,7 @@ dependencies = [
  "png 0.17.16",
  "serde",
  "slint",
+ "tvos-api",
  "tvos-app",
  "tvos-app-build",
  "tvos-display",

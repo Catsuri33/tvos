@@ -15,6 +15,7 @@ serde.workspace = true
 libc.workspace = true
 log.workspace = true
 tvos-app.workspace = true
+tvos-api.workspace = true
 tvos-ipc.workspace = true
 tvos-policy.workspace = true
 tvos-settings.workspace = true

@@ -89,6 +89,8 @@ pub(super) enum RowId {
     AppClearCache,
     /// On an app's page: empties its local storage (a second OK does).
     AppClearLocal,
+    /// On a sandboxed app's page: back to the version before.
+    AppRollBack,
 }
 
 /// A Bluetooth device's icon, by what it is.
@@ -769,6 +771,10 @@ impl Settings {
             }
             RowId::AppClearCache => {
                 self.clear_app(crate::app_page::Clear::Cache);
+                Ok(())
+            }
+            RowId::AppRollBack => {
+                self.roll_back_app();
                 Ok(())
             }
             // The first OK: the row asks for another (see `action`).
@@ -1591,10 +1597,14 @@ impl Settings {
         }
         for (source, header, origin) in [
             (AppSource::System, "SYSTEM APPS", "Comes with TV OS"),
+            (AppSource::Sandboxed, "SANDBOXED APPS", "Signed, sandboxed"),
             (AppSource::Installed, "INSTALLED APPS", "Installed"),
         ] {
             let list: Vec<&tvos_app::AppInfo> =
                 self.apps.iter().filter(|a| a.source == source).collect();
+            if list.is_empty() && source == AppSource::Sandboxed {
+                continue;
+            }
             if list.is_empty() {
                 let r = rows.info("None installed", "");
                 r.header = header.into();

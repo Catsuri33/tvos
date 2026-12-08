@@ -692,6 +692,9 @@ pub enum AppSource {
     System,
     /// Installed on the data partition (`/data/apps`).
     Installed,
+    /// Installed by appd from a signed OCI artifact, run in its sandbox
+    /// (`/data/appd/apps`, decisions 0035 to 0038).
+    Sandboxed,
 }
 
 #[cfg(test)]

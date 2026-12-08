@@ -124,3 +124,29 @@ pub struct SetRepositoryKeys {
     pub repository: String,
     pub text: String,
 }
+
+/// One call to appd on [`crate::APPD_SOCKET`], on its own connection (the
+/// shell, the App Store and Settings). For calls with progress or streams,
+/// use [`crate::rpc`] on a [`crate::Connection`].
+pub fn call<P: Serialize, R: serde::de::DeserializeOwned>(
+    method: &str,
+    parameters: &P,
+) -> Result<R, crate::CallError> {
+    let mut c = crate::Connection::connect(std::path::Path::new(crate::APPD_SOCKET))?;
+    crate::rpc::call(&mut c, method, parameters, &[]).map(|r| r.parameters)
+}
+
+/// What an appd error says, for a viewer: the reason it carries when it
+/// has one, else its name's last part.
+pub fn reason(e: &crate::CallError) -> String {
+    match e {
+        crate::CallError::Remote(f) => f
+            .parameters
+            .get("reason")
+            .and_then(|r| r.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| f.error.rsplit('.').next().unwrap_or(&f.error).to_string()),
+        crate::CallError::Wire(_) => "the app service isn't running".into(),
+        e => e.to_string(),
+    }
+}

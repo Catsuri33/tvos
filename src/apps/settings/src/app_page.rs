@@ -1,5 +1,7 @@
 //! Settings > Apps > an app: what it is, what it takes on the disk, and
-//! clearing its cache or its local storage (decision 0031).
+//! clearing its cache or its local storage (decision 0031). A sandboxed
+//! app (decision 0038) also shows its permissions, and can go back to the
+//! version before (appd keeps it).
 //!
 //! Sizes are measured, and folders emptied, on threads: a cache of
 //! thousands of pictures takes a moment. An app that is open (under
@@ -47,13 +49,34 @@ pub fn folders(data: &Path, id: &str) -> (PathBuf, PathBuf) {
     )
 }
 
+/// A sandboxed app's (appd's folder for it, `dir`): its versions, its
+/// data and its cache, side by side.
+pub fn sandboxed_folders(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    (dir.join("versions"), dir.join("data"), dir.join("cache"))
+}
+
 /// Measure app `id`, its program in `dir`.
-pub fn measure(data: &Path, id: &str, dir: &Path) -> Usage {
-    let (local, cache) = folders(data, id);
+pub fn measure(data: &Path, id: &str, dir: &Path, sandboxed: bool) -> Usage {
+    let (program, local, cache) = if sandboxed {
+        sandboxed_folders(dir)
+    } else {
+        let (local, cache) = folders(data, id);
+        (dir.to_path_buf(), local, cache)
+    };
     Usage {
-        program: tvos_storage::dir_size(dir),
+        program: tvos_storage::dir_size(&program),
         local: tvos_storage::dir_size(&local),
         cache: tvos_storage::dir_size(&cache),
+    }
+}
+
+/// A permission, as the viewer reads it.
+pub fn permission_label(p: &str) -> String {
+    match p {
+        "network" => "The internet and your network".into(),
+        "storage.shared.media:ro" => "Your drives (read)".into(),
+        "storage.shared.media:rw" => "Your drives (read and change)".into(),
+        p => p.into(),
     }
 }
 
@@ -140,20 +163,72 @@ impl Settings {
         self.measure_app(id);
     }
 
-    /// Measure app `id` on a thread; its page shows it once done.
+    /// Measure app `id` on a thread; its page shows it once done. A
+    /// sandboxed app's permissions and versions come from appd.
     pub(super) fn measure_app(&self, id: String) {
-        let Some(dir) = self.app_info(&id).map(|a| PathBuf::from(&a.dir)) else {
+        let Some(a) = self.app_info(&id) else {
             return;
         };
+        let dir = PathBuf::from(&a.dir);
+        let sandboxed = a.source == tvos_app::AppSource::Sandboxed;
         let data = tvos_settings::data_dir();
         let spawned = std::thread::Builder::new()
             .name("app-usage".into())
             .spawn(move || {
-                let usage = measure(&data, &id, &dir);
+                let usage = measure(&data, &id, &dir, sandboxed);
+                let appd = sandboxed
+                    .then(|| {
+                        use tvos_api::appd;
+                        appd::call::<_, appd::ListReply>(appd::LIST, &tvos_api::Empty {})
+                            .map_err(|e| log::warn!("apps: appd: {e}"))
+                            .ok()?
+                            .apps
+                            .into_iter()
+                            .find(|a| a.id == id)
+                    })
+                    .flatten();
                 later(move |s| {
                     if s.app_page.as_deref() == Some(id.as_str()) {
+                        s.app_appd = appd;
                         s.app_usage = Some((id, usage));
                     }
+                });
+            });
+        if let Err(e) = spawned {
+            log::warn!("apps: {e}");
+        }
+    }
+
+    /// Go back to the open app's version before (appd), then say so.
+    pub(super) fn roll_back_app(&mut self) {
+        let Some(id) = self.app_sub_page() else {
+            return;
+        };
+        let Some(a) = self.app_info(&id) else { return };
+        if a.running {
+            return;
+        }
+        let name = a.name.clone();
+        let spawned = std::thread::Builder::new()
+            .name("app-rollback".into())
+            .spawn(move || {
+                use tvos_api::appd;
+                let r = appd::call::<_, appd::VersionReply>(
+                    appd::ROLLBACK,
+                    &appd::Id { id: id.clone() },
+                );
+                later(move |s| {
+                    match r {
+                        Ok(v) => {
+                            log::info!("apps: {id}: back to {}", v.version);
+                            s.flash(format!("{name} is back to version {}", v.version), 0);
+                        }
+                        Err(e) => {
+                            log::error!("apps: {id}: can't roll back: {e}");
+                            s.toast(format!("Couldn't go back: {}", appd::reason(&e)), 2);
+                        }
+                    }
+                    s.measure_app(id);
                 });
             });
         if let Err(e) = spawned {
@@ -172,11 +247,25 @@ impl Settings {
             return;
         }
         let name = a.name.clone();
+        let sandboxed = (a.source == tvos_app::AppSource::Sandboxed).then(|| PathBuf::from(&a.dir));
         let data = tvos_settings::data_dir();
         let spawned = std::thread::Builder::new()
             .name("app-clear".into())
             .spawn(move || {
-                let r = clear(&data, &id, store);
+                let r = match (&sandboxed, store) {
+                    (Some(dir), Clear::Cache) => tvos_storage::empty_dir(&sandboxed_folders(dir).2),
+                    // appd empties its data and its cache.
+                    (Some(_), Clear::Local) => {
+                        use tvos_api::appd;
+                        appd::call::<_, tvos_api::Empty>(
+                            appd::CLEAR_DATA,
+                            &appd::Id { id: id.clone() },
+                        )
+                        .map(|_| ())
+                        .map_err(|e| std::io::Error::other(appd::reason(&e)))
+                    }
+                    (None, _) => clear(&data, &id, store),
+                };
                 later(move |s| {
                     match r {
                         Ok(()) => {
@@ -228,10 +317,35 @@ impl Settings {
             match a.source {
                 AppSource::System => "Comes with TV OS",
                 AppSource::Installed => "Installed",
+                AppSource::Sandboxed => "Signed, sandboxed",
             },
         );
         r.description = a.dir.as_str().into();
         rows.info("Id", a.id.as_str());
+        let appd = self.app_appd.as_ref().filter(|x| x.id == id);
+        if let Some(x) = appd {
+            let r = rows.info(
+                "Permissions",
+                if x.permissions.is_empty() {
+                    "None".to_string()
+                } else {
+                    x.permissions.len().to_string()
+                },
+            );
+            r.description = if x.permissions.is_empty() {
+                "It reaches nothing outside its own folders.".into()
+            } else {
+                x.permissions
+                    .iter()
+                    .map(|p| permission_label(p))
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+                    .into()
+            };
+            if let Some(src) = &x.source {
+                rows.info("From", src.as_str());
+            }
+        }
         if !a.handles.is_empty() {
             let opens: Vec<String> = a
                 .handles
@@ -289,6 +403,20 @@ impl Settings {
             close_first(&mut rows, "Clear local storage");
             return rows.finish();
         }
+        let previous = appd.and_then(|x| {
+            let current = x.current.as_deref().unwrap_or(&x.version);
+            x.versions.iter().find(|v| v.as_str() != current).cloned()
+        });
+        if let Some(v) = previous {
+            let r = rows.push(RowId::AppRollBack, &format!("Go back to version {v}"), "");
+            r.header = "VERSION".into();
+            r.kind = kind::ACTION;
+            r.description = format!(
+                "If this version of {} misbehaves. Its data stays as it is.",
+                a.name
+            )
+            .into();
+        }
         let r = rows.push(RowId::AppClearCache, "Clear cache", "");
         r.kind = kind::ACTION;
         r.description = format!(
@@ -335,7 +463,7 @@ mod tests {
         std::fs::create_dir_all(&program).unwrap();
         std::fs::write(program.join("a"), vec![0u8; 10_000]).unwrap();
 
-        let u = measure(&data, id, &program);
+        let u = measure(&data, id, &program, false);
         assert!(u.local >= 40_000 && u.local < 100_000, "{u:?}");
         assert!(u.cache >= 200_000 && u.cache < 300_000, "{u:?}");
         assert!(u.program >= 10_000, "{u:?}");
@@ -348,10 +476,27 @@ mod tests {
         assert!(local_dir.is_dir() && cache_dir.is_dir(), "the folders stay");
         // An app that never stored anything.
         assert_eq!(
-            measure(&data, "org.example.none", &data.join("nope")),
+            measure(&data, "org.example.none", &data.join("nope"), false),
             Usage::default()
         );
         clear(&data, "org.example.none", Clear::Local).unwrap();
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// A sandboxed app: appd's folder holds its versions, data and cache.
+    #[test]
+    fn a_sandboxed_apps_folders_are_appds() {
+        let dir = std::env::temp_dir().join(format!("tvos-settings-sbx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (sub, n) in [("versions/1.0.0", 30_000), ("data", 20_000), ("cache", 10_000)] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            std::fs::write(dir.join(sub).join("f"), vec![0u8; n]).unwrap();
+        }
+        let u = measure(Path::new("/nonexistent"), "org.example.s", &dir, true);
+        assert!(u.program >= 30_000 && u.program < 50_000, "{u:?}");
+        assert!(u.local >= 20_000 && u.local < 30_000, "{u:?}");
+        assert!(u.cache >= 10_000 && u.cache < 20_000, "{u:?}");
+        assert_eq!(permission_label("network"), "The internet and your network");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
