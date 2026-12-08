@@ -24,7 +24,7 @@ Every behaviour of the box is a decision written down in this repository,
 with its reasons: see the [decision records](docs/decisions/).
 
 > [!WARNING]
-> TV OS is experimental. It comes with Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store;
+> TV OS is experimental. It comes with Files, Live TV, CD/DVD/Blu-ray, IPTV, Settings and the App Store;
 > the App Store installs the other apps, so far
 > [Jellyfin](https://github.com/DimMarr/tvos-jellyfin) (your own server's
 > films and shows). There are no streaming services' apps yet (apps can be
@@ -115,6 +115,7 @@ PC's boot menu, often F12, F10 or Esc.
 | **Sound** | Dolby Digital, Dolby Digital Plus, TrueHD, DTS and DTS-HD passthrough over HDMI ([0014](docs/decisions/0014-audio-passthrough.md)); HDMI, analog, USB and Bluetooth outputs, each with its own settings ([0010](docs/decisions/0010-audio-per-device.md)); volume of outputs that get PCM only ([0015](docs/decisions/0015-volume.md)), otherwise on the TV or receiver; Bluetooth codecs SBC, AAC, aptX, aptX HD and LDAC, chosen per device ([0021](docs/decisions/0021-bluetooth-codecs-profiles.md)) |
 | **Playback** | One FFmpeg-based player with our own clock and A/V sync; audio and subtitle track choice ([0003](docs/decisions/0003-player.md)); seeking moves the playhead first, with the app's trickplay pictures above it ([0030](docs/decisions/0030-seeking-and-trickplay.md)) |
 | **Files** | FAT32, exFAT, NTFS and ext4, on USB and internal drives, mounted read-only ([0008](docs/decisions/0008-user-drives.md)) |
+| **Music** | FLAC, MP3, AAC, Ogg, Opus and more from USB drives, audio CDs, and from apps: every tag, the cover, a queue with shuffle and repeat, no gap between pieces, and it goes on behind the other screens; lyrics in time with the music; names, covers and lyrics that are missing can be looked up online if you turn it on ([0042](docs/decisions/0042-music-player.md)) |
 | **Discs** | DVDs and Blu-rays without copy protection, from USB or SATA drives: the main title, the others, chapters and track languages from the disc, resumed where they were left; no menus yet ([0033](docs/decisions/0033-discs.md)) |
 | **Input** | Remotes, keyboards and game controllers over USB ([0005](docs/decisions/0005-usb-devices.md), [0018](docs/decisions/0018-input-devices.md)) or Bluetooth ([0011](docs/decisions/0011-bluetooth.md)); the TV's own remote through HDMI-CEC; battery levels, with a warning when one runs low ([0036](docs/decisions/0036-device-batteries.md)) |
 | **Network** | Ethernet, and, on the `intel` board, Wi-Fi with WPA2/WPA3 Personal ([0009](docs/decisions/0009-wifi.md)); WireGuard VPN, from a file on a USB drive or typed in, with a kill switch ([0032](docs/decisions/0032-wireguard.md)); the clock set from the network, in the time zone chosen ([0035](docs/decisions/0035-network-time.md)) |

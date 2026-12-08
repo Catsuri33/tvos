@@ -102,4 +102,5 @@ refuses such a disc too.
   clip.
 - **Blu-ray text subtitles** (a sub-path), picture-in-picture, secondary
   audio, 3D.
-- **Audio CDs** (no filesystem: devd doesn't list them).
+- **Audio CDs**: since decision 0042, the same app (now CD/DVD/Blu-ray) plays
+  them with the music player.

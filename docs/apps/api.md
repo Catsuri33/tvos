@@ -63,10 +63,12 @@ The viewer's drives, by opaque handles: never paths.
 | `Open(handle, write)` | The file's fd comes with the reply. `write` needs `:rw`. |
 | `Create(directory, name)` | A new file (`:rw`), its fd with the reply. |
 
-## org.tvos.player.v1, org.tvos.content.v1, org.tvos.notify.v1
+## org.tvos.player.v1, org.tvos.content.v1, org.tvos.notify.v1, org.tvos.music.v1
 
 Each on its own socket when `min_api` names it (`"player": 1`,
-`"content": 1`, `"notify": 1`); [decision 0040](../decisions/0040-player-content-notify-apis.md).
+`"content": 1`, `"notify": 1`, `"music": 1`); decisions
+[0040](../decisions/0040-player-content-notify-apis.md) and
+[0042](../decisions/0042-music-player.md).
 
 | Method | |
 |---|---|
@@ -75,6 +77,8 @@ Each on its own socket when `min_api` names it (`"player": 1`,
 | `content.Publish(id, kind, title, items)` | A row on Home (`featured`, `continue_watching`, `up_next`, `trending`, `other`), kept until replaced, whether the app runs or not. 8 rows, 40 items each. |
 | `content.Unpublish(id)` | |
 | `notify.Notify(text, tone, history)` | A toast, 200 characters, 6 a minute. `history`: kept in Quick settings. |
+| `music.Play(items, start, start_ms, headers)` | The system's music player plays `items` in order (http or https only), and goes on once the app is left ([Music](music.md)); ignored while the app isn't on screen. |
+| `music.Events()` (more) | `progress` (which item, where), then `ended`. |
 
 Pictures (a poster, trickplay sheets, cards, backdrops) are paths inside
 the container under `/data` or `/cache`. The shell copies each when it

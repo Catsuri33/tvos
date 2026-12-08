@@ -54,3 +54,5 @@ always stops.
 "Audio & subtitles" list, chapters need a place, and a panel next to its
 button keeps the video in view (the former panels took a third of the
 screen).
+
+**Music** (decision 0042) uses the same screen, with its own buttons.

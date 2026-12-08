@@ -14,7 +14,7 @@ settings we control; own the code wherever policy lives.
 | PID 1 | `tvos-init`: mounts, ordered start, supervision, shutdown | `/etc/tvos/services.toml` |
 | Policy | display modes, audio formats, storage, keymaps | `policy/*.toml` |
 | Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd` | our code |
-| Apps | Files, Live TV, DVD/Blu-ray, IPTV, Settings, the App Store, installed apps: processes the shell starts, each drawing its own UI | `/usr/share/tvos/apps`, `/data/apps`, `policy/apps.toml` |
+| Apps | Files, Live TV, CD/DVD/Blu-ray, IPTV, Settings, the App Store, installed apps: processes the shell starts, each drawing its own UI | `/usr/share/tvos/apps`, `/data/apps`, `policy/apps.toml` |
 | Third-party daemons | `dbus-daemon`, `iwd` (Wi-Fi), `bluetoothd` (BlueZ), `bluealsa` (A2DP) | started and supervised by init; driven by netd, btd and audiod |
 | UI | Slint, used only as a renderer; we own KMS and evdev | `src/ui/*.slint` |
 
@@ -44,7 +44,7 @@ settings we control; own the code wherever policy lives.
   on screen: each gets a socket pair (fd 3) and shared memory to draw in
   (fd 4). They draw their own UI with Slint; the shell shows it under its
   overlays and gives them the remote's actions. Files, Live TV and IPTV
-  (decision 0034), DVD/Blu-ray (decision 0033), Settings and the App Store
+  (decision 0034), CD/DVD/Blu-ray (decision 0033), Settings and the App Store
   are the system's apps; channel providers publish channels the shell keeps
   (`/data/live`) and may be started without a screen to answer it; the App Store installs the others
   (Jellyfin) from repositories into `/data/apps` (decisions 0028, 0029). Their API, `tvos-app`, is
@@ -146,7 +146,7 @@ Stated plainly so nothing pretends otherwise:
   the Natural curve on Intel is tone-mapped by the CPU (decisions 0012,
   0017).
 * **A media library, search, profiles, a photo viewer.** The system's
-  apps are Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store, which installs the apps of
+  apps are Files, Live TV, CD/DVD/Blu-ray, IPTV, Settings and the App Store, which installs the apps of
   repositories (Jellyfin so far) into `/data/apps`. Installed apps aren't
   sandboxed yet (decisions 0022, 0028, 0029).
 * **UI sounds.**
