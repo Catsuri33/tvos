@@ -91,6 +91,25 @@ pub fn choose_auto_ui_mode(
     })
 }
 
+/// The output's own mode, for an output the policy accepts none of the
+/// modes of (a laptop's 1366x768 or 1920x1200 panel, with no TV plugged
+/// in): its largest resolution, which a panel's native one is, at the
+/// rate closest to 60 Hz. The UI is scaled to fit it.
+pub fn native_mode(offered: &[Mode]) -> Option<Mode> {
+    let size = *resolutions(offered).first()?;
+    closest_rate(offered, size, 60.0)
+}
+
+/// Auto: the policy's choice ([`choose_auto_ui_mode`]), or the output's
+/// own mode ([`native_mode`]) when the policy accepts none of its modes.
+pub fn auto_or_native(
+    policy: &DisplayPolicy,
+    offered: &[Mode],
+    current: Option<Mode>,
+) -> Option<Mode> {
+    choose_auto_ui_mode(policy, offered, current).or_else(|| native_mode(offered))
+}
+
 /// Mode for the UI: the automatic choice, or the user's resolution and
 /// refresh rate if the TV still offers them. Any mode the TV offers may be
 /// picked (the policy only decides Auto). A saved resolution the TV doesn't
@@ -104,7 +123,7 @@ pub fn choose_ui_mode(
     preferred_size: Option<(u32, u32)>,
     preferred_hz: Option<f64>,
 ) -> Option<Mode> {
-    let auto = choose_auto_ui_mode(policy, offered, current)?;
+    let auto = auto_or_native(policy, offered, current)?;
     let size = preferred_size
         .filter(|&s| offered.iter().any(|m| m.size() == s))
         .unwrap_or(auto.size());
@@ -437,6 +456,32 @@ mod tests {
             choose_playback_mode(&policy(), FrameRateMatching::Off, &tv(), cur, 24.0),
             None
         );
+    }
+
+    #[test]
+    fn a_panel_no_ui_mode_fits_runs_at_its_own_mode() {
+        // A 1366x768 laptop panel: nothing in the policy's `ui` list.
+        let panel = vec![
+            Mode::new(1366, 768, 60.02),
+            Mode::new(1366, 768, 40.0),
+            Mode::new(1024, 768, 60.0),
+        ];
+        assert_eq!(choose_auto_ui_mode(&policy(), &panel, None), None);
+        assert_eq!(
+            choose_ui_mode(&policy(), &panel, None, None, None),
+            Some(Mode::new(1366, 768, 60.02))
+        );
+        // The user's choice still applies there.
+        assert_eq!(
+            choose_ui_mode(&policy(), &panel, None, Some((1024, 768)), None),
+            Some(Mode::new(1024, 768, 60.0))
+        );
+        // A TV the policy accepts doesn't fall back.
+        assert_eq!(
+            auto_or_native(&policy(), &tv(), None),
+            Some(Mode::new(3840, 2160, 60.0))
+        );
+        assert_eq!(native_mode(&[]), None);
     }
 
     #[test]

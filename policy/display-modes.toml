@@ -9,9 +9,10 @@
 # pick the best mode from the list below.
 # Outputs the shell may use, in order of preference (kernel connector type
 # names). The first connected one that offers a mode from `ui` below wins;
-# one that doesn't (e.g. a 2560x1600 laptop panel) is skipped. An external
-# TV or monitor beats a laptop's own panel (eDP). Outputs not listed are
-# never used.
+# one that doesn't (e.g. a 2560x1600 laptop panel) is skipped. If none does
+# (a laptop's 1366x768 panel, alone), the first connected one runs at its
+# own largest mode, the UI scaled to fit. An external TV or monitor beats a
+# laptop's own panel (eDP). Outputs not listed are never used.
 outputs = ["HDMI-A", "DP", "DVI-D", "eDP"]
 
 keep_firmware_mode = true

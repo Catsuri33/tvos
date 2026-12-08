@@ -241,9 +241,9 @@ impl KmsDisplay {
             .filter_map(|c| policy.output_rank(c.interface().as_str()).map(|r| (r, c)))
             .collect();
         candidates.sort_by_key(|(rank, c)| (*rank, c.interface_id()));
+        let candidates: Vec<connector::Info> = candidates.into_iter().map(|(_, c)| c).collect();
         let conn = candidates
-            .into_iter()
-            .map(|(_, c)| c)
+            .iter()
             .find(|c| {
                 let offered: Vec<Mode> = c.modes().iter().filter(|m| usable(m)).map(to_mode).collect();
                 let ok = modes::choose_auto_ui_mode(policy, &offered, None).is_some();
@@ -257,6 +257,10 @@ impl KmsDisplay {
                 }
                 ok
             })
+            // None offers one (a laptop's panel alone): the most preferred
+            // one, at its own mode (modes::auto_or_native).
+            .or_else(|| candidates.iter().find(|c| c.modes().iter().any(usable)))
+            .cloned()
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::NotFound, "no connected output that display-modes.toml allows")
             })?;
@@ -292,8 +296,20 @@ impl KmsDisplay {
             .and_then(|c| c.mode());
 
         let firmware = current_mode.as_ref().map(to_mode);
-        let auto = modes::choose_auto_ui_mode(policy, &offered, firmware)
-            .ok_or_else(|| io::Error::other("display offers no mode the policy accepts"))?;
+        let auto = match modes::choose_auto_ui_mode(policy, &offered, firmware) {
+            Some(m) => m,
+            None => {
+                let m = modes::native_mode(&offered)
+                    .ok_or_else(|| io::Error::other("display offers no usable mode"))?;
+                log::warn!(
+                    "display: {}-{} offers no mode in display-modes.toml `ui`; using its own, {}",
+                    conn.interface().as_str(),
+                    conn.interface_id(),
+                    m.label()
+                );
+                m
+            }
+        };
         let wanted =
             modes::choose_ui_mode(policy, &offered, firmware, preferred_size, preferred_hz)
                 .unwrap_or(auto);
