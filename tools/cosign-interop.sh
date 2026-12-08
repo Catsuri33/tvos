@@ -23,7 +23,7 @@ sleep 2
 
 tools/make-oci-sample.sh "$W/sample" >/dev/null
 cd "$W"
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C sample/payload -cf - . | zstd -q -19 -o payload.tar.zst
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C sample/payload-oci-hello -cf - . | zstd -q -19 -o payload.tar.zst
 cp "$ROOT/examples/oci-hello/manifest.json" manifest.json
 oras push --plain-http "$REG/oci-hello:1.0.0" \
     --artifact-type application/vnd.tvos.app.v1 \

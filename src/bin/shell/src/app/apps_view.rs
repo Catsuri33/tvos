@@ -187,6 +187,16 @@ impl Shell {
     pub(super) fn apps_reload(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         self.apps_init(&ui);
+        // Pictures copied for sandboxed apps that are gone (decision 0040).
+        let pictures = crate::apps::sandbox_apis::pictures_dir("x");
+        if let Some(dir) = pictures.parent() {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let id = e.file_name().to_string_lossy().into_owned();
+                if self.apps.registry.get(&id).is_none() {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
+        }
         self.home_tiles();
         self.live_forget_removed_providers();
         self.live_changed();
