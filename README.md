@@ -25,7 +25,7 @@ X11 or Wayland, no PipeWire. A custom kernel, our own init and a handful of
 Rust services do the work, in a download of under 80 MB.
 
 > [!WARNING]
-> Matte is experimental. It comes with Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store;
+> Matte is experimental. It comes with Files, Live TV, CD/DVD/Blu-ray, IPTV, Settings and the App Store;
 > the App Store installs the other apps, so far
 > [Jellyfin](https://github.com/DimMarr/matte-jellyfin) (your own server's
 > films and shows). There are no streaming services' apps yet (apps can be
@@ -120,6 +120,7 @@ PC's boot menu, often F12, F10 or Esc.
 | **Sound** | Dolby Digital, Dolby Digital Plus, TrueHD, DTS and DTS-HD passthrough over HDMI; HDMI, analog, USB and Bluetooth outputs, each with its own settings; volume of outputs that get PCM only, otherwise on the TV or receiver; Bluetooth codecs SBC, AAC, aptX, aptX HD and LDAC, chosen per device |
 | **Playback** | One FFmpeg-based player with our own clock and A/V sync; audio and subtitle track choice, text subtitles in the size, colour and background the viewer chooses; seeking moves the playhead first, with the app's trickplay pictures above it |
 | **Files** | FAT32, exFAT, NTFS and ext4, on USB and internal drives, mounted read-only |
+| **Music** | FLAC, MP3, AAC, Ogg, Opus and more from USB drives, audio CDs, and from apps: every tag, the cover, a queue with shuffle and repeat, no gap between pieces, and it goes on behind the other screens; lyrics in time with the music; names, covers and lyrics that are missing can be looked up online if you turn it on |
 | **Discs** | DVDs and Blu-rays without copy protection, from USB or SATA drives: the main title, the others, chapters and track languages from the disc, resumed where they were left; no menus yet |
 | **Input** | Remotes, keyboards and game controllers over USB or Bluetooth; the TV's own remote through HDMI-CEC; battery levels, with a warning when one runs low |
 | **Network** | Ethernet, and, on the `intel` board, Wi-Fi with WPA2/WPA3 Personal; WireGuard VPN, from a file on a USB drive or typed in, with a kill switch; the clock set from the network, in the time zone chosen |
