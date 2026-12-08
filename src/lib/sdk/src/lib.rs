@@ -55,6 +55,21 @@ pub enum Event {
     Resize(u32, u32),
     /// An event stream ended: the system is gone.
     Closed,
+    /// [`Waker::wake`] was called: another thread has work for the event
+    /// loop (Slint's `invoke_from_event_loop`).
+    Wake,
+}
+
+/// Wakes the thread waiting on [`App::next_event_timeout`] with an
+/// [`Event::Wake`]. Cheap to clone, usable from any thread.
+#[derive(Clone)]
+pub struct Waker(Sender<Event>);
+
+impl Waker {
+    /// `false`: the app is gone.
+    pub fn wake(&self) -> bool {
+        self.0.send(Event::Wake).is_ok()
+    }
 }
 
 pub type Error = CallError;
@@ -73,6 +88,7 @@ pub struct App {
     lifecycle: Mutex<Connection>,
     ui: Mutex<Connection>,
     events: Receiver<Event>,
+    waker: Sender<Event>,
 }
 
 /// Read an Events stream into the channel until it ends.
@@ -118,7 +134,7 @@ impl App {
         });
         let mut ui_events = connect("ui")?;
         rpc::send_call(&mut ui_events, ui::EVENTS, &Empty {}, true, &[])?;
-        pump(ui_events, tx, |r: ui::EventReply| {
+        pump(ui_events, tx.clone(), |r: ui::EventReply| {
             let e = r.event;
             Some(match e.kind {
                 ui::EventKind::Frame => Event::Frame,
@@ -133,10 +149,17 @@ impl App {
             lifecycle: Mutex::new(connect("lifecycle")?),
             ui: Mutex::new(connect("ui")?),
             events: rx,
+            waker: tx,
         })
     }
 
-    /// Every event, blocking; ends when the system goes away.
+    /// A [`Waker`] for this app's event loop.
+    pub fn waker(&self) -> Waker {
+        Waker(self.waker.clone())
+    }
+
+    /// Every event, blocking. When the system goes away it yields
+    /// [`Event::Closed`]: stop there, it doesn't end by itself.
     pub fn events(&self) -> impl Iterator<Item = Event> + '_ {
         self.events.iter()
     }
