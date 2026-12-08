@@ -247,14 +247,12 @@ impl Link {
                 ev.visible = Some(*visible);
                 send_on(&mut s.ui, &ui_event(ev))
             }
-            AppEvent::Resize {
-                width,
-                height,
-                scale,
-            } => {
+            // `width` x `height` are the stage in pixels, scale applied
+            // (`app_size`): scaling again asked a 4K TV's apps for 7680x4320.
+            AppEvent::Resize { width, height, .. } => {
                 let mut ev = ui::Event::new(ui::EventKind::Resize);
-                ev.width = Some((*width as f32 * scale) as i64);
-                ev.height = Some((*height as f32 * scale) as i64);
+                ev.width = Some(*width as i64);
+                ev.height = Some(*height as i64);
                 send_on(&mut s.ui, &ui_event(ev))
             }
             AppEvent::TextEntered { text, .. } => {
@@ -437,10 +435,10 @@ fn take_stream(
         .map_err(|_| Fault::permission_denied())?;
     let mut conn = Connection::new(stream);
     if !lifecycle {
-        // Its stage size first.
+        // Its stage size first: in pixels, the scale already applied.
         let mut ev = ui::Event::new(ui::EventKind::Resize);
-        ev.width = Some((size.0 as f32 * size.2) as i64);
-        ev.height = Some((size.1 as f32 * size.2) as i64);
+        ev.width = Some(size.0 as i64);
+        ev.height = Some(size.1 as i64);
         let _ = rpc::reply(&mut conn, &ui::EventReply { event: ev }, true, &[]);
         s.ui = Some(conn);
     } else {
@@ -1065,6 +1063,30 @@ mod tests {
             take_stream(&link, &c, true, (0, 0, 1.0)).is_err(),
             "one Events per app"
         );
+    }
+
+    /// A 4K screen: the shell's stage is 3840x2160 at scale 2, scale
+    /// already applied. The app is told that, not 7680x4320 (more than
+    /// `ui::MAX_WIDTH`: its surface was refused and it quit).
+    #[test]
+    fn resize_is_the_stage_in_pixels() {
+        let link = Link::new("a.b", Path::new("/nonexistent"));
+        let (a, b) = UnixStream::pair().unwrap();
+        let c = Connection::new(a);
+        take_stream(&link, &c, false, (3840, 2160, 2.0)).unwrap();
+        let mut peer = Connection::new(b);
+        let first = peer.recv().unwrap();
+        assert_eq!(first.json["parameters"]["event"]["kind"], "resize");
+        assert_eq!(first.json["parameters"]["event"]["width"], 3840);
+        assert_eq!(first.json["parameters"]["event"]["height"], 2160);
+        assert!(link.send(&AppEvent::Resize {
+            width: 1920,
+            height: 1080,
+            scale: 1.0,
+        }));
+        let next = peer.recv().unwrap();
+        assert_eq!(next.json["parameters"]["event"]["width"], 1920);
+        assert_eq!(next.json["parameters"]["event"]["height"], 1080);
     }
 
     /// The SDK against these servers, over real sockets: a surface, sealed
