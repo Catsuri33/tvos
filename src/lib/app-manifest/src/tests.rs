@@ -204,3 +204,17 @@ fn json_schema_is_valid_json_and_names_every_key() {
         assert_eq!(serde_json::to_value(v).unwrap(), p);
     }
 }
+
+#[test]
+fn permission_names_are_the_manifests() {
+    for p in [
+        Permission::Ui,
+        Permission::Lifecycle,
+        Permission::SharedMediaRead,
+        Permission::SharedMediaWrite,
+        Permission::Network,
+    ] {
+        assert_eq!(serde_json::to_value(p).unwrap(), p.name());
+    }
+    assert!(Permission::Ui.implicit() && !Permission::Network.implicit());
+}

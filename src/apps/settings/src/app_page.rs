@@ -488,7 +488,11 @@ mod tests {
     fn a_sandboxed_apps_folders_are_appds() {
         let dir = std::env::temp_dir().join(format!("tvos-settings-sbx-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for (sub, n) in [("versions/1.0.0", 30_000), ("data", 20_000), ("cache", 10_000)] {
+        for (sub, n) in [
+            ("versions/1.0.0", 30_000),
+            ("data", 20_000),
+            ("cache", 10_000),
+        ] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             std::fs::write(dir.join(sub).join("f"), vec![0u8; n]).unwrap();
         }

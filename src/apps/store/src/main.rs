@@ -23,8 +23,7 @@ mod repo;
 slint::include_modules!();
 
 use fetch::Cache;
-use package::Release;
-use repo::{Index, StoreApp};
+use repo::{Index, Source, StoreApp};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -115,8 +114,65 @@ enum Screen {
 #[derive(Debug, Clone, PartialEq)]
 enum Lookup {
     Looking,
-    Found(Release),
+    Found(Found),
     Failed(String),
+}
+
+/// A release that can be installed.
+#[derive(Debug, Clone, PartialEq)]
+struct Found {
+    version: String,
+    /// What is downloaded, in bytes.
+    size: u64,
+    get: Get,
+    /// A sandboxed app's permissions (its manifest's).
+    permissions: Vec<String>,
+}
+
+/// How a release is installed.
+#[derive(Debug, Clone, PartialEq)]
+enum Get {
+    /// A package from a GitHub release, unpacked here (decision 0029).
+    Package(install::Package),
+    /// A signed OCI artifact, by digest: appd checks and installs it
+    /// (decisions 0035 to 0038).
+    Oci(String),
+}
+
+impl From<package::Release> for Found {
+    fn from(r: package::Release) -> Self {
+        Found {
+            version: r.version,
+            size: r.package.size,
+            get: Get::Package(r.package),
+            permissions: Vec::new(),
+        }
+    }
+}
+
+/// The latest release of `oci`, from appd: what its `latest` tag points
+/// to, signature checked with its repository's keys, payload not
+/// downloaded. It must be app `id`'s, for this box.
+fn oci_latest(oci: &str, id: &str) -> Result<Found, String> {
+    use tvos_api::appd;
+    let reference = format!("{oci}:{}", repo::OCI_TAG);
+    let r: appd::InspectReply =
+        appd::call(appd::INSPECT, &appd::Reference { reference }).map_err(|e| appd::reason(&e))?;
+    let m = tvos_app_manifest::parse(r.app.manifest.as_bytes()).map_err(|e| e.to_string())?;
+    if m.id != id {
+        return Err(format!("it is {}, not {id}", m.id));
+    }
+    Ok(Found {
+        version: m.version.clone(),
+        size: r.app.payload_size.max(0) as u64,
+        get: Get::Oci(format!("{oci}@{}", r.app.digest)),
+        permissions: m
+            .permissions
+            .iter()
+            .filter(|p| !p.implicit())
+            .map(|p| p.name().to_string())
+            .collect(),
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -362,6 +418,89 @@ fn info(id: &str, version: &str) -> AppInfo {
     }
 }
 
+/// A sandboxed app's permission, as the viewer reads it.
+fn permission(p: &str) -> &str {
+    match p {
+        "network" => "Uses the internet",
+        "storage.shared.media:ro" => "Reads your drives",
+        "storage.shared.media:rw" => "Reads and changes your drives",
+        p => p,
+    }
+}
+
+/// Hand a repository's file, as just fetched, to appd: the signing keys of
+/// its sandboxed apps are in it (decision 0036). appd keeps them, so apps
+/// installed from a repository later removed here still launch.
+fn hand_keys(location: &str, text: &str) {
+    use tvos_api::appd;
+    let r = appd::call::<_, tvos_api::Empty>(
+        appd::SET_REPOSITORY_KEYS,
+        &appd::SetRepositoryKeys {
+            repository: location.into(),
+            text: text.into(),
+        },
+    );
+    if let Err(e) = r {
+        log::warn!(
+            "store: {location}: appd didn't take its keys: {}",
+            appd::reason(&e)
+        );
+    }
+}
+
+/// Install `reference` with appd, which checks its signature and runs it
+/// in its sandbox; `progress` hears the bytes downloaded.
+fn appd_install(
+    reference: &str,
+    progress: impl Fn(u64, u64),
+) -> Result<install::Installed, install::Error> {
+    use tvos_api::{appd, rpc, Connection};
+    let fail = |e: tvos_api::CallError| install::Error::Package(appd::reason(&e));
+    let mut c =
+        Connection::connect(Path::new(tvos_api::APPD_SOCKET)).map_err(|e| fail(e.into()))?;
+    rpc::send_call(
+        &mut c,
+        appd::INSTALL,
+        &appd::Reference {
+            reference: reference.into(),
+        },
+        true,
+        &[],
+    )
+    .map_err(fail)?;
+    let mut shown = 0;
+    loop {
+        let r: rpc::Reply<appd::InstallReply> = rpc::recv_reply(&mut c).map_err(fail)?;
+        if let (Some(done), Some(total)) = (r.parameters.downloaded, r.parameters.total) {
+            let (done, total) = (done.max(0) as u64, total.max(1) as u64);
+            // A step a percent at most.
+            if done * 100 / total != shown * 100 / total {
+                shown = done;
+                progress(done, total);
+            }
+        }
+        if !r.continues {
+            let a = r
+                .parameters
+                .app
+                .ok_or_else(|| install::Error::Package("appd said nothing of it".into()))?;
+            return Ok(install::Installed {
+                dir: PathBuf::from(tvos_api::appd::APPS_DIR).join(&a.id),
+                id: a.id,
+                name: a.name,
+                version: a.version,
+            });
+        }
+    }
+}
+
+fn appd_remove(id: &str) -> Result<(), install::Error> {
+    use tvos_api::appd;
+    appd::call::<_, tvos_api::Empty>(appd::UNINSTALL, &appd::Id { id: id.into() })
+        .map(|_| ())
+        .map_err(|e| install::Error::Package(appd::reason(&e)))
+}
+
 /// "5.2 MB".
 fn size(bytes: u64) -> String {
     let mb = bytes as f64 / 1_000_000.0;
@@ -428,9 +567,18 @@ impl Store {
         let (cache, system) = (self.cache.clone(), self.system.clone());
         log::info!("store: refreshing {location}");
         spawn("refresh", move || {
-            let r = cache
-                .fetch(&url, 2 << 20)
-                .and_then(|b| repo::parse(&url, &String::from_utf8_lossy(&b), &system));
+            let r = cache.fetch(&url, 2 << 20).and_then(|b| {
+                let text = String::from_utf8_lossy(&b);
+                let index = repo::parse(&url, &text, &system)?;
+                if index
+                    .apps
+                    .iter()
+                    .any(|a| matches!(a.source, Source::Oci(_)))
+                {
+                    hand_keys(&location, &text);
+                }
+                Ok(index)
+            });
             if let Err(e) = &r {
                 log::warn!("store: {location}: {e}");
             }
@@ -544,18 +692,18 @@ impl Store {
             return;
         }
         self.releases.insert(key.clone(), Lookup::Looking);
-        log::info!(
-            "store: looking up {} from {}/{}",
-            a.id,
-            a.source.0,
-            a.source.1
-        );
+        log::info!("store: looking up {} from {}", a.id, a.source.place());
         if tvos_app::headless() {
             return; // never the network without a shell
         }
         let a = a.clone();
         spawn("lookup", move || {
-            let r = package::latest(&a.source, &a.id, a.prerelease);
+            let r = match &a.source {
+                Source::Github(o, r) => {
+                    package::latest(&(o.clone(), r.clone()), &a.id, a.prerelease).map(Found::from)
+                }
+                Source::Oci(oci) => oci_latest(oci, &a.id),
+            };
             match &r {
                 Ok(r) => log::info!("store: {}: latest release {}", a.id, r.version),
                 Err(e) => log::warn!("store: {}: {e}", a.id),
@@ -625,7 +773,7 @@ impl Store {
         self.releases.get(&(location.to_string(), id.to_string()))
     }
 
-    fn found(&self, location: &str, id: &str) -> Option<&Release> {
+    fn found(&self, location: &str, id: &str) -> Option<&Found> {
         match self.release(location, id) {
             Some(Lookup::Found(r)) => Some(r),
             _ => None,
@@ -634,7 +782,25 @@ impl Store {
 
     /// What a page's buttons do, in order.
     fn actions(&self) -> Vec<Do> {
-        if self.installed.is_none() || self.job.is_some() || self.apps_dir.is_none() {
+        if self.installed.is_none() || self.job.is_some() {
+            return vec![];
+        }
+        // Packages need a folder for apps; sandboxed apps go to appd.
+        let can = |id: &str, loc: Option<&str>| {
+            self.apps_dir.is_some()
+                || self
+                    .installed(id)
+                    .is_some_and(|i| i.source == AppSource::Sandboxed)
+                || loc
+                    .and_then(|l| self.store_app(l, id))
+                    .is_some_and(|a| matches!(a.source, Source::Oci(_)))
+        };
+        let ok = match &self.screen {
+            Screen::App(loc, id) => can(id, Some(loc)),
+            Screen::Unlisted(id) => can(id, None),
+            _ => true,
+        };
+        if !ok {
             return vec![];
         }
         match &self.screen {
@@ -703,7 +869,8 @@ impl Store {
     /// Steps of its own for headless runs (screenshots and tests, without a
     /// shell or the network): `index:<file>` (the first repository's file),
     /// `installed:<id>@<version>`, `release:<id>@<version>` (its latest
-    /// release, from the first repository), `busy:<id>@<percent>`,
+    /// release, from the first repository), `oci-release:<id>@<version>`
+    /// (the same, a signed OCI artifact), `busy:<id>@<percent>`,
     /// `typed:<text>` (a repository typed in).
     fn script_step(&mut self, step: &str) -> bool {
         let (kind, arg) = step.split_once(':').unwrap_or((step, ""));
@@ -736,7 +903,7 @@ impl Store {
                 let Some(loc) = self.repos.first().map(|r| r.location.clone()) else {
                     return false;
                 };
-                let release = Release {
+                let release = package::Release {
                     package: install::Package {
                         id: Some(id.clone()),
                         version: Some(version.clone()),
@@ -746,7 +913,21 @@ impl Store {
                     },
                     version,
                 };
-                self.releases.insert((loc, id), Lookup::Found(release));
+                self.releases
+                    .insert((loc, id), Lookup::Found(release.into()));
+            }
+            "oci-release" => {
+                let (id, version) = at(arg);
+                let Some(loc) = self.repos.first().map(|r| r.location.clone()) else {
+                    return false;
+                };
+                let found = Found {
+                    version,
+                    size: 1_840_000,
+                    get: Get::Oci(format!("ghcr.io/o/{id}@sha256:{}", "0".repeat(64))),
+                    permissions: vec!["network".into()],
+                };
+                self.releases.insert((loc, id), Lookup::Found(found));
             }
             "busy" => {
                 let (id, pct) = at(arg);
@@ -920,12 +1101,10 @@ impl Store {
 
     /// A page's button.
     fn press(&mut self, what: Do) {
-        let Some(apps_dir) = self.apps_dir.clone() else {
-            return;
-        };
+        let apps_dir = self.apps_dir.clone();
         let (id, location, package) = match &self.screen {
             Screen::App(loc, id) => {
-                let package = self.found(loc, id).map(|r| r.package.clone());
+                let package = self.found(loc, id).cloned();
                 (id.clone(), Some(loc.clone()), package)
             }
             Screen::Unlisted(id) => (id.clone(), None, None),
@@ -972,15 +1151,34 @@ impl Store {
         if tvos_app::headless() {
             return; // never a download without a shell
         }
+        let sandboxed = installed
+            .as_ref()
+            .is_some_and(|i| i.source == AppSource::Sandboxed);
         let current = installed.map(|i| PathBuf::from(i.dir));
         spawn("install", move || {
-            let r = match package {
-                None => match &current {
-                    Some(dir) => install::remove(&id, dir, &apps_dir, &tvos_settings::data_dir())
-                        .map(|()| None),
-                    None => Ok(None),
+            let no_dir = || install::Error::Disk("this TV OS has no folder for apps".into());
+            let r = match package.map(|f| f.get) {
+                None if sandboxed => appd_remove(&id).map(|()| None),
+                None => match (&current, &apps_dir) {
+                    (Some(dir), Some(apps_dir)) => {
+                        install::remove(&id, dir, apps_dir, &tvos_settings::data_dir())
+                            .map(|()| None)
+                    }
+                    (Some(_), None) => Err(no_dir()),
+                    (None, _) => Ok(None),
                 },
-                Some(p) => {
+                Some(Get::Oci(reference)) => appd_install(&reference, |done, total| {
+                    later(move |s| {
+                        if let Some(j) = s.job.as_mut() {
+                            j.done = done;
+                            j.total = total.max(1);
+                        }
+                    })
+                })
+                .map(Some),
+                Some(Get::Package(_)) if apps_dir.is_none() => Err(no_dir()),
+                Some(Get::Package(p)) => {
+                    let apps_dir = apps_dir.unwrap_or_default();
                     let total = p.size.max(1);
                     let mut shown = 0;
                     install::download(&p, |n| {
@@ -1137,7 +1335,7 @@ impl Store {
                 Some(m) if repo::older(OS_VERSION, m) => (format!("Needs TV OS {m}"), 2),
                 _ => (
                     release
-                        .map(|r| format!("Get · {}", size(r.package.size)))
+                        .map(|r| format!("Get · {}", size(r.size)))
                         .unwrap_or("Get".into()),
                     3,
                 ),
@@ -1222,7 +1420,7 @@ impl Store {
             .installed
             .iter()
             .flatten()
-            .filter(|a| a.source == AppSource::Installed)
+            .filter(|a| a.source != AppSource::System)
             .count();
         ui.set_subtitle(
             format!(
@@ -1323,7 +1521,18 @@ impl Store {
                 let i = self.installed(&id).cloned();
                 if let Some(Lookup::Found(r)) = &release {
                     facts.push(format!("Version {}", r.version));
-                    facts.push(size(r.package.size));
+                    facts.push(size(r.size));
+                    if matches!(a.source, Source::Oci(_)) {
+                        facts.push(match r.permissions.len() {
+                            0 => "No permissions".to_string(),
+                            _ => r
+                                .permissions
+                                .iter()
+                                .map(|p| permission(p))
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                        });
+                    }
                 }
                 facts.extend(a.categories.iter().map(|c| {
                     let mut c = c.chars();
@@ -1385,11 +1594,18 @@ impl Store {
                     (None, Some(Lookup::Found(_))) => (String::new(), 0),
                 };
                 if i.is_none() {
-                    warning = format!(
-                        "TV OS doesn't review the apps of repositories, and doesn't keep them apart from the rest of the box. \
-                         Install it only if you trust {repo_name} and {}, who makes it.",
-                        a.source.0
-                    );
+                    warning = match &a.source {
+                        Source::Github(..) => format!(
+                            "TV OS doesn't review the apps of repositories, and doesn't keep them apart from the rest of the box. \
+                             Install it only if you trust {repo_name} and {}, who makes it.",
+                            a.source.maker()
+                        ),
+                        Source::Oci(_) => format!(
+                            "TV OS doesn't review the apps of repositories. This one is signed by {}, as {repo_name} says, \
+                             and runs in its own sandbox: it reaches only what its permissions above allow.",
+                            a.source.maker()
+                        ),
+                    };
                 }
                 shots = a
                     .screenshots
@@ -1397,12 +1613,12 @@ impl Store {
                     .take(2)
                     .filter_map(|u| self.picture(Some(u), SHOT))
                     .collect();
-                let offered = self.found(&loc, &id).map_or(0, |r| r.package.size);
+                let offered = self.found(&loc, &id).map_or(0, |r| r.size);
                 (
                     a.name.clone(),
                     a.summary.clone(),
                     a.description.clone(),
-                    format!("github.com/{}/{}", a.source.0, a.source.1),
+                    a.source.place(),
                     self.tile(&a, PAGE_TILE),
                     id,
                     offered,

@@ -7,5 +7,6 @@
   "arch": "x86_64",
   "min_api": { "ui": 1 },
   "permissions": [],
-  "limits": { "memory_mib": 32, "pids": 8 }
+  "limits": { "memory_mib": 32, "pids": 8 },
+  "color": "#7A2E2E"
 }

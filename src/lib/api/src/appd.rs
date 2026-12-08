@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 pub const INTERFACE: &str = "org.tvos.appd.v1";
+
+/// Where appd keeps the apps it installed, one folder per id.
+pub const APPS_DIR: &str = "/data/appd/apps";
 pub const INSPECT: &str = "org.tvos.appd.v1.Inspect";
 pub const INSTALL: &str = "org.tvos.appd.v1.Install";
 pub const UNINSTALL: &str = "org.tvos.appd.v1.Uninstall";

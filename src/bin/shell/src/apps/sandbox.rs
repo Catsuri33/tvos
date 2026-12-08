@@ -56,7 +56,10 @@ pub fn presented() {
 
 fn wait_for_frame(link: &Arc<Link>) {
     if let Ok(mut w) = WAITING.lock() {
-        if !w.iter().any(|l| std::ptr::eq(l.as_ptr(), Arc::as_ptr(link))) {
+        if !w
+            .iter()
+            .any(|l| std::ptr::eq(l.as_ptr(), Arc::as_ptr(link)))
+        {
             w.push(Arc::downgrade(link));
         }
     }

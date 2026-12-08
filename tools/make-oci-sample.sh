@@ -42,6 +42,8 @@ for name in oci-hello oci-escape; do
         echo "[[apps]]"
         echo "id = \"$id\""
         echo "oci = \"ghcr.io/richarddorian/$name\""
+        sed -n 's/.*"\(name\|color\)": \("[^"]*"\).*/\1 = \2/p' "$EX/manifest.json"
+        echo "summary = \"A sample sandboxed app\""
         printf 'keys = [{ id = "dev", pem = """\n%s\n""" }]\n' "$(cat "$OUT/key/key.pub")"
     } >> "$OUT/tvos-repo.toml"
 done

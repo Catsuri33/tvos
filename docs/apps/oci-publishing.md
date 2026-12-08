@@ -71,14 +71,28 @@ Always sign by digest. `--new-bundle-format=false` matters with cosign 3:
 the box reads simple signing, and refuses a bundle-only signature with
 that reason.
 
+Then point `latest` at it: the App Store installs what `latest` is (by
+its digest).
+
+```sh
+oras tag ghcr.io/example/player:1.4.2 latest
+```
+
 ## 5. List it with its key
 
-The repository file (`tvos-repo.toml`, format 2):
+The repository file (`tvos-repo.toml`, format 2), with the store's
+fields ([The repository](repository.md)):
 
 ```toml
+format = 2
+name = "Example"
+
 [[apps]]
 id = "org.example.player"
 oci = "ghcr.io/example/player"
+name = "Example Player"
+summary = "Plays examples."
+color = "#6A4BC4"
 keys = [{ id = "2026-12", pem = """
 -----BEGIN PUBLIC KEY-----
 ...cosign.pub...

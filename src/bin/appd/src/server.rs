@@ -80,7 +80,8 @@ impl Appd {
             permissions: m
                 .permissions
                 .iter()
-                .filter_map(|p| serde_json::to_value(p).ok()?.as_str().map(str::to_string))
+                .filter(|p| !p.implicit())
+                .map(|p| p.name().to_string())
                 .collect(),
             source: Some(rec.source.clone()),
             versions,

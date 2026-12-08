@@ -12,6 +12,10 @@ fn repo_root() -> PathBuf {
 /// Run `script` after reading the official repository file, and shoot
 /// the screen: the picture and what the app logged.
 fn render(name: &str, script: &str) -> (PathBuf, String) {
+    render_index(name, &repo_root().join("tvos-repo.toml"), script)
+}
+
+fn render_index(name: &str, index: &Path, script: &str) -> (PathBuf, String) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("store-render")
         .join(name);
@@ -19,7 +23,6 @@ fn render(name: &str, script: &str) -> (PathBuf, String) {
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("shot.png");
     let repo = repo_root();
-    let index = repo.join("tvos-repo.toml");
     let run = Command::new(env!("CARGO_BIN_EXE_tvos-store"))
         .args(["--headless", "--data", &dir.join("data").to_string_lossy()])
         .args([
@@ -135,4 +138,50 @@ fn adds_a_repository() {
         !log.contains("store: adding repository"),
         "already there: {log}"
     );
+}
+
+/// A format 2 repository: a sandboxed app, its permissions on its page,
+/// and installing it (through appd, which headless runs never reach).
+#[test]
+fn offers_a_sandboxed_app() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("store-render");
+    std::fs::create_dir_all(&dir).unwrap();
+    let index = dir.join("format-2.toml");
+    std::fs::write(
+        &index,
+        r##"format = 2
+name = "Sandboxed"
+[[apps]]
+id = "org.example.player"
+oci = "ghcr.io/example/player"
+name = "Player"
+summary = "Plays things"
+color = "#C0392B"
+keys = [{ id = "k", pem = """
+-----BEGIN PUBLIC KEY-----
+x
+-----END PUBLIC KEY-----
+""" }]
+"##,
+    )
+    .unwrap();
+    let (p, log) = render_index("oci-grid", &index, "");
+    assert!(!log.contains("skipped"), "{log}");
+    assert_eq!(
+        pixel(&p, CARD_1.0 - 120, CARD_1.1),
+        [0xC0, 0x39, 0x2B],
+        "its tile"
+    );
+    let (p, _) = render_index(
+        "oci-page",
+        &index,
+        "oci-release:org.example.player@1.2.0 ok",
+    );
+    assert_eq!(pixel(&p, BUTTON_1.0, BUTTON_1.1), WHITE, "Install focused");
+    let (_, log) = render_index(
+        "oci-install",
+        &index,
+        "oci-release:org.example.player@1.2.0 ok ok",
+    );
+    assert!(log.contains("store: Install org.example.player"), "{log}");
 }

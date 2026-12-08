@@ -87,6 +87,24 @@ pub enum Permission {
     Network,
 }
 
+impl Permission {
+    /// As the manifest writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Permission::Ui => "ui",
+            Permission::Lifecycle => "lifecycle",
+            Permission::SharedMediaRead => "storage.shared.media:ro",
+            Permission::SharedMediaWrite => "storage.shared.media:rw",
+            Permission::Network => "network",
+        }
+    }
+
+    /// Every app has it: not worth showing a viewer.
+    pub fn implicit(self) -> bool {
+        matches!(self, Permission::Ui | Permission::Lifecycle)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {

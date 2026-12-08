@@ -7,8 +7,15 @@
 use serde::Deserialize;
 use std::collections::HashSet;
 
-/// The `format` this store reads.
-pub const FORMAT: u32 = 1;
+/// The newest `format` this store reads: 2 adds apps published as signed
+/// OCI artifacts (`oci` and `keys`, decision 0036) next to format 1's
+/// GitHub releases (`source`).
+pub const FORMAT: u32 = 2;
+
+/// The tag the store installs from an OCI repository: the latest release
+/// (docs/apps/oci-publishing.md). It is resolved to a digest first, and
+/// that digest is what gets installed.
+pub const OCI_TAG: &str = "latest";
 
 /// The categories an app may have.
 pub const CATEGORIES: [&str; 5] = ["video", "music", "games", "tools", "other"];
@@ -86,12 +93,40 @@ pub struct Index {
     pub skipped: Vec<String>,
 }
 
+/// Where an app's releases are.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    /// `owner/repo` on GitHub: packages attached to its releases (format 1,
+    /// decision 0029).
+    Github(String, String),
+    /// An OCI repository (`ghcr.io/owner/app`): signed artifacts installed
+    /// by appd and run in their sandbox (decisions 0035 to 0038).
+    Oci(String),
+}
+
+impl Source {
+    /// Who makes it: the GitHub owner, the OCI repository's first part.
+    pub fn maker(&self) -> &str {
+        match self {
+            Source::Github(o, _) => o,
+            Source::Oci(r) => r.split('/').nth(1).unwrap_or(r),
+        }
+    }
+
+    /// Where it is, as a page shows it.
+    pub fn place(&self) -> String {
+        match self {
+            Source::Github(o, r) => format!("github.com/{o}/{r}"),
+            Source::Oci(r) => r.clone(),
+        }
+    }
+}
+
 /// One app a repository lists.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoreApp {
     pub id: String,
-    /// `owner/repo` on GitHub: where its releases are.
-    pub source: (String, String),
+    pub source: Source,
     pub name: String,
     pub summary: String,
     pub description: String,
@@ -122,7 +157,14 @@ struct RawIndex {
 #[serde(deny_unknown_fields)]
 struct RawApp {
     id: String,
-    source: String,
+    #[serde(default)]
+    source: Option<String>,
+    /// Format 2: the OCI repository and its signing keys (appd reads the
+    /// keys, see `tvos_app_trust::repo`).
+    #[serde(default)]
+    oci: Option<String>,
+    #[serde(default)]
+    keys: Option<toml::Value>,
     name: String,
     summary: String,
     color: String,
@@ -185,7 +227,7 @@ pub fn parse(url: &str, text: &str, system: &HashSet<String>) -> Result<Index, S
         let r = value
             .try_into::<RawApp>()
             .map_err(|e| e.message().to_string())
-            .and_then(|a| app(url, a));
+            .and_then(|a| app(url, a, format.unwrap_or(1)));
         match r {
             Ok(a) if apps.iter().any(|o| o.id == a.id) => {
                 skipped.push(format!("{label}: listed twice"))
@@ -206,6 +248,31 @@ pub fn parse(url: &str, text: &str, system: &HashSet<String>) -> Result<Index, S
     })
 }
 
+/// An OCI repository without tag or digest: `registry/path`, the registry
+/// a host name (with a port, maybe).
+pub fn oci_repository(r: &str) -> bool {
+    let Some((registry, path)) = r.split_once('/') else {
+        return false;
+    };
+    let host = registry.split(':').next().unwrap_or("");
+    !host.is_empty()
+        && host.contains('.')
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        && registry
+            .split(':')
+            .nth(1)
+            .is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        && !path.is_empty()
+        && path.split('/').all(|seg| {
+            !seg.is_empty()
+                && seg.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')
+                })
+        })
+}
+
 /// An app's id, as app.toml's rule (docs/apps/manifest.md).
 pub fn app_id(id: &str) -> bool {
     !id.is_empty()
@@ -216,17 +283,37 @@ pub fn app_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
 }
 
-fn app(url: &str, a: RawApp) -> Result<StoreApp, String> {
+fn app(url: &str, a: RawApp, format: i64) -> Result<StoreApp, String> {
     if !app_id(&a.id) {
         return Err("id: lowercase letters, digits, dots and dashes only".into());
     }
-    let source = a
-        .source
-        .strip_prefix("github:")
-        .and_then(|s| s.split_once('/'))
-        .filter(|(o, r)| github_name(o) && github_name(r))
-        .map(|(o, r)| (o.to_string(), r.to_string()))
-        .ok_or_else(|| format!("source {}: only github:owner/repo exists", a.source))?;
+    let source = match (&a.source, &a.oci) {
+        (Some(src), None) => {
+            if a.keys.is_some() {
+                return Err("keys: only with oci".into());
+            }
+            src.strip_prefix("github:")
+                .and_then(|s| s.split_once('/'))
+                .filter(|(o, r)| github_name(o) && github_name(r))
+                .map(|(o, r)| Source::Github(o.to_string(), r.to_string()))
+                .ok_or_else(|| format!("source {src}: only github:owner/repo exists"))?
+        }
+        (None, Some(_)) if format < 2 => return Err("oci: needs format = 2".into()),
+        (None, Some(oci)) => {
+            if !oci_repository(oci) {
+                return Err(format!(
+                    "oci {oci}: a registry and a repository, like ghcr.io/owner/app"
+                ));
+            }
+            match &a.keys {
+                Some(toml::Value::Array(k)) if !k.is_empty() => {}
+                _ => return Err("keys: an oci app needs its signing keys".into()),
+            }
+            Source::Oci(oci.clone())
+        }
+        (Some(_), Some(_)) => return Err("source and oci: one or the other".into()),
+        (None, None) => return Err("source or oci: where its releases are".into()),
+    };
     if a.name.trim().is_empty() {
         return Err("name is empty".into());
     }
@@ -380,7 +467,10 @@ mod tests {
             .iter()
             .find(|a| a.id == "dev.dimmarr.jellyfin")
             .expect("Jellyfin is listed");
-        assert_eq!(j.source, ("DimMarr".into(), "tvos-jellyfin".into()));
+        assert_eq!(
+            j.source,
+            Source::Github("DimMarr".into(), "tvos-jellyfin".into())
+        );
     }
 
     #[test]
@@ -418,6 +508,62 @@ min_os = "0.4"
     }
 
     #[test]
+    fn reads_oci_entries_in_format_2() {
+        let key = "keys = [{ id = \"k\", pem = \"\"\"\n-----BEGIN PUBLIC KEY-----\nx\n-----END PUBLIC KEY-----\n\"\"\" }]";
+        let entry = |id: &str, extra: &str| {
+            format!("[[apps]]\nid = \"{id}\"\nname = \"N\"\nsummary = \"\"\ncolor = \"#000000\"\n{extra}\n")
+        };
+        let text = format!(
+            "format = 2\nname = \"R\"\n{}{}{}{}{}{}",
+            entry("oci", &format!("oci = \"ghcr.io/o/app\"\n{key}")),
+            entry("gh", "source = \"github:o/r\""),
+            entry("nokeys", "oci = \"ghcr.io/o/a\""),
+            entry(
+                "both",
+                &format!("source = \"github:o/r\"\noci = \"ghcr.io/o/a\"\n{key}")
+            ),
+            entry("tagged", &format!("oci = \"ghcr.io/o/a:1.0\"\n{key}")),
+            entry("ghkeys", &format!("source = \"github:o/r\"\n{key}")),
+        );
+        let i = parse(URL, &text, &system()).unwrap();
+        assert_eq!(
+            i.apps
+                .iter()
+                .map(|a| (a.id.as_str(), a.source.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("oci", Source::Oci("ghcr.io/o/app".into())),
+                ("gh", Source::Github("o".into(), "r".into()))
+            ]
+        );
+        assert_eq!(i.skipped.len(), 4, "{:?}", i.skipped);
+        // Format 1 has no oci.
+        let old = format!(
+            "format = 1\nname = \"R\"\n{}",
+            entry("oci", &format!("oci = \"ghcr.io/o/app\"\n{key}"))
+        );
+        assert!(parse(URL, &old, &system()).unwrap().skipped[0].contains("format = 2"));
+        for good in [
+            "ghcr.io/o/a",
+            "localhost.lan:5000/a/b/c",
+            "registry.example.org/a_b",
+        ] {
+            assert!(oci_repository(good), "{good}");
+        }
+        for bad in [
+            "ghcr.io",
+            "o/a",
+            "ghcr.io/O/a",
+            "ghcr.io/o/a:1",
+            "ghcr.io/o/a@sha256:x",
+            "ghcr.io//a",
+            "ghcr.io:/a",
+        ] {
+            assert!(!oci_repository(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_bad_entry_is_skipped_a_bad_header_fails() {
         let entry = |id: &str, extra: &str| {
             format!("[[apps]]\nid = \"{id}\"\nsource = \"github:o/{id}\"\nname = \"N\"\nsummary = \"\"\ncolor = \"#000000\"\n{extra}\n")
@@ -442,7 +588,7 @@ min_os = "0.4"
         assert!(i.skipped[1].contains("system app"));
 
         assert!(
-            parse(URL, "format = 2\nname = \"R\"\nwhatever = 1", &system())
+            parse(URL, "format = 3\nname = \"R\"\nwhatever = 1", &system())
                 .unwrap_err()
                 .contains("update TV OS")
         );
