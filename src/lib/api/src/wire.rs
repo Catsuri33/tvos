@@ -16,7 +16,7 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 pub const MAX_MESSAGE: usize = 64 * 1024;
-pub const MAX_FDS: usize = 4;
+pub const MAX_FDS: usize = 8;
 pub const MAX_QUEUED: usize = 16;
 
 #[derive(Debug)]
@@ -227,7 +227,7 @@ pub fn peer_cred(fd: BorrowedFd) -> Result<(u32, i32), Error> {
     Ok((cred.uid, cred.pid))
 }
 
-const CMSG_SPACE: usize = 64; // room for MAX_FDS + 1 ints, aligned
+const CMSG_SPACE: usize = 64; // room for MAX_FDS + 1 ints (16 + 36 bytes), aligned
 
 fn send_with_fds(fd: RawFd, bytes: &[u8], fds: &[RawFd]) -> Result<usize, Error> {
     let mut iov = libc::iovec {

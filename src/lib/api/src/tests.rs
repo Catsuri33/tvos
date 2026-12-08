@@ -531,6 +531,20 @@ fn too_large_messages_are_refused() {
     ));
 }
 
+/// As many fds as allowed go through, every one (appd's Launch reply:
+/// one socket per API the shell serves).
+#[test]
+fn max_fds_go_through() {
+    let (mut a, mut b) = pair();
+    let fds: Vec<OwnedFd> = (0..MAX_FDS)
+        .map(|i| memfd(format!("{i}").as_bytes()))
+        .collect();
+    let borrowed: Vec<_> = fds.iter().map(|f| f.as_fd()).collect();
+    a.send(&serde_json::json!({}), &borrowed).unwrap();
+    let m = b.recv().unwrap();
+    assert_eq!(m.fds.len(), MAX_FDS);
+}
+
 #[test]
 fn too_many_fds_are_refused() {
     let (mut a, mut b) = pair();

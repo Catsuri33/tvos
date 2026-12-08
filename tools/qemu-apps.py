@@ -43,7 +43,7 @@ SAMPLE = os.path.join(ROOT, "output", "oci-sample")
 subprocess.run([os.path.join(ROOT, "tools", "make-oci-sample.sh"), SAMPLE], check=True)
 bundle = os.path.join(OUT, "apps.tar")
 with tarfile.open(bundle, "w") as t:
-    for name in ["oci-hello", "oci-escape", "tvos-repo.toml"]:
+    for name in ["oci-hello", "oci-escape", "hello-sandboxed", "tvos-repo.toml"]:
         t.add(os.path.join(SAMPLE, name), arcname=name)
     t.add(os.path.join(ROOT, "tools", "audit-sockets.sh"), arcname="audit-sockets.sh")
 size = os.path.getsize(bundle)
@@ -95,7 +95,8 @@ try:
                f"mkdir -p /run/apps && dd if=/dev/sda bs=512 count={(size + 511) // 512} 2>/dev/null | tar -x -C /run/apps && echo 'app''s-copied'", "apps-copied", 30)
     check(ok, "sample apps copied into the guest")
 
-    for name, app in [("oci-hello", "dev.tvos.ocihello"), ("oci-escape", "dev.tvos.escape")]:
+    for name, app in [("oci-hello", "dev.tvos.ocihello"), ("oci-escape", "dev.tvos.escape"),
+                      ("hello-sandboxed", "dev.tvos.hello-sandboxed")]:
         ok, at = sh(f"tvos-appctl install oci:/run/apps/{name}:1.0.0 --repo /run/apps/tvos-repo.toml; echo 'ins''tall-rc-'$?", "install-rc-", 90)
         text = serial_text()[at:]
         check("install-rc-0" in text, f"{app} installed ({text.strip().splitlines()[-2] if ok else 'timeout'})")
@@ -121,8 +122,9 @@ try:
     time.sleep(1)
     q.shot("apps-01-home")  # OCI Hello's tile: its banner layer
     launched = mark()
-    # Files, Live TV, Discs, IPTV, Settings, App Store, Escape probes, [OCI Hello]
-    q.key("home", *["left"] * 10, *["right"] * 7, "ret")
+    # Files, Live TV, Discs, IPTV, Settings, App Store, Escape probes,
+    # Hello (sandboxed), [OCI Hello]
+    q.key("home", *["left"] * 10, *["right"] * 8, "ret")
     check(wait_for("in its sandbox", 15, launched), "the shell launched OCI Hello through appd")
     check(wait_for("drew its first frame", 15, launched), "OCI Hello's first frame reached the shell")
     time.sleep(3)
@@ -142,6 +144,24 @@ try:
     # folder, which the host's /etc/resolv.conf links to.
     ok, at = sh("cat /etc/resolv.conf; ls /run/dns; echo 'dn''s-done'", "dns-done", 10)
     check("nameserver" in serial_text()[at:], "netd writes the DNS servers in /run/dns (apps' resolv.conf)")
+
+    # 4b. A Slint app ported from the old system (examples/hello-sandboxed):
+    # the design system, a row on Home.
+    at = mark()
+    q.key("home", *["left"] * 10, *["right"] * 7, "ret")
+    check(wait_re(r"dev\.tvos\.hello-sandboxed.*in its sandbox", 15, at), "the shell launched Hello (sandboxed)")
+    check(wait_re(r"dev\.tvos\.hello-sandboxed drew its first frame", 20, at), "its Slint UI reached the screen")
+    time.sleep(2)
+    q.key("down")
+    time.sleep(1)
+    q.shot("apps-04-hello-sandboxed")
+    at = mark()
+    q.key("esc")
+    check(wait_re(r"apps: dev\.tvos\.hello-sandboxed (exit status 0|exited)", 10, at), "Back closed it")
+    ok, at = sh("tvos-appctl logs dev.tvos.hello-sandboxed | tail -5; echo 'hs''-logs'", "hs-logs", 10)
+    check("hello: row published" in serial_text()[at:], "its row went to Home through org.tvos.content.v1")
+    time.sleep(1)
+    q.shot("apps-05-home-row")
 
     # 5. Sockets an app on the host network could reach.
     ok, at = sh("ALLOWED_UDP=67 sh /run/apps/audit-sockets.sh; echo 'aud''it-rc-'$?", "audit-rc-", 10)

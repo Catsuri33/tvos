@@ -23,7 +23,7 @@ APPCTL="cargo run -q --manifest-path $ROOT/src/Cargo.toml -p tvos-appctl --"
     echo 'name = "Sample apps (development key)"'
 } > "$OUT/tvos-repo.toml"
 
-for name in oci-hello oci-escape; do
+for name in oci-hello oci-escape hello-sandboxed; do
     EX="$ROOT/examples/$name"
     (cd "$EX" && RUSTFLAGS="-C target-feature=+crt-static" \
         cargo build -q --release --target x86_64-unknown-linux-gnu)
@@ -49,6 +49,6 @@ for name in oci-hello oci-escape; do
         printf 'keys = [{ id = "dev", pem = """\n%s\n""" }]\n' "$(cat "$OUT/key/key.pub")"
     } >> "$OUT/tvos-repo.toml"
 done
-for name in oci-hello oci-escape; do
+for name in oci-hello oci-escape hello-sandboxed; do
     $APPCTL inspect "oci:$OUT/$name:1.0.0" --repo "$OUT/tvos-repo.toml" | grep -E "^(artifact|signature)"
 done

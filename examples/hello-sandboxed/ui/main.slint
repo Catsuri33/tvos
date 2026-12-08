@@ -1,0 +1,45 @@
+// A list of three titles in the system's design system: the same tokens
+// and components as Settings and Files.
+
+import { Theme } from "@tvos/theme.slint";
+import { SettingRow } from "@tvos/types.slint";
+import { ListRow } from "@tvos/components.slint";
+
+export component HelloWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: Theme.ground;
+    in property <[SettingRow]> rows;
+    in property <int> focused-row;
+    in property <string> note;
+
+    VerticalLayout {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        width: 1000px;
+        height: root.height - 2 * Theme.margin-y;
+        alignment: start;
+        spacing: 8px;
+        Text {
+            text: "Hello";
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 56px;
+            font-weight: 600;
+        }
+        Text {
+            text: root.note;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 24px;
+        }
+        Rectangle { height: 24px; }
+        for r[i] in root.rows: ListRow {
+            height: 88px;
+            label: r.label;
+            value: r.value;
+            kind: r.kind;
+            focused: root.focused-row == i;
+        }
+    }
+}

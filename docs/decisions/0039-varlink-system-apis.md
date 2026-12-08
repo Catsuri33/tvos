@@ -36,7 +36,7 @@ by `SCM_RIGHTS` beside the message they belong to, and hand-written
 a test parses every `api/*.varlink` and checks that each method, field and
 error the Rust types use is declared there with the same types (and
 `varlinkctl validate-idl` passes when the host has it). Bounds, per
-connection: a message is at most 64 KiB, at most 4 fds a message,
+connection: a message is at most 64 KiB, at most 8 fds a message (appd hands the shell one socket per API it serves, up to 5),
 at most 16 requests in flight; past any of them the connection is closed.
 
 **`org.tvos.service.v1`** (appd → services): `Attach(app, uid, api,

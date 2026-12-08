@@ -18,7 +18,7 @@ Use [`tvos-sdk`](sdk-quickstart.md) rather than the protocol by hand.
 
 The protocol: JSON objects ended by a NUL byte. File descriptors travel
 with the message they belong to (`SCM_RIGHTS`). Bounds, per connection: a
-message is at most 64 KiB and carries at most 4 fds. Past either, the
+message is at most 64 KiB and carries at most 8 fds. Past either, the
 connection is closed. An `Events` call with `"more": true` turns its
 connection into an event stream: make calls on another connection.
 
