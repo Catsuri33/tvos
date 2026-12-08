@@ -379,6 +379,7 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
     });
     window.set_size(PhysicalSize::new(w, h));
 
+    matte_app::fonts::load();
     let ui = AppWindow::new().expect("create window");
     ui.show().expect("show");
     let svc = if connect {

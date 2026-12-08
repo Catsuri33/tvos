@@ -1055,6 +1055,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    matte_app::fonts::load();
     let app = AppWindow::new()?;
     // Grain against banding where the GPU draws (issue #99). The CPU
     // renderer goes without: blending it over every redrawn pixel would
