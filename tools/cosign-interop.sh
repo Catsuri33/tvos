@@ -6,9 +6,8 @@
 #
 #   tools/cosign-interop.sh
 #
-# Needs docker (or podman), oras and cosign on the host. Written for the
-# development machine; it was not run when the app system was written
-# (no cosign there), so treat its first run as the interop test itself.
+# Needs docker (or podman), oras and cosign on the host. Passed on
+# 2026-12-08 with cosign 3.1.3 and oras 1.4.0.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 for t in oras cosign; do command -v "$t" >/dev/null || { echo "needs $t"; exit 1; }; done
@@ -32,7 +31,7 @@ oras push --plain-http "$REG/oci-hello:1.0.0" \
 DIGEST="$(oras resolve --plain-http "$REG/oci-hello:1.0.0")"
 COSIGN_PASSWORD= cosign generate-key-pair >/dev/null
 COSIGN_PASSWORD= cosign sign --yes --key cosign.key --tlog-upload=false \
-    --new-bundle-format=false --allow-insecure-registry "$REG/oci-hello@$DIGEST"
+    --new-bundle-format=false --use-signing-config=false --allow-insecure-registry "$REG/oci-hello@$DIGEST"
 
 repo() {
     printf 'format = 2\nname = "interop"\n[[apps]]\nid = "dev.tvos.ocihello"\noci = "%s/oci-hello"\nkeys = [{ id = "k", pem = """\n%s\n""" }]\n' \

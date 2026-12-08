@@ -105,3 +105,13 @@ installed.
 
 **Not yet.** TUF-style freshness (a revocation reaches a box only when it
 refreshes the repository), signing the repository file itself, keyless.
+
+**Addendum (2026-12-08): checked against real cosign.** `tools/cosign-interop.sh`
+passed with cosign 3.1.3 and oras 1.4.0: an artifact pushed by oras and
+signed by `cosign sign --key` verifies with the repository's key, and
+fails with another. cosign 3 needs `--use-signing-config=false` next to
+`--tlog-upload=false`, and warns that `--new-bundle-format=false` (simple
+signing) will be removed in a future version. Before that, the box must
+read Sigstore bundles signed with a key (the bundle's message signature
+over the manifest digest, no transparency log), or CI must pin a cosign
+version that still signs this way.

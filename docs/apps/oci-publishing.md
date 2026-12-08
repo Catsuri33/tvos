@@ -68,12 +68,14 @@ format:
 cosign generate-key-pair             # once: cosign.key (secret), cosign.pub
 DIGEST=$(oras resolve ghcr.io/example/player:1.4.2)
 cosign sign --key cosign.key --tlog-upload=false --new-bundle-format=false \
-  ghcr.io/example/player@$DIGEST
+  --use-signing-config=false ghcr.io/example/player@$DIGEST
 ```
 
-Always sign by digest. `--new-bundle-format=false` matters with cosign 3:
-the box reads simple signing, and refuses a bundle-only signature with
-that reason.
+Always sign by digest. With cosign 3, `--new-bundle-format=false` and
+`--use-signing-config=false` matter: the box reads simple signing, and
+refuses a bundle-only signature with that reason; without the second,
+cosign 3 refuses `--tlog-upload=false`. cosign 3.1 says simple signing
+will go in a future version (decision 0036).
 
 Then point `latest` at it: the App Store installs what `latest` is (by
 its digest).
