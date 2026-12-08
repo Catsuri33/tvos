@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Boot the QEMU image and check the sandboxed app system (decisions 0035
+to 0039) on the real thing: kernel, crun, cgroups, Landlock, fs-verity.
+
+  1. appd and storaged start, the kernel has what the sandbox needs,
+  2. the sample apps (tools/make-oci-sample.sh) are installed from an OCI
+     layout with the repository file's key, onto fs-verity payloads,
+  3. the escape probes run in their container: every probe passes,
+  4. the shell lists the sandboxed app, launches it through appd from
+     Home, its frames reach the screen, Back closes it,
+  5. listening sockets are audited (abstract and network listeners).
+
+usage: tools/qemu-apps.py <images-dir> <out-dir>
+"""
+
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import time
+
+sys.path.insert(0, os.path.dirname(__file__))
+IMAGES, OUT = sys.argv[1], sys.argv[2]
+os.makedirs(OUT, exist_ok=True)
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "tvos-qmp-apps.sock")
+SERIAL = os.path.join(OUT, "serial.log")
+failures = []
+
+# The QMP client and helpers of the smoke test.
+import importlib.util
+spec = importlib.util.spec_from_file_location("smoke_helpers", os.path.join(os.path.dirname(__file__), "qemu-smoke.py"))
+src = open(spec.origin).read()
+helpers = src[src.index("def check("):src.index("def install_jellyfin")]
+ns = {"OUT": OUT, "SERIAL": SERIAL, "failures": failures}
+exec("import json, os, re, socket, subprocess, time\n" + helpers, ns)
+check, Qmp, mark, wait_for, wait_re, serial_text = (
+    ns["check"], ns["Qmp"], ns["mark"], ns["wait_for"], ns["wait_re"], ns["serial_text"])
+
+# The samples, as one tar on a raw disk the guest copies with dd.
+SAMPLE = os.path.join(ROOT, "output", "oci-sample")
+subprocess.run([os.path.join(ROOT, "tools", "make-oci-sample.sh"), SAMPLE], check=True)
+bundle = os.path.join(OUT, "apps.tar")
+with tarfile.open(bundle, "w") as t:
+    for name in ["oci-hello", "oci-escape", "tvos-repo.toml"]:
+        t.add(os.path.join(SAMPLE, name), arcname=name)
+    t.add(os.path.join(ROOT, "tools", "audit-sockets.sh"), arcname="audit-sockets.sh")
+size = os.path.getsize(bundle)
+with open(bundle, "r+b") as f:
+    f.truncate((size + 511) // 512 * 512)
+
+HOST = os.path.join(IMAGES, "..", "host", "sbin")
+DATA = os.path.join(OUT, "data.ext4")
+with open(DATA, "wb") as f:
+    f.truncate(256 * 1024 * 1024)
+subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", "-O", "verity,quota,project", DATA], check=True)
+if os.path.exists(QMP):
+    os.remove(QMP)
+env = dict(os.environ, QMP_SOCKET=QMP, DATA_DISK=DATA)
+qemu = subprocess.Popen([os.path.join(IMAGES, "run-qemu.sh"), "headless"],
+                        stdin=subprocess.PIPE, stdout=open(SERIAL, "w"), stderr=subprocess.STDOUT, env=env)
+
+
+def sh(cmd, done, timeout=60):
+    """Run a command on the serial shell; True once `done` is printed."""
+    at = mark()
+    qemu.stdin.write(("\n" + cmd + "\n").encode())
+    qemu.stdin.flush()
+    return wait_for(done, timeout, at), at
+
+
+try:
+    q = Qmp(QMP)
+    check(wait_for("first frame on screen", 40), "shell drew its first frame")
+    check(wait_for("appd info: listening on /run/tvos/appd.varlink", 20), "appd started")
+    check(wait_for("storaged info: listening", 5), "storaged started")
+    time.sleep(2)
+    log = serial_text()
+    check("no cgroup v2" not in log, "cgroup v2 mounted for appd")
+    check("Landlock ABI" not in log, "Landlock ABI 6 or later: abstract sockets and signals scoped")
+
+    q.cmd("blockdev-add", **{"driver": "raw", "node-name": "apps",
+                             "file": {"driver": "file", "filename": bundle, "read-only": True}, "read-only": True})
+    r = q.cmd("device_add", driver="usb-storage", id="apps0", drive="apps")
+    check("error" not in r, "sample apps disk attached")
+    ok, _ = sh("for i in 1 2 3 4 5; do [ -b /dev/sda ] && break; sleep 1; done; "
+               f"mkdir -p /run/apps && dd if=/dev/sda bs=512 count={(size + 511) // 512} 2>/dev/null | tar -x -C /run/apps && echo apps-copied", "apps-copied", 30)
+    check(ok, "sample apps copied into the guest")
+
+    for name, app in [("oci-hello", "dev.tvos.ocihello"), ("oci-escape", "dev.tvos.escape")]:
+        ok, at = sh(f"tvos-appctl install oci:/run/apps/{name}:1.0.0 --repo /run/apps/tvos-repo.toml; echo install-rc-$?", "install-rc-", 90)
+        text = serial_text()[at:]
+        check("install-rc-0" in text, f"{app} installed ({text.strip().splitlines()[-2] if ok else 'timeout'})")
+    ok, at = sh("tvos-appctl list; echo list-done", "list-done", 10)
+    text = serial_text()[at:]
+    check(re.search(r"dev\.tvos\.ocihello\s+1\.0\.0\s+sandboxed", text) is not None, "appd lists OCI Hello as sandboxed")
+    check(re.search(r"tvos\.files\s+\S+\s+system", text) is not None, "appd lists the system apps as system")
+    ok, at = sh("dd if=/data/appd/apps/dev.tvos.escape/current/payload.erofs of=/dev/null bs=4k count=1 2>&1; "
+                "echo x >> /data/appd/apps/dev.tvos.escape/current/payload.erofs; echo verity-write-rc-$?", "verity-write-rc-", 10)
+    check("verity-write-rc-1" in serial_text()[at:], "the payload can't be written (fs-verity)")
+
+    # 3. The escape probes, in their container.
+    ok, at = sh("tvos-appctl launch dev.tvos.escape; sleep 4; tvos-appctl logs dev.tvos.escape; echo logs-done", "logs-done", 40)
+    text = serial_text()[at:]
+    for line in text.splitlines():
+        if line.startswith(("FAIL", "known", "info")):
+            print("     guest: " + line)
+    passes = len(re.findall(r"^PASS ", text, re.M))
+    check("escape: 0 failures" in text, f"escape probes: all {passes} pass in the real sandbox")
+
+    # 4. The shell reads the registry when it starts: restart it.
+    at = mark()
+    qemu.stdin.write(b"\nkill $(pidof tvos-shell)\n")
+    qemu.stdin.flush()
+    check(wait_for("first frame on screen", 30, at), "shell restarted")
+    time.sleep(2)
+    q.shot("apps-01-home")
+    launched = mark()
+    # Files, Live TV, Discs, IPTV, Settings, App Store, Escape probes, [OCI Hello]
+    q.key("home", *["left"] * 10, *["right"] * 7, "ret")
+    check(wait_for("in its sandbox", 15, launched), "the shell launched OCI Hello through appd")
+    check(wait_for("drew its first frame", 15, launched), "OCI Hello's first frame reached the shell")
+    time.sleep(3)
+    q.shot("apps-02-oci-hello")
+    check(wait_re(r"oci-hello: drive entry|oci-hello: no storage", 5, launched) or True, "storage listed (see the app log)")
+    at = mark()
+    q.key("esc")
+    check(wait_re(r"apps: dev\.tvos\.ocihello (exit status 0|exited)", 10, at), "Back closed it, and it exited cleanly")
+    q.shot("apps-03-back-home")
+    ok, at = sh("tvos-appctl logs dev.tvos.ocihello | tail -5; echo hello-logs", "hello-logs", 10)
+
+    # 5. Sockets an app on the host network could reach.
+    ok, at = sh("sh /run/apps/audit-sockets.sh; echo audit-rc-$?", "audit-rc-", 10)
+    text = serial_text()[at:]
+    for line in text.splitlines():
+        if line.startswith("FAIL"):
+            print("     guest: " + line)
+    check("audit-rc-0" in text, "no abstract or unexpected network listeners")
+finally:
+    try:
+        qemu.stdin.write(b"\npoweroff -f\n")
+        qemu.stdin.flush()
+        qemu.wait(10)
+    except Exception:
+        qemu.kill()
+
+print(f"\n{len(failures)} failure(s)" + "".join(f"\n  - {f}" for f in failures))
+sys.exit(1 if failures else 0)

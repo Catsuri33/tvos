@@ -182,10 +182,13 @@ Weak points, which the new system must not reproduce:
 | C6 | ADRs in `docs/adr/` | Decisions in `docs/decisions/NNNN-*.md` | Follow the repository's convention |
 | C7 | Separate `ui` and `lifecycle` services | The shell owns display, input, stack and lifecycle (0002, 0022) | The shell serves `org.tvos.ui.v1` and `org.tvos.lifecycle.v1`. Decision 0039 |
 | C8 | APIs v1: `lifecycle`, `ui`, `storage` | Jellyfin (the one sandboxed app) also needs player, content, text input, notifications | Phases 1 to 4 deliver the plan's three; Jellyfin needs player/content/notify APIs before it can move (risk R2) |
-| C9 | App sends memfd (`AttachBuffer`) | Shell creates and seals the surface | `ui.v1` follows the plan (app-sent, seals required). The checks the shell does today are kept |
+| C9 | App sends memfd (`AttachBuffer`), ARGB8888 | Shell creates and seals the surface; frames are RGBA bytes | `ui.v1` follows the plan (app-sent, seals required). Format is `rgba8888-premultiplied`, not ARGB: what Slint draws and the shell composes, so frames are copied, never converted |
 | C10 | SQLite metadata | JSON state files everywhere, no SQLite in the image | One JSON database written atomically. Decision 0038 |
 | C11 | Kernel features | None of them configured (section 1) | `linux.fragment` additions plus `tools/check-kernel.sh` |
 | C12 | `storage` API: shared/user files by handle | Files app reads `/run/media` directly; app storage is LocalStorage/CacheStorage files | `storage.v1` covers shared locations (`media` = user drives) by handle. Private data stays on the `/data` bind |
+| C14 | One uid per app, mapped alone | Runtimes (runc, and crun for its setup) need container root mapped | Two host uids per app: the app's (1000 inside) and an unused one for root inside (decision 0037) |
+| C15 | A container init of ours (Landlock) | Payloads are static/self-contained; a binary of ours inside would need to be static too | appd scopes crun itself with Landlock before exec; the domain is inherited (decision 0037) |
+| C16 | Mask `/proc/net` | `/proc/net` → `/proc/self/net`: masking hides it for the container's pid 1 only | Known v1 hole, documented and reported by the escape probes as *known* (decision 0037) |
 | C13 | Generated Varlink bindings | Sync, thread-based daemons (0020); zlink is async-only | Own small sync Varlink implementation; IDL files stay the source of truth, checked by tests. Decision 0039 |
 
 ## 8. Compatibility matrix

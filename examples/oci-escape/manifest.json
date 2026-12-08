@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.tvos.escape",
+  "version": "1.0.0",
+  "name": "Escape probes",
+  "entrypoint": ["/app/bin/oci-escape"],
+  "arch": "x86_64",
+  "min_api": { "ui": 1 },
+  "permissions": [],
+  "limits": { "memory_mib": 32, "pids": 8 }
+}
