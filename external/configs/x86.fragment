@@ -1,0 +1,13 @@
+# The x86 boards (QEMU, Intel, AMD): their toolchain and kernel. Between
+# common.fragment and the board's defconfig (tools/configure.sh).
+
+BR2_x86_64=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN_X86_64_GLIBC_STABLE=y
+
+# Mainline Linux, the latest Buildroot knows.
+BR2_LINUX_KERNEL_LATEST_VERSION=y
+BR2_LINUX_KERNEL_BZIMAGE=y
+# zstd: the fastest to decompress at boot of the formats x86 offers (lz4
+# aside, which makes a much larger image). Buildroot sets the kernel's
+# CONFIG_KERNEL_* from this, whatever linux.config says.
+BR2_LINUX_KERNEL_ZSTD=y

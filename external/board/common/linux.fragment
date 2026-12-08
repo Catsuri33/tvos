@@ -1,9 +1,9 @@
-# Kernel options every board shares (QEMU, Intel, AMD), on top of `make
-# tinyconfig`. No modules: what is compiled in is exactly what a box
-# supports. tools/kernel-config.sh merges this file, then
-# common/efi/linux.fragment for the PC boards, then the board's own
-# linux.fragment, and builds CONFIG_EXTRA_FIRMWARE from the board's
-# firmware.list.
+# Kernel options every board shares (QEMU, Intel, AMD, Raspberry Pi 4), on
+# top of `make tinyconfig`. No modules: what is compiled in is exactly what
+# a box supports. tools/kernel-config.sh merges this file, then
+# common/x86/linux.fragment for the x86 boards, common/efi/linux.fragment
+# for the PC boards, then the board's own linux.fragment, and builds
+# CONFIG_EXTRA_FIRMWARE from the board's firmware.list.
 
 # --- core ---
 CONFIG_64BIT=y
@@ -27,26 +27,10 @@ CONFIG_BINFMT_ELF=y
 CONFIG_KALLSYMS=y
 CONFIG_PCI=y
 CONFIG_PCI_MSI=y
-CONFIG_ACPI=y
 CONFIG_RTC_CLASS=y
-CONFIG_RTC_DRV_CMOS=y
 CONFIG_HW_RANDOM=y
 CONFIG_WATCHDOG=y
 # CONFIG_MODULES is not set
-# The kernel image compressed with zstd: faster to decompress at boot than
-# xz (tinyconfig's choice) or gzip, and smaller than gzip. Buildroot forces
-# the format it is told whatever this says (BR2_LINUX_KERNEL_ZSTD in
-# configs/common.fragment, which also builds host-zstd; left to its
-# default, it was gzip).
-# CONFIG_KERNEL_XZ is not set
-CONFIG_KERNEL_ZSTD=y
-
-# Memory types: without MTRR and PAT the kernel can't map memory
-# write-combined, and GPU drivers fall back to uncached mappings for the
-# display buffers (i915: through the aperture). Measured on an i7-11850H:
-# over a second per 1080p frame. tinyconfig turns both off.
-CONFIG_MTRR=y
-CONFIG_X86_PAT=y
 
 # --- console: serial only, nothing drawn on the screen (development
 # builds add the screen console, board/common/dev/linux.fragment) ---
@@ -114,14 +98,9 @@ CONFIG_HID_BATTERY_STRENGTH=y
 CONFIG_HID_CORSAIR=y
 CONFIG_HID_STEELSERIES=y
 
-# --- sound: the HD-Audio controller (HDMI and analog codecs per board) ---
+# --- sound: ALSA (each board's HDMI and analog outputs in its fragments) ---
 CONFIG_SOUND=y
 CONFIG_SND=y
-CONFIG_SND_PCI=y
-CONFIG_SND_HDA_INTEL=y
-# Analog outputs (headphone jack, speakers, line out) through the generic
-# codec parser; the PC boards add the vendor codec drivers.
-CONFIG_SND_HDA_GENERIC=y
 # USB audio: headsets, DACs, speakers (each keeps its own settings).
 CONFIG_SND_USB=y
 CONFIG_SND_USB_AUDIO=y
@@ -205,7 +184,8 @@ CONFIG_PKCS8_PRIVATE_KEY_PARSER=y
 # --- Bluetooth: BlueZ drives it (management interface); controllers and
 # keyboards as HID through uhid, over Classic and LE; A2DP to headphones
 # needs only L2CAP. Every Intel, Realtek and MediaTek radio in a PC is a
-# USB device (btusb). See docs/decisions/0011-bluetooth.md. ---
+# USB device (btusb), as are adapters plugged into any board. See
+# docs/decisions/0011-bluetooth.md. ---
 CONFIG_BT=y
 CONFIG_BT_BREDR=y
 CONFIG_BT_LE=y

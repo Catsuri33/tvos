@@ -2,6 +2,7 @@
 # Regenerate external/board/<board>/linux.config from tinyconfig and the
 # board's fragments:
 #   board/common/linux.fragment        every board
+#   board/common/x86/linux.fragment    the x86 boards
 #   board/common/efi/linux.fragment    the PC boards (their defconfig uses
 #                                      board/common/efi)
 #   board/<board>/linux.fragment       the board itself
@@ -9,18 +10,25 @@
 # Reports any fragment option the kernel did not accept (renamed, or
 # blocked by a missing dependency) and then exits with status 1.
 #
+# The kernel's architecture comes from the board's defconfig (arm64 when it
+# says BR2_aarch64=y, x86_64 otherwise); a third argument overrides it.
+#
 # usage: tools/kernel-config.sh <board> <clean-kernel-source-dir> [arch]
 set -eu
 BOARD="$1"
 KSRC="$2"
-ARCH="${3:-x86_64}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DEFCONFIG="$ROOT/external/configs/tvos_${BOARD}_defconfig"
+if grep -qx 'BR2_aarch64=y' "$DEFCONFIG"; then ARCH="${3:-arm64}"; else ARCH="${3:-x86_64}"; fi
 B="$ROOT/external/board"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 
 FRAGS="$B/common/linux.fragment"
-if grep -q 'board/common/efi' "$ROOT/external/configs/tvos_${BOARD}_defconfig"; then
+if [ "$ARCH" = x86_64 ]; then
+    FRAGS="$FRAGS $B/common/x86/linux.fragment"
+fi
+if grep -q 'board/common/efi' "$DEFCONFIG"; then
     FRAGS="$FRAGS $B/common/efi/linux.fragment"
 fi
 FRAGS="$FRAGS $B/$BOARD/linux.fragment"

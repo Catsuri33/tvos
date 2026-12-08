@@ -1,0 +1,29 @@
+# Kernel options the x86 boards share (QEMU, Intel, AMD), on top of
+# board/common/linux.fragment. tools/kernel-config.sh merges it for a board
+# whose kernel is built for x86_64.
+
+# --- core: ACPI (power button, sleep, the PC's devices), the CMOS clock ---
+CONFIG_ACPI=y
+CONFIG_RTC_DRV_CMOS=y
+
+# The kernel image compressed with zstd: faster to decompress at boot than
+# xz (tinyconfig's choice) or gzip, and smaller than gzip. Buildroot forces
+# the format it is told whatever this says (BR2_LINUX_KERNEL_ZSTD in the
+# x86 boards' defconfigs, which also builds host-zstd; left to its
+# default, it was gzip).
+# CONFIG_KERNEL_XZ is not set
+CONFIG_KERNEL_ZSTD=y
+
+# Memory types: without MTRR and PAT the kernel can't map memory
+# write-combined, and GPU drivers fall back to uncached mappings for the
+# display buffers (i915: through the aperture). Measured on an i7-11850H:
+# over a second per 1080p frame. tinyconfig turns both off.
+CONFIG_MTRR=y
+CONFIG_X86_PAT=y
+
+# --- sound: the HD-Audio controller (HDMI and analog codecs per board) ---
+CONFIG_SND_PCI=y
+CONFIG_SND_HDA_INTEL=y
+# Analog outputs (headphone jack, speakers, line out) through the generic
+# codec parser; the PC boards add the vendor codec drivers.
+CONFIG_SND_HDA_GENERIC=y
