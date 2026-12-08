@@ -36,12 +36,17 @@ impl Registry {
             max_concurrent_download: 1,
             ..Default::default()
         };
+        // Not Client::new: it falls back to a default client, which panics
+        // when it can't be built either. (Roots: the system's CA bundle,
+        // ca-certificates in the image.)
+        let client =
+            Client::try_from(config).map_err(|e| Error::Io(format!("registry client: {e}")))?;
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
         Ok(Self {
             reference,
-            client: Client::new(config),
+            client,
             rt,
         })
     }
