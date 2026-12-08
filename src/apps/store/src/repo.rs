@@ -469,7 +469,7 @@ mod tests {
             .expect("Jellyfin is listed");
         assert_eq!(
             j.source,
-            Source::Github("DimMarr".into(), "tvos-jellyfin".into())
+            Source::Oci("ghcr.io/dimmarr/tvos-jellyfin".into())
         );
     }
 

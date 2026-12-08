@@ -1,17 +1,21 @@
 # The official TV OS app repository (decision 0028, docs/apps/repository.md).
 #
 # The App Store reads this file from the default branch of
-# github.com/RichardDorian/tvos. Each app is an [[apps]] entry that points to
-# its own GitHub repository; its releases give the version and the package.
+# github.com/RichardDorian/tvos. Each app is an [[apps]] entry. Format 2
+# (decisions 0035 and 0036): a sandboxed app points to its OCI repository
+# (`oci`, the App Store installs what its `latest` tag is) and lists the
+# cosign public keys its releases are signed with (`keys`): the box checks
+# every install and every launch with them. Systems older than format 2
+# refuse this file.
 
-format = 1
+format = 2
 name = "TV OS"
 description = "The official TV OS apps."
 homepage = "https://github.com/RichardDorian/tvos"
 
 [[apps]]
 id = "dev.dimmarr.jellyfin"
-source = "github:DimMarr/tvos-jellyfin"
+oci = "ghcr.io/dimmarr/tvos-jellyfin"
 name = "Jellyfin"
 summary = "Your own Jellyfin server's films and shows"
 description = "Sign in with the remote or with your phone, browse your films and shows, search, and play them with the system player, at their own refresh rate and in HDR. Your server's Next up shows on Home."
@@ -23,3 +27,11 @@ screenshots = [
     "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/docs/screenshots/film.png",
 ]
 categories = ["video"]
+# The key DimMarr's release workflow signs with (their cosign.pub). Until
+# the placeholder below is replaced by it, nothing verifies: the App Store
+# lists Jellyfin, and installing it fails with no usable key.
+keys = [{ id = "2026-12", pem = """
+-----BEGIN PUBLIC KEY-----
+REPLACE-WITH-DIMMARR-COSIGN-PUB
+-----END PUBLIC KEY-----
+""" }]
