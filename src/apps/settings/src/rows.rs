@@ -2026,6 +2026,7 @@ impl Settings {
                 r.description = "Show how many frames per second the interface draws, including during playback.".into();
                 let lines = crate::diagnostics::display_lines(display.as_deref())
                     .into_iter()
+                    .chain(crate::diagnostics::decoder_lines(self.decoders.as_deref()))
                     .chain(crate::diagnostics::audio_lines(self.audio.as_ref()))
                     .chain(crate::diagnostics::bt_lines(self.bt.as_ref()))
                     .chain(crate::diagnostics::battery_lines(&self.all_batteries()));

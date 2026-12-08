@@ -14,6 +14,7 @@
 
 mod app_page;
 mod choice;
+mod decoders;
 mod demo;
 mod diagnostics;
 mod nav;
@@ -163,6 +164,8 @@ pub enum Update {
     Volumes(Vec<Volume>),
     /// The batteries devd reads (decision 0036).
     Batteries(Vec<Battery>),
+    /// The hardware decoders, once looked for.
+    Decoders(Vec<decoders::Device>),
     /// devd stopped.
     DevLost,
     /// settings.toml changed (another process wrote it).
@@ -198,6 +201,8 @@ pub struct Settings {
     /// keys come from a desktop window or a script instead.
     input_devices: Option<Vec<tvos_input::InputDevice>>,
     batteries: Vec<Battery>,
+    /// The hardware video decoders (Diagnostics); `None` until looked for.
+    decoders: Option<Vec<decoders::Device>>,
     /// Every app, from the shell.
     apps: Vec<AppInfo>,
     /// The app whose page is open (Settings > Apps > an app).
@@ -364,6 +369,7 @@ fn main() {
         cec: None,
         input_devices: None,
         batteries: vec![],
+        decoders: None,
         apps: Vec::new(),
         app_page: None,
         app_usage: None,
@@ -390,6 +396,14 @@ fn main() {
     } else {
         services::start();
         app.system(SystemRequest::Subscribe);
+        // Loading the VA-API drivers takes a moment: off the UI thread.
+        std::thread::Builder::new()
+            .name("decoders".into())
+            .spawn(|| {
+                let found = decoders::probe();
+                later(move |s| s.update(Update::Decoders(found)));
+            })
+            .expect("spawn");
     }
     // The scan's lease, renewed while the pairing page is open.
     let renew = slint::Timer::default();
@@ -536,6 +550,7 @@ impl Settings {
             Update::Cec(c) => s.cec = c,
             Update::Volumes(v) => s.vpn_volumes(v),
             Update::Batteries(b) => s.batteries = b,
+            Update::Decoders(d) => s.decoders = Some(d),
             Update::DevLost => {
                 s.vpn_volumes(vec![]);
                 s.batteries.clear();

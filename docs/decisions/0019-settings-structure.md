@@ -17,7 +17,8 @@ place. In order, most used first:
    Power off), then Advanced, a page for what hardly anyone changes (Time
    server, decision 0035). Power button: Sleep (default), Power off or Show
    menu.
-7. **Diagnostics**: what the TV, audio devices and Bluetooth report,
+7. **Diagnostics**: what the TV, the hardware video decoders (VA-API, V4L2),
+   audio devices and Bluetooth report,
    then init's services, each restartable.
 
 **Why.** Bluetooth is a transport, not a thing the viewer holds: a remote

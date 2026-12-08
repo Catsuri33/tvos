@@ -538,6 +538,59 @@ fn device_lines(o: &AudioOutput, active: bool) -> Vec<Line> {
     out
 }
 
+/// The hardware decoders and the API each is reached through; nothing
+/// while they are being looked for.
+pub fn decoder_lines(devices: Option<&[crate::decoders::Device]>) -> Vec<Line> {
+    use crate::decoders::Api;
+    let Some(devices) = devices else {
+        return vec![];
+    };
+    if devices.is_empty() {
+        let mut l = line("Hardware decoders", "None");
+        l.header = "HARDWARE DECODERS".into();
+        l.description = "Video decodes on the CPU.".into();
+        return vec![l];
+    }
+    let mut out = Vec::new();
+    for (i, d) in devices.iter().enumerate() {
+        let mut l = line(d.api.label(), d.driver.clone());
+        if i == 0 {
+            l.header = "HARDWARE DECODERS".into();
+        }
+        l.description = format!(
+            "{} · {}",
+            d.node,
+            match d.api {
+                Api::Va => "The player decodes with VA-API.",
+                Api::V4l2Stateful | Api::V4l2Stateless =>
+                    "The player doesn't use V4L2 decoders yet: video decodes on the CPU.",
+            }
+        );
+        out.push(l);
+        if d.codecs.is_empty() {
+            out.push(line("Codecs", "None"));
+        }
+        for c in &d.codecs {
+            // VA-API lists profiles ("Main · Main 10"), V4L2 a size.
+            let profiles = c.detail.split(" · ").count();
+            if d.api == Api::Va {
+                let mut l = line(
+                    &c.name,
+                    match profiles {
+                        1 => "1 profile".to_string(),
+                        n => format!("{n} profiles"),
+                    },
+                );
+                l.description = c.detail.clone();
+                out.push(l);
+            } else {
+                out.push(line(&c.name, c.detail.clone()));
+            }
+        }
+    }
+    out
+}
+
 pub fn bt_lines(status: Option<&tvos_ipc::BtStatus>) -> Vec<Line> {
     let first = |mut l: Line| {
         l.header = "BLUETOOTH".into();
@@ -631,6 +684,50 @@ mod tests {
     fn rates_and_bits() {
         assert_eq!(rates_label(&[32000, 44100, 48000]), "32, 44.1, 48 kHz");
         assert_eq!(bits_label(&[16, 20, 24]), "16, 20, 24-bit");
+    }
+
+    #[test]
+    fn decoders_page() {
+        use crate::decoders::{Api, Codec, Device};
+        assert!(decoder_lines(None).is_empty(), "nothing while looking");
+        let none = decoder_lines(Some(&[]));
+        assert_eq!(
+            (none[0].header.as_str(), none[0].value.as_str()),
+            ("HARDWARE DECODERS", "None")
+        );
+        let codec = |name: &str, detail: &str| Codec {
+            name: name.into(),
+            detail: detail.into(),
+        };
+        let lines = decoder_lines(Some(&[
+            Device {
+                api: Api::Va,
+                node: "/dev/dri/renderD128".into(),
+                driver: "Intel iHD driver".into(),
+                codecs: vec![codec("HEVC", "Main · Main 10")],
+            },
+            Device {
+                api: Api::V4l2Stateless,
+                node: "/dev/video19".into(),
+                driver: "rpi-hevc-dec".into(),
+                codecs: vec![codec("HEVC", "Up to 4096 × 2304")],
+            },
+        ]));
+        let got: Vec<(&str, &str, &str)> = lines
+            .iter()
+            .map(|l| (l.header.as_str(), l.label.as_str(), l.value.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("HARDWARE DECODERS", "VA-API", "Intel iHD driver"),
+                ("", "HEVC", "2 profiles"),
+                ("", "V4L2 stateless", "rpi-hevc-dec"),
+                ("", "HEVC", "Up to 4096 × 2304"),
+            ]
+        );
+        assert_eq!(lines[1].description, "Main · Main 10");
+        assert!(lines[2].description.starts_with("/dev/video19 · "));
     }
 
     #[test]
