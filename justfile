@@ -83,6 +83,15 @@ kernel-config board="qemu":
 run-qemu:
     output/qemu/images/run-qemu.sh
 
+# Press keys in the running `just run-qemu` VM, for those the host keeps
+# (volumeup, volumedown, audiomute...): QEMU qcodes, one press each.
+key +qcodes:
+    @for k in {{qcodes}}; do \
+        printf '%s\n' '{"execute":"qmp_capabilities"}' \
+            "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[{\"type\":\"qcode\",\"data\":\"$k\"}]}}" \
+            | socat -t1 - UNIX-CONNECT:output/qemu/images/qmp.sock | grep -q error && echo "$k: not sent" >&2; \
+    done; true
+
 # Copy the QEMU image to libvirt and define the 'tvos' VM for virt-manager.
 libvirt:
     tools/libvirt-install.sh
