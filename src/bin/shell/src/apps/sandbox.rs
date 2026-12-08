@@ -791,6 +791,16 @@ pub fn ui_call(
     }
 }
 
+/// Text from the app for the keyboard's labels: bounded, no control
+/// characters.
+fn short(s: Option<&str>, max: usize) -> String {
+    s.unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect()
+}
+
 fn serve_ui(s: UnixStream, link: &Arc<Link>, generation: u64, size: (u32, u32, f32), sink: &Sink) {
     let mut c = Connection::new(s);
     let mut surface = Surface::default();
@@ -824,6 +834,14 @@ fn serve_ui(s: UnixStream, link: &Arc<Link>, generation: u64, size: (u32, u32, f
                             title: p.title.chars().take(64).collect(),
                             secret: p.secret,
                             max_len: p.max_length.clamp(0, 1024) as u32,
+                            subtitle: short(p.subtitle.as_deref(), 128),
+                            initial: short(p.initial.as_deref(), 1024),
+                            min_len: p.min_length.unwrap_or(0).clamp(0, 1024) as u32,
+                            done_label: short(p.done_label.as_deref(), 24),
+                            layout: match p.layout {
+                                Some(ui::TextLayout::Address) => tvos_ipc::app::TextLayout::Address,
+                                _ => tvos_ipc::app::TextLayout::Text,
+                            },
                             ..Default::default()
                         })),
                     });

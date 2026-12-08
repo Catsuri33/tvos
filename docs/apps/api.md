@@ -46,7 +46,7 @@ the refresh rate at most, not at all while the screen is off.
 | `CreateSurface(width, height, format, scale_hint)` | One surface, at most 3840x2160. Smaller ones are scaled to the screen. |
 | `AttachBuffer(surface, buffer_index, buffer_fd, offset, stride, width, height)` | Up to 3 buffers, once each. `stride` in bytes, `offset + stride * height` within the memfd. |
 | `Commit(surface, buffer_index, damage)` | Show it. `damage` is the changed rectangles (empty: all). |
-| `RequestText(title, max_length, secret)` | The system keyboard. The text comes back as a `text` event; keys never reach the app. |
+| `RequestText(title, max_length, secret, subtitle, initial, min_length, done_label, layout)` | The system keyboard (`layout: address` for a server address). The text comes back as a `text` event; keys never reach the app. |
 | `Events()` (more) | `resize` (first), `frame` (draw now), `released` (buffer free again), `action` (`up`, `ok`, `back`, ...), `text`, `visible`. |
 
 Errors are typed: `TooLarge`, `BadFormat`, `BadBuffer` (with the reason),

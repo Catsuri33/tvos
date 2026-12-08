@@ -268,6 +268,11 @@ fn ui_matches_its_idl() {
             title: "t".into(),
             max_length: 1,
             secret: false,
+            subtitle: Some("s".into()),
+            initial: Some("i".into()),
+            min_length: Some(0),
+            done_label: Some("Join".into()),
+            layout: Some(TextLayout::Address),
         },
         &Empty {},
     );

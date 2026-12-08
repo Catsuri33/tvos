@@ -253,8 +253,7 @@ impl Shell {
                     version: m.version.clone(),
                     source: a.source,
                     dir: m.dir.to_string_lossy().into_owned(),
-                    icon: Some(m.icon.to_string_lossy().into_owned())
-                        .filter(|i| !i.is_empty()),
+                    icon: Some(m.icon.to_string_lossy().into_owned()).filter(|i| !i.is_empty()),
                     handles: m.handles.iter().map(|p| p.to_string()).collect(),
                     default_for: r.defaults_of(&m.id),
                     running: self.apps.running.iter().any(|x| x.id == m.id),

@@ -29,7 +29,7 @@ pub use tvos_api::{content, player};
 use tvos_api::{lifecycle, storage, ui, Connection, Empty};
 
 pub use tvos_api::storage::{Entry, Kind};
-pub use tvos_api::ui::Rect;
+pub use tvos_api::ui::{Rect, RequestText, TextLayout};
 
 /// What happens to the app.
 #[derive(Debug, Clone, PartialEq)]
@@ -195,10 +195,21 @@ impl App {
                 title: title.into(),
                 max_length: max_length as i64,
                 secret,
+                ..Default::default()
             },
             &[],
         )
         .map(|_| ())
+    }
+
+    /// The system keyboard with all its options (an address layout, the
+    /// text it starts with, ...). The answer is an `Event::Text`.
+    pub fn request_text_with(&self, request: &ui::RequestText) -> Result<(), Error> {
+        let mut c = self
+            .ui
+            .lock()
+            .map_err(|_| CallError::Decode("poisoned".into()))?;
+        rpc::call::<_, Empty>(&mut c, ui::REQUEST_TEXT, request, &[]).map(|_| ())
     }
 
     /// A surface with three buffers of `width` x `height` RGBA pixels

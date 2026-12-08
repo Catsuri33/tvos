@@ -42,8 +42,21 @@ method AttachBuffer(surface: int, buffer_index: int, buffer_fd: int, offset: int
 # The app doesn't touch the buffer until a released event for it.
 method Commit(surface: int, buffer_index: int, damage: []Rect) -> ()
 
-# Ask the system keyboard for text; the answer is a text event.
-method RequestText(title: string, max_length: int, secret: bool) -> ()
+# Ask the system keyboard for text; the answer is a text event. secret:
+# hidden and never logged. subtitle: under the title (what it is for).
+# initial: the field's text when it opens. min_length: fewer can't be
+# submitted. done_label: the key that submits ("Done" without). layout:
+# address puts . : / _ next to the letters (a server's address).
+method RequestText(
+  title: string,
+  max_length: int,
+  secret: bool,
+  subtitle: ?string,
+  initial: ?string,
+  min_length: ?int,
+  done_label: ?string,
+  layout: ?(text, address)
+) -> ()
 
 # Events: call with "more", once.
 method Events() -> (event: Event)
