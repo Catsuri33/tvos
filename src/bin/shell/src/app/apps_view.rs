@@ -144,6 +144,10 @@ impl Shell {
             .filter_map(|a| {
                 let m = &a.manifest;
                 let path = &m.icon;
+                // Sandboxed apps have no icon file (their tile is a layer).
+                if path.as_os_str().is_empty() {
+                    return None;
+                }
                 let img = tvos_picture::open(path)
                     .map_err(|e| log::warn!("apps: {}: {e}", path.display()))
                     .ok()?
@@ -249,7 +253,8 @@ impl Shell {
                     version: m.version.clone(),
                     source: a.source,
                     dir: m.dir.to_string_lossy().into_owned(),
-                    icon: Some(m.icon.to_string_lossy().into_owned()),
+                    icon: Some(m.icon.to_string_lossy().into_owned())
+                        .filter(|i| !i.is_empty()),
                     handles: m.handles.iter().map(|p| p.to_string()).collect(),
                     default_for: r.defaults_of(&m.id),
                     running: self.apps.running.iter().any(|x| x.id == m.id),

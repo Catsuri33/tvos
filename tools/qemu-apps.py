@@ -125,7 +125,6 @@ try:
     q.key("home", *["left"] * 10, *["right"] * 7, "ret")
     check(wait_for("in its sandbox", 15, launched), "the shell launched OCI Hello through appd")
     check(wait_for("drew its first frame", 15, launched), "OCI Hello's first frame reached the shell")
-    check(wait_for("oci-hello: toast shown", 5, launched), "its toast went through org.tvos.notify.v1")
     time.sleep(3)
     q.shot("apps-02-oci-hello")
     check(wait_re(r"oci-hello: drive entry|oci-hello: no storage", 5, launched) or True, "storage listed (see the app log)")
@@ -133,7 +132,11 @@ try:
     q.key("esc")
     check(wait_re(r"apps: dev\.tvos\.ocihello (exit status 0|exited)", 10, at), "Back closed it, and it exited cleanly")
     q.shot("apps-03-back-home")
-    ok, at = sh("tvos-appctl logs dev.tvos.ocihello | tail -5; echo 'hel''lo-logs'", "hello-logs", 10)
+    ok, at = sh("tvos-appctl logs dev.tvos.ocihello | grep -E 'toast|frames' | tail -3; echo 'hel''lo-logs'", "hello-logs", 10)
+    text = serial_text()[at:]
+    check("oci-hello: toast shown" in text, "its toast went through org.tvos.notify.v1")
+    rate = re.findall(r"frames, ([0-9.]+)/s", text)
+    check(bool(rate) and float(rate[-1]) < 65, f"its frames follow the 60 Hz display ({rate[-1] if rate else '?'}/s)")
 
     # 5. Sockets an app on the host network could reach.
     ok, at = sh("ALLOWED_UDP=67 sh /run/apps/audit-sockets.sh; echo 'aud''it-rc-'$?", "audit-rc-", 10)
