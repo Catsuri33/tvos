@@ -290,7 +290,7 @@ fn add_ext4_features(dev: &str, wanted: &[String]) {
         return;
     }
     log::info!("{dev}: adding ext4 features {}", add.join(","));
-    match Command::new("/usr/sbin/tune2fs")
+    match Command::new("/sbin/tune2fs")
         .args(["-O", &add.join(","), dev])
         .output()
     {

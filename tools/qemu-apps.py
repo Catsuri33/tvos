@@ -76,7 +76,9 @@ def sh(cmd, done, timeout=60):
 
 try:
     q = Qmp(QMP)
-    check(wait_for("first frame on screen", 40), "shell drew its first frame")
+    # (The serial console can drop a line while iwd floods it at boot: the
+    # frame statistics, 120 frames later, say the same.)
+    check(wait_re(r"first frame on screen|shell info: frames: ", 40), "shell drew its first frame")
     check("now has verity,quota,project" in serial_text(), "init gave the old data partition verity, quota and project")
     check(wait_for("appd info: listening on /run/tvos/appd.varlink", 20), "appd started")
     check(wait_for("storaged info: listening", 5), "storaged started")
