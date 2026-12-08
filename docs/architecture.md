@@ -14,7 +14,7 @@ settings we control; own the code wherever policy lives.
 | PID 1 | `matte-init`: mounts, ordered start, supervision, shutdown | `/etc/matte/services.toml` |
 | Policy | display modes, audio formats, storage, keymaps | `policy/*.toml` |
 | Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd`, `updated` | our code |
-| Apps | Files, Live TV, DVD/Blu-ray, IPTV, Settings, the App Store, installed apps: processes the shell starts, each drawing its own UI | `/usr/share/matte/apps`, `/data/apps`, `policy/apps.toml` |
+| Apps | Files, Live TV, CD/DVD/Blu-ray, IPTV, Settings, the App Store, installed apps: processes the shell starts, each drawing its own UI | `/usr/share/matte/apps`, `/data/apps`, `policy/apps.toml` |
 | Third-party daemons | `dbus-daemon`, `iwd` (Wi-Fi), `bluetoothd` (BlueZ), `bluealsa` (A2DP) | started and supervised by init; driven by netd, btd and audiod |
 | UI | Slint, used only as a renderer; we own KMS and evdev | `src/ui/*.slint` |
 
@@ -44,7 +44,7 @@ settings we control; own the code wherever policy lives.
   on screen: each gets a socket pair (fd 3) and shared memory to draw in
   (fd 4). They draw their own UI with Slint; the shell shows it under its
   overlays and gives them the remote's actions. Files, Live TV and IPTV
-  (decision 0034), DVD/Blu-ray (decision 0033), Settings and the App Store
+  (decision 0034), CD/DVD/Blu-ray (decision 0033), Settings and the App Store
   are the system's apps; channel providers publish channels the shell keeps
   (`/data/live`) and may be started without a screen to answer it; the others (Jellyfin) are
   sandboxed OCI apps from repositories, which an app store asks appd to install (decisions 0028, 0060). Their API, `matte-app`, is
@@ -155,7 +155,7 @@ Stated plainly so nothing pretends otherwise:
   the Natural curve on Intel is tone-mapped by the CPU (decisions 0012,
   0017).
 * **A media library, search, profiles, a photo viewer.** The system's
-  apps are Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store, which has the system
+  apps are Files, Live TV, CD/DVD/Blu-ray, IPTV, Settings and the App Store, which has the system
   install the apps of repositories (Jellyfin so far), sandboxed (decisions 0022, 0028, 0060).
 * **UI sounds.**
 * **System updates on hardware.** A/B with automatic rollback, from signed

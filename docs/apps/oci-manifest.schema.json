@@ -39,7 +39,8 @@
         "storage": { "const": 1 },
         "player": { "const": 1 },
         "content": { "const": 1 },
-        "notify": { "const": 1 }
+        "notify": { "const": 1 },
+        "music": { "const": 1 }
       }
     },
     "permissions": {
