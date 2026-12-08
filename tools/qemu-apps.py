@@ -138,6 +138,11 @@ try:
     rate = re.findall(r"frames, ([0-9.]+)/s", text)
     check(bool(rate) and float(rate[-1]) < 65, f"its frames follow the 60 Hz display ({rate[-1] if rate else '?'}/s)")
 
+    # DNS for apps with the network permission (decision 0037): netd's own
+    # folder, which the host's /etc/resolv.conf links to.
+    ok, at = sh("cat /etc/resolv.conf; ls /run/dns; echo 'dn''s-done'", "dns-done", 10)
+    check("nameserver" in serial_text()[at:], "netd writes the DNS servers in /run/dns (apps' resolv.conf)")
+
     # 5. Sockets an app on the host network could reach.
     ok, at = sh("ALLOWED_UDP=67 sh /run/apps/audit-sockets.sh; echo 'aud''it-rc-'$?", "audit-rc-", 10)
     text = serial_text()[at:]
