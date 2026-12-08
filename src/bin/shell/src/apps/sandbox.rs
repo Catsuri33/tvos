@@ -11,13 +11,18 @@
 //! is mapped (a memfd, sealed against shrinking and growing, big enough),
 //! mapped read-only, and frames are copied out of it at once, so the app
 //! gets its buffer back (`released`) right after its commit.
+//!
+//! The `frame` event that tells it to draw the next one waits until the
+//! shell put a frame on screen ([`presented`], after the display's page
+//! flip): an app draws at the display's refresh rate at most, and not at
+//! all while nothing is drawn (screen off).
 
 use crate::services::{Sink, Update};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tvos_api::rpc::{self, Fault, Request};
 use tvos_api::{appd, idl, lifecycle, ui, Connection, Empty};
@@ -27,6 +32,35 @@ use tvos_ipc::app::{AppEvent, AppRequest, Rect};
 const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 /// One buffer at most: a 2160p frame and a little.
 const MAX_BUFFER_BYTES: u64 = 3840 * 2160 * 4 + 64 * 1024;
+
+/// Apps whose last frame was copied, waiting for their `frame` event.
+static WAITING: Mutex<Vec<Weak<Link>>> = Mutex::new(Vec::new());
+
+/// The shell put a frame on screen: the apps waiting may draw the next.
+pub fn presented() {
+    let waiting = match WAITING.lock() {
+        Ok(mut w) if !w.is_empty() => std::mem::take(&mut *w),
+        _ => return,
+    };
+    for link in waiting.iter().filter_map(Weak::upgrade) {
+        if link.exited.load(Ordering::Acquire) {
+            continue;
+        }
+        if let Ok(mut st) = link.streams.lock() {
+            let mut f = ui::Event::new(ui::EventKind::Frame);
+            f.surface = Some(1);
+            send_on(&mut st.ui, &ui::EventReply { event: f });
+        }
+    }
+}
+
+fn wait_for_frame(link: &Arc<Link>) {
+    if let Ok(mut w) = WAITING.lock() {
+        if !w.iter().any(|l| std::ptr::eq(l.as_ptr(), Arc::as_ptr(link))) {
+            w.push(Arc::downgrade(link));
+        }
+    }
+}
 
 /// A buffer the app attached, mapped read-only.
 pub struct Mapped {
@@ -599,7 +633,7 @@ pub fn ui_call(
     }
 }
 
-fn serve_ui(s: UnixStream, link: &Link, generation: u64, size: (u32, u32, f32), sink: &Sink) {
+fn serve_ui(s: UnixStream, link: &Arc<Link>, generation: u64, size: (u32, u32, f32), sink: &Sink) {
     let mut c = Connection::new(s);
     let mut surface = Surface::default();
     loop {
@@ -651,16 +685,14 @@ fn serve_ui(s: UnixStream, link: &Link, generation: u64, size: (u32, u32, f32), 
                     sink(Update::AppFrame { generation, frame });
                 }
                 if let Some(i) = released {
-                    // Copied already: the buffer is the app's again, and it
-                    // may draw the next frame.
+                    // Copied already: the buffer is the app's again. The
+                    // next frame is due once this one is on screen.
+                    wait_for_frame(link);
                     if let Ok(mut st) = link.streams.lock() {
                         let mut ev = ui::Event::new(ui::EventKind::Released);
                         ev.surface = Some(1);
                         ev.buffer_index = Some(i);
                         send_on(&mut st.ui, &ui::EventReply { event: ev });
-                        let mut f = ui::Event::new(ui::EventKind::Frame);
-                        f.surface = Some(1);
-                        send_on(&mut st.ui, &ui::EventReply { event: f });
                     }
                 }
             }
@@ -919,7 +951,10 @@ mod tests {
         s.commit(0, &[]).unwrap();
         assert_eq!(rx.recv().unwrap(), "frame 320x180 [10, 20, 30, 255]");
         assert_eq!(next(), tvos_sdk::Event::Released(0));
+        // The next frame is asked for once one reached the screen.
+        presented();
         assert_eq!(next(), tvos_sdk::Event::Frame);
+        presented();
         app.ready().unwrap();
         link.send(&AppEvent::Action {
             action: tvos_ipc::proto::Action::Back,

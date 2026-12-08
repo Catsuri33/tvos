@@ -70,6 +70,8 @@ fn advance(ms: u64) {
             job();
         }
         slint::platform::update_timers_and_animations();
+        // A simulated refresh: sandboxed apps may draw their next frame.
+        crate::apps::sandbox::presented();
         left -= step;
         if live() || with_shell(|s| s.apps_running()).unwrap_or(false) {
             // Real services and apps answer in real time.

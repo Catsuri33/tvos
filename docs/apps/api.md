@@ -36,7 +36,10 @@ connection into an event stream: make calls on another connection.
 The app draws into its own buffers: memfds sized for the surface,
 sealed with `F_SEAL_SHRINK | F_SEAL_GROW` (an unsealed one is refused), in
 `rgba8888-premultiplied` (bytes R, G, B, A). The shell maps them
-read-only and copies each committed frame at once.
+read-only and copies each committed frame at once, so `released` follows
+each commit. `frame` comes once that frame is on screen (after the
+display's refresh): draw one frame per `frame` event, and an app draws at
+the refresh rate at most, not at all while the screen is off.
 
 | Method | |
 |---|---|

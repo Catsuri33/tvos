@@ -266,6 +266,12 @@ impl Platform for Kms {
                 false
             };
 
+            if drew_ui {
+                // On screen (presenting waits for the flip): sandboxed apps
+                // may draw their next frame.
+                crate::apps::sandbox::presented();
+            }
+
             let fps_update = if show_ui_fps {
                 ui_fps
                     .as_mut()
