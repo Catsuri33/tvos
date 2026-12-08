@@ -26,6 +26,7 @@ this workspace.
 | [Sound](audio.md) | `audio_start`: sound the app makes itself, played while it stays on screen |
 | [Content for Home](content.md) | `publish`: featured titles, Continue watching, rows |
 | [Live TV](live-tv.md) | Channel providers: `publish_lineup`, `publish_guide`, resolving a channel when it is tuned to |
+| [Search](search.md) | Answering the system's search: `search_results` |
 | [URIs](uri.md) | Opening links, and the links an app opens |
 | [Storing data](storage.md) | `local_storage`, `cache_storage`: what the app keeps, what the system may empty |
 | [Notifications](notifications.md) | `flash`, `notify` |

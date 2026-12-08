@@ -64,7 +64,8 @@ channel providers `publish-lineup`, `publish-guide`, `channel-resolved`,
 `lineup-refreshed`. Events: `action`, `visible`, `preferences`,
 `playback-progress`, `playback-ended`, `text-entered`, `system` (a
 `SystemEvent`, tagged `news`), `stop`, and for channel providers
-`resolve-channel` and `refresh-lineup` ([Live TV](live-tv.md)).
+`resolve-channel` and `refresh-lineup` ([Live TV](live-tv.md)), `search`
+([Search](search.md)), answered with `search-results`.
 
 Fields added since protocol 1 came out are optional, so an app built
 before them still speaks it: `play`'s `headers` (pairs of strings, left
