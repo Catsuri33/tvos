@@ -263,7 +263,8 @@ fn valid_env_name(n: &str) -> bool {
     !b.is_empty()
         && b.len() <= 64
         && (b[0].is_ascii_uppercase() || b[0] == b'_')
-        && b.iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
+        && b.iter()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
         && !n.starts_with("TVOS_")
         && !n.starts_with("LD_")
         && n != "PATH"
@@ -272,10 +273,16 @@ fn valid_env_name(n: &str) -> bool {
 
 fn validate(m: &Manifest) -> Result<(), Error> {
     if !valid_id(&m.id) {
-        return Err(invalid(format!("`id` {:?} isn't a reverse domain name", m.id)));
+        return Err(invalid(format!(
+            "`id` {:?} isn't a reverse domain name",
+            m.id
+        )));
     }
     if parse_version(&m.version).is_none() {
-        return Err(invalid(format!("`version` {:?} isn't MAJOR.MINOR.PATCH", m.version)));
+        return Err(invalid(format!(
+            "`version` {:?} isn't MAJOR.MINOR.PATCH",
+            m.version
+        )));
     }
     let name_len = m.name.chars().count();
     if !(1..=64).contains(&name_len) || m.name.chars().any(char::is_control) {
@@ -284,11 +291,17 @@ fn validate(m: &Manifest) -> Result<(), Error> {
     match m.entrypoint.first() {
         None => return Err(invalid("`entrypoint` is empty")),
         Some(p) if !valid_path(p, true) => {
-            return Err(invalid(format!("`entrypoint` {p:?} isn't an absolute path in the app")))
+            return Err(invalid(format!(
+                "`entrypoint` {p:?} isn't an absolute path in the app"
+            )))
         }
         _ => {}
     }
-    if m.entrypoint.len() > 64 || m.entrypoint.iter().any(|a| a.len() > 4096 || a.contains('\0')) {
+    if m.entrypoint.len() > 64
+        || m.entrypoint
+            .iter()
+            .any(|a| a.len() > 4096 || a.contains('\0'))
+    {
         return Err(invalid("`entrypoint` has too many or too long arguments"));
     }
     if m.env.len() > 64 {
@@ -304,7 +317,11 @@ fn validate(m: &Manifest) -> Result<(), Error> {
     }
     for (api, version) in &m.min_api {
         match SERVED_APIS.iter().find(|(n, _)| n == api) {
-            None => return Err(invalid(format!("`min_api` names {api:?}, which isn't an API"))),
+            None => {
+                return Err(invalid(format!(
+                    "`min_api` names {api:?}, which isn't an API"
+                )))
+            }
             Some((_, served)) if version > served || *version == 0 => {
                 return Err(invalid(format!(
                     "`min_api` asks for {api} {version}; this system serves {served}"
@@ -329,9 +346,8 @@ fn validate(m: &Manifest) -> Result<(), Error> {
         return Err(invalid("`limits.pids` must be 8 to 1024"));
     }
     if let Some(c) = &m.color {
-        let ok = c.len() == 7
-            && c.starts_with('#')
-            && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
+        let ok =
+            c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
         if !ok {
             return Err(invalid("`color` must be #RRGGBB"));
         }
@@ -344,7 +360,9 @@ fn validate(m: &Manifest) -> Result<(), Error> {
     for (key, p) in [("banner", &m.banner), ("icon", &m.icon)] {
         if let Some(p) = p {
             if !valid_path(p, false) {
-                return Err(invalid(format!("`{key}` {p:?} isn't a relative path in the app")));
+                return Err(invalid(format!(
+                    "`{key}` {p:?} isn't a relative path in the app"
+                )));
             }
         }
     }

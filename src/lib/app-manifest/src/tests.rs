@@ -45,14 +45,21 @@ fn round_trips() {
 #[test]
 fn unknown_keys_are_refused_everywhere() {
     assert!(err(&with("signature", "x".into())).contains("unknown field"));
-    assert!(err(&with("limits", serde_json::json!({"memory_mib": 64, "pids": 8, "cpu": 1})))
-        .contains("unknown field"));
+    assert!(err(&with(
+        "limits",
+        serde_json::json!({"memory_mib": 64, "pids": 8, "cpu": 1})
+    ))
+    .contains("unknown field"));
 }
 
 #[test]
 fn unknown_permission_is_refused() {
     assert!(parse(&with("permissions", serde_json::json!(["camera"]))).is_err());
-    assert!(parse(&with("permissions", serde_json::json!(["network", "network"]))).is_err());
+    assert!(parse(&with(
+        "permissions",
+        serde_json::json!(["network", "network"])
+    ))
+    .is_err());
     assert!(parse(&with(
         "permissions",
         serde_json::json!(["storage.shared.media:ro", "storage.shared.media:rw"])
@@ -67,7 +74,10 @@ fn another_schema_version_says_so() {
     // Even with keys this version doesn't know.
     let mut v: serde_json::Value = serde_json::from_slice(&b).unwrap();
     v["future"] = true.into();
-    assert_eq!(parse(&serde_json::to_vec(&v).unwrap()), Err(Error::SchemaVersion(2)));
+    assert_eq!(
+        parse(&serde_json::to_vec(&v).unwrap()),
+        Err(Error::SchemaVersion(2))
+    );
 }
 
 #[test]
@@ -78,10 +88,24 @@ fn too_large_is_refused_before_parsing() {
 
 #[test]
 fn ids() {
-    for ok in ["com.example.player", "tvos.files", "dev.dimmarr.jellyfin", "a.b-c.d1"] {
+    for ok in [
+        "com.example.player",
+        "tvos.files",
+        "dev.dimmarr.jellyfin",
+        "a.b-c.d1",
+    ] {
         assert!(valid_id(ok), "{ok}");
     }
-    for bad in ["", "player", "Com.example", "com..example", "com.-x", "com.x/y", ".a.b", "a.b."] {
+    for bad in [
+        "",
+        "player",
+        "Com.example",
+        "com..example",
+        "com.-x",
+        "com.x/y",
+        ".a.b",
+        "a.b.",
+    ] {
         assert!(!valid_id(bad), "{bad}");
     }
 }
@@ -124,8 +148,16 @@ fn min_api_must_be_served() {
 
 #[test]
 fn limits_are_bounded() {
-    assert!(parse(&with("limits", serde_json::json!({"memory_mib": 8, "pids": 64}))).is_err());
-    assert!(parse(&with("limits", serde_json::json!({"memory_mib": 64, "pids": 100000}))).is_err());
+    assert!(parse(&with(
+        "limits",
+        serde_json::json!({"memory_mib": 8, "pids": 64})
+    ))
+    .is_err());
+    assert!(parse(&with(
+        "limits",
+        serde_json::json!({"memory_mib": 64, "pids": 100000})
+    ))
+    .is_err());
 }
 
 #[test]
@@ -147,9 +179,10 @@ fn network_permission_adds_no_socket() {
 
 #[test]
 fn json_schema_is_valid_json_and_names_every_key() {
-    let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../docs/apps/oci-manifest.schema.json"))
-            .unwrap();
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../docs/apps/oci-manifest.schema.json"
+    ))
+    .unwrap();
     let props = schema["properties"].as_object().unwrap();
     let m = parse(PLAN_EXAMPLE.as_bytes()).unwrap();
     let mut full = serde_json::to_value(&m).unwrap();
