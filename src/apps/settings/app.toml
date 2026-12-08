@@ -1,7 +1,7 @@
 # Settings: a system app (decision 0022, docs/apps/manifest.md).
 id = "tvos.settings"
 name = "Settings"
-version = "0.1.0"
+version = "0.2.0"
 exec = "tvos-settings"
 color = "#3A404A"
 mono = "Se"

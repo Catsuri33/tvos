@@ -2,7 +2,7 @@
 # plays DVD-Video and Blu-ray discs (decision 0033).
 id = "tvos.discs"
 name = "DVD/Blu-ray"
-version = "0.1.0"
+version = "0.2.0"
 exec = "tvos-discs"
 color = "#8C3A55"
 mono = "Di"

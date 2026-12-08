@@ -10,7 +10,7 @@
 #
 ################################################################################
 
-TVOS_VERSION = 0.1.0
+TVOS_VERSION = 0.2.0
 TVOS_SITE = $(BR2_EXTERNAL_TVOS_PATH)/..
 TVOS_SITE_METHOD = local
 TVOS_LICENSE = GPL-3.0+

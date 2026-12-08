@@ -2,7 +2,7 @@
 # channel providers publish, and plays them (decision 0034).
 id = "tvos.tv"
 name = "Live TV"
-version = "0.1.0"
+version = "0.2.0"
 exec = "tvos-tv"
 color = "#B8432F"
 mono = "TV"
