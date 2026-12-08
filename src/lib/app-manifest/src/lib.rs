@@ -14,6 +14,12 @@ use std::fmt;
 pub const ARTIFACT_TYPE: &str = "application/vnd.tvos.app.v1";
 pub const CONFIG_MEDIA_TYPE: &str = "application/vnd.tvos.app.config.v1+json";
 pub const PAYLOAD_MEDIA_TYPE: &str = "application/vnd.tvos.app.payload.v1.tar+zstd";
+/// An optional second layer: the app's tile on Home, a 16:9 PNG. Signed
+/// with the rest (the OCI manifest names its digest), readable without
+/// mounting the payload.
+pub const BANNER_MEDIA_TYPE: &str = "application/vnd.tvos.app.banner.v1+png";
+/// The largest banner accepted.
+pub const MAX_BANNER_BYTES: u64 = 1024 * 1024;
 
 /// The largest manifest accepted.
 pub const MAX_BYTES: usize = 64 * 1024;
@@ -44,10 +50,6 @@ pub struct Manifest {
     pub color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mono: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub banner: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handles: Vec<String>,
 }
@@ -373,15 +375,6 @@ fn validate(m: &Manifest) -> Result<(), Error> {
     if let Some(mono) = &m.mono {
         if mono.chars().count() != 2 {
             return Err(invalid("`mono` must be two letters"));
-        }
-    }
-    for (key, p) in [("banner", &m.banner), ("icon", &m.icon)] {
-        if let Some(p) = p {
-            if !valid_path(p, false) {
-                return Err(invalid(format!(
-                    "`{key}` {p:?} isn't a relative path in the app"
-                )));
-            }
         }
     }
     if m.handles.len() > 32 || m.handles.iter().any(|h| h.is_empty() || h.len() > 256) {

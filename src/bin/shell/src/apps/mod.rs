@@ -146,9 +146,9 @@ impl Registry {
     }
 
     /// Apps appd installed (decision 0038): their manifests, checked at
-    /// install, in `<dir>/<id>/current/manifest.json`. Pictures are inside
-    /// the payload, which isn't mounted until a launch: their tiles show
-    /// the colour and two letters.
+    /// install, in `<dir>/<id>/current/manifest.json`, and their banner
+    /// layer, if the artifact had one, next to it (`banner.png`). Without
+    /// one, the tile shows the colour and two letters.
     pub fn add_sandboxed(&mut self, dir: &Path) {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
@@ -206,7 +206,9 @@ impl Registry {
                     args: Vec::new(),
                     color,
                     mono,
-                    banner: PathBuf::new(),
+                    banner: Some(app_dir.join("current/banner.png"))
+                        .filter(|p| p.is_file())
+                        .unwrap_or_default(),
                     icon: PathBuf::new(),
                     handles,
                     provides: Vec::new(),

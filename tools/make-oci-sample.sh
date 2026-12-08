@@ -36,8 +36,10 @@ for name in oci-hello oci-escape; do
     mkdir -p "$STAGE/app/bin"
     cp "$BIN" "$STAGE/app/bin/$name"
     id=$(sed -n 's/.*"id": "\([^"]*\)".*/\1/p' "$EX/manifest.json")
+    BANNER=""
+    [ -f "$EX/banner.png" ] && BANNER="--banner $EX/banner.png"
     $APPCTL pack "$EX/manifest.json" "$STAGE" "$OUT/$name" --tag 1.0.0 \
-        --key "$OUT/key/key.pem" --reference "ghcr.io/richarddorian/$name" >/dev/null
+        --key "$OUT/key/key.pem" --reference "ghcr.io/richarddorian/$name" $BANNER >/dev/null
     {
         echo "[[apps]]"
         echo "id = \"$id\""

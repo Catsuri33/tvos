@@ -27,6 +27,8 @@ pub const OCI_MANIFEST: &str = "oci-manifest.json";
 pub const SIGNATURE: &str = "cosign-signature.json";
 pub const MANIFEST: &str = "manifest.json";
 pub const PAYLOAD: &str = "payload.erofs";
+/// The banner layer, as it came (a PNG), when the artifact has one.
+pub const BANNER: &str = "banner.png";
 
 /// Turns a downloaded payload blob into an erofs image.
 pub trait Converter {
@@ -444,6 +446,19 @@ impl Store {
                 .map_err(Error::Oci)?;
             use std::io::Write;
             w.inner.flush()?;
+        }
+        // Its banner: signed like the rest, a PNG, kept as it is (the shell
+        // decodes it, bounded, for Home's tile).
+        if let Some(b) = &head.banner {
+            let bytes = src
+                .blob(&b.digest, b.size, am::MAX_BANNER_BYTES)
+                .map_err(Error::Oci)?;
+            if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                return Err(Error::Artifact("its banner isn't a PNG".into()));
+            }
+            let p = work.join(BANNER);
+            std::fs::write(&p, &bytes)?;
+            std::fs::File::open(&p)?.sync_all()?;
         }
         let image = work.join(PAYLOAD);
         converter.convert(&blob_path, &image)?;

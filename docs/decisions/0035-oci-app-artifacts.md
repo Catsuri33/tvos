@@ -12,6 +12,7 @@ what it replaces.
 manifest  application/vnd.oci.image.manifest.v1+json
   config  application/vnd.tvos.app.config.v1+json     the app manifest
   layers  application/vnd.tvos.app.payload.v1.tar+zstd  exactly one
+          application/vnd.tvos.app.banner.v1+png       at most one
 ```
 
 **The manifest is the config blob, not a layer.** It is small (64 KiB at
@@ -36,7 +37,7 @@ JSON Schema in `docs/apps/oci-manifest.schema.json`), v1:
 | `min_api` | required | The lowest version of each API it needs (`ui`, `lifecycle`, `storage`). An API the box doesn't serve at that version fails the install. |
 | `permissions` | | A closed list (below). An unknown one fails the install. |
 | `limits` | required | `memory_mib` (16 to 2048), `pids` (8 to 1024). |
-| `color`, `mono`, `banner`, `icon`, `handles` | | As `app.toml` (decision 0022): Home's tile. `banner` and `icon` are paths in the payload. |
+| `color`, `mono`, `handles` | | As `app.toml` (decision 0022): Home's tile's colour and two letters, and the links it opens. |
 
 Unknown keys are refused at every level (`deny_unknown_fields`), as every
 format of TV OS.
@@ -63,3 +64,18 @@ they are not OCI artifacts (decision 0037).
 
 **Publishing:** `docs/apps/oci-publishing.md` (`oras push` + `cosign sign
 --key`).
+
+**Addendum (phase 5): the banner is a layer.** Home's tile picture can't
+be a path in the payload: the payload is an erofs image mounted only while
+the app runs. It is an optional second layer instead
+(`application/vnd.tvos.app.banner.v1+png`, a 16:9 PNG, 1 MiB at most):
+signed with the rest, since the OCI manifest names its digest; fetched
+after the signature checks, digest checked, kept next to the manifest
+(`banner.png`), and decoded by the shell with the bounded decoder it uses
+for every picture. The manifest's `banner` and `icon` keys are gone (no
+app was published with them). `tvos-appctl pack --banner <png>` adds it;
+with oras, a second file `banner.png:application/vnd.tvos.app.banner.v1+png`.
+
+**Addendum (phase 5): `latest`.** The App Store installs what an app's
+`latest` tag points to, resolved to a digest when it is inspected; that
+digest is what it installs, so what was checked is what is installed.

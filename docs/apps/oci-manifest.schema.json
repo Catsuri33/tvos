@@ -57,8 +57,6 @@
     },
     "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
     "mono": { "type": "string", "minLength": 2, "maxLength": 2 },
-    "banner": { "type": "string", "pattern": "^[!-~]+$", "maxLength": 255 },
-    "icon": { "type": "string", "pattern": "^[!-~]+$", "maxLength": 255 },
     "handles": {
       "type": "array",
       "maxItems": 32,

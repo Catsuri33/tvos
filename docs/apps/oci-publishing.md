@@ -52,8 +52,12 @@ tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C payload -cf - 
 oras push ghcr.io/example/player:1.4.2 \
   --artifact-type application/vnd.tvos.app.v1 \
   --config manifest.json:application/vnd.tvos.app.config.v1+json \
-  payload.tar.zst:application/vnd.tvos.app.payload.v1.tar+zstd
+  payload.tar.zst:application/vnd.tvos.app.payload.v1.tar+zstd \
+  banner.png:application/vnd.tvos.app.banner.v1+png
 ```
+
+`banner.png` is optional: Home's tile, a 16:9 PNG (1 MiB at most; 640x360
+is plenty). Without it the tile is the manifest's `color` and `mono`.
 
 ## 4. Sign with cosign
 

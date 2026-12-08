@@ -424,3 +424,39 @@ fn crash_during_a_first_install_leaves_no_app() {
     assert!(!f.store.app_dir(ID).exists());
     assert!(f.launch().is_err());
 }
+
+/// A banner layer travels signed with the rest, and is kept next to the
+/// manifest; anything but a PNG, or one too large, is refused.
+#[test]
+fn a_banner_layer_is_kept_and_checked() {
+    let mut f = Fixture::new("banner");
+    let publish = |f: &Fixture, version: &str, banner: &[u8]| {
+        let layout = f.dir.join(format!("oci-banner-{version}"));
+        let p = payload(&f.dir.join(format!("p-banner-{version}")), version);
+        pack::artifact_with_banner(
+            &layout,
+            version,
+            &manifest_json(ID, version),
+            &p,
+            Some(banner),
+            "r",
+            Signature::Referrer(&f.key),
+        )
+        .unwrap();
+        format!("oci:{}:{version}", layout.display())
+    };
+    let png = b"\x89PNG\r\n\x1a\nnot really, but the shell decodes it, bounded";
+    let r = publish(&f, "1.0.0", png);
+    f.install(&r).unwrap();
+    let kept = f.store.app_dir(ID).join("current").join(BANNER);
+    assert_eq!(std::fs::read(&kept).unwrap(), png);
+
+    let r = publish(&f, "1.1.0", b"GIF89a");
+    let e = f.install(&r).unwrap_err();
+    assert!(e.to_string().contains("isn't a PNG"), "{e}");
+    let big = [&png[..8], &vec![0u8; 1024 * 1024][..]].concat();
+    let r = publish(&f, "1.2.0", &big);
+    let e = f.install(&r).unwrap_err();
+    assert!(e.to_string().contains("banner"), "{e}");
+    assert_eq!(f.versions_on_disk(), vec!["1.0.0"]);
+}

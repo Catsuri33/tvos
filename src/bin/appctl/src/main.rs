@@ -5,6 +5,7 @@
 //! tvos-appctl keygen <dir>                                   (signing)
 //! tvos-appctl pack <manifest.json> <payload-dir> <oci-dir> --tag <t>
 //!                  [--key <key.pem>] [--reference <ref>] [--tag-signature]
+//!                  [--banner <banner.png>]
 //! ```
 //!
 //! `<ref>` is a registry reference (`ghcr.io/owner/app:1.0`) or an OCI
@@ -21,7 +22,7 @@ fn usage() -> ExitCode {
     eprintln!(
         "usage:\n  tvos-appctl inspect <ref> [--repo <tvos-repo.toml>] [--insecure <host>]...\n  \
          tvos-appctl keygen <dir>\n  \
-         tvos-appctl pack <manifest.json> <payload-dir> <oci-dir> --tag <tag> [--key <key.pem>] [--reference <ref>] [--tag-signature]\n  \
+         tvos-appctl pack <manifest.json> <payload-dir> <oci-dir> --tag <tag> [--key <key.pem>] [--reference <ref>] [--tag-signature] [--banner <png>]\n  \
          tvos-appctl install <ref> [--repo <file>] [--insecure <host>]...\n  \
          tvos-appctl uninstall|clear-data|launch|stop|rollback <id>\n  \
          tvos-appctl list\n  \
@@ -39,6 +40,7 @@ struct Opts {
     key: Option<PathBuf>,
     reference: Option<String>,
     tag_signature: bool,
+    banner: Option<PathBuf>,
 }
 
 fn opts(args: &[String]) -> Result<Opts, String> {
@@ -50,6 +52,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
         key: None,
         reference: None,
         tag_signature: false,
+        banner: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -65,6 +68,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "--key" => o.key = Some(value("--key")?.into()),
             "--reference" => o.reference = Some(value("--reference")?),
             "--tag-signature" => o.tag_signature = true,
+            "--banner" => o.banner = Some(value("--banner")?.into()),
             s if s.starts_with("--") => return Err(format!("unknown option {s}")),
             s => o.positional.push(s.to_string()),
         }
@@ -176,8 +180,28 @@ fn pack(o: &Opts) -> Result<bool, String> {
         Some(k) if o.tag_signature => pack::Signature::Tag(k),
         Some(k) => pack::Signature::Referrer(k),
     };
-    let d = pack::artifact(out.as_ref(), tag, &config, &payload, &reference, sign)
-        .map_err(|e| e.to_string())?;
+    let banner = match &o.banner {
+        Some(p) => {
+            let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            if !b.starts_with(b"\x89PNG\r\n\x1a\n")
+                || b.len() as u64 > tvos_app_manifest::MAX_BANNER_BYTES
+            {
+                return Err(format!("{}: a PNG of 1 MiB at most", p.display()));
+            }
+            Some(b)
+        }
+        None => None,
+    };
+    let d = pack::artifact_with_banner(
+        out.as_ref(),
+        tag,
+        &config,
+        &payload,
+        banner.as_deref(),
+        &reference,
+        sign,
+    )
+    .map_err(|e| e.to_string())?;
     println!("{d}");
     Ok(true)
 }

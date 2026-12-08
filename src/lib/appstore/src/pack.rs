@@ -86,20 +86,43 @@ pub fn artifact(
     reference: &str,
     sign: Signature,
 ) -> Result<String, Error> {
+    artifact_with_banner(out, tag, config, payload, None, reference, sign)
+}
+
+/// [`artifact`], with a banner layer (a PNG) when `banner` is given.
+pub fn artifact_with_banner(
+    out: &Path,
+    tag: &str,
+    config: &[u8],
+    payload: &[u8],
+    banner: Option<&[u8]>,
+    reference: &str,
+    sign: Signature,
+) -> Result<String, Error> {
     let l = Layout::create(out, tag).map_err(Error::Oci)?;
     let cd = l.put_blob(config).map_err(Error::Oci)?;
     let pd = l.put_blob(payload).map_err(Error::Oci)?;
+    let mut layers = vec![serde_json::json!({
+        "mediaType": am::PAYLOAD_MEDIA_TYPE,
+        "digest": pd,
+        "size": payload.len(),
+        "annotations": {"org.opencontainers.image.title": "payload"},
+    })];
+    if let Some(b) = banner {
+        let bd = l.put_blob(b).map_err(Error::Oci)?;
+        layers.push(serde_json::json!({
+            "mediaType": am::BANNER_MEDIA_TYPE,
+            "digest": bd,
+            "size": b.len(),
+            "annotations": {"org.opencontainers.image.title": "banner.png"},
+        }));
+    }
     let manifest = serde_json::to_vec(&serde_json::json!({
         "schemaVersion": 2,
         "mediaType": tvos_oci::OCI_MANIFEST,
         "artifactType": am::ARTIFACT_TYPE,
         "config": {"mediaType": am::CONFIG_MEDIA_TYPE, "digest": cd, "size": config.len()},
-        "layers": [{
-            "mediaType": am::PAYLOAD_MEDIA_TYPE,
-            "digest": pd,
-            "size": payload.len(),
-            "annotations": {"org.opencontainers.image.title": "payload"},
-        }],
+        "layers": layers,
     }))
     .map_err(|e| Error::Io(e.to_string()))?;
     let md = l.put_manifest(&manifest, Some(tag)).map_err(Error::Oci)?;

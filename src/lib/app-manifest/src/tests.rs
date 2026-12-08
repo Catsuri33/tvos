@@ -164,9 +164,9 @@ fn limits_are_bounded() {
 fn tile_fields() {
     assert!(parse(&with("color", "#6A4BC4".into())).is_ok());
     assert!(parse(&with("color", "red".into())).is_err());
-    assert!(parse(&with("banner", "share/banner.png".into())).is_ok());
-    assert!(parse(&with("banner", "/share/banner.png".into())).is_err());
-    assert!(parse(&with("icon", "../icon.png".into())).is_err());
+    // The banner is a layer of the artifact, not a key (decision 0035).
+    assert!(parse(&with("banner", "share/banner.png".into())).is_err());
+    assert!(parse(&with("icon", "icon.png".into())).is_err());
     assert!(parse(&with("mono", "Abc".into())).is_err());
 }
 
@@ -186,7 +186,7 @@ fn json_schema_is_valid_json_and_names_every_key() {
     let props = schema["properties"].as_object().unwrap();
     let m = parse(PLAN_EXAMPLE.as_bytes()).unwrap();
     let mut full = serde_json::to_value(&m).unwrap();
-    for k in ["color", "mono", "banner", "icon", "handles"] {
+    for k in ["color", "mono", "handles"] {
         full[k] = serde_json::Value::Null;
     }
     for k in full.as_object().unwrap().keys() {

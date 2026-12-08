@@ -101,6 +101,8 @@ impl Shell {
                 let m = &a.manifest;
                 let img = match tvos_picture::open(&m.banner) {
                     Ok(img) => Some(img.into_rgba8()),
+                    // A sandboxed app without a banner layer.
+                    Err(_) if m.banner.as_os_str().is_empty() => None,
                     Err(e) => {
                         log::warn!("apps: {}: {e}", m.banner.display());
                         None
