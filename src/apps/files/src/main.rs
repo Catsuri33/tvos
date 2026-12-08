@@ -6,6 +6,7 @@
 //! video is kept (`progress`) and shown on Home as Continue watching; Home
 //! opens those `file://` URIs here, and they play from where they stopped.
 
+mod find;
 mod fs;
 mod progress;
 
@@ -54,6 +55,15 @@ struct Files {
     pending: Option<String>,
     /// What is playing: to keep its position when it stops.
     playing: Option<progress::Entry>,
+    /// The system's search: the last question, until it is answered, and
+    /// the files on the drives, once walked (`None` again when a drive comes
+    /// or goes).
+    asked: Option<(u32, String, usize)>,
+    found: Option<Vec<find::File>>,
+    /// A walk is on, for these drives (`volumes_seen` then).
+    walking: Option<u64>,
+    /// Bumped when the drives change.
+    volumes_seen: u64,
     m_drives: Rc<VecModel<NavEntry>>,
     m_rows: Rc<VecModel<SettingRow>>,
 }
@@ -120,6 +130,10 @@ fn main() {
         progress: progress::Progress::open(app.data_dir()),
         pending: None,
         playing: None,
+        asked: None,
+        found: None,
+        walking: None,
+        volumes_seen: 0,
         m_drives,
         m_rows,
     };
@@ -213,6 +227,10 @@ impl Files {
                     }
                 }
                 // A failure was already shown by the system player.
+            }
+            Event::Search { id, query, limit } => {
+                self.asked = Some((id, query, limit));
+                self.answer();
             }
             Event::Visible(_)
             | Event::PlaybackProgress(_)
@@ -403,6 +421,57 @@ impl Files {
         self.play(&file);
     }
 
+    /// Answer the system's search, once devd has said which drives there are
+    /// and they were walked. Only the last question: the viewer typed on.
+    fn answer(&mut self) {
+        if self.asked.is_none() || !self.volumes_known {
+            return;
+        }
+        if let Some(files) = &self.found {
+            if let Some((id, query, limit)) = self.asked.take() {
+                self.app
+                    .search_results(id, Ok(find::search(files, &query, limit)));
+            }
+            return;
+        }
+        let seen = self.volumes_seen;
+        if self.walking == Some(seen) {
+            return;
+        }
+        self.walking = Some(seen);
+        let drives: Vec<find::Drive> = self
+            .volumes
+            .iter()
+            .filter_map(|v| match &v.state {
+                // A disc's files are DVD/Blu-ray's.
+                VolumeState::Mounted { path, .. } if !v.optical => {
+                    Some((fs::volume_name(v), PathBuf::from(path)))
+                }
+                _ => None,
+            })
+            .collect();
+        std::thread::Builder::new()
+            .name("find".into())
+            .spawn(move || {
+                let (files, all) = find::walk(&drives, find::WALK_MAX);
+                log::info!(
+                    "files: search: {} files on {} drives{}",
+                    files.len(),
+                    drives.len(),
+                    if all { "" } else { " (not all)" }
+                );
+                later(move |f| {
+                    // A drive came or went meanwhile: walked again.
+                    if f.volumes_seen == seen {
+                        f.walking = None;
+                        f.found = Some(files);
+                    }
+                    f.answer();
+                });
+            })
+            .expect("spawn");
+    }
+
     /// Keep the loaded folder in step with the focused drive.
     fn reconcile(&mut self) {
         let want = self.volume().map(|v| v.id.clone());
@@ -475,6 +544,8 @@ impl Files {
         let focused = self.volume().map(|v| v.id.clone());
         self.volumes = volumes;
         self.volumes_known = true;
+        self.volumes_seen += 1;
+        self.found = None;
         if let Some(id) = focused {
             match self.volumes.iter().position(|v| v.id == id) {
                 Some(i) => self.drive = i,
@@ -487,6 +558,7 @@ impl Files {
         self.reconcile();
         self.clamp();
         self.open_pending();
+        self.answer();
     }
 
     /// Scroll the listing so the focused row keeps one row of context.

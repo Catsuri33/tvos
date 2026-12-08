@@ -162,6 +162,10 @@ pub struct AppInfo {
     /// Live channels it published.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub live_channels: usize,
+    /// It has titles the search can find (decision 0037): what it
+    /// publishes, or what it answers as a search provider.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub searchable: bool,
     /// What's wrong with its manifest, if it couldn't be loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

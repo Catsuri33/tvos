@@ -5,7 +5,8 @@
 //! publish for Home), `system` (news about devices and networks, Quick
 //! settings' audio list, the menus' mode, the system API), `player`
 //! (playback and its information panel), `keyboard_view` (the system
-//! keyboard), `volume` (the volume of outputs that get PCM only),
+//! keyboard), `search_view` (the search), `providers` (questions to apps that
+//! answer without a screen), `volume` (the volume of outputs that get PCM only),
 //! `featured_view` (Home's featured titles).
 
 use crate::data;
@@ -35,6 +36,8 @@ mod player;
 mod preview;
 mod setup;
 mod stats;
+mod providers;
+mod search_view;
 mod system;
 mod tracks;
 mod trickplay;
@@ -50,6 +53,8 @@ use live_view::*;
 use player::*;
 use preview::*;
 use stats::*;
+use providers::*;
+use search_view::*;
 use system::*;
 use volume::*;
 
@@ -127,6 +132,9 @@ pub struct Shell {
     apps: AppsView,
     /// Live TV (decision 0034).
     live: LiveView,
+    providers: Providers,
+    /// The search (decision 0037).
+    search: SearchView,
     /// The key of the action being handled is held (repeating).
     repeat: bool,
     /// Home's row of apps, by id (decision 0023).
@@ -197,6 +205,8 @@ pub struct Shell {
     m_keys: Rc<VecModel<KeyCap>>,
     m_player: PlayerModels,
     m_live_rows: Rc<VecModel<crate::LiveRow>>,
+    m_search_keys: Rc<VecModel<KeyCap>>,
+    m_search_rows: Rc<VecModel<HomeRow>>,
 }
 
 /// The player screen's lists, kept (changed row by row) between syncs.
@@ -295,6 +305,8 @@ impl Shell {
             battery_watch: Default::default(),
             apps: AppsView::default(),
             live: LiveView::default(),
+            providers: Providers::default(),
+            search: SearchView::default(),
             repeat: false,
             home_ids: Vec::new(),
             m_home_apps: Rc::new(VecModel::default()),
@@ -334,9 +346,13 @@ impl Shell {
             m_keys: Rc::new(VecModel::default()),
             m_player: PlayerModels::default(),
             m_live_rows: Rc::new(VecModel::default()),
+            m_search_keys: Rc::new(VecModel::default()),
+            m_search_rows: Rc::new(VecModel::default()),
         };
         ui.set_player_live_rows(ModelRc::from(s.m_live_rows.clone()));
         ui.set_kb_keys(ModelRc::from(s.m_keys.clone()));
+        ui.set_search_keys(ModelRc::from(s.m_search_keys.clone()));
+        ui.set_search_rows(ModelRc::from(s.m_search_rows.clone()));
         ui.set_dialog_options(ModelRc::from(s.m_dialog.clone()));
         ui.set_home_rows(ModelRc::from(s.m_home_rows.clone()));
         let m = &s.m_player;
@@ -354,6 +370,7 @@ impl Shell {
         let mut s = s;
         s.apps_init(ui);
         s.live_init();
+        s.search_init();
         let order = s.app_order();
         let order: Vec<&str> = order.iter().map(String::as_str).collect();
         s.apps_featured = s
@@ -411,6 +428,9 @@ impl Shell {
             },
             keyboard: self.keyboard.rows(),
             keyboard_symbols: self.keyboard.symbols,
+            search_keys: self.search.keys(),
+            search_symbols: self.search.symbols,
+            search_rows: self.search.row_lengths(),
             live: self.live_counts(),
             live_shift: self
                 .live_span()
@@ -537,11 +557,12 @@ impl Shell {
 
     pub fn action(&mut self, action: Action) {
         // Development builds log what the user does, to follow a session on
-        // real hardware afterwards. Never on the keyboard screen: the keys
-        // pressed there spell what is typed (a Wi-Fi password).
+        // real hardware afterwards. Never where text is typed: the keys
+        // pressed there spell it (a Wi-Fi password, a search).
         let dev = tvos_ipc::logger::development();
         let before = dev.then(|| self.place());
-        if dev && self.nav.screen != Screen::Keyboard {
+        let typing = |s: Screen| matches!(s, Screen::Keyboard | Screen::Search);
+        if dev && !typing(self.nav.screen) {
             log::info!(
                 "input: {} on {}",
                 action.name(),
@@ -553,8 +574,8 @@ impl Shell {
             let after = self.place();
             if after != before {
                 log::info!("screen: {before} -> {after}");
-                if self.nav.screen == Screen::Keyboard {
-                    log::info!("input: typing on the keyboard screen (keys not logged)");
+                if typing(self.nav.screen) {
+                    log::info!("input: typing on this screen (keys not logged)");
                 }
             }
         }
@@ -705,6 +726,16 @@ impl Shell {
             // Leaving the screen drops the text: a password is never kept.
             Effect::KeyboardCancel => self.text_entered(None),
             Effect::ConfirmMode(keep) => self.confirm_mode(keep),
+            Effect::SearchOpened => self.search_opened(),
+            Effect::SearchKey(r, c) => {
+                let rows = self.search.keys();
+                if let Some(&(key, _)) = rows.get(r).and_then(|row| row.get(c)) {
+                    self.search_edit(key);
+                }
+            }
+            Effect::SearchLetters => self.search_edit(Key::Page),
+            Effect::SearchPick { row, card } => self.search_pick(row, card),
+            Effect::SearchClosed => self.search_closed(),
         }
     }
 
@@ -935,7 +966,7 @@ impl Shell {
             Update::Shell(ShellMessage::Toast { text }) => self.toast(text, 1),
             Update::PlayerConnected(c) => {
                 self.player.connected = c;
-                if !c && self.nav.screen == Screen::Player {
+                if !c && self.nav.player_open() {
                     self.toast("Playback stopped: the player exited", 2);
                     self.player.state = None;
                     self.nav.leave_player();
@@ -1022,6 +1053,8 @@ impl Shell {
             self.home_held_since.map(|t| t + HOME_HOLD),
             self.live_next_tick(),
             self.stats.next_at,
+            self.providers.next_deadline(),
+            self.search.next_tick(),
         ]
         .into_iter()
         .flatten()
@@ -1041,6 +1074,7 @@ impl Shell {
         let now = Instant::now();
         self.featured_tick(now);
         self.sync_apps();
+        self.sync_search_session();
         self.sync_preview();
         self.stats_tick(now);
         self.arm_tick();
@@ -1077,7 +1111,9 @@ impl Shell {
             self.scrub_commit();
             changed = true;
         }
-        changed |= self.live_tick(now);
+        changed |= self.providers_tick(now);
+        changed |= self.live_tick();
+        changed |= self.search_tick(now);
         self.stats_tick(now);
         let saver = self.store.get().screen_saver_minutes;
         let playing = self.watching();
@@ -1341,6 +1377,9 @@ impl Shell {
         let screen = n.screen;
         if screen == Screen::Keyboard {
             self.sync_keyboard(&ui);
+        }
+        if screen == Screen::Search {
+            self.sync_search(&ui);
         }
 
         self.sync_player(&ui);

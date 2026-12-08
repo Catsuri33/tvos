@@ -103,6 +103,8 @@ pub(super) enum RowId {
     TimeServer,
     /// An app in Settings > Apps (its id): opens its page.
     App(String),
+    /// Whether the search looks in the open app's titles.
+    AppSearch,
     /// On an app's page: empties its cache.
     AppClearCache,
     /// On an app's page: empties its local storage (a second OK does).
@@ -579,6 +581,18 @@ impl Settings {
             RowId::App(id) => {
                 self.open_app_page(id);
                 Ok(())
+            }
+            RowId::AppSearch => {
+                let Some(id) = self.app_sub_page() else {
+                    return;
+                };
+                self.store
+                    .update(move |s| match s.search_off.iter().position(|a| *a == id) {
+                        Some(i) => {
+                            s.search_off.remove(i);
+                        }
+                        None => s.search_off.push(id.clone()),
+                    })
             }
             RowId::AppClearCache => {
                 self.clear_app(crate::app_page::Clear::Cache);

@@ -54,44 +54,67 @@ impl KeyboardView {
     }
 }
 
+/// The keys of `rows` as they are drawn, and which one has the focus.
+/// `face`: a key's label and kind (`KeyCap`).
+pub(super) fn key_caps(
+    rows: &[Vec<keyboard::Cap>],
+    focus: (usize, usize),
+    face: impl Fn(Key) -> (String, i32),
+) -> (Vec<KeyCap>, i32) {
+    let mut caps = Vec::new();
+    let mut at = 0;
+    for (r, row) in rows.iter().enumerate() {
+        let mut x = 0;
+        for (c, &(key, w)) in row.iter().enumerate() {
+            if (r, c) == focus {
+                at = caps.len() as i32;
+            }
+            let (label, kind) = face(key);
+            caps.push(KeyCap {
+                label: label.into(),
+                row: r as i32,
+                x,
+                w: w as i32,
+                kind,
+                active: false,
+                enabled: true,
+            });
+            x += w as i32;
+        }
+    }
+    (caps, at)
+}
+
+/// The face of a key that is the same on every keyboard.
+pub(super) fn default_cap(key: Key) -> (String, i32) {
+    match key {
+        Key::Char(ch) => (ch.to_string(), 0),
+        Key::Shift => ("shift".into(), 1),
+        Key::Space => ("space".into(), 1),
+        Key::Erase => (String::new(), 3),
+        Key::Done => ("Done".into(), 2),
+        Key::Page | Key::Reveal => (String::new(), 1),
+    }
+}
+
 impl Shell {
     pub(super) fn sync_keyboard(&mut self, ui: &AppWindow) {
         let kb = &self.keyboard;
         let rows = kb.rows();
         let n = kb.text.chars().count();
         let password = kb.secret();
-        let mut caps = Vec::new();
-        let mut focus = 0;
-        for (r, row) in rows.iter().enumerate() {
-            let mut x = 0;
-            for (c, &(key, w)) in row.iter().enumerate() {
-                if (r, c) == self.nav.keyboard_focus {
-                    focus = caps.len() as i32;
-                }
-                let (label, kind) = match key {
-                    Key::Char(ch) => (ch.to_string(), 0),
-                    Key::Shift => ("shift".into(), 1),
-                    Key::Page => (if kb.symbols { "ABC" } else { "?123" }.into(), 1),
-                    Key::Space => ("space".into(), 1),
-                    Key::Erase => (String::new(), 3),
-                    // Text that isn't secret is always shown: that key
-                    // clears it instead.
-                    Key::Reveal if !password => ("Clear".into(), 1),
-                    Key::Reveal => (if kb.reveal { "Hide" } else { "Show" }.into(), 1),
-                    Key::Done if kb.request.done_label.is_empty() => ("Done".into(), 2),
-                    Key::Done => (kb.request.done_label.clone(), 2),
-                };
-                caps.push(KeyCap {
-                    label: label.into(),
-                    row: r as i32,
-                    x: x as i32,
-                    w: w as i32,
-                    kind,
-                    active: key == Key::Shift && kb.shift,
-                    enabled: key != Key::Done || n >= kb.min_len(),
-                });
-                x += w as u32;
-            }
+        let (mut caps, focus) = key_caps(&rows, self.nav.keyboard_focus, |key| match key {
+            Key::Page => (if kb.symbols { "ABC" } else { "?123" }.into(), 1),
+            // Text that isn't secret is always shown: that key clears it
+            // instead.
+            Key::Reveal if !password => ("Clear".into(), 1),
+            Key::Reveal => (if kb.reveal { "Hide" } else { "Show" }.into(), 1),
+            Key::Done if !kb.request.done_label.is_empty() => (kb.request.done_label.clone(), 2),
+            key => default_cap(key),
+        });
+        for (cap, (key, _)) in caps.iter_mut().zip(rows.iter().flatten()) {
+            cap.active = *key == Key::Shift && kb.shift;
+            cap.enabled = *key != Key::Done || n >= kb.min_len();
         }
         update_model(&self.m_keys, caps);
         ui.set_kb_focus(focus);
@@ -130,6 +153,14 @@ impl Shell {
     /// submits text typed on a real keyboard, but after the arrows have moved
     /// across the on-screen keys it is OK and presses the focused key.
     pub fn input(&mut self, ev: tvos_input::InputEvent) {
+        if self.nav.screen == Screen::Search
+            && self.nav.dialog.is_none()
+            && !self.nav.quick_open
+            && !self.asleep
+            && self.search_typing(&ev)
+        {
+            return;
+        }
         let typing = self.nav.screen == Screen::Keyboard
             && self.nav.dialog.is_none()
             && !self.nav.quick_open
@@ -183,6 +214,13 @@ impl Shell {
 
     /// Characters typed on a desktop keyboard or by a headless script.
     pub fn type_text(&mut self, text: &str) -> bool {
+        if self.nav.screen == Screen::Search {
+            for c in text.chars() {
+                self.search_edit(Key::Char(c));
+            }
+            self.sync();
+            return true;
+        }
         if self.nav.screen != Screen::Keyboard {
             return false;
         }

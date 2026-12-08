@@ -7,7 +7,6 @@
 //! the only one to write there; the TV app reads it.
 
 use super::*;
-use crate::apps::process::Running;
 use crate::LiveRow;
 use std::collections::{HashMap, VecDeque};
 use tvos_ipc::app::{
@@ -15,34 +14,12 @@ use tvos_ipc::app::{
 };
 use tvos_live::time;
 
-/// A provider has this long to say where a channel plays.
-const RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
-/// And this long to publish again.
-const REFRESH_TIMEOUT: Duration = Duration::from_secs(60);
 /// The TV app: it opens `tv://` links (Home's On now row is its).
 pub(super) const TV_APP: &str = "tvos.tv";
 /// Cards in Home's On now row.
 const ON_NOW_CARDS: usize = 12;
 /// Channel logos, at their largest (the banner's), fitted in their box.
 const LOGO: (f32, f32) = (160.0, 90.0);
-
-/// A question to a provider, waiting for its answer.
-struct Call {
-    id: u32,
-    provider: String,
-    kind: CallKind,
-    deadline: Instant,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum CallKind {
-    /// For tune number `tune` of the session, or of the preview.
-    Resolve {
-        tune: u64,
-        preview: bool,
-    },
-    Refresh,
-}
 
 /// Live TV on screen.
 pub(super) struct Session {
@@ -68,10 +45,6 @@ pub(super) struct LiveView {
     pub(super) store: tvos_live::Store,
     /// Bumped whenever what is kept changes: the TV app reads it again.
     pub(super) revision: u64,
-    /// Provider runs started without a screen, for `calls`.
-    pub(super) background: Vec<Running>,
-    calls: Vec<Call>,
-    next_call: u32,
     /// Providers to ask to publish again, one after the other.
     refresh_queue: VecDeque<String>,
     pub(super) session: Option<Session>,
@@ -89,9 +62,6 @@ impl Default for LiveView {
         Self {
             store: tvos_live::Store::open_default(),
             revision: 1,
-            background: Vec::new(),
-            calls: Vec::new(),
-            next_call: 0,
             refresh_queue: VecDeque::new(),
             session: None,
             preview: PreviewView::default(),
@@ -191,13 +161,7 @@ impl Shell {
 
     /// The `LiveTv` news: the revision and who is publishing again.
     pub(super) fn live_news(&self) -> (u64, Vec<String>) {
-        let mut refreshing: Vec<String> = self
-            .live
-            .calls
-            .iter()
-            .filter(|c| c.kind == CallKind::Refresh)
-            .map(|c| c.provider.clone())
-            .collect();
+        let mut refreshing = self.providers.asked(|k| k == CallKind::Refresh);
         refreshing.extend(self.live.refresh_queue.iter().cloned());
         (self.live.revision, refreshing)
     }
@@ -242,224 +206,52 @@ impl Shell {
         }
     }
 
-    // ------------------------------------------------ provider runs ----
+    // ---------------------------------------------------- providers ----
 
-    /// The run of app `id` that can be asked something: on screen or
-    /// under it, else one without a screen.
-    fn provider_run(&self, id: &str) -> Option<&Running> {
-        self.apps
-            .running
-            .iter()
-            .chain(self.live.background.iter())
-            .find(|r| r.id == id && !r.stopping)
-    }
-
-    /// Ask provider `id` something (`event` gets the call's id); it is
-    /// started without a screen if it doesn't run. False if it can't be.
-    fn call_provider(
+    /// Where tune `tune` (of the preview, or full screen) plays, or why it
+    /// can't.
+    pub(super) fn channel_resolved(
         &mut self,
-        id: &str,
-        kind: CallKind,
-        event: impl FnOnce(u32) -> AppEvent,
-    ) -> bool {
-        let Some(entry) = self
-            .apps
-            .registry
-            .get(id)
-            .filter(|a| a.manifest.live_tv())
-            .cloned()
-        else {
-            log::warn!("live: {id} isn't a channel provider");
-            return false;
-        };
-        if self.provider_run(id).is_none() {
-            let start = self.app_start(id);
-            match Running::spawn(&entry, start, crate::service_sink()) {
-                Ok(r) => {
-                    log::info!("live: {id} started without a screen");
-                    self.live.background.push(r);
-                }
-                Err(e) => {
-                    log::error!("live: can't start {id}: {e}");
-                    return false;
-                }
-            }
-        }
-        self.live.next_call = self.live.next_call.wrapping_add(1).max(1);
-        let call = self.live.next_call;
-        if let Some(r) = self.provider_run(id) {
-            r.send(&event(call));
-        }
-        let timeout = match kind {
-            CallKind::Resolve { .. } => RESOLVE_TIMEOUT,
-            CallKind::Refresh => REFRESH_TIMEOUT,
-        };
-        self.live.calls.push(Call {
-            id: call,
-            provider: id.into(),
-            kind,
-            deadline: Instant::now() + timeout,
-        });
-        true
-    }
-
-    /// A run without a screen that has nothing left to answer stops.
-    fn stop_idle_background(&mut self) {
-        let calls = &self.live.calls;
-        let timeout = self.apps.stop_timeout;
-        for r in self.live.background.iter_mut() {
-            if !r.stopping && !calls.iter().any(|c| c.provider == r.id) {
-                log::info!("live: {} answered: stopped", r.id);
-                r.stop(timeout);
-            }
+        tune: u64,
+        preview: bool,
+        r: Result<LiveStream, String>,
+    ) {
+        if preview {
+            self.preview_resolved(tune, r);
+        } else {
+            self.resolved(tune, r);
         }
     }
 
-    /// A provider answered.
-    pub(super) fn live_answer(&mut self, provider: &str, req: AppRequest) {
-        let id = match &req {
-            AppRequest::ChannelResolved { id, .. } | AppRequest::LineupRefreshed { id, .. } => *id,
-            _ => return,
-        };
-        let Some(k) = self
-            .live
-            .calls
-            .iter()
-            .position(|c| c.id == id && c.provider == provider)
-        else {
-            log::info!("live: {provider} answered {id}, which nobody waits for");
-            return;
-        };
-        let call = self.live.calls.remove(k);
-        match (call.kind, req) {
-            (
-                CallKind::Resolve { tune, preview },
-                AppRequest::ChannelResolved { stream, error, .. },
-            ) => {
-                let r = stream.ok_or_else(|| {
-                    error.unwrap_or_else(|| "The channel's app gave no stream".into())
-                });
-                if preview {
-                    self.preview_resolved(tune, r);
-                } else {
-                    self.resolved(tune, r);
-                }
-            }
-            (CallKind::Refresh, AppRequest::LineupRefreshed { error, .. }) => {
-                if let Some(e) = error {
-                    log::warn!("live: {provider} couldn't publish again: {e}");
-                }
-                self.next_refresh();
-            }
-            (kind, _) => {
-                log::warn!("live: {provider} answered {id} ({kind:?}) with another kind")
-            }
-        }
-        self.stop_idle_background();
-        self.system_news();
-    }
-
-    /// Calls not answered in time, the programme on that changed, Home's
-    /// row each minute. Whether the screen changed.
-    pub(super) fn live_tick(&mut self, now: Instant) -> bool {
-        let (late, keep): (Vec<Call>, Vec<Call>) = std::mem::take(&mut self.live.calls)
-            .into_iter()
-            .partition(|c| now >= c.deadline);
-        self.live.calls = keep;
-        for c in &late {
-            log::warn!("live: {} didn't answer {:?} in time", c.provider, c.kind);
-            match c.kind {
-                CallKind::Resolve {
-                    tune,
-                    preview: true,
-                } => self.preview_resolved(tune, Err("The channel's app didn't answer".into())),
-                CallKind::Resolve { tune, .. } => {
-                    self.resolved(tune, Err("The channel's app didn't answer".into()))
-                }
-                CallKind::Refresh => self.next_refresh(),
-            }
-        }
-        if !late.is_empty() {
-            self.stop_idle_background();
-            self.system_news();
-        }
+    /// The programme on that changed, Home's row each minute. Whether the
+    /// screen changed.
+    pub(super) fn live_tick(&mut self) -> bool {
         let programme = self.live_programmes();
         let home = self.nav.screen == Screen::Home && time::now() / 60 != self.live.on_now_minute;
         if home {
             self.home_rows_changed();
         }
-        !late.is_empty() || programme || home
+        programme || home
     }
 
-    /// When `live_tick` has something to do next: a call's deadline, the
-    /// programme on ending.
+    /// When `live_tick` has something to do next: the programme on ending.
     pub(super) fn live_next_tick(&self) -> Option<Instant> {
-        let calls = self.live.calls.iter().map(|c| c.deadline).min();
         let t = time::now();
-        let ends = self.live.session.as_ref().and_then(|s| {
+        self.live.session.as_ref().and_then(|s| {
             let at = match (&s.on, &s.next) {
                 (Some(p), _) => p.end,
                 (None, Some(p)) => p.start,
                 _ => return None,
             };
             Some(Instant::now() + Duration::from_secs((at - t).max(1) as u64))
-        });
-        [calls, ends].into_iter().flatten().min()
-    }
-
-    /// Run `generation` ended: if it was one of ours, its calls fail.
-    /// Whether it was.
-    pub(super) fn background_exited(&mut self, generation: u64, ok: bool, how: &str) -> bool {
-        let Some(k) = self
-            .live
-            .background
-            .iter()
-            .position(|r| r.generation == generation)
-        else {
-            return false;
-        };
-        let r = self.live.background.remove(k);
-        if !ok {
-            log::warn!("live: {} stopped unexpectedly ({how})", r.id);
-        }
-        // Another run of it may still answer.
-        if self.provider_run(&r.id).is_none() {
-            let (gone, keep): (Vec<Call>, Vec<Call>) = std::mem::take(&mut self.live.calls)
-                .into_iter()
-                .partition(|c| c.provider == r.id);
-            self.live.calls = keep;
-            for c in gone {
-                match c.kind {
-                    CallKind::Resolve {
-                        tune,
-                        preview: true,
-                    } => self.preview_resolved(tune, Err("The channel's app stopped".into())),
-                    CallKind::Resolve { tune, .. } => {
-                        self.resolved(tune, Err("The channel's app stopped".into()))
-                    }
-                    CallKind::Refresh => self.next_refresh(),
-                }
-            }
-        }
-        self.system_news();
-        true
-    }
-
-    /// A run without a screen of app `id`, now wanted on screen: it is
-    /// the one shown (it has started already).
-    pub(super) fn take_background(&mut self, id: &str) -> Option<Running> {
-        let k = self
-            .live
-            .background
-            .iter()
-            .position(|r| r.id == id && !r.stopping)?;
-        Some(self.live.background.remove(k))
+        })
     }
 
     /// `SystemRequest::RefreshLive`: providers whose lineup is old (or
     /// that never published) publish again, one at a time.
     pub(super) fn refresh_live(&mut self) {
         let now = time::now();
+        let asked = self.providers.asked(|k| k == CallKind::Refresh);
         let stale: Vec<String> = self
             .apps
             .registry
@@ -468,28 +260,20 @@ impl Shell {
             .filter(|a| a.manifest.live_tv())
             .map(|a| a.manifest.id.clone())
             .filter(|id| self.live.store.stale(id, now))
-            .filter(|id| {
-                !self.live.refresh_queue.contains(id)
-                    && !self
-                        .live
-                        .calls
-                        .iter()
-                        .any(|c| c.provider == *id && c.kind == CallKind::Refresh)
-            })
+            .filter(|id| !self.live.refresh_queue.contains(id) && !asked.contains(id))
             .collect();
         if stale.is_empty() {
             return;
         }
         log::info!("live: publishing again: {}", stale.join(", "));
-        let idle = !self.live.calls.iter().any(|c| c.kind == CallKind::Refresh);
         self.live.refresh_queue.extend(stale);
-        if idle {
+        if asked.is_empty() {
             self.next_refresh();
         }
         self.system_news();
     }
 
-    fn next_refresh(&mut self) {
+    pub(super) fn next_refresh(&mut self) {
         while let Some(id) = self.live.refresh_queue.pop_front() {
             if self.call_provider(&id, CallKind::Refresh, |id| AppEvent::RefreshLineup { id }) {
                 return;

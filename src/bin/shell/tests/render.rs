@@ -10,12 +10,12 @@ const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
 const SURFACE_1: [u8; 3] = [0x15, 0x18, 0x1D];
 
 fn render(name: &str, script: &str) -> PathBuf {
-    render_with(name, script, "software")
+    render_with(name, script, "software", None)
 }
 
 /// The same, drawn by `renderer` ("software", or "gpu": FemtoVG on this
-/// machine's GPU).
-fn render_with(name: &str, script: &str, renderer: &str) -> PathBuf {
+/// machine's GPU); `apps`: the folder of apps, instead of the system's.
+fn render_with(name: &str, script: &str, renderer: &str, apps: Option<&Path>) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render");
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join(format!("{name}.png"));
@@ -39,7 +39,10 @@ fn render_with(name: &str, script: &str, renderer: &str) -> PathBuf {
         // The system's apps, from the source tree: Files, Settings, App Store.
         .env(
             "TVOS_APPS_DIRS",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps"),
+            apps.map_or_else(
+                || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps"),
+                Path::to_path_buf,
+            ),
         )
         .status()
         .expect("run tvos-shell");
@@ -298,8 +301,8 @@ fn the_gpu_draws_what_the_cpu_draws() {
         return;
     }
     for (name, script) in [("home", "boot"), ("quick", "boot menu")] {
-        let cpu = pixels(&render_with(&format!("cmp-{name}-cpu"), script, "software"));
-        let gpu = pixels(&render_with(&format!("cmp-{name}-gpu"), script, "gpu"));
+        let cpu = pixels(&render_with(&format!("cmp-{name}-cpu"), script, "software", None));
+        let gpu = pixels(&render_with(&format!("cmp-{name}-gpu"), script, "gpu", None));
         let mut far = 0usize;
         let mut sum = 0u64;
         for (c, g) in cpu.chunks(3).zip(gpu.chunks(3)) {
@@ -314,4 +317,76 @@ fn the_gpu_draws_what_the_cpu_draws() {
         assert!(mean < 1.0, "{name}: mean difference {mean}");
         assert!(far < n / 200, "{name}: {far} pixels far off");
     }
+}
+
+/// An app that answers the search, in a few lines of shell: it says hello,
+/// then answers every question with two titles.
+fn provider(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/files");
+    for f in ["banner.png", "icon.png"] {
+        std::fs::copy(files.join(f), dir.join(f)).unwrap();
+    }
+    std::fs::write(
+        dir.join("app.toml"),
+        "id = \"org.example.films\"\nname = \"Films\"\nversion = \"1\"\nexec = \"bin/films\"\n\
+         color = \"#C02080\"\nbanner = \"banner.png\"\nicon = \"icon.png\"\n\
+         handles = [\"films\"]\nprovides = [\"search\"]\n",
+    )
+    .unwrap();
+    let bin = dir.join("bin/films");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(
+        &bin,
+        r#"#!/bin/sh
+echo '{"type":"hello","protocol":1}' >&3
+while read -r line <&3; do
+  case "$line" in
+    *'"type":"search"'*)
+      id=$(echo "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+      echo "{\"type\":\"search-results\",\"id\":$id,\"items\":[{\"id\":\"1\",\"title\":\"Quark\",\"uri\":\"films://1\"},{\"id\":\"2\",\"title\":\"Quark 2\",\"uri\":\"films://2\"}]}" >&3 ;;
+    *'"type":"stop"'*) exit 0 ;;
+  esac
+done
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn the_search_shows_what_an_app_answers() {
+    let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render/data-search");
+    let apps = data.join("apps");
+    provider(&apps.join("films"));
+    // Only that app: what it answers is the only row.
+    let p = render_with("search", "boot search type:quark wait:2500", "software", Some(&apps));
+    assert_eq!(
+        pixel(&p, 900, 250),
+        [0xC0, 0x20, 0x80],
+        "a title the app found, on its colour"
+    );
+    assert_eq!(pixel(&p, 1252, 250), [0xC0, 0x20, 0x80], "and the second");
+    assert_eq!(pixel(&p, 1604, 250), GROUND, "no third");
+    assert_eq!(pixel(&p, 100, 320), FOCUS, "the focus stays on the keys");
+    // Right past the last key: the first title.
+    let p = render_with(
+        "search",
+        "boot search type:quark wait:2500 left right right right right right right right right right right wait:400",
+        "software",
+        Some(&apps),
+    );
+    assert_eq!(pixel(&p, 778, 314), FOCUS, "focus ring on the first title");
+}
+
+#[test]
+fn the_search_finds_settings_by_what_they_hold() {
+    let p = render("search-settings", "boot search type:blueto wait:400");
+    assert!(
+        near(pixel(&p, 900, 250), [0x3A, 0x40, 0x4A]),
+        "Remotes & devices, on Settings' colour: {:?}",
+        pixel(&p, 900, 250)
+    );
 }

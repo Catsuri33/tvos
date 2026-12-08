@@ -24,6 +24,8 @@ pub enum Screen {
     Player,
     /// Text entry with the system keyboard, for an app.
     Keyboard,
+    /// The search (decision 0037): its keys, and what it found.
+    Search,
 }
 
 impl Screen {
@@ -35,6 +37,7 @@ impl Screen {
             Screen::App => 3,
             Screen::Player => 4,
             Screen::Keyboard => 5,
+            Screen::Search => 6,
         }
     }
 }
@@ -61,9 +64,10 @@ impl HomeZone {
     }
 }
 
-pub const TOP_QUICK: usize = 0;
-pub const TOP_SETTINGS: usize = 1;
-pub const TOP_COUNT: usize = 2;
+pub const TOP_SEARCH: usize = 0;
+pub const TOP_QUICK: usize = 1;
+pub const TOP_SETTINGS: usize = 2;
+pub const TOP_COUNT: usize = 3;
 
 /// Quick settings layout: two tiles side by side, then a row of buttons:
 /// power off, restart and sleep on the left, Settings on the right.
@@ -172,6 +176,11 @@ pub struct Counts {
     pub keyboard: Vec<Vec<keyboard::Cap>>,
     /// It shows the symbols: Back goes to the letters first.
     pub keyboard_symbols: bool,
+    /// The search's keys, whether they are the symbols, and the titles in
+    /// each row it found.
+    pub search_keys: Vec<Vec<keyboard::Cap>>,
+    pub search_symbols: bool,
+    pub search_rows: Vec<usize>,
     /// Live TV plays (decision 0034): the channels zapped through, and the
     /// one on.
     pub live: Option<(usize, usize)>,
@@ -258,6 +267,19 @@ pub enum Effect {
     KeyboardLetters,
     /// Back with the player's controls up: hide them, playing or paused.
     HideControls,
+    /// The search opened, over what was there.
+    SearchOpened,
+    /// OK on the search's key (row, col).
+    SearchKey(usize, usize),
+    /// Back on the search's symbols: the letters again.
+    SearchLetters,
+    /// OK on title `card` of the search's row `row`.
+    SearchPick {
+        row: usize,
+        card: usize,
+    },
+    /// Back out of the search.
+    SearchClosed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,6 +314,10 @@ pub struct Nav {
     pub live_guide: Option<usize>,
     /// Focused on-screen keyboard key (row, col).
     pub keyboard_focus: (usize, usize),
+    /// Focused key of the search (row, col).
+    pub search_key: (usize, usize),
+    /// Focus is in what the search found: (row, title); None: on its keys.
+    pub search_card: Option<(usize, usize)>,
     /// Screens to return to: Back out of an app, the player or the
     /// keyboard. One `App` here (and on screen) per app on the stack.
     back_stack: Vec<Screen>,
@@ -326,6 +352,8 @@ impl Nav {
             player_row: 0,
             live_guide: None,
             keyboard_focus: (1, 0),
+            search_key: (1, 0),
+            search_card: None,
             back_stack: Vec::new(),
             setup: false,
         }
@@ -420,6 +448,29 @@ impl Nav {
         }
     }
 
+    /// Open the search, over what is on screen, with focus on its keys.
+    fn open_search(&mut self) -> Vec<Effect> {
+        self.quick_open = false;
+        self.search_key = (1, 0);
+        self.search_card = None;
+        self.go(Screen::Search);
+        vec![Effect::SearchOpened]
+    }
+
+    fn has(&self, screen: Screen) -> bool {
+        self.screen == screen || self.back_stack.contains(&screen)
+    }
+
+    /// The player is on screen, or under the search.
+    pub fn player_open(&self) -> bool {
+        self.has(Screen::Player)
+    }
+
+    /// The search is on screen, or under an app opened from it.
+    pub fn search_open(&self) -> bool {
+        self.has(Screen::Search)
+    }
+
     /// Open a player button's panel, on `row`.
     pub fn open_player_panel(&mut self, button: PlayerButton, row: usize) {
         self.player_button = Some(button);
@@ -445,6 +496,9 @@ impl Nav {
         self.live_guide = None;
         if self.screen == Screen::Player {
             self.go_back();
+        } else {
+            // Under the search, which stays.
+            self.back_stack.retain(|s| *s != Screen::Player);
         }
     }
 
@@ -507,6 +561,13 @@ impl Nav {
             }
             _ => self.live_guide = None,
         }
+        self.search_card = match (self.search_card, c.search_rows.len()) {
+            (None, _) | (_, 0) => None,
+            (Some((r, card)), n) => {
+                let r = r.min(n - 1);
+                Some((r, card.min(c.search_rows[r].saturating_sub(1))))
+            }
+        };
         clamp(&mut self.home_app, c.home_apps);
         clamp(&mut self.all_apps, c.all_apps);
         if c.featured == 0 && self.home_zone == HomeZone::Featured {
@@ -530,12 +591,13 @@ impl Nav {
     pub fn handle(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
         // Global keys first.
         match action {
-            // Setup stays until it is done: no Home, no quick settings.
-            Action::Home | Action::Menu if self.setup => return vec![],
+            // Setup stays until it is done: no Home, no quick settings, no
+            // search.
+            Action::Home | Action::Menu | Action::Search if self.setup => return vec![],
             Action::Home => {
                 // Leaving the player stops what plays, as Back does; the
                 // apps are left too.
-                let playing = self.screen == Screen::Player;
+                let playing = self.player_open();
                 self.go_home();
                 return if playing {
                     vec![Effect::StopPlayback, Effect::WentHome]
@@ -559,6 +621,13 @@ impl Nav {
         if self.home_moving && self.screen == Screen::Home {
             return self.handle_moving(action, c);
         }
+        // Search, from anywhere but where text is typed already.
+        if action == Action::Search {
+            return match self.screen {
+                Screen::Keyboard | Screen::Search => vec![],
+                _ => self.open_search(),
+            };
+        }
         if self.quick_open {
             return self.handle_quick(action, c);
         }
@@ -575,6 +644,7 @@ impl Nav {
             Screen::App => vec![Effect::AppAction(action)],
             Screen::Player => self.handle_player(action, c),
             Screen::Keyboard => self.handle_keyboard(action, c),
+            Screen::Search => self.handle_search(action, c),
         }
     }
 }

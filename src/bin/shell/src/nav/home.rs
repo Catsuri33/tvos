@@ -39,6 +39,7 @@ impl Nav {
             (Featured, Action::Ok) => vec![Effect::Watch],
             (Top, Action::Ok) => match self.home_top {
                 TOP_SETTINGS => vec![Effect::OpenUri("settings:")],
+                TOP_SEARCH => self.open_search(),
                 _ => {
                     self.open_quick();
                     moved

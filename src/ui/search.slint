@@ -1,0 +1,152 @@
+// The search (decision 0037): the field on top, its keys on the left, and
+// what was found on the right, a row for each place it comes from. Rust owns
+// the text, the focus and the rows (src/bin/shell/src/app/search_view.rs).
+
+import { Theme, Icons } from "@tvos/theme.slint";
+import { KeyCap, HomeRow } from "types.slint";
+import { Icon } from "@tvos/components.slint";
+import { KeyGrid } from "keyboard.slint";
+import { ContentCard } from "card.slint";
+
+export component SearchScreen {
+    in property <bool> active;
+    in property <string> text;
+    in property <string> status; // what is asked, or what didn't answer
+    in property <string> empty;  // in place of the rows, "" with some
+    in property <[KeyCap]> keys;
+    in property <int> key-focus; // below 0: focus is in the rows
+    in property <[HomeRow]> rows;
+    in property <int> row-focus;
+    in property <int> card-focus;
+    width: 1920px;
+    height: 1080px;
+
+    property <length> keys-y: 224px;
+    property <length> results-x: Theme.margin-x + 640px + 56px;
+    property <length> row-pitch: 324px;
+    property <length> card-pitch: 352px;
+    // The focused row comes to the top, the one before it out of sight.
+    property <length> scroll: max(0, root.row-focus) * root.row-pitch;
+    animate scroll { duration: Theme.row-scroll; easing: Theme.ease; }
+
+    // What was found. Cut at the left so that a row that scrolls doesn't
+    // go over the keys, with room there for the focus ring.
+    Rectangle {
+        x: root.results-x - 24px;
+        y: 176px;
+        width: root.width - self.x;
+        height: root.height - self.y;
+        clip: true;
+        for row[r] in root.rows: Rectangle {
+            property <bool> focused-row: root.active && root.row-focus == r;
+            property <length> cards-x: root.row-focus == r ? max(0, root.card-focus - 2) * root.card-pitch : 0px;
+            animate cards-x { duration: Theme.row-scroll; easing: Theme.ease; }
+            x: 24px;
+            y: r * root.row-pitch - root.scroll;
+            width: parent.width - 24px;
+            height: root.row-pitch;
+            visible: self.y > -self.height && self.y < parent.height;
+            Text {
+                x: 0;
+                y: 0;
+                text: row.title;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+                font-weight: 600;
+            }
+            for card[c] in row.cards: ContentCard {
+                x: c * root.card-pitch - parent.cards-x;
+                y: 48px;
+                tile-width: 320px;
+                tile-height: 180px;
+                picture-width: 336px;
+                picture-height: 189px;
+                title-size: 26px;
+                card: card;
+                focused: parent.focused-row && root.card-focus == c;
+            }
+        }
+    }
+    if root.empty != "": Text {
+        x: root.results-x;
+        y: root.keys-y;
+        width: root.width - Theme.margin-x - self.x;
+        text: root.empty;
+        wrap: word-wrap;
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 28px;
+        font-weight: 500;
+    }
+
+    // The field
+    Rectangle {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        width: root.width - 2 * Theme.margin-x;
+        height: 88px;
+        border-radius: Theme.radius-tile;
+        background: Theme.surface-1;
+        border-width: 2px;
+        border-color: Theme.line;
+        HorizontalLayout {
+            padding-left: 32px;
+            padding-right: 32px;
+            spacing: 4px;
+            alignment: start;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                data: Icons.search;
+                color: Theme.text-2;
+            }
+            Rectangle { width: 20px; }
+            Text {
+                text: root.text;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 34px;
+                font-weight: 500;
+            }
+            // Caret
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 3px;
+                height: 40px;
+                background: Theme.accent;
+            }
+            if root.text == "": Text {
+                text: "Search";
+                vertical-alignment: center;
+                color: Theme.text-3;
+                font-family: Theme.ui-font;
+                font-size: 34px;
+                font-weight: 500;
+            }
+        }
+    }
+
+    KeyGrid {
+        x: Theme.margin-x;
+        y: root.keys-y;
+        height: 410px;
+        unit: 64px;
+        gap: 8px;
+        key-height: 72px;
+        char-size: 28px;
+        keys: root.keys;
+        focus-index: root.active ? root.key-focus : -1;
+    }
+    Text {
+        x: Theme.margin-x;
+        y: root.keys-y + 440px;
+        width: 632px;
+        text: root.status;
+        wrap: word-wrap;
+        color: Theme.text-3;
+        font-family: Theme.ui-font;
+        font-size: 22px;
+        font-weight: 500;
+    }
+}

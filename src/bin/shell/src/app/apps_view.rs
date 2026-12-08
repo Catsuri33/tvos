@@ -188,6 +188,7 @@ impl Shell {
         self.home_tiles();
         self.apps.pictures.clear();
         self.live_rescale();
+        self.search.forget_pictures();
         self.home_rows_changed();
         self.load_featured();
         self.reload_poster();
@@ -221,17 +222,17 @@ impl Shell {
         self.home_ids.clone()
     }
 
-    /// Some app runs (headless renders then wait in real time).
+    /// Some app runs, or the search waits for something (headless renders then wait in real time).
     pub fn apps_running(&self) -> bool {
-        !self.apps.running.is_empty()
+        !self.apps.running.is_empty() || !self.providers.background.is_empty() || self.search_busy()
     }
 
-    /// Run `generation`: on the stack, or without a screen (live TV).
+    /// Run `generation`: on the stack, or without a screen (a provider).
     pub(super) fn running(&self, generation: u64) -> Option<&Running> {
         self.apps
             .running
             .iter()
-            .chain(self.live.background.iter())
+            .chain(self.providers.background.iter())
             .find(|r| r.generation == generation)
     }
 
@@ -275,6 +276,9 @@ impl Shell {
                     channels: self.apps.content.channels(&m.id),
                     live_tv: m.live_tv(),
                     live_channels: self.live_channels_of(&m.id),
+                    searchable: m.search()
+                        || m.id == TV_APP
+                        || self.apps.content.channels(&m.id) > 0,
                     error: None,
                 }
             })
@@ -297,6 +301,7 @@ impl Shell {
                 channels: 0,
                 live_tv: false,
                 live_channels: 0,
+                searchable: false,
                 error: Some(b.error.clone()),
             }
         }));
@@ -551,7 +556,7 @@ impl Shell {
             .apps
             .running
             .iter_mut()
-            .chain(self.live.background.iter_mut())
+            .chain(self.providers.background.iter_mut())
             .find(|r| r.generation == generation)
         else {
             return;
@@ -585,7 +590,7 @@ impl Shell {
             .apps
             .running
             .iter_mut()
-            .chain(self.live.background.iter_mut())
+            .chain(self.providers.background.iter_mut())
             .find(|r| r.generation == generation)
         else {
             return;
@@ -627,7 +632,7 @@ impl Shell {
                 .apps
                 .running
                 .iter()
-                .chain(self.live.background.iter())
+                .chain(self.providers.background.iter())
                 .find(|r| r.generation == generation)
             {
                 if let Some(b) = old {
@@ -652,10 +657,10 @@ impl Shell {
             .running
             .last()
             .is_some_and(|t| t.generation == generation);
-        // A run without a screen (live TV) publishes and answers; it has
+        // A run without a screen (a provider) publishes and answers; it has
         // nothing to show, play or ask.
         let background = self
-            .live
+            .providers
             .background
             .iter()
             .any(|r| r.generation == generation);
@@ -668,6 +673,7 @@ impl Shell {
                     | AppRequest::PublishGuide { .. }
                     | AppRequest::ChannelResolved { .. }
                     | AppRequest::LineupRefreshed { .. }
+                    | AppRequest::SearchResults { .. }
             )
         {
             if !matches!(req, AppRequest::Hello { .. } | AppRequest::Frame { .. }) {
@@ -721,9 +727,9 @@ impl Shell {
             req @ (AppRequest::PublishLineup { .. } | AppRequest::PublishGuide { .. }) => {
                 self.live_publish(&id, req)
             }
-            req @ (AppRequest::ChannelResolved { .. } | AppRequest::LineupRefreshed { .. }) => {
-                self.live_answer(&id, req)
-            }
+            req @ (AppRequest::ChannelResolved { .. }
+            | AppRequest::LineupRefreshed { .. }
+            | AppRequest::SearchResults { .. }) => self.provider_answer(&id, req),
             AppRequest::Audio(a) => self.app_audio(generation, top, a),
         }
     }

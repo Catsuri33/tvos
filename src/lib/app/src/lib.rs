@@ -33,6 +33,7 @@ pub mod audio;
 mod gpu;
 pub mod manifest;
 mod platform;
+pub mod search;
 pub mod uri;
 
 pub use platform::{headless, STAGE};
@@ -88,6 +89,15 @@ pub enum Event {
     /// answer with [`App::lineup_refreshed`] and the same `id`. A run
     /// started for it has no screen.
     RefreshLineup { id: u32 },
+    /// Search providers (docs/apps/search.md): what the app has for
+    /// `query`, at most `limit` titles. Answer with [`App::search_results`]
+    /// and the same `id`. Another one means the viewer typed on: the one
+    /// before needs no answer any more. A run started for it has no screen.
+    Search {
+        id: u32,
+        query: String,
+        limit: usize,
+    },
 }
 
 /// Why the app couldn't start.
@@ -401,6 +411,17 @@ impl App {
     /// End the audio stream.
     pub fn audio_stop(&self) {
         self.send(AppRequest::Audio(AudioRequest::Stop));
+    }
+
+    /// The answer to [`Event::Search`] `id`: what was found, the best
+    /// first (each item's `uri` is opened when the viewer picks it), or why
+    /// the app couldn't look (said to the viewer).
+    pub fn search_results(&self, id: u32, result: Result<Vec<ContentItem>, String>) {
+        let (items, error) = match result {
+            Ok(i) => (i, None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        self.send(AppRequest::SearchResults { id, items, error });
     }
 
     /// The system API (system apps only: the shell stops any other app

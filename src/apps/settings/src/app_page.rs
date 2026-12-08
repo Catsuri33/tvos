@@ -363,6 +363,14 @@ impl Settings {
         if a.channels > 0 {
             rows.info("Rows on Home", a.channels.to_string());
         }
+        if a.searchable {
+            let r = rows.push(RowId::AppSearch, "Show in search", "");
+            r.kind = kind::SWITCH;
+            r.on = !self.store.get().search_off.contains(&a.id);
+            r.description =
+                "The search finds its titles. If the app answers the search, it gets what you type there."
+                    .into();
+        }
         if a.running {
             let r = rows.info("Status", "Open now");
             r.tone = tone::SUCCESS;

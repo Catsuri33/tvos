@@ -91,6 +91,30 @@ pub fn address_rows(page: Page, shift: bool) -> Vec<Vec<Cap>> {
     out
 }
 
+/// The search's keys: accents and capitals don't count there, and what is
+/// typed is looked for as it comes, so there is no Shift and no Done.
+pub fn search_rows(page: Page) -> Vec<Vec<Cap>> {
+    let mut out = match page {
+        Page::Letters => vec![
+            chars("1234567890"),
+            chars("qwertyuiop"),
+            chars("asdfghjkl'"),
+            chars("zxcvbnm-"),
+        ],
+        Page::Symbols => vec![
+            chars("1234567890"),
+            chars("!@#$%^&*()"),
+            chars("_=+[]{}\\:;"),
+            chars("\"<>,./?~"),
+        ],
+    };
+    if let Some(r) = out.last_mut() {
+        r.push((Key::Erase, 2));
+    }
+    out.push(vec![(Key::Page, 2), (Key::Space, 5), (Key::Reveal, 3)]);
+    out
+}
+
 /// Centre of key `col` in its row, in half units.
 fn centre(row: &[Cap], col: usize) -> u32 {
     let start: u32 = row[..col].iter().map(|c| c.1 as u32).sum();
@@ -141,6 +165,7 @@ mod tests {
                 for row in rows(page, shift)
                     .into_iter()
                     .chain(address_rows(page, shift))
+                    .chain(search_rows(page))
                 {
                     assert_eq!(
                         row.iter().map(|c| c.1 as u32).sum::<u32>(),

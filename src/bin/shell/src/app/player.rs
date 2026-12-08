@@ -198,7 +198,7 @@ impl Shell {
         });
         self.revert_mode_at = None;
         // Zapping: the player is up already, its buttons and panels close.
-        if self.nav.screen == Screen::Player {
+        if self.nav.player_open() {
             self.nav.player_button = None;
             self.nav.close_player_panel();
         } else {
@@ -384,7 +384,7 @@ impl Shell {
         }
         match ev {
             PlayerEvent::Video { path, .. } => {
-                if self.nav.screen == Screen::Player {
+                if self.nav.player_open() {
                     self.host.video(Some(&path));
                     self.player.video = true;
                 }
@@ -404,7 +404,7 @@ impl Shell {
                 // the menus, nor play.
                 if title != self.player.title
                     || self.player.info.is_some()
-                    || self.nav.screen != Screen::Player
+                    || !self.nav.player_open()
                 {
                     log::info!("player: {} opened after it was left; ignored", info.uri);
                     return;
@@ -421,13 +421,15 @@ impl Shell {
             PlayerEvent::DisplayPlan { plan, title } => {
                 if title != self.player.title
                     || self.player.info.is_none()
-                    || self.nav.screen != Screen::Player
+                    || !self.nav.player_open()
                 {
                     return;
                 }
                 self.apply_display_plan(plan);
                 // Start only after the mode switch: TVs blank while they resync.
-                self.services.player(PlayerCommand::Play);
+                if !self.search_holds() {
+                    self.services.player(PlayerCommand::Play);
+                }
             }
             // The app that asked hears where it is (of its title only: one
             // left a moment ago may still be telling).
@@ -448,7 +450,7 @@ impl Shell {
                     return;
                 }
                 self.player.state = Some(state);
-                if state == PlaybackState::Ended && self.nav.screen == Screen::Player {
+                if state == PlaybackState::Ended && self.nav.player_open() {
                     self.stop_playback();
                 }
             }
@@ -473,7 +475,7 @@ impl Shell {
             }
             PlayerEvent::Error { message } => {
                 self.toast(message.clone(), 2);
-                if self.nav.screen == Screen::Player {
+                if self.nav.player_open() {
                     self.player.error = Some(message);
                     self.stop_playback();
                 }

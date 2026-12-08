@@ -215,6 +215,7 @@ impl Iptv {
                 }
             }
             Event::Visible(_)
+            | Event::Search { .. }
             | Event::PlaybackProgress(_)
             | Event::PlaybackEnded(_)
             | Event::System(_)

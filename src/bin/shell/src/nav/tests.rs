@@ -20,6 +20,9 @@ fn counts() -> Counts {
         player_controls: false,
         keyboard: keyboard::rows(keyboard::Page::Letters, false),
         keyboard_symbols: false,
+        search_keys: keyboard::search_rows(keyboard::Page::Letters),
+        search_symbols: false,
+        search_rows: vec![],
         live: None,
         live_shift: None,
     }
@@ -561,6 +564,88 @@ fn confirm_refresh_rate_dialog() {
         "Back never keeps"
     );
 }
+
+#[test]
+fn the_search_has_its_keys_and_its_rows() {
+    let mut n = booted();
+    let mut c = counts();
+    assert_eq!(n.handle(Action::Search, &c), [Effect::SearchOpened]);
+    assert_eq!((n.screen, n.search_card), (Screen::Search, None));
+    assert_eq!(n.handle(Action::Ok, &c), [Effect::SearchKey(1, 0)]);
+    // Nothing found yet: Right stops at the last key.
+    for _ in 0..12 {
+        n.handle(Action::Right, &c);
+    }
+    assert_eq!((n.search_key, n.search_card), ((1, 9), None));
+    c.search_rows = vec![3, 1];
+    n.handle(Action::Right, &c);
+    assert_eq!(n.search_card, Some((0, 0)));
+    n.handle(Action::Right, &c);
+    n.handle(Action::Right, &c);
+    assert_eq!(n.handle(Action::Right, &c), [], "the row's end");
+    n.handle(Action::Down, &c);
+    assert_eq!(n.search_card, Some((1, 0)), "as far as the row goes");
+    assert_eq!(
+        n.handle(Action::Ok, &c),
+        [Effect::SearchPick { row: 1, card: 0 }]
+    );
+    // Rows that went (the viewer erased a letter).
+    c.search_rows = vec![];
+    n.clamp(&c);
+    assert_eq!(n.search_card, None);
+    assert_eq!(n.handle(Action::Back, &c), [Effect::SearchClosed]);
+    assert_eq!(n.screen, Screen::Home);
+}
+
+#[test]
+fn the_search_opens_from_homes_top_bar_and_not_while_typing() {
+    let mut n = booted();
+    let c = counts();
+    n.home_zone = HomeZone::Top;
+    n.handle(Action::Left, &c);
+    assert_eq!(n.home_top, TOP_SEARCH);
+    assert_eq!(n.handle(Action::Ok, &c), [Effect::SearchOpened]);
+    let mut n = booted();
+    n.open_app();
+    n.open_keyboard();
+    assert_eq!(n.handle(Action::Search, &c), []);
+    assert_eq!(n.screen, Screen::Keyboard);
+}
+
+#[test]
+fn the_player_stays_under_the_search() {
+    let c = counts();
+    let playing = || {
+        let mut n = booted();
+        n.open_app();
+        n.open_player();
+        n.handle(Action::Search, &c);
+        assert!(n.player_open() && n.search_open());
+        n
+    };
+    // Back: the player again.
+    let mut n = playing();
+    n.handle(Action::Back, &c);
+    assert_eq!(n.screen, Screen::Player);
+    assert!(!n.search_open());
+    // Home stops it.
+    let mut n = playing();
+    assert_eq!(
+        n.handle(Action::Home, &c),
+        [Effect::StopPlayback, Effect::WentHome]
+    );
+    // It stops (a title was picked): the search is over the app.
+    let mut n = playing();
+    n.leave_player();
+    assert!(!n.player_open());
+    assert_eq!(n.screen, Screen::Search);
+    n.open_app();
+    n.close_app();
+    assert_eq!(n.screen, Screen::Search, "back to what was found");
+    n.handle(Action::Back, &c);
+    assert_eq!(n.screen, Screen::App);
+}
+
 
 #[test]
 fn keyboard_screen() {

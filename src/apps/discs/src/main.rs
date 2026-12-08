@@ -298,7 +298,8 @@ impl Discs {
             | Event::Audio(_)
             | Event::Stop
             | Event::ResolveChannel { .. }
-            | Event::RefreshLineup { .. } => {}
+            | Event::RefreshLineup { .. }
+            | Event::Search { .. } => {}
         }
     }
 

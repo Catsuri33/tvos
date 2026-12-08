@@ -25,6 +25,15 @@ pub(super) struct AudioStream {
     pub(super) paused: bool,
     /// The player said it can play (`DisplayPlan`).
     pub(super) opened: bool,
+    /// The search is over the app: silent until it closes.
+    pub(super) held: bool,
+}
+
+impl AudioStream {
+    /// It is to be heard, as far as the app, the player and the search go.
+    fn plays(&self) -> bool {
+        self.opened && !self.paused && !self.held
+    }
 }
 
 /// The player's input for a stream read from `path`.
@@ -75,11 +84,11 @@ impl Shell {
                 self.services.player(PlayerCommand::Pause);
             }
             AudioRequest::Resume if mine => {
-                let opened = self.app_audio.as_mut().map(|a| {
+                let plays = self.app_audio.as_mut().map(|a| {
                     a.paused = false;
-                    a.opened
+                    a.plays()
                 });
-                if opened == Some(true) {
+                if plays == Some(true) {
                     self.services.player(PlayerCommand::Play);
                 }
             }
@@ -138,7 +147,23 @@ impl Shell {
             path,
             paused: false,
             opened: false,
+            held: self.nav.screen == Screen::Search,
         });
+    }
+
+    /// The search opened over the app, or closed: its sound waits meanwhile.
+    /// Called on every sync.
+    pub(super) fn audio_hold(&mut self, held: bool) {
+        let Some(a) = self.app_audio.as_mut().filter(|a| a.held != held) else {
+            return;
+        };
+        let played = a.plays();
+        a.held = held;
+        match (played, a.plays()) {
+            (true, false) => self.services.player(PlayerCommand::Pause),
+            (false, true) => self.services.player(PlayerCommand::Play),
+            _ => {}
+        }
     }
 
     /// End the stream, telling its app why (`error`) if it is still there.
@@ -178,7 +203,7 @@ impl Shell {
             PlayerEvent::DisplayPlan { title, .. } if *title == a.title => {
                 // No display to switch for sound: it plays at once.
                 a.opened = true;
-                if !a.paused {
+                if a.plays() {
                     self.services.player(PlayerCommand::Play);
                 }
             }
@@ -209,6 +234,22 @@ mod tests {
         assert_eq!(c.audio.len(), 1);
         assert_eq!(c.audio[0].source.uri, "/run/tvos/a.wav");
         assert_eq!(c.audio[0].source.format.as_deref(), Some("wav"));
+    }
+
+    #[test]
+    fn a_stream_is_heard_unless_paused_or_under_the_search() {
+        let stream = |paused, opened, held| AudioStream {
+            generation: 1,
+            title: 1,
+            path: PathBuf::new(),
+            paused,
+            opened,
+            held,
+        };
+        assert!(stream(false, true, false).plays());
+        assert!(!stream(false, true, true).plays(), "under the search");
+        assert!(!stream(true, true, false).plays(), "the app paused it");
+        assert!(!stream(false, false, false).plays(), "not open yet");
     }
 
     #[test]

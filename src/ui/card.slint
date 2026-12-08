@@ -1,0 +1,105 @@
+import { Theme } from "@tvos/theme.slint";
+import { HomeCard } from "types.slint";
+import { FocusRing } from "@tvos/components.slint";
+
+// A title an app gave: its picture (or its name on the app's colour), how
+// much was watched, and its name and line under it. On Home's rows and
+// among what the search found. Grows 5% when focused.
+export component ContentCard {
+    in property <HomeCard> card;
+    in property <bool> focused;
+    // The picture, unfocused.
+    in property <length> tile-width: 400px;
+    in property <length> tile-height: 225px;
+    // The picture as it was made: the size of the focused card, in whole
+    // pixels (CARD in apps_view.rs and search_view.rs). Less of it shows
+    // unfocused, rather than scale it.
+    in property <length> picture-width: 420px;
+    in property <length> picture-height: 237px;
+    in property <length> title-size: 30px;
+
+    width: root.tile-width;
+    height: root.tile-height + 80px;
+    property <float> s: root.focused ? 1.05 : 1.0;
+    animate s { duration: Theme.focus-move; easing: Theme.ease; }
+
+    tile := Rectangle {
+        width: root.tile-width * root.s;
+        height: root.tile-height * root.s;
+        x: (root.tile-width - self.width) / 2;
+        y: (root.tile-height - self.height) / 2;
+        border-radius: Theme.radius-tile;
+        background: root.card.has-picture ? Theme.surface-2 : root.card.color;
+        clip: true;
+        drop-shadow-offset-y: root.focused ? 16px : 0px;
+        drop-shadow-blur: root.focused ? 40px : 0px;
+        drop-shadow-color: root.focused ? #00000099 : transparent;
+        if root.card.has-picture: Image {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: root.picture-width;
+            height: root.picture-height;
+            source: root.card.picture;
+            image-fit: cover;
+        }
+        // Without a picture, the title on the app's colour.
+        if !root.card.has-picture: Text {
+            x: 24px;
+            y: 20px;
+            width: parent.width - 48px;
+            // Above the bar, if there is one.
+            height: parent.height - (root.card.progress >= 0 ? 56px : 40px);
+            text: root.card.title;
+            wrap: word-wrap;
+            overflow: elide;
+            vertical-alignment: bottom;
+            color: #FFFFFF;
+            font-family: Theme.display-font;
+            font-size: root.title-size;
+            font-weight: 600;
+        }
+        if root.card.progress >= 0: Rectangle {
+            x: 16px;
+            y: parent.height - 20px;
+            width: parent.width - 32px;
+            height: 6px;
+            border-radius: 3px;
+            background: #FFFFFF40;
+            Rectangle {
+                x: 0;
+                width: parent.width * root.card.progress;
+                border-radius: 3px;
+                background: Theme.accent;
+            }
+        }
+    }
+    FocusRing {
+        x: tile.x;
+        y: tile.y;
+        width: tile.width;
+        height: tile.height;
+        focused: root.focused;
+    }
+    // Its title is on it when it has no picture.
+    if root.card.has-picture: Text {
+        x: 0;
+        y: root.tile-height + 20px;
+        width: root.tile-width;
+        text: root.card.title;
+        overflow: elide;
+        color: root.focused ? Theme.text : Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 22px;
+        font-weight: 600;
+    }
+    Text {
+        x: 0;
+        y: root.tile-height + (root.card.has-picture ? 52px : 20px);
+        width: root.tile-width;
+        text: root.card.subtitle;
+        overflow: elide;
+        color: Theme.text-3;
+        font-family: Theme.ui-font;
+        font-size: 20px;
+    }
+}

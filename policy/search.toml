@@ -1,0 +1,18 @@
+# The system's search (decision 0037).
+
+# Nothing is looked for below this many characters.
+min_chars = 2
+
+# What the system knows itself shows as the viewer types. The apps that
+# answer the search are asked once no key came for this long, in ms.
+debounce_ms = 300
+
+# An app that hasn't answered after this long, in ms, is left out.
+timeout_ms = 5000
+
+# The most titles shown from one app (1 to 40).
+max_results = 20
+
+# The most apps asked at once: each is started for it, without a screen,
+# if it doesn't run. The others wait for their turn.
+parallel = 4

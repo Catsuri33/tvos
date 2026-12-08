@@ -36,10 +36,12 @@ pub enum Action {
     ChannelDown,
     /// The remote's Guide (EPG) key: the channel list over live TV.
     Guide,
+    /// The remote's Search key: the search, from anywhere (decision 0037).
+    Search,
 }
 
 impl Action {
-    pub const ALL: [Action; 23] = [
+    pub const ALL: [Action; 24] = [
         Action::Up,
         Action::Down,
         Action::Left,
@@ -63,6 +65,7 @@ impl Action {
         Action::ChannelUp,
         Action::ChannelDown,
         Action::Guide,
+        Action::Search,
     ];
 
     pub fn name(self) -> &'static str {
@@ -90,6 +93,7 @@ impl Action {
             Action::ChannelUp => "channel-up",
             Action::ChannelDown => "channel-down",
             Action::Guide => "guide",
+            Action::Search => "search",
         }
     }
 

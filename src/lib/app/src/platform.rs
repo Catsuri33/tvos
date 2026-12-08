@@ -371,6 +371,7 @@ fn event(e: AppEvent) {
         AppEvent::Stop => Event::Stop,
         AppEvent::ResolveChannel { id, channel } => Event::ResolveChannel { id, channel },
         AppEvent::RefreshLineup { id } => Event::RefreshLineup { id },
+        AppEvent::Search { id, query, limit } => Event::Search { id, query, limit },
         AppEvent::Welcome(_)
         | AppEvent::FrameDone
         | AppEvent::Release { .. }

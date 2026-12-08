@@ -122,6 +122,7 @@ const KEY_NAMES: &[(u16, &str)] = &[
     (168, "KEY_REWIND"),
     (172, "KEY_HOMEPAGE"),
     (207, "KEY_PLAY"),
+    (217, "KEY_SEARCH"),
     (208, "KEY_FASTFORWARD"),
     (0x160, "KEY_OK"),
     (0x166, "KEY_INFO"),

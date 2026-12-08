@@ -281,6 +281,16 @@ mod tests {
                 }),
                 error: None,
             },
+            AppRequest::SearchResults {
+                id: 3,
+                items: vec![ContentItem {
+                    id: "a".into(),
+                    title: "Alien".into(),
+                    uri: "x://a".into(),
+                    ..Default::default()
+                }],
+                error: None,
+            },
             AppRequest::LineupRefreshed {
                 id: 8,
                 error: Some("offline".into()),
@@ -318,6 +328,11 @@ mod tests {
                 channel: "tf1".into(),
             },
             AppEvent::RefreshLineup { id: 2 },
+            AppEvent::Search {
+                id: 3,
+                query: "été".into(),
+                limit: 20,
+            },
             AppEvent::System(SystemEvent::LiveTv {
                 revision: 3,
                 refreshing: vec!["tvos.iptv".into()],

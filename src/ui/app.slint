@@ -9,6 +9,7 @@ import { AllAppsScreen } from "allapps.slint";
 import { QuickSettingsPanel } from "quick.slint";
 import { PlayerScreen } from "player.slint";
 import { KeyboardScreen } from "keyboard.slint";
+import { SearchScreen } from "search.slint";
 
 export { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow, Icons }
 
@@ -45,7 +46,7 @@ export component AppWindow inherits Window {
     // A key went up: OK's release tells a press from a hold.
     callback key-up(string) -> bool;
 
-    in property <int> screen; // 0 splash, 1 home, 2 all apps, 3 app, 4 player, 5 keyboard
+    in property <int> screen; // 0 splash, 1 home, 2 all apps, 3 app, 4 player, 5 keyboard, 6 search
     in property <bool> quick-open;
     in property <bool> dialog-open;
     in property <int> dialog-focus;
@@ -157,6 +158,15 @@ export component AppWindow inherits Window {
     in property <bool> kb-hint-warn;
     in property <[KeyCap]> kb-keys;
     in property <int> kb-focus;
+
+    in property <string> search-text;
+    in property <string> search-status;
+    in property <string> search-empty;
+    in property <[KeyCap]> search-keys;
+    in property <int> search-key;
+    in property <[HomeRow]> search-rows;
+    in property <int> search-row: -1;
+    in property <int> search-card: -1;
 
     // The volume of an output that gets PCM only: the indicator a volume
     // key shows.
@@ -351,6 +361,21 @@ export component AppWindow inherits Window {
             }
         }
 
+        Layer {
+            shown: root.screen == 6;
+            SearchScreen {
+                active: root.screen == 6 && !root.overlay;
+                text: root.search-text;
+                status: root.search-status;
+                empty: root.search-empty;
+                keys: root.search-keys;
+                key-focus: root.search-key;
+                rows: root.search-rows;
+                row-focus: root.search-row;
+                card-focus: root.search-card;
+            }
+        }
+
         QuickSettingsPanel {
             open: root.quick-open;
             focus-index: root.quick-focus;
@@ -409,12 +434,12 @@ export component AppWindow inherits Window {
         }
 
         // Toast: never focusable. On Home it comes in to the left of the
-        // quick settings button; over the quick settings panel, beside it;
+        // top bar's buttons; over the quick settings panel, beside it;
         // elsewhere, top-right.
         Rectangle {
             property <length> w: toast.preferred-width;
             property <bool> on-home: root.screen == 1 && !root.quick-open;
-            x: self.on-home ? home.quick-left - 16px - self.w + (root.toast-visible ? 0px : 24px)
+            x: self.on-home ? home.buttons-left - 16px - self.w + (root.toast-visible ? 0px : 24px)
                 : root.quick-open ? parent.width - 640px - 32px - self.w
                 : parent.width - Theme.margin-x - self.w;
             y: self.on-home ? 48px + (64px - self.height) / 2 : root.toast-visible ? 48px : 24px;

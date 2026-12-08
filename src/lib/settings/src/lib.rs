@@ -347,6 +347,9 @@ pub struct Settings {
     /// existed is a box already in use (1).
     #[serde(default = "setup_before_the_key")]
     pub setup_version: u32,
+    /// Apps (ids) whose titles the search leaves out (decision 0037).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub search_off: Vec<String>,
     /// Keys this build doesn't know (written by a newer one, before a
     /// rollback): kept as they are and written back, never a reason to
     /// throw the file away.
@@ -385,6 +388,7 @@ impl Default for Settings {
             home_order: Vec::new(),
             home_hidden: Vec::new(),
             setup_version: 0,
+            search_off: Vec::new(),
             unknown: toml::Table::new(),
         }
     }

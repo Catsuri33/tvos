@@ -30,12 +30,14 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
             channels: 0,
             live_tv: false,
             live_channels: 0,
+            searchable: false,
             error: None,
         };
         s.apps = vec![
             AppInfo {
                 default_for: vec!["file".into()],
                 channels: 1,
+                searchable: true,
                 ..app(
                     "tvos.files",
                     "Files",

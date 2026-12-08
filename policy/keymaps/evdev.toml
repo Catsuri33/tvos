@@ -41,6 +41,7 @@ KEY_PAGEUP = "channel-up"
 KEY_PAGEDOWN = "channel-down"
 KEY_EPG = "guide"
 KEY_PROGRAM = "guide"
+KEY_SEARCH = "search"
 
 [repeat]
 # Held keys repeat at 8 steps per second after this delay.

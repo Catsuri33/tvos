@@ -27,7 +27,20 @@ fn check(c: &Channel) -> Result<(), String> {
     if c.items.len() > MAX_ITEMS {
         return Err(format!("{} items: at most {MAX_ITEMS}", c.items.len()));
     }
-    for i in &c.items {
+    check_items(&c.items)?;
+    match c.items.iter().find(|i| i.featured.is_none()) {
+        Some(i) if c.kind == ChannelKind::Featured => Err(format!(
+            "item `{}`: a featured item needs its details",
+            i.id
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Why titles an app gives (on Home, to the search) were refused.
+pub fn check_items(items: &[ContentItem]) -> Result<(), String> {
+    let long = |s: &str| s.len() > MAX_TEXT;
+    for i in items {
         if i.id.is_empty()
             || i.uri.is_empty()
             || long(&i.title)
@@ -46,12 +59,6 @@ fn check(c: &Channel) -> Result<(), String> {
         );
         if let Some(p) = pictures.into_iter().find(|p| !Path::new(p).is_absolute()) {
             return Err(format!("item `{}`: {p} isn't an absolute path", i.id));
-        }
-        if c.kind == ChannelKind::Featured && i.featured.is_none() {
-            return Err(format!(
-                "item `{}`: a featured item needs its details",
-                i.id
-            ));
         }
     }
     Ok(())

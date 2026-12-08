@@ -483,7 +483,8 @@ impl Settings {
             | Event::PlaybackEnded(_)
             | Event::Audio(_)
             | Event::ResolveChannel { .. }
-            | Event::RefreshLineup { .. } => {}
+            | Event::RefreshLineup { .. }
+            | Event::Search { .. } => {}
         }
         self.clamp_rows();
     }

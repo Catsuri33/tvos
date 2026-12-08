@@ -1,6 +1,7 @@
 import { Theme, Icons } from "@tvos/theme.slint";
 import { AppEntry, FeaturedItem, HomeRow } from "types.slint";
-import { Icon, IconButton, AppTile, FocusRing } from "@tvos/components.slint";
+import { Icon, IconButton, AppTile } from "@tvos/components.slint";
+import { ContentCard } from "card.slint";
 
 // Watch, under the featured title: white when focused, as every button.
 component WatchButton {
@@ -48,8 +49,8 @@ export component HomeScreen {
     in property <[AppEntry]> apps; // shown on Home (the "All apps" tile is added here)
     in property <string> clock;
     in property <string> unread; // unread notifications, "" when none
-    // Where the quick settings button starts, for the toast beside it.
-    out property <length> quick-left: Theme.margin-x + quick.x;
+    // Where the top bar's buttons start, for the toast beside them.
+    out property <length> buttons-left: Theme.margin-x + search.x;
     in property <string> network-icon;
     in property <bool> vpn-connected; // a padlock by the network's icon
     in property <bool> vpn-blocked;   // its kill switch blocks the internet: amber
@@ -218,9 +219,13 @@ export component HomeScreen {
         HorizontalLayout {
             alignment: end;
             spacing: 16px;
+            search := IconButton {
+                icon: Icons.search;
+                focused: root.f-top && root.top-focus == 0;
+            }
             // Quick settings: network and VPN status, a low battery, the clock
             quick := Rectangle {
-                property <bool> f: root.f-top && root.top-focus == 0;
+                property <bool> f: root.f-top && root.top-focus == 1;
                 width: ql.preferred-width;
                 Rectangle {
                     border-radius: 32px;
@@ -290,7 +295,7 @@ export component HomeScreen {
             }
             IconButton {
                 icon: Icons.gear;
-                focused: root.f-top && root.top-focus == 1;
+                focused: root.f-top && root.top-focus == 2;
             }
         }
     }
@@ -389,92 +394,11 @@ export component HomeScreen {
                 font-weight: 500;
             }
         }
-        for card[c] in row.cards: Rectangle {
-            property <bool> f: parent.focused-row && root.card-focus == c;
+        for card[c] in row.cards: ContentCard {
             x: c * 432px - parent.cards-x;
             y: 56px;
-            width: 400px;
-            height: 225px + 80px;
-            property <float> s: self.f ? 1.05 : 1.0;
-            animate s { duration: Theme.focus-move; easing: Theme.ease; }
-            tile := Rectangle {
-                width: 400px * parent.s;
-                height: 225px * parent.s;
-                x: (400px - self.width) / 2;
-                y: (225px - self.height) / 2;
-                border-radius: Theme.radius-tile;
-                background: card.has-picture ? Theme.surface-2 : card.color;
-                clip: true;
-                drop-shadow-offset-y: parent.f ? 16px : 0px;
-                drop-shadow-blur: parent.f ? 40px : 0px;
-                drop-shadow-color: parent.f ? #00000099 : transparent;
-                // The size of the focused card (CARD in apps_view.rs): less
-                // of it shows unfocused, rather than scale it.
-                if card.has-picture: Image {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    width: 420px;
-                    height: 237px;
-                    source: card.picture;
-                    image-fit: cover;
-                }
-                // Without a picture, the title on the app's colour.
-                if !card.has-picture: Text {
-                    x: 24px;
-                    y: 20px;
-                    width: parent.width - 48px;
-                    height: parent.height - 40px;
-                    text: card.title;
-                    wrap: word-wrap;
-                    overflow: elide;
-                    vertical-alignment: bottom;
-                    color: #FFFFFF;
-                    font-family: Theme.display-font;
-                    font-size: 30px;
-                    font-weight: 600;
-                }
-                if card.progress >= 0: Rectangle {
-                    x: 16px;
-                    y: parent.height - 20px;
-                    width: parent.width - 32px;
-                    height: 6px;
-                    border-radius: 3px;
-                    background: #FFFFFF40;
-                    Rectangle {
-                        x: 0;
-                        width: parent.width * card.progress;
-                        border-radius: 3px;
-                        background: Theme.accent;
-                    }
-                }
-            }
-            FocusRing {
-                x: tile.x;
-                y: tile.y;
-                width: tile.width;
-                height: tile.height;
-                focused: parent.f;
-            }
-            // Its title is on it when it has no picture.
-            if card.has-picture: Text {
-                y: 225px + 20px;
-                width: 400px;
-                text: card.title;
-                overflow: elide;
-                color: parent.f ? Theme.text : Theme.text-2;
-                font-family: Theme.ui-font;
-                font-size: 22px;
-                font-weight: 600;
-            }
-            Text {
-                y: 225px + (card.has-picture ? 52px : 20px);
-                width: 400px;
-                text: card.subtitle;
-                overflow: elide;
-                color: Theme.text-3;
-                font-family: Theme.ui-font;
-                font-size: 20px;
-            }
+            card: card;
+            focused: parent.focused-row && root.card-focus == c;
         }
     }
 }

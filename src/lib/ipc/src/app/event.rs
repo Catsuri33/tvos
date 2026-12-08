@@ -51,6 +51,14 @@ pub enum AppEvent {
     RefreshLineup { id: u32 },
     /// The app's audio stream.
     Audio(AudioEvent),
+    /// Search providers: what the app has for `query`, at most `limit`
+    /// titles. Answered with `SearchResults` and the same `id`. A newer one
+    /// replaces it: an answer to the old one is dropped.
+    Search {
+        id: u32,
+        query: String,
+        limit: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

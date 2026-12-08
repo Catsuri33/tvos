@@ -85,6 +85,15 @@ pub enum AppRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// The answer to `Search` with the same `id`: what was found, the best
+    /// first, or why it couldn't look (docs/apps/search.md).
+    SearchResults {
+        id: u32,
+        #[serde(default)]
+        items: Vec<ContentItem>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// The answer to `RefreshLineup` with the same `id`: what had to be
     /// published was (`error`: why not).
     LineupRefreshed {

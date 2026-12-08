@@ -48,12 +48,15 @@ struct Raw {
 pub enum Provides {
     /// Live channels and their guide, for the TV app (decision 0034).
     LiveTv,
+    /// Answers to the system's search (decision 0037).
+    Search,
 }
 
 impl Provides {
     pub fn name(self) -> &'static str {
         match self {
             Provides::LiveTv => "live-tv",
+            Provides::Search => "search",
         }
     }
 }
@@ -173,11 +176,19 @@ pub fn parse(dir: &Path, text: &str) -> Result<Manifest, String> {
     let provides = raw
         .provides
         .iter()
-        .map(|p| match p.as_str() {
-            "live-tv" => Ok(Provides::LiveTv),
-            other => Err(format!("provides `{other}`: only \"live-tv\" exists")),
+        .filter_map(|p| match p.as_str() {
+            "live-tv" => Some(Provides::LiveTv),
+            "search" => Some(Provides::Search),
+            // Made for a newer system: the rest of the app still works.
+            other => {
+                log::warn!(
+                    "{}: provides `{other}`, which this system doesn't know",
+                    raw.id
+                );
+                None
+            }
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
     let mono = raw
         .mono
         .unwrap_or_else(|| raw.name.chars().take(2).collect());
@@ -201,6 +212,11 @@ impl Manifest {
     /// It publishes live channels (`provides = ["live-tv"]`).
     pub fn live_tv(&self) -> bool {
         self.provides.contains(&Provides::LiveTv)
+    }
+
+    /// It answers the system's search (`provides = ["search"]`).
+    pub fn search(&self) -> bool {
+        self.provides.contains(&Provides::Search)
     }
 }
 
@@ -313,7 +329,20 @@ icon_file = "tile.png"
         assert!(!parse(dir, FILES).unwrap().live_tv());
         let m = parse(dir, &format!("{FILES}provides = [\"live-tv\"]\n")).unwrap();
         assert!(m.live_tv());
-        let e = parse(dir, &format!("{FILES}provides = [\"radio\"]\n")).unwrap_err();
-        assert!(e.contains("radio"), "{e}");
+        // What a newer system knows: the app still loads here.
+        let m = parse(
+            dir,
+            &format!("{FILES}provides = [\"radio\", \"live-tv\"]\n"),
+        )
+        .unwrap();
+        assert_eq!(m.provides, [Provides::LiveTv]);
+    }
+
+    #[test]
+    fn a_search_provider() {
+        let dir = Path::new("/a");
+        assert!(!parse(dir, FILES).unwrap().search());
+        let m = parse(dir, &format!("{FILES}provides = [\"search\"]\n")).unwrap();
+        assert!(m.search() && !m.live_tv());
     }
 }

@@ -1,4 +1,4 @@
-//! The keyboard, the dialogs and Quick settings: what opens over the other screens.
+//! The keyboard, the search, the dialogs and Quick settings: what opens over the other screens.
 
 use super::*;
 
@@ -225,6 +225,62 @@ impl Nav {
                 }
             },
             _ => vec![],
+        }
+    }
+
+    /// The search: its keys on the left, the rows it found on the right.
+    /// Right past the last key goes to them; Left on a row's first title,
+    /// or Back, comes back to the keys.
+    pub(super) fn handle_search(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
+        let moved = vec![Effect::Moved];
+        if let Some((r, card)) = self.search_card {
+            let len = c.search_rows.get(r).copied().unwrap_or(0);
+            let to = match action {
+                Action::Left if card == 0 => None,
+                Action::Back => None,
+                Action::Left => Some((r, card - 1)),
+                Action::Right if card + 1 < len => Some((r, card + 1)),
+                Action::Up | Action::Down => {
+                    let d = if action == Action::Up { -1 } else { 1 };
+                    match step(r, c.search_rows.len(), d) {
+                        // The same column, as far as the row goes.
+                        Some(r) => Some((r, card.min(c.search_rows[r].saturating_sub(1)))),
+                        None => return vec![],
+                    }
+                }
+                Action::Ok if card < len => return vec![Effect::SearchPick { row: r, card }],
+                _ => return vec![],
+            };
+            self.search_card = to;
+            return moved;
+        }
+        if c.search_keys.is_empty() {
+            return vec![];
+        }
+        self.search_key = keyboard::clamp(&c.search_keys, self.search_key);
+        let dir = match action {
+            Action::Up => keyboard::Dir::Up,
+            Action::Down => keyboard::Dir::Down,
+            Action::Left => keyboard::Dir::Left,
+            Action::Right => keyboard::Dir::Right,
+            Action::Ok => return vec![Effect::SearchKey(self.search_key.0, self.search_key.1)],
+            Action::Back if c.search_symbols => return vec![Effect::SearchLetters],
+            Action::Back => {
+                self.go_back();
+                return vec![Effect::SearchClosed];
+            }
+            _ => return vec![],
+        };
+        match keyboard::step(&c.search_keys, self.search_key, dir) {
+            Some(f) => {
+                self.search_key = f;
+                moved
+            }
+            None if action == Action::Right && !c.search_rows.is_empty() => {
+                self.search_card = Some((0, 0));
+                moved
+            }
+            None => vec![],
         }
     }
 }

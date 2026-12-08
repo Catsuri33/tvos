@@ -401,6 +401,7 @@ fn info(id: &str, version: &str) -> AppInfo {
         channels: 0,
         live_tv: false,
         live_channels: 0,
+        searchable: false,
         error: None,
     }
 }

@@ -9,6 +9,7 @@ import { Icon } from "@tvos/components.slint";
 
 component KeyButton {
     in property <KeyCap> cap;
+    in property <length> char-size: 32px;
     in property <bool> focused;
     property <bool> primary: root.cap.kind == 2;
     property <color> fg: !root.cap.enabled ? Theme.disabled
@@ -39,7 +40,7 @@ component KeyButton {
         horizontal-alignment: center;
         vertical-alignment: center;
         font-family: Theme.ui-font;
-        font-size: root.cap.kind == 0 ? 32px : 24px;
+        font-size: root.cap.kind == 0 ? root.char-size : 24px;
         font-weight: root.cap.kind == 0 ? 500 : 600;
     }
     if root.cap.kind == 3: Icon {
@@ -48,6 +49,26 @@ component KeyButton {
         data: Icons.backspace;
         size: 32px;
         color: root.fg;
+    }
+}
+
+// The keys, on a grid of 10 units a row.
+export component KeyGrid {
+    in property <[KeyCap]> keys;
+    in property <int> focus-index; // below 0: none
+    in property <length> unit: 124px;
+    in property <length> gap: 12px;
+    in property <length> key-height: 88px;
+    in property <length> char-size: 32px;
+    width: 10 * root.unit;
+    for k[i] in root.keys: KeyButton {
+        x: k.x * root.unit;
+        y: k.row * (root.key-height + root.gap);
+        width: k.w * root.unit - root.gap;
+        height: root.key-height;
+        cap: k;
+        char-size: root.char-size;
+        focused: root.focus-index == i;
     }
 }
 
@@ -63,10 +84,8 @@ export component KeyboardScreen {
     width: 1920px;
     height: 1080px;
 
-    property <length> unit: 124px;
     property <length> gap: 12px;
-    property <length> key-height: 88px;
-    property <length> grid-width: 10 * root.unit;
+    property <length> grid-width: grid.width;
     property <length> left: (root.width - root.grid-width) / 2;
 
     // Title
@@ -134,12 +153,12 @@ export component KeyboardScreen {
     }
 
     // Keys
-    for k[i] in root.keys: KeyButton {
-        x: root.left + k.x * root.unit;
-        y: 440px + k.row * (root.key-height + root.gap);
-        width: k.w * root.unit - root.gap;
-        height: root.key-height;
-        cap: k;
-        focused: root.active && root.focus-index == i;
+    grid := KeyGrid {
+        x: root.left;
+        y: 440px;
+        height: 500px;
+        gap: root.gap;
+        keys: root.keys;
+        focus-index: root.active ? root.focus-index : -1;
     }
 }

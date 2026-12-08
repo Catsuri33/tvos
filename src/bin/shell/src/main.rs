@@ -13,6 +13,7 @@ mod keyboard;
 mod keys;
 mod nav;
 mod platform;
+mod search;
 mod services;
 
 slint::include_modules!();

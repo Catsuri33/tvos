@@ -325,6 +325,7 @@ impl Tv {
             | Event::Audio(_)
             | Event::ResolveChannel { .. }
             | Event::RefreshLineup { .. }
+            | Event::Search { .. }
             | Event::Stop => {}
         }
     }
