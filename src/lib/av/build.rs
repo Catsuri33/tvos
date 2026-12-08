@@ -10,8 +10,33 @@ fn main() {
     // libva, where the system has it (not the QEMU board's): frames for
     // display planes are exported as DMA-BUFs with it. Without it, frames
     // are always converted by the CPU.
+    // Some distributions keep the headers out of the default search path
+    // (Fedora: /usr/include/ffmpeg): pkg-config knows where. Without
+    // pkg-config, or when it doesn't know a library, the compiler's own
+    // search path is tried.
+    let includes: Vec<_> = [
+        "libavformat",
+        "libavcodec",
+        "libswscale",
+        "libswresample",
+        "libavutil",
+        "libass",
+        "alsa",
+        "libva",
+    ]
+    .iter()
+    .filter_map(|lib| {
+        pkg_config::Config::new()
+            .cargo_metadata(false)
+            .env_metadata(false)
+            .probe(lib)
+            .ok()
+    })
+    .flat_map(|lib| lib.include_paths)
+    .collect();
     let vaapi = cc::Build::new()
         .file("csrc/va_probe.c")
+        .includes(&includes)
         .cargo_metadata(false)
         .cargo_warnings(false)
         .try_compile("tav_va_probe")
@@ -21,6 +46,7 @@ fn main() {
         .file("csrc/tav.c")
         .file("csrc/tonemap.c")
         .include("csrc")
+        .includes(&includes)
         .warnings(true);
     if vaapi {
         build.define("TAV_VAAPI", None);
