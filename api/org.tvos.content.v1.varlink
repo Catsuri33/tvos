@@ -1,6 +1,6 @@
 # Rows of titles on Home, for sandboxed apps (decision 0040): kept by the
 # shell, shown whether the app runs or not, until it replaces or removes
-# them. On /run/tvos/content.varlink, when min_api names "content".
+# them. On /run/tvos/content.sock, when min_api names "content".
 #
 # Pictures are paths inside the app's container, under /data or /cache,
 # copied by the shell when it is called (as org.tvos.player.v1's).

@@ -1,0 +1,530 @@
+//! `org.tvos.player.v1`, `org.tvos.content.v1` and `org.tvos.notify.v1`
+//! for sandboxed apps (decision 0040): what an app of the old protocol
+//! asks with `Play`, `Publish`, `Unpublish` and `Notify`, checked and
+//! turned into the same requests, so the rest of the shell doesn't know
+//! the difference.
+//!
+//! Pictures are paths inside the app's container, under `/data` or
+//! `/cache`. The shell runs as root: it never opens them by path later.
+//! Each is copied when the call comes, opened beneath the app's own folder
+//! with no symlink or `..` on the way (`openat2`), a regular file of 4 MiB
+//! at most, into the shell's folder for the app (`<data>/app-pictures/
+//! <id>/<sha256>`); the request names the copy. URLs given to the player
+//! are http or https: a `file://` would have the player read the box's
+//! files for the app.
+
+use std::collections::HashMap;
+use std::ffi::CString;
+use std::io::Read;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::path::{Path, PathBuf};
+use tvos_api::rpc::Fault;
+use tvos_api::{content, player};
+use tvos_ipc::app::{
+    Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, PlayAbout, PlayRequest,
+    TrickplayImage,
+};
+
+/// The largest picture copied.
+pub const MAX_PICTURE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_TEXT: usize = 500;
+
+/// Where the shell keeps the pictures it copied for app `id`.
+pub fn pictures_dir(id: &str) -> PathBuf {
+    tvos_settings::data_dir().join("app-pictures").join(id)
+}
+
+/// Copies an app's pictures out of its folders, once per path per call.
+pub struct Pictures {
+    /// appd's folder for the app: `data` and `cache` are in it.
+    app_dir: PathBuf,
+    out: PathBuf,
+    copied: HashMap<String, String>,
+    max_files: usize,
+}
+
+impl Pictures {
+    pub fn new(app_dir: &Path, out: &Path, max_files: usize) -> Self {
+        Self {
+            app_dir: app_dir.to_path_buf(),
+            out: out.to_path_buf(),
+            copied: HashMap::new(),
+            max_files,
+        }
+    }
+
+    /// The copy of the app's picture `path` (a path in its container).
+    pub fn import(&mut self, path: &str) -> Result<String, String> {
+        if let Some(p) = self.copied.get(path) {
+            return Ok(p.clone());
+        }
+        if self.copied.len() >= self.max_files {
+            return Err(format!("more than {} pictures", self.max_files));
+        }
+        let (folder, rel) = match path
+            .strip_prefix("/data/")
+            .map(|r| ("data", r))
+            .or_else(|| path.strip_prefix("/cache/").map(|r| ("cache", r)))
+        {
+            Some((f, r)) if !r.is_empty() && r.len() <= 1024 && !r.contains('\0') => (f, r),
+            _ => return Err("not a file under /data or /cache".into()),
+        };
+        let bytes = read_beneath(&self.app_dir.join(folder), rel)?;
+        let name = {
+            use sha2::Digest;
+            hex(&sha2::Sha256::digest(&bytes))
+        };
+        std::fs::create_dir_all(&self.out).map_err(|e| e.to_string())?;
+        let dest = self.out.join(&name);
+        if !dest.exists() {
+            let tmp = self.out.join(format!(".{name}.tmp"));
+            std::fs::write(&tmp, &bytes)
+                .and_then(|()| std::fs::rename(&tmp, &dest))
+                .map_err(|e| e.to_string())?;
+        }
+        let dest = dest.to_string_lossy().into_owned();
+        self.copied.insert(path.to_string(), dest.clone());
+        Ok(dest)
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Read `rel` beneath `root`: no `..`, no symlink, no magic link on the
+/// way, a regular file of [`MAX_PICTURE_BYTES`] at most.
+fn read_beneath(root: &Path, rel: &str) -> Result<Vec<u8>, String> {
+    let root_c = CString::new(root.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    let dir = unsafe {
+        libc::open(
+            root_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if dir < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let dir = unsafe { OwnedFd::from_raw_fd(dir) };
+    let rel_c = CString::new(rel).map_err(|e| e.to_string())?;
+    // struct open_how { u64 flags, mode, resolve } (libc's is non-exhaustive).
+    #[repr(C)]
+    struct OpenHow {
+        flags: u64,
+        mode: u64,
+        resolve: u64,
+    }
+    let how = OpenHow {
+        // O_NONBLOCK: a FIFO the app made doesn't hold the shell up.
+        flags: (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOCTTY | libc::O_NONBLOCK) as u64,
+        mode: 0,
+        resolve: libc::RESOLVE_BENEATH
+            | libc::RESOLVE_NO_SYMLINKS
+            | libc::RESOLVE_NO_MAGICLINKS
+            | libc::RESOLVE_NO_XDEV,
+    };
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_openat2,
+            dir.as_raw_fd(),
+            rel_c.as_ptr(),
+            &how as *const OpenHow,
+            std::mem::size_of::<OpenHow>(),
+        )
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let f = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd as i32) });
+    let meta = f.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".into());
+    }
+    if meta.len() > MAX_PICTURE_BYTES {
+        return Err(format!("{} bytes: {MAX_PICTURE_BYTES} at most", meta.len()));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    f.take(MAX_PICTURE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_PICTURE_BYTES {
+        return Err("it grew past the limit".into());
+    }
+    Ok(bytes)
+}
+
+fn short(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+fn too_much(what: &str, max: usize) -> Fault {
+    Fault::new(
+        player::ERROR_TOO_MUCH,
+        serde_json::json!({ "what": what, "max": max }),
+    )
+}
+
+fn bad_picture(error: &str, path: &str, reason: String) -> Fault {
+    Fault::new(
+        error,
+        serde_json::json!({ "path": short(path, 256), "reason": reason }),
+    )
+}
+
+fn non_negative(n: i64) -> u64 {
+    n.max(0) as u64
+}
+
+/// A header the player may send: a token, a cookie; never the ones that
+/// change what is fetched or where (`Host`, `Range`, ...).
+fn header_allowed(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && ![
+            "host",
+            "range",
+            "content-length",
+            "transfer-encoding",
+            "connection",
+        ]
+        .contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// A `Play` call, as the shell's player request.
+pub fn play_request(p: player::Play, pics: &mut Pictures) -> Result<PlayRequest, Fault> {
+    let url = p.url.trim();
+    let scheme_ok = url.starts_with("https://") || url.starts_with("http://");
+    if !scheme_ok || url.len() > 4096 || url.contains(char::is_control) || url.contains(' ') {
+        return Err(Fault::new(
+            player::ERROR_BAD_URL,
+            serde_json::json!({ "reason": "an http or https URL" }),
+        ));
+    }
+    let headers = p.headers.unwrap_or_default();
+    if headers.len() > player::MAX_HEADERS {
+        return Err(too_much("headers", player::MAX_HEADERS));
+    }
+    let mut out_headers = Vec::new();
+    for h in headers {
+        if !header_allowed(&h.name) || h.value.len() > 8192 || h.value.contains(['\r', '\n']) {
+            return Err(Fault::new(
+                player::ERROR_BAD_URL,
+                serde_json::json!({ "reason": format!("header {} isn't allowed", short(&h.name, 64)) }),
+            ));
+        }
+        out_headers.push((h.name, h.value));
+    }
+    let chapters = p.chapters.unwrap_or_default();
+    if chapters.len() > player::MAX_CHAPTERS {
+        return Err(too_much("chapters", player::MAX_CHAPTERS));
+    }
+    let trickplay = p.trickplay.unwrap_or_default();
+    if trickplay.len() > player::MAX_TRICKPLAY {
+        return Err(too_much("trickplay", player::MAX_TRICKPLAY));
+    }
+    let picture = |pics: &mut Pictures, path: &str| {
+        pics.import(path)
+            .map_err(|reason| bad_picture(player::ERROR_BAD_PICTURE, path, reason))
+    };
+    let about = match p.about {
+        None => None,
+        Some(a) => Some(PlayAbout {
+            title: short(&a.title.unwrap_or_default(), MAX_TEXT),
+            year: a.year.and_then(|y| u32::try_from(y).ok()),
+            runtime_min: a.runtime_min.and_then(|y| u32::try_from(y).ok()),
+            score: a
+                .score
+                .filter(|s| s.is_finite())
+                .map(|s| s.clamp(0.0, 10.0) as f32),
+            rating: a.rating.map(|r| short(&r, 16)),
+            genres: a
+                .genres
+                .unwrap_or_default()
+                .iter()
+                .take(16)
+                .map(|g| short(g, 64))
+                .collect(),
+            overview: short(&a.overview.unwrap_or_default(), 4000),
+            credits: a
+                .credits
+                .unwrap_or_default()
+                .iter()
+                .take(64)
+                .map(|c| (short(&c.role, 64), short(&c.name, 128)))
+                .collect(),
+            poster: match a.poster {
+                Some(p) => Some(picture(pics, &p)?),
+                None => None,
+            },
+        }),
+    };
+    let mut tp = Vec::with_capacity(trickplay.len());
+    for t in trickplay {
+        let crop = match t.crop.as_deref() {
+            None => None,
+            Some([x, y, w, h]) if [*x, *y, *w, *h].iter().all(|v| (0..=1 << 16).contains(v)) => {
+                Some([*x as u32, *y as u32, *w as u32, *h as u32])
+            }
+            Some(_) => {
+                return Err(bad_picture(
+                    player::ERROR_BAD_PICTURE,
+                    &t.picture,
+                    "crop is [x, y, width, height]".into(),
+                ))
+            }
+        };
+        tp.push(TrickplayImage {
+            start_ms: non_negative(t.start_ms),
+            path: picture(pics, &t.picture)?,
+            crop,
+        });
+    }
+    Ok(PlayRequest {
+        url: url.to_string(),
+        title: short(&p.title, MAX_TEXT),
+        subtitle: short(&p.subtitle.unwrap_or_default(), MAX_TEXT),
+        start_ms: non_negative(p.start_ms.unwrap_or(0)),
+        headers: out_headers,
+        about,
+        chapters: chapters
+            .into_iter()
+            .map(|c| Chapter {
+                title: short(&c.title.unwrap_or_default(), 200),
+                start_ms: non_negative(c.start_ms),
+            })
+            .collect(),
+        trickplay: tp,
+    })
+}
+
+/// A `Publish` call, as the shell's channel (its own checks follow, in
+/// `apps::content`).
+pub fn channel(p: content::Publish, pics: &mut Pictures) -> Result<Channel, Fault> {
+    let refused = |reason: String| {
+        Fault::new(
+            content::ERROR_REFUSED,
+            serde_json::json!({ "reason": reason }),
+        )
+    };
+    if p.items.len() > super::content::MAX_ITEMS {
+        return Err(refused(format!(
+            "{} items: at most {}",
+            p.items.len(),
+            super::content::MAX_ITEMS
+        )));
+    }
+    let picture = |pics: &mut Pictures, path: &str| {
+        pics.import(path)
+            .map_err(|reason| bad_picture(content::ERROR_BAD_PICTURE, path, reason))
+    };
+    let mut items = Vec::with_capacity(p.items.len());
+    for i in p.items {
+        if i.uri.contains(char::is_control) || i.uri.len() > 4096 {
+            return Err(refused(format!("item {}: a bad URI", short(&i.id, 64))));
+        }
+        let featured = match i.featured {
+            None => None,
+            Some(f) => Some(FeaturedDetails {
+                kind: match f.kind {
+                    content::FeaturedKind::Movie => "movie".into(),
+                    content::FeaturedKind::Series => "series".into(),
+                },
+                year: u32::try_from(f.year).unwrap_or(0),
+                genres: f
+                    .genres
+                    .unwrap_or_default()
+                    .iter()
+                    .take(16)
+                    .map(|g| short(g, 64))
+                    .collect(),
+                runtime_min: f.runtime_min.and_then(|v| u32::try_from(v).ok()),
+                seasons: f.seasons.and_then(|v| u32::try_from(v).ok()),
+                rating: f.rating.map(|r| short(&r, 16)),
+                overview: short(&f.overview, 4000),
+                backdrop: picture(pics, &f.backdrop)?,
+                logo: match f.logo {
+                    Some(l) => Some(picture(pics, &l)?),
+                    None => None,
+                },
+            }),
+        };
+        items.push(ContentItem {
+            id: i.id,
+            title: i.title,
+            subtitle: i.subtitle.unwrap_or_default(),
+            uri: i.uri,
+            image: match i.picture {
+                Some(p) => Some(picture(pics, &p)?),
+                None => None,
+            },
+            progress: i
+                .progress
+                .filter(|p| p.is_finite())
+                .map(|p| p.clamp(0.0, 1.0) as f32),
+            featured,
+        });
+    }
+    Ok(Channel {
+        id: p.id,
+        kind: match p.kind {
+            content::Kind::Featured => ChannelKind::Featured,
+            content::Kind::ContinueWatching => ChannelKind::ContinueWatching,
+            content::Kind::UpNext => ChannelKind::UpNext,
+            content::Kind::Trending => ChannelKind::Trending,
+            content::Kind::Other => ChannelKind::Other,
+        },
+        title: p.title.unwrap_or_default(),
+        items,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup(name: &str) -> (PathBuf, PathBuf) {
+        let base =
+            std::env::temp_dir().join(format!("tvos-shell-pics-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let app = base.join("app");
+        for d in ["data/posters", "cache"] {
+            std::fs::create_dir_all(app.join(d)).unwrap();
+        }
+        std::fs::write(app.join("data/posters/a.jpg"), b"jpeg").unwrap();
+        std::fs::write(app.join("cache/t.jpg"), b"sheet").unwrap();
+        std::fs::write(base.join("secret"), b"root only").unwrap();
+        std::os::unix::fs::symlink(base.join("secret"), app.join("data/link.jpg")).unwrap();
+        std::os::unix::fs::symlink("../..", app.join("data/up")).unwrap();
+        std::fs::write(
+            app.join("data/big"),
+            vec![0u8; MAX_PICTURE_BYTES as usize + 1],
+        )
+        .unwrap();
+        (app, base.join("out"))
+    }
+
+    #[test]
+    fn pictures_are_copied_from_the_apps_folders_only() {
+        let (app, out) = setup("copy");
+        let mut p = Pictures::new(&app, &out, 3);
+        let a = p.import("/data/posters/a.jpg").unwrap();
+        assert!(a.starts_with(out.to_str().unwrap()));
+        assert_eq!(std::fs::read(&a).unwrap(), b"jpeg");
+        // The copy stays as it was when the app changes its file.
+        std::fs::write(app.join("data/posters/a.jpg"), b"changed").unwrap();
+        assert_eq!(std::fs::read(&a).unwrap(), b"jpeg");
+        assert_eq!(p.import("/data/posters/a.jpg").unwrap(), a, "once per call");
+        assert!(p.import("/cache/t.jpg").is_ok());
+        for bad in [
+            "/data/link.jpg",
+            "/data/up/secret",
+            "/data/../secret",
+            "/etc/passwd",
+            "data/posters/a.jpg",
+            "/data/",
+            "/data/posters",
+            "/data/big",
+            "/data/missing.jpg",
+        ] {
+            assert!(p.import(bad).is_err(), "{bad}");
+        }
+        let mut few = Pictures::new(&app, &out, 1);
+        few.import("/data/posters/a.jpg").unwrap();
+        assert!(few
+            .import("/cache/t.jpg")
+            .unwrap_err()
+            .contains("more than 1"));
+    }
+
+    #[test]
+    fn play_takes_http_urls_and_copies_its_pictures() {
+        let (app, out) = setup("play");
+        let mut pics = Pictures::new(&app, &out, 8);
+        let mut p = player::Play {
+            url: "https://jf.example/v/1".into(),
+            title: "Film".into(),
+            headers: Some(vec![player::Header {
+                name: "X-Emby-Token".into(),
+                value: "secret".into(),
+            }]),
+            about: Some(player::About {
+                poster: Some("/data/posters/a.jpg".into()),
+                ..Default::default()
+            }),
+            trickplay: Some(vec![player::Trickplay {
+                start_ms: 0,
+                picture: "/cache/t.jpg".into(),
+                crop: Some(vec![0, 0, 320, 180]),
+            }]),
+            ..Default::default()
+        };
+        let r = play_request(p.clone(), &mut pics).unwrap();
+        assert_eq!(r.headers, vec![("X-Emby-Token".into(), "secret".into())]);
+        assert!(r
+            .about
+            .unwrap()
+            .poster
+            .unwrap()
+            .starts_with(out.to_str().unwrap()));
+        assert_eq!(r.trickplay[0].crop, Some([0, 0, 320, 180]));
+        for url in [
+            "file:///etc/shadow",
+            "dvd:///dev/sr0",
+            "/data/x.mkv",
+            "https://a b",
+        ] {
+            p.url = url.into();
+            let e = play_request(p.clone(), &mut pics).unwrap_err();
+            assert_eq!(e.error, player::ERROR_BAD_URL, "{url}");
+        }
+        p.url = "http://x".into();
+        p.headers = Some(vec![player::Header {
+            name: "Host".into(),
+            value: "elsewhere".into(),
+        }]);
+        assert!(play_request(p.clone(), &mut pics).is_err());
+        p.headers = None;
+        p.about = Some(player::About {
+            poster: Some("/data/link.jpg".into()),
+            ..Default::default()
+        });
+        assert_eq!(
+            play_request(p, &mut pics).unwrap_err().error,
+            player::ERROR_BAD_PICTURE
+        );
+    }
+
+    #[test]
+    fn a_channel_names_copies() {
+        let (app, out) = setup("channel");
+        let mut pics = Pictures::new(&app, &out, 8);
+        let c = channel(
+            content::Publish {
+                id: "next".into(),
+                kind: content::Kind::UpNext,
+                title: Some("Next up".into()),
+                items: vec![content::Item {
+                    id: "1".into(),
+                    title: "Ep".into(),
+                    subtitle: None,
+                    uri: "jellyfin://item/1".into(),
+                    picture: Some("/data/posters/a.jpg".into()),
+                    progress: Some(7.0),
+                    featured: None,
+                }],
+            },
+            &mut pics,
+        )
+        .unwrap();
+        assert_eq!(c.kind, ChannelKind::UpNext);
+        assert_eq!(c.items[0].progress, Some(1.0));
+        assert!(c.items[0]
+            .image
+            .as_deref()
+            .unwrap()
+            .starts_with(out.to_str().unwrap()));
+    }
+}

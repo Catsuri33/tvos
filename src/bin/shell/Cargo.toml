@@ -37,6 +37,7 @@ tvos-live.workspace = true
 # Sandboxed apps (decisions 0037, 0039): appd and the ui/lifecycle APIs.
 tvos-api.workspace = true
 tvos-app-manifest.workspace = true
+sha2 = "0.10"
 serde_json.workspace = true
 # Only for the headless `bench:` step (dumb buffers without display control).
 drm = "0.15"

@@ -5,6 +5,7 @@ pub mod cache;
 pub mod content;
 pub mod process;
 pub mod sandbox;
+pub mod sandbox_apis;
 
 use std::path::{Path, PathBuf};
 use tvos_app::manifest::{self, Manifest};

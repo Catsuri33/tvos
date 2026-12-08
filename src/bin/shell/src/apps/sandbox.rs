@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tvos_api::rpc::{self, Fault, Request};
-use tvos_api::{appd, idl, lifecycle, ui, Connection, Empty};
+use tvos_api::{appd, content, idl, lifecycle, notify, player, ui, Connection, Empty};
 use tvos_ipc::app::{AppEvent, AppRequest, Rect};
 
 /// Writes to an app that stops reading may not hold the shell up.
@@ -157,11 +157,14 @@ pub fn check_buffer(fd: BorrowedFd, a: &ui::AttachBuffer) -> Result<Mapped, Stri
     })
 }
 
-/// The app's two event streams, and what waits for them.
+/// The app's event streams, and what waits for them.
 #[derive(Default)]
 struct Streams {
     lifecycle: Option<Connection>,
     ui: Option<Connection>,
+    /// `org.tvos.player.v1.Events`, if it listens: playback news is
+    /// dropped otherwise (it can't be missed: it asked to play).
+    player: Option<Connection>,
     queued: Vec<AppEvent>,
 }
 
@@ -170,6 +173,20 @@ pub struct Link {
     streams: Mutex<Streams>,
     exited: AtomicBool,
     appd_socket: std::path::PathBuf,
+    /// When its last toasts were shown (`notify::PER_MINUTE`).
+    toasts: Mutex<std::collections::VecDeque<std::time::Instant>>,
+}
+
+impl Link {
+    fn new(id: &str, appd_socket: &Path) -> Self {
+        Link {
+            id: id.to_string(),
+            streams: Mutex::new(Streams::default()),
+            exited: AtomicBool::new(false),
+            appd_socket: appd_socket.to_path_buf(),
+            toasts: Mutex::new(Default::default()),
+        }
+    }
 }
 
 fn send_on(c: &mut Option<Connection>, event: &impl serde::Serialize) -> bool {
@@ -189,6 +206,9 @@ impl Link {
         let Ok(mut s) = self.streams.lock() else {
             return false;
         };
+        if let AppEvent::PlaybackProgress(_) | AppEvent::PlaybackEnded(_) = e {
+            return Self::deliver(&mut s, e);
+        }
         let is_lifecycle = matches!(e, AppEvent::Open { .. } | AppEvent::Stop);
         let ready = if is_lifecycle {
             s.lifecycle.is_some()
@@ -242,6 +262,30 @@ impl Link {
                 ev.text = text.clone();
                 send_on(&mut s.ui, &ui_event(ev))
             }
+            AppEvent::PlaybackProgress(p) => send_on(
+                &mut s.player,
+                &player::Event {
+                    kind: player::EventKind::Progress,
+                    url: p.url.clone(),
+                    position_ms: p.position_ms as i64,
+                    duration_ms: p.duration_ms as i64,
+                    paused: Some(p.paused),
+                    finished: None,
+                    error: None,
+                },
+            ),
+            AppEvent::PlaybackEnded(r) => send_on(
+                &mut s.player,
+                &player::Event {
+                    kind: player::EventKind::Ended,
+                    url: r.url.clone(),
+                    position_ms: r.position_ms as i64,
+                    duration_ms: r.duration_ms as i64,
+                    paused: None,
+                    finished: Some(r.finished),
+                    error: r.error.clone(),
+                },
+            ),
             // Nothing in v1 for the rest (player, system news, ...).
             other => {
                 log::debug!("apps: no v1 event for {other:?}");
@@ -286,12 +330,7 @@ pub fn spawn(
         Connection::connect(appd_socket).map_err(|e| std::io::Error::other(e.to_string()))?;
     let reply: rpc::Reply<appd::LaunchReply> =
         rpc::call(&mut c, appd::LAUNCH, &appd::Id { id: id.into() }, &[]).map_err(io)?;
-    let link = Arc::new(Link {
-        id: id.to_string(),
-        streams: Mutex::new(Streams::default()),
-        exited: AtomicBool::new(false),
-        appd_socket: appd_socket.to_path_buf(),
-    });
+    let link = Arc::new(Link::new(id, appd_socket));
     for (api, fd) in reply.parameters.apis.iter().zip(reply.fds) {
         let listener = UnixListener::from(fd);
         let (link, sink, api) = (link.clone(), sink.clone(), api.clone());
@@ -362,6 +401,9 @@ fn accept_loop(
                 match api.as_str() {
                     "lifecycle" => serve_lifecycle(s, &link, generation, &sink),
                     "ui" => serve_ui(s, &link, generation, size, &sink),
+                    "player" | "content" | "notify" => {
+                        serve_media(s, &api, &link, generation, &sink)
+                    }
                     _ => {}
                 }
             });
@@ -420,6 +462,119 @@ fn take_stream(
         }
     }
     Ok(())
+}
+
+/// `org.tvos.player.v1`, `org.tvos.content.v1`, `org.tvos.notify.v1`
+/// (decision 0040, `sandbox_apis`): one per socket.
+fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Sink) {
+    use super::sandbox_apis::{channel, pictures_dir, play_request, Pictures};
+    let mut c = Connection::new(s);
+    let (interface, idl_text) = match api {
+        "player" => (player::INTERFACE, idl::PLAYER),
+        "content" => (content::INTERFACE, idl::CONTENT),
+        _ => (notify::INTERFACE, idl::NOTIFY),
+    };
+    let app_dir = Path::new(super::SANDBOXED_APPS).join(&link.id);
+    let to_shell = |req: AppRequest| {
+        sink(Update::App {
+            generation,
+            req: Box::new(req),
+        })
+    };
+    let ok = |c: &mut Connection| {
+        rpc::reply(c, &Empty {}, false, &[]).map_err(|_| Fault::permission_denied())
+    };
+    loop {
+        let Ok(req) = rpc::recv_request(&mut c) else {
+            return;
+        };
+        if rpc::builtin(&mut c, &req, "shell", &[(interface, idl_text)]).unwrap_or(true) {
+            continue;
+        }
+        if req.interface() != interface {
+            let _ = rpc::reply_error(&mut c, &Fault::interface_not_found(req.interface()));
+            continue;
+        }
+        let r: Result<(), Fault> = match req.method.as_str() {
+            player::PLAY => req.params::<player::Play>().and_then(|p| {
+                let mut pics =
+                    Pictures::new(&app_dir, &pictures_dir(&link.id), player::MAX_PICTURE_FILES);
+                let p = play_request(p, &mut pics)?;
+                to_shell(AppRequest::Play(p));
+                ok(&mut c)
+            }),
+            player::EVENTS if req.more => {
+                let stream = c
+                    .stream()
+                    .try_clone()
+                    .map_err(|_| Fault::permission_denied());
+                match (stream, link.streams.lock()) {
+                    (Ok(st), Ok(mut s)) if s.player.is_none() => {
+                        s.player = Some(Connection::new(st));
+                        return;
+                    }
+                    (Ok(_), Ok(_)) => Err(Fault::new(
+                        player::ERROR_ALREADY_LISTENING,
+                        serde_json::json!({}),
+                    )),
+                    _ => Err(Fault::permission_denied()),
+                }
+            }
+            player::EVENTS => Err(Fault::expected_more()),
+            content::PUBLISH => req.params::<content::Publish>().and_then(|p| {
+                let mut pics = Pictures::new(
+                    &app_dir,
+                    &pictures_dir(&link.id),
+                    super::content::MAX_ITEMS * 3,
+                );
+                let ch = channel(p, &mut pics)?;
+                to_shell(AppRequest::Publish { channel: ch });
+                ok(&mut c)
+            }),
+            content::UNPUBLISH => req.params::<content::Unpublish>().and_then(|p| {
+                to_shell(AppRequest::Unpublish { id: p.id });
+                ok(&mut c)
+            }),
+            notify::NOTIFY => req.params::<notify::Notify>().and_then(|p| {
+                if p.text.chars().count() > notify::MAX_TEXT || p.text.trim().is_empty() {
+                    return Err(Fault::new(
+                        notify::ERROR_TOO_LONG,
+                        serde_json::json!({ "max": notify::MAX_TEXT }),
+                    ));
+                }
+                {
+                    let mut t = link.toasts.lock().map_err(|_| Fault::permission_denied())?;
+                    let now = std::time::Instant::now();
+                    while t
+                        .front()
+                        .is_some_and(|f| now.duration_since(*f) > Duration::from_secs(60))
+                    {
+                        t.pop_front();
+                    }
+                    if t.len() >= notify::PER_MINUTE {
+                        return Err(Fault::new(notify::ERROR_TOO_OFTEN, serde_json::json!({})));
+                    }
+                    t.push_back(now);
+                }
+                to_shell(AppRequest::Notify {
+                    text: p.text.chars().filter(|c| !c.is_control()).collect(),
+                    tone: match p.tone {
+                        notify::Tone::Success => tvos_ipc::app::Tone::Success,
+                        notify::Tone::Info => tvos_ipc::app::Tone::Info,
+                        notify::Tone::Warning => tvos_ipc::app::Tone::Warning,
+                    },
+                    history: p.history,
+                });
+                ok(&mut c)
+            }),
+            m => Err(Fault::method_not_found(m)),
+        };
+        if let Err(f) = r {
+            if rpc::reply_error(&mut c, &f).is_err() {
+                return;
+            }
+        }
+    }
 }
 
 fn serve_lifecycle(s: UnixStream, link: &Link, generation: u64, sink: &Sink) {
@@ -875,12 +1030,7 @@ mod tests {
 
     #[test]
     fn events_wait_for_their_stream_then_translate() {
-        let link = Link {
-            id: "a.b".into(),
-            streams: Mutex::new(Streams::default()),
-            exited: AtomicBool::new(false),
-            appd_socket: "/nonexistent".into(),
-        };
+        let link = Link::new("a.b", Path::new("/nonexistent"));
         assert!(link.send(&AppEvent::Open { uri: None }));
         assert!(link.send(&AppEvent::Visible { visible: false }));
         assert_eq!(link.streams.lock().unwrap().queued.len(), 2);
@@ -906,12 +1056,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tvos-shell-sdk-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let link = Arc::new(Link {
-            id: "com.example.player".into(),
-            streams: Mutex::new(Streams::default()),
-            exited: AtomicBool::new(false),
-            appd_socket: dir.join("no-appd"),
-        });
+        let link = Arc::new(Link::new("com.example.player", &dir.join("no-appd")));
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         let tx = Mutex::new(tx);
         let sink: Sink = Arc::new(move |u: Update| {
@@ -980,5 +1125,103 @@ mod tests {
             }],
         )
         .unwrap();
+    }
+
+    /// player and notify over real sockets: a URL the player mustn't open,
+    /// toasts past the rate, playback news on the player's stream.
+    #[test]
+    fn media_apis_end_to_end() {
+        let dir = std::env::temp_dir().join(format!("tvos-shell-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = Arc::new(Link::new("com.example.player", &dir.join("no-appd")));
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let tx = Mutex::new(tx);
+        let sink: Sink = Arc::new(move |u: Update| {
+            if let Update::App { req, .. } = u {
+                let _ = tx.lock().unwrap().send(format!("{req:?}"));
+            }
+        });
+        for api in ["player", "notify"] {
+            let l = UnixListener::bind(dir.join(format!("{api}.sock"))).unwrap();
+            let (link, sink) = (link.clone(), sink.clone());
+            std::thread::spawn(move || accept_loop(l, api, link, 7, (1920, 1080, 1.0), sink));
+        }
+        let mut p = Connection::connect(&dir.join("player.sock")).unwrap();
+        let e = rpc::call::<_, Empty>(
+            &mut p,
+            player::PLAY,
+            &player::Play {
+                url: "file:///etc/shadow".into(),
+                title: "x".into(),
+                ..Default::default()
+            },
+            &[],
+        )
+        .unwrap_err();
+        assert!(matches!(e, tvos_api::CallError::Remote(f) if f.error == player::ERROR_BAD_URL));
+        rpc::call::<_, Empty>(
+            &mut p,
+            player::PLAY,
+            &player::Play {
+                url: "https://example.org/v.mkv".into(),
+                title: "Film".into(),
+                ..Default::default()
+            },
+            &[],
+        )
+        .unwrap();
+        assert!(rx
+            .recv()
+            .unwrap()
+            .starts_with("Play(PlayRequest { url: \"https://example.org/v.mkv\""));
+
+        let mut events = Connection::connect(&dir.join("player.sock")).unwrap();
+        rpc::send_call(&mut events, player::EVENTS, &Empty {}, true, &[]).unwrap();
+        // The stream is taken once its call is read: wait for it.
+        for _ in 0..100 {
+            if link.streams.lock().unwrap().player.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        link.send(&AppEvent::PlaybackEnded(tvos_ipc::app::PlaybackResult {
+            url: "https://example.org/v.mkv".into(),
+            position_ms: 5000,
+            duration_ms: 6000,
+            finished: false,
+            error: None,
+        }));
+        let ev: rpc::Reply<player::Event> = rpc::recv_reply(&mut events).unwrap();
+        assert_eq!(ev.parameters.kind, player::EventKind::Ended);
+        assert_eq!(
+            (ev.parameters.position_ms, ev.parameters.finished),
+            (5000, Some(false))
+        );
+
+        let mut n = Connection::connect(&dir.join("notify.sock")).unwrap();
+        let toast = |n: &mut Connection, text: &str| {
+            rpc::call::<_, Empty>(
+                n,
+                notify::NOTIFY,
+                &notify::Notify {
+                    text: text.into(),
+                    tone: notify::Tone::Info,
+                    history: false,
+                },
+                &[],
+            )
+        };
+        let long = "x".repeat(notify::MAX_TEXT + 1);
+        assert!(toast(&mut n, &long).is_err());
+        for _ in 0..notify::PER_MINUTE {
+            toast(&mut n, "Signed in").unwrap();
+        }
+        let e = toast(&mut n, "again").unwrap_err();
+        assert!(matches!(e, tvos_api::CallError::Remote(f) if f.error == notify::ERROR_TOO_OFTEN));
+        // Another interface on this socket isn't served.
+        let e =
+            rpc::call::<_, Empty>(&mut n, player::PLAY, &player::Play::default(), &[]).unwrap_err();
+        assert!(matches!(e, tvos_api::CallError::Remote(_)));
     }
 }

@@ -6,7 +6,6 @@ pub const INTERFACE: &str = "org.tvos.player.v1";
 pub const PLAY: &str = "org.tvos.player.v1.Play";
 pub const EVENTS: &str = "org.tvos.player.v1.Events";
 
-pub const ERROR_NOT_ON_SCREEN: &str = "org.tvos.player.v1.NotOnScreen";
 pub const ERROR_BAD_URL: &str = "org.tvos.player.v1.BadUrl";
 pub const ERROR_BAD_PICTURE: &str = "org.tvos.player.v1.BadPicture";
 pub const ERROR_TOO_MUCH: &str = "org.tvos.player.v1.TooMuch";

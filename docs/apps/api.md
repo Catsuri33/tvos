@@ -63,9 +63,26 @@ The viewer's drives, by opaque handles: never paths.
 | `Open(handle, write)` | The file's fd comes with the reply. `write` needs `:rw`. |
 | `Create(directory, name)` | A new file (`:rw`), its fd with the reply. |
 
+## org.tvos.player.v1, org.tvos.content.v1, org.tvos.notify.v1
+
+Each on its own socket when `min_api` names it (`"player": 1`,
+`"content": 1`, `"notify": 1`); [decision 0040](../decisions/0040-player-content-notify-apis.md).
+
+| Method | |
+|---|---|
+| `player.Play(url, title, subtitle, start_ms, headers, about, chapters, trickplay)` | The system player plays `url` full screen (http or https only); ignored while the app isn't on screen. `headers` (a token) are sent with each request and never logged or shown. |
+| `player.Events()` (more) | `progress` (opened, started, paused, every 10 s), then `ended` (`finished`, or `error` for the viewer). |
+| `content.Publish(id, kind, title, items)` | A row on Home (`featured`, `continue_watching`, `up_next`, `trending`, `other`), kept until replaced, whether the app runs or not. 8 rows, 40 items each. |
+| `content.Unpublish(id)` | |
+| `notify.Notify(text, tone, history)` | A toast, 200 characters, 6 a minute. `history`: kept in Quick settings. |
+
+Pictures (a poster, trickplay sheets, cards, backdrops) are paths inside
+the container under `/data` or `/cache`. The shell copies each when it
+is called: a regular file, 4 MiB at most, no symlink on the way. Write
+it before the call; changing it after does nothing.
+
 ## Not in v1
 
-The video player, content for Home, notifications, live TV providers and
-the system API of the old protocol (`docs/apps/protocol.md`) have no
-Varlink interface yet. Apps that need them (Jellyfin) stay on the old
-system until they do.
+Live TV providers and the system API of the old protocol
+(`docs/apps/protocol.md`) have no Varlink interface: they are for system
+apps, which don't run sandboxed (decision 0037).

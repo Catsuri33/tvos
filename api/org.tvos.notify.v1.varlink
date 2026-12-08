@@ -1,5 +1,5 @@
 # Toasts, for sandboxed apps (decision 0040). On
-# /run/tvos/notify.varlink, when min_api names "notify".
+# /run/tvos/notify.sock, when min_api names "notify".
 interface org.tvos.notify.v1
 
 # history: also kept in Quick settings' notifications, for what the viewer

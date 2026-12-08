@@ -1,0 +1,52 @@
+# 0040: Player, Home content and notifications for sandboxed apps
+
+**Decision.** Three more interfaces, served by the shell like `ui` and
+`lifecycle` (decision 0039), each on its own socket in the container,
+given only to an app whose manifest's `min_api` names it:
+
+- `org.tvos.player.v1`: `Play` an http(s) URL with the system player,
+  `Events` for progress and the end;
+- `org.tvos.content.v1`: `Publish` and `Unpublish` rows on Home;
+- `org.tvos.notify.v1`: `Notify`, a toast.
+
+They are what Jellyfin needs to leave the old app system (the phase 0
+inventory), and they carry the same requests as the old protocol's `Play`,
+`Publish`, `Unpublish` and `Notify`: the bridge (`apps/sandbox_apis.rs`)
+checks a call and hands the shell the same request, so the player, Home
+and the toasts don't know which kind of app asked.
+
+**The system player, not the app's.** Asked before phase 5: the shell
+plays a URL for the app rather than the app decoding video. Decoding in
+the sandbox would need the GPU and DRM devices in it (no `/dev/dri` today,
+decision 0037), duplicate the player's HDR, refresh-rate switching and
+audio passthrough, and give every app a large attack surface for
+untrusted media. The cost is that an app plays only what FFmpeg in the
+player opens from a URL.
+
+**Only http and https.** The player runs on the host: a `file://` or
+`dvd://` URL from an app would have it read the box's files or drives for
+the app. Headers are limited to ones that don't change what is fetched
+(no `Host`, `Range`, ...): they carry tokens, and are never logged or
+shown, as decision 0026's.
+
+**Pictures are copied when the call comes.** The old protocol names
+pictures by path, and the shell (root) reads them whenever it needs them.
+For a sandboxed app that would let it point the shell at any file, or swap
+a picture for a symlink after the call. So a picture is a path inside the
+container under `/data` or `/cache`; the shell opens it beneath the app's
+own folder with `openat2` (`RESOLVE_BENEATH`, no symlinks, no magic links,
+no other filesystem), takes a regular file of 4 MiB at most, and keeps a
+copy named by its SHA-256 in `<data>/app-pictures/<id>/`. The request
+names the copy. A call names at most 64 files for the player (a poster
+and trickplay sheets) and 120 for a row.
+
+**Bounds.** Rows: 8 per app, 40 items each (the old protocol's, checked
+again by the shell). Toasts: 200 characters, 6 a minute (`TooOften`).
+`Play` while the app isn't on screen is ignored, as before.
+
+**Why not in v1's first four.** Nothing sandboxed needed them until
+Jellyfin's move; the plan's API list (section 4) ends with "more system
+APIs as apps need them".
+
+**Not here.** Live TV providers (decision 0034) and the old protocol's
+system API stay with system apps.

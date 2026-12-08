@@ -248,7 +248,7 @@ impl Appd {
         let mut apis = Vec::new();
         for (api, fd) in launched.sockets {
             match api {
-                Api::Ui | Api::Lifecycle => {
+                a if a.shells() => {
                     apis.push(api.name().to_string());
                     mine.push(fd);
                 }
@@ -376,7 +376,7 @@ impl Appd {
 pub fn service_of(api: Api) -> &'static str {
     match api {
         Api::Storage => "storaged",
-        Api::Ui | Api::Lifecycle => "shell",
+        _ => "shell",
     }
 }
 

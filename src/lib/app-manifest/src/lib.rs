@@ -28,7 +28,14 @@ pub const MAX_BYTES: usize = 64 * 1024;
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The APIs a box serves, and the highest version of each.
-pub const SERVED_APIS: &[(&str, u32)] = &[("ui", 1), ("lifecycle", 1), ("storage", 1)];
+pub const SERVED_APIS: &[(&str, u32)] = &[
+    ("ui", 1),
+    ("lifecycle", 1),
+    ("storage", 1),
+    ("player", 1),
+    ("content", 1),
+    ("notify", 1),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -120,6 +127,9 @@ pub enum Api {
     Ui,
     Lifecycle,
     Storage,
+    Player,
+    Content,
+    Notify,
 }
 
 impl Api {
@@ -128,7 +138,15 @@ impl Api {
             Api::Ui => "ui",
             Api::Lifecycle => "lifecycle",
             Api::Storage => "storage",
+            Api::Player => "player",
+            Api::Content => "content",
+            Api::Notify => "notify",
         }
+    }
+
+    /// Served by the shell (the rest by their own service).
+    pub fn shells(self) -> bool {
+        !matches!(self, Api::Storage)
     }
 }
 
@@ -161,11 +179,17 @@ impl Manifest {
     }
 
     /// The API sockets the app gets: `ui` and `lifecycle` always, `storage`
-    /// with a shared-storage permission.
+    /// with a shared-storage permission, `player`, `content` and `notify`
+    /// when `min_api` names them (decision 0040).
     pub fn apis(&self) -> Vec<Api> {
         let mut v = vec![Api::Ui, Api::Lifecycle];
         if self.media_access() != Access::None {
             v.push(Api::Storage);
+        }
+        for a in [Api::Player, Api::Content, Api::Notify] {
+            if self.min_api.contains_key(a.name()) {
+                v.push(a);
+            }
         }
         v
     }

@@ -1,6 +1,6 @@
 # The system player, for sandboxed apps (decision 0040): the shell plays a
 # URL full screen with its own player and controls; the app never decodes
-# video. On the app's own socket, /run/tvos/player.varlink, when its
+# video. On the app's own socket, /run/tvos/player.sock, when its
 # manifest's min_api names "player".
 #
 # Pictures (poster, trickplay) are paths inside the app's container, under
@@ -34,10 +34,10 @@ type Chapter (title: ?string, start_ms: int)
 # [x, y, width, height] in the picture's pixels, for sheets of tiles.
 type Trickplay (start_ms: int, picture: string, crop: ?[]int)
 
-# Play, taking the screen. Only while the app is on screen. headers are
-# sent with each http(s) request for url (credentials): never logged nor
-# shown. Replies once the player has the title; then Events says where
-# it is and how it ended.
+# Play url, http or https only, taking the screen; ignored while the app
+# isn't on screen. headers are sent with each request for url
+# (credentials): never logged nor shown. Events then says where it is and
+# how it ended.
 method Play(
   url: string,
   title: string,
@@ -63,7 +63,6 @@ method Events() -> (
   error: ?string
 )
 
-error NotOnScreen ()
 error BadUrl (reason: string)
 error BadPicture (path: string, reason: string)
 error TooMuch (what: string, max: int)

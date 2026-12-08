@@ -239,6 +239,62 @@ impl App {
             c: connect("storage")?,
         })
     }
+
+    /// The system player (`min_api` names `player`): it plays an http(s)
+    /// URL full screen; pictures are paths under `/data` or `/cache`.
+    pub fn play(&self, request: &tvos_api::player::Play) -> Result<(), Error> {
+        let mut c = connect("player")?;
+        rpc::call::<_, Empty>(&mut c, tvos_api::player::PLAY, request, &[]).map(|_| ())
+    }
+
+    /// Where playback is and how it ended, one event at a time (`player`).
+    pub fn player_events(&self) -> Result<impl Iterator<Item = tvos_api::player::Event>, Error> {
+        let mut c = connect("player")?;
+        rpc::send_call(&mut c, tvos_api::player::EVENTS, &Empty {}, true, &[])?;
+        Ok(std::iter::from_fn(move || {
+            rpc::recv_reply::<tvos_api::player::Event>(&mut c)
+                .ok()
+                .map(|r| r.parameters)
+        }))
+    }
+
+    /// A row on Home (`min_api` names `content`), kept until replaced.
+    pub fn publish(&self, channel: &tvos_api::content::Publish) -> Result<(), Error> {
+        let mut c = connect("content")?;
+        rpc::call::<_, Empty>(&mut c, tvos_api::content::PUBLISH, channel, &[]).map(|_| ())
+    }
+
+    pub fn unpublish(&self, id: &str) -> Result<(), Error> {
+        let mut c = connect("content")?;
+        rpc::call::<_, Empty>(
+            &mut c,
+            tvos_api::content::UNPUBLISH,
+            &tvos_api::content::Unpublish { id: id.into() },
+            &[],
+        )
+        .map(|_| ())
+    }
+
+    /// A toast (`min_api` names `notify`).
+    pub fn notify(
+        &self,
+        text: &str,
+        tone: tvos_api::notify::Tone,
+        history: bool,
+    ) -> Result<(), Error> {
+        let mut c = connect("notify")?;
+        rpc::call::<_, Empty>(
+            &mut c,
+            tvos_api::notify::NOTIFY,
+            &tvos_api::notify::Notify {
+                text: text.into(),
+                tone,
+                history,
+            },
+            &[],
+        )
+        .map(|_| ())
+    }
 }
 
 struct Buffer {

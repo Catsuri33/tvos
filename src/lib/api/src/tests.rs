@@ -126,7 +126,6 @@ fn player_content_notify_match_their_idls() {
         };
         check_method(&i, EVENTS, &Empty {}, &ev);
         for e in [
-            ERROR_NOT_ON_SCREEN,
             ERROR_BAD_URL,
             ERROR_BAD_PICTURE,
             ERROR_TOO_MUCH,
