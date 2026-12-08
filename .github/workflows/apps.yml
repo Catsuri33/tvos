@@ -2,6 +2,13 @@
 # supply-chain checks, fuzzing. (The escape probes need a booted image:
 # tests/apps/escape.sh, tools/sandbox-smoke.sh.)
 # The image build (build.yml) covers the rest.
+#
+# A merged PR isn't tested twice. When a PR's checks pass, `passed`
+# uploads a marker named after the tree it tested (the PR merged into
+# main). On the push to main, `gate` looks for the marker of main's new
+# tree, uploaded by the merged PR's final head; when it finds one, the
+# checks are skipped. If main moved before the merge, the tree differs and
+# everything runs, as it does for a direct push.
 name: App system
 
 on:
@@ -9,9 +16,47 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a PR cancels its older run; main's runs all finish.
+concurrency:
+  group: apps-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  gate:
+    name: Already tested in the PR?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      tested: ${{ steps.check.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          tree=$(git rev-parse 'HEAD^{tree}')
+          heads=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            -q '.[] | select(.merged_at != null) | .head.sha' || true)
+          markers=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=apps-passed-$tree" \
+            -q '.artifacts[] | select(.expired | not) | .workflow_run.head_sha' || true)
+          tested=false
+          for m in $markers; do
+            if grep -qxF "$m" <<<"$heads"; then
+              echo "Tree $tree passed in the run of PR head $m."
+              tested=true
+            fi
+          done
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+
   test:
     name: Tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -49,6 +94,8 @@ jobs:
 
   supply-chain:
     name: cargo deny and audit
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -64,6 +111,8 @@ jobs:
 
   fuzz:
     name: Fuzz (short)
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -75,3 +124,22 @@ jobs:
           for t in $(cargo fuzz list); do
             cargo fuzz run "$t" -- -max_total_time=60
           done
+
+  # The marker `gate` looks for on main.
+  passed:
+    name: Mark the tree as tested
+    needs: [test, supply-chain, fuzz]
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - id: tree
+        run: |
+          git rev-parse 'HEAD^{tree}' > tree
+          echo "tree=$(cat tree)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apps-passed-${{ steps.tree.outputs.tree }}
+          path: tree
+          retention-days: 14
+          overwrite: true
