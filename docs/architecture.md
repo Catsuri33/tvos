@@ -88,12 +88,16 @@ keeps D-pad behaviour unit-tested and the views dumb.
 
 Backends (`src/bin/shell/src/platform/`):
 
-* `kms`: the device. Opens `/dev/dri/card*`, picks the mode, presents dumb
-  buffers (page flips on real GPUs, damage copies on virtual ones; decision
-  0007; the move of drawing to the GPU is [decision
-  0044](decisions/0044-rendering.md)), reads `/dev/input/event*` directly with key repeat at the design
-  system's 8 steps/s. `video.rs` puts the player's frames under the UI,
-  on a display plane when it can (decision 0017).
+* `kms`: the device. Opens `/dev/dri/card*`, picks the mode, draws the UI
+  with the GPU (`gpu.rs`: FemtoVG on our own EGL and GBM, its buffers
+  flipped to as they are; [decision 0044](decisions/0044-rendering.md)) or
+  with Slint's software renderer into dumb buffers (page flips on real
+  GPUs, damage copies on virtual ones; decision 0007), and reads
+  `/dev/input/event*` directly with key repeat at the design system's 8
+  steps/s. `video.rs` puts the player's frames under the UI: on a display
+  plane when it can (decision 0017), else drawn by the GPU, else composed
+  by the CPU. `--backend headless --renderer gpu` draws with this
+  machine's GPU.
 * desktop (in `main.rs`): a Slint window on a development PC; keyboard =
   remote.
 * `headless`: renders PNGs from a scripted key sequence with simulated
@@ -130,13 +134,15 @@ box is selected. See [decision 0018](decisions/0018-input-devices.md).
 
 Stated plainly so nothing pretends otherwise:
 
-* **Drawing on the GPU** ([decision 0044](decisions/0044-rendering.md)):
-  the shell and the apps draw the UI with the CPU, and the CPU composes it
-  over video that isn't on a display plane.
+* **The GPU in HDR** ([decision 0044](decisions/0044-rendering.md)):
+  while the TV is in HDR, the CPU converts the GPU's UI into the signal and
+  composes it over video. The Pi's hardware decoders and NVIDIA GPUs
+  aren't used yet.
 
-* **Tone mapping on the GPU** beyond HDR10 with the Natural curve: other
-  curves, HLG, drivers without the VA-API filter (AMD) and frames that
-  can't go on a display plane use the CPU (decisions 0012, 0017).
+* **Tone mapping on the GPU** needs the shell to draw with the GPU
+  (decision 0044): with the software renderer, HDR other than HDR10 with
+  the Natural curve on Intel is tone-mapped by the CPU (decisions 0012,
+  0017).
 * **A media library, search, profiles, a photo viewer.** The system's
   apps are Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store, which installs the apps of
   repositories (Jellyfin so far) into `/data/apps`. Installed apps aren't

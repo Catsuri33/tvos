@@ -89,8 +89,68 @@ In order, each step leaving every board building and working:
   CPU path needs untiling); an NVIDIA board (open kernel modules, loaded by
   tvos-init without udev; NVDEC).
 
-This record is updated as each step lands; what is done is in
-`docs/architecture.md`.
+## Where it stands
+
+Done:
+
+- **One GPU** (`tvos_display::gpu`): the render node from sysfs, sent to
+  the player in `DisplayCaps` (VA-API opens it) and to apps in `Welcome`.
+- **Decoder surfaces in up to four DMA-BUFs**, one fd per plane, through
+  the player, the frame ring and the display's import. The decoder stays
+  FFmpeg's (VA-API or the CPU): a backend interface comes with the second
+  hardware decoder (V4L2), which hands out DRM PRIME frames.
+- **Video on any plane** whose formats take YCbCr, under one for the UI
+  (`zpos` set when both can move); the primary plane is turned off when
+  neither is it.
+- **The shell on GLES** (`tvos-gl`: libEGL and libgbm opened at run time;
+  `platform/gpu.rs`): FemtoVG draws into a GBM surface on the display's
+  card, whose buffers are flipped to as they are (`KmsDisplay::present_gpu`;
+  without framebuffer modifiers where the driver has none, virtio-gpu).
+  `display-modes.toml` `renderer` (`gpu`, `software`) and
+  `tvos.renderer=` choose; the CPU draws when EGL, GBM, a context or a
+  surface fails, or the only OpenGL runs on the CPU. Settings >
+  Diagnostics says which draws. Sync is the kernel's implicit fences
+  (every Mesa driver); explicit `IN_FENCE_FD` waits for a driver that
+  needs it (NVIDIA).
+- **Video composed by the GPU** (`tvos_gl::compose`): frames no plane
+  takes, under the UI, in the same frame (Slint's `BeforeRendering`):
+  CPU frames uploaded, decoder surfaces imported plane by plane (R8/GR88,
+  R16/GR1616) and converted by a shader; HDR to SDR with the curves of
+  `tonemap.c` (decision 0012). VA-API's own tone mapping still goes first
+  where it can (Intel, Natural, PQ): its frames can go on a plane. Measured
+  against the CPU on Meteor Lake: the same frame within 3 levels on flat
+  colours (`src/lib/gl/tests/tonemap.rs`).
+- **Apps on the GPU**: `tvos-app` draws with FemtoVG on the render node
+  into GBM buffers, sent as DMA-BUFs (`gpu-frame`, `release`; the shell
+  takes them with `pidfd_getfd`) and shown by the shell as textures, no
+  copy. The memfd surface stays; `policy/apps.toml` `software_renderer`
+  keeps apps on the CPU.
+- **Images**: Mesa with EGL, GLES and GBM on every board: iris (Intel),
+  radeonsi with VA-API (AMD), virgl (QEMU), v3d and vc4 (Pi, with v3d in
+  their kernels). virgl alone adds 18.8 MB uncompressed to the QEMU image.
+  QEMU runs with 3D (`GPU=virgl`) or without (the default); the smoke test
+  runs both.
+
+When the TV is in HDR, the GPU still draws the UI but the CPU converts it
+into the signal and composes video (the frame read back): an 8-bit GBM
+surface can't hold the signal. Next: a 10-bit surface and the conversion
+as a shader.
+
+Not done, and why:
+
+- **The Pi's video decoders.** The Pi 4's H.264 decoder is stateful
+  (`h264_v4l2m2m` in FFmpeg as it is); the HEVC decoder of both Pis is
+  stateless and needs FFmpeg's V4L2 request API, which upstream FFmpeg
+  (9.0.3 in Buildroot) doesn't have: Raspberry Pi's fork carries it. Taking
+  those patches is a choice of its own, made with a Pi to test on.
+- **NVIDIA.** Buildroot's `nvidia-driver` is 390.151: closed kernel
+  modules, no GBM backend. A board needs a new package (the open kernel
+  modules and matching libraries), loadable modules (this system has
+  none), and a decision on the libraries' licence.
+- **Hardware checks.** The GPU paths ran in QEMU (virgl) and on an Intel
+  Meteor Lake host (rendering, decoding, tone mapping, buffer sharing);
+  none ran on a box with a TV: planes, `present_gpu` on i915/amdgpu/vc4,
+  frame times at 4K, FemtoVG's text at three metres.
 
 ## Relation to other decisions
 
