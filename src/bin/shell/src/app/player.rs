@@ -1005,6 +1005,29 @@ impl Shell {
         self.sync_player_time(ui, shown);
     }
 
+    /// How far the music is, on its card in Quick settings: only while the
+    /// panel is open.
+    pub(super) fn sync_quick_music_progress(&self, ui: &AppWindow) {
+        if !self.nav.quick_open || !self.music_on() {
+            return;
+        }
+        let p = &self.player;
+        let dur = p.info.as_ref().map(|i| i.duration_ms).unwrap_or(0);
+        let at = if dur == 0 {
+            0.0
+        } else {
+            p.position_ms as f32 / dur as f32
+        };
+        ui.set_quick_music_progress(at.clamp(0.0, 1.0));
+        let on = if dur > 0 { p.position_ms.min(dur) } else { p.position_ms };
+        ui.set_quick_music_elapsed(data::fmt_duration(on).into());
+        ui.set_quick_music_duration(if dur > 0 {
+            data::fmt_duration(dur).into()
+        } else {
+            "".into()
+        });
+    }
+
     /// The time and progress bar, only while the controls show them
     /// (hidden, they'd be redrawn for nothing; they're set again when the
     /// controls come up).
@@ -1060,6 +1083,7 @@ impl Shell {
         }
         let Some(ui) = self.ui.upgrade() else { return };
         self.sync_player_controls(&ui);
+        self.sync_quick_music_progress(&ui);
         self.lyrics_follow();
         if self.nav.screen == Screen::Player {
             self.sync_lyrics(&ui);

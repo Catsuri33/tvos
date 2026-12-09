@@ -1,6 +1,6 @@
 import { Theme, Icons } from "@tvos/theme.slint";
 import { QuickTileData, ChoiceRow, NotificationRow } from "types.slint";
-import { AppIcon, Icon, IconButton, OptionRow, QuickTile } from "@tvos/components.slint";
+import { AppIcon, FocusRing, Icon, IconButton, OptionRow, QuickTile } from "@tvos/components.slint";
 
 // Side panel over the current screen. Opens with Menu or from Home's top bar.
 // The Audio output tile opens its list of devices in the panel itself.
@@ -21,6 +21,12 @@ export component QuickSettingsPanel {
     in property <string> music-title;
     in property <string> music-subtitle;
     in property <image> music-cover;
+    // The cover blurred and darkened, behind the card.
+    in property <image> music-backdrop;
+    in property <float> music-progress;
+    // "1:37" and "4:12" ("" while it isn't known).
+    in property <string> music-elapsed;
+    in property <string> music-duration;
     in property <bool> music-has-cover;
     in property <bool> music-playing;
     in property <int> music-focus: -1;
@@ -70,23 +76,46 @@ export component QuickSettingsPanel {
                     font-size: 24px;
                 }
             }
+            // As phones show the music in their notifications: the cover
+            // blurred behind, the cover and the title on top, the controls
+            // and how far it is at the bottom.
             if root.music && !root.audio-open: Rectangle {
                 property <bool> f: root.open && root.music-focus == 0;
-                height: 120px;
-                border-radius: Theme.radius-tile;
-                background: self.f ? Theme.focus : Theme.surface-2;
+                height: 196px; // its blurred cover is made at this size (music.rs)
+                FocusRing {
+                    width: parent.width;
+                    height: parent.height;
+                    focused: f;
+                }
                 Rectangle {
-                    x: 16px;
-                    y: 16px;
-                    width: 88px;
-                    height: 88px;
-                    border-radius: 12px;
+                    border-radius: Theme.radius-tile;
                     clip: true;
-                    background: Theme.surface-3;
+                    background: Theme.surface-2;
                     if root.music-has-cover: Image {
                         width: parent.width;
                         height: parent.height;
-                        source: root.music-cover;
+                        source: root.music-backdrop;
+                        image-fit: fill;
+                    }
+                }
+                Rectangle {
+                    x: 24px;
+                    y: 24px;
+                    width: 88px;
+                    height: 88px;
+                    border-radius: 12px;
+                    background: Theme.surface-3;
+                    drop-shadow-offset-y: 8px;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-color: #00000066;
+                    if root.music-has-cover: Rectangle {
+                        border-radius: parent.border-radius;
+                        clip: true;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.music-cover;
+                        }
                     }
                     if !root.music-has-cover: Icon {
                         x: (parent.width - self.width) / 2;
@@ -97,42 +126,81 @@ export component QuickSettingsPanel {
                     }
                 }
                 VerticalLayout {
-                    x: 124px;
-                    width: parent.width - self.x - 160px;
+                    x: 132px;
+                    y: 24px;
+                    width: parent.width - self.x - 24px;
+                    height: 88px;
                     alignment: center;
                     spacing: 4px;
                     Text {
                         text: root.music-title;
                         overflow: elide;
-                        color: f ? Theme.ground : Theme.text;
+                        color: Theme.text;
                         font-family: Theme.ui-font;
-                        font-size: 24px;
+                        font-size: 26px;
                         font-weight: 600;
                     }
                     if root.music-subtitle != "": Text {
                         text: root.music-subtitle;
                         overflow: elide;
-                        color: f ? Theme.on-focus-2 : Theme.text-2;
+                        color: Theme.text-2;
                         font-family: Theme.ui-font;
                         font-size: 20px;
                     }
                 }
-                IconButton {
-                    x: parent.width - 148px;
-                    y: (parent.height - self.height) / 2;
-                    size: 60px;
+                // How far it is: the time on, the bar, the time it lasts.
+                HorizontalLayout {
+                    x: 24px;
+                    y: play.y;
+                    width: play.x - self.x - 20px;
+                    height: play.height;
+                    spacing: 12px;
+                    Text {
+                        vertical-alignment: center;
+                        text: root.music-elapsed;
+                        color: Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 18px;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: #FFFFFF40;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * root.music-progress;
+                                border-radius: 2px;
+                                background: Theme.text;
+                            }
+                        }
+                    }
+                    if root.music-duration != "": Text {
+                        vertical-alignment: center;
+                        text: root.music-duration;
+                        color: Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 18px;
+                    }
+                }
+                play := IconButton {
+                    x: parent.width - 24px - 56px - 8px - self.width;
+                    y: parent.height - 20px - self.height;
+                    size: 56px;
                     icon: root.music-playing ? Icons.pause : Icons.play;
-                    background: transparent;
-                    color: f ? Theme.ground : Theme.text;
+                    background: #FFFFFF33;
+                    color: Theme.text;
                     focused: root.open && root.music-focus == 1;
                 }
                 IconButton {
-                    x: parent.width - 76px;
-                    y: (parent.height - self.height) / 2;
-                    size: 60px;
+                    x: parent.width - 24px - self.width;
+                    y: play.y;
+                    size: 56px;
                     icon: Icons.skip-forward;
                     background: transparent;
-                    color: f ? Theme.ground : Theme.text;
+                    color: Theme.text;
                     focused: root.open && root.music-focus == 2;
                 }
             }

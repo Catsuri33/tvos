@@ -1373,7 +1373,9 @@ impl Shell {
             ui.set_quick_music_has_cover(art.is_some());
             ui.set_home_music_cover(art.map(|a| a.home.clone()).unwrap_or_default());
             ui.set_quick_music_cover(art.map(|a| a.quick.clone()).unwrap_or_default());
+            ui.set_quick_music_backdrop(art.map(|a| a.card.clone()).unwrap_or_default());
         }
+        self.sync_quick_music_progress(&ui);
         ui.set_quick_music_focus(n.quick_music.map(|i| i as i32).unwrap_or(-1));
         ui.set_quick_notif_focus(n.quick_notif.map(|i| i as i32).unwrap_or(-1));
         if n.quick_open {

@@ -192,7 +192,9 @@ fn music_shows_its_cover_and_goes_on_behind_home() {
     // Back leaves the screen; quick settings have the music over the tiles.
     let p = render("music-quick", "boot music-demo back menu up wait:500");
     assert_eq!(pixel(&p, 1900, 700), SURFACE_1, "quick settings");
-    assert_eq!(pixel(&p, 1445, 310), FOCUS, "the music's card focused");
+    // Focused, a ring goes round it; the cover blurred is behind it.
+    assert_eq!(pixel(&p, 1330, 300), FOCUS, "the music's card focused");
+    assert!(!near(pixel(&p, 1700, 215), SURFACE_2), "the cover behind");
 }
 
 #[test]

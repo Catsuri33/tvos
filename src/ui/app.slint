@@ -166,6 +166,10 @@ export component AppWindow inherits Window {
     in property <string> quick-music-subtitle;
     in property <image> quick-music-cover;
     in property <image> home-music-cover;
+    in property <image> quick-music-backdrop;
+    in property <float> quick-music-progress;
+    in property <string> quick-music-elapsed;
+    in property <string> quick-music-duration;
     in property <bool> quick-music-has-cover;
     in property <int> quick-music-focus: -1;
 
@@ -400,6 +404,10 @@ export component AppWindow inherits Window {
             music-title: root.quick-music-title;
             music-subtitle: root.quick-music-subtitle;
             music-cover: root.quick-music-cover;
+            music-backdrop: root.quick-music-backdrop;
+            music-progress: root.quick-music-progress;
+            music-elapsed: root.quick-music-elapsed;
+            music-duration: root.quick-music-duration;
             music-has-cover: root.quick-music-has-cover;
             music-playing: root.player-playing;
             music-focus: root.quick-music-focus;

@@ -24,6 +24,8 @@ pub(super) const COVER: f32 = 560.0;
 const COVER_ABOUT: f32 = 208.0;
 const COVER_QUICK: f32 = 88.0;
 const COVER_HOME: f32 = 48.0;
+/// The music's card in Quick settings (ui/quick.slint).
+const CARD_QUICK: (f32, f32) = (528.0, 196.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Repeat {
@@ -263,13 +265,28 @@ pub(super) struct Art {
     pub(super) home: slint::Image,
     /// The cover blurred and darkened, the whole stage.
     pub(super) backdrop: slint::Image,
+    /// The cover blurred, behind the music's card in Quick settings.
+    pub(super) card: slint::Image,
 }
 
 type Pixels = slint::SharedPixelBuffer<slint::Rgb8Pixel>;
 
+/// The cover at `path` blurred and darkened over the ground, at `size`:
+/// blurred small (a few dozen pixels say all a blur keeps), then brought
+/// to its size. `keep` is how much of the picture stays, in percent.
+fn blurred(img: &image::RgbImage, small: (u32, u32), keep: u32, size: (u32, u32)) -> Pixels {
+    let mut small = image::imageops::blur(&tvos_picture::cover_rgb(img, small), 5.0);
+    for p in small.pixels_mut() {
+        for (c, ground) in p.0.iter_mut().zip([0x0B_u32, 0x0D, 0x10]) {
+            *c = ((*c as u32 * keep + ground * (100 - keep)) / 100) as u8;
+        }
+    }
+    tvos_picture::rgb_buffer(&tvos_picture::resize_rgb(&small, size))
+}
+
 /// The cover at `path` for each place (cover, About, Quick settings, Home,
-/// backdrop), off the UI thread.
-fn make_art(path: &str, scale: f32) -> Result<[Pixels; 5], String> {
+/// backdrop, the card in Quick settings), off the UI thread.
+fn make_art(path: &str, scale: f32) -> Result<[Pixels; 6], String> {
     let img = tvos_picture::open(std::path::Path::new(path))?.into_rgb8();
     let square = |side: f32| {
         tvos_picture::rgb_buffer(&tvos_picture::cover_rgb(
@@ -277,22 +294,16 @@ fn make_art(path: &str, scale: f32) -> Result<[Pixels; 5], String> {
             tvos_picture::px((side, side), scale),
         ))
     };
-    // Blurred small (a few dozen pixels say all a blur keeps), then
-    // brought to the stage's size.
-    let mut small = image::imageops::blur(&tvos_picture::cover_rgb(&img, (64, 36)), 5.0);
-    // Dark enough for white text wherever it is.
-    for p in small.pixels_mut() {
-        for (c, ground) in p.0.iter_mut().zip([0x0B_u32, 0x0D, 0x10]) {
-            *c = ((*c as u32 * 30 + ground * 70) / 100) as u8;
-        }
-    }
-    let wide = tvos_picture::resize_rgb(&small, tvos_picture::px((1920.0, 1080.0), scale));
     Ok([
         square(COVER),
         square(COVER_ABOUT),
         square(COVER_QUICK),
         square(COVER_HOME),
-        tvos_picture::rgb_buffer(&wide),
+        // Dark enough for white text wherever it is.
+        blurred(&img, (64, 36), 30, tvos_picture::px((1920.0, 1080.0), scale)),
+        // Small, the card keeps more of the colours: its text is on the
+        // left, where a blur is even.
+        blurred(&img, (64, 24), 45, tvos_picture::px(CARD_QUICK, scale)),
     ])
 }
 
@@ -758,12 +769,13 @@ impl Shell {
                         return; // another piece since
                     }
                     s.music.art = match made {
-                        Ok([cover, about, quick, home, backdrop]) => Some(Art {
+                        Ok([cover, about, quick, home, backdrop, card]) => Some(Art {
                             cover: slint::Image::from_rgb8(cover),
                             about: slint::Image::from_rgb8(about),
                             quick: slint::Image::from_rgb8(quick),
                             home: slint::Image::from_rgb8(home),
                             backdrop: slint::Image::from_rgb8(backdrop),
+                            card: slint::Image::from_rgb8(card),
                         }),
                         Err(e) => {
                             log::warn!("cover art: {path}: {e}");
