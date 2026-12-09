@@ -133,6 +133,9 @@ struct tav_open_opts {
     /* Opening a path (no `io`): the protocols it may use, comma-separated
      * ("file"); NULL: FFmpeg's default. */
     const char *protocols;
+    /* The render node to decode on ("/dev/dri/renderD129"): the GPU that
+     * drives the screen. NULL: libva's default, the first one. */
+    const char *hw_device;
 };
 
 /* `hwaccel`: decode video on the GPU (VA-API) when it can. */

@@ -257,7 +257,11 @@ fn command_loop(
                     *s.sh.out_size.lock().unwrap() = Some((width, height, signal, planes));
                 }
             }
-            PlayerCommand::DisplayCaps { caps } => *inner.caps.lock().unwrap() = Some(caps),
+            PlayerCommand::DisplayCaps { caps } => {
+                // The shell's GPU decodes from the next title on.
+                tvos_av::set_hw_device(caps.render_node.as_deref());
+                *inner.caps.lock().unwrap() = Some(caps)
+            }
             PlayerCommand::Play => {
                 let mut g = inner.session.lock().unwrap();
                 if let Some(s) = g.as_mut() {

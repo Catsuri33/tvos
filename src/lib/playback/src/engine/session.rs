@@ -882,12 +882,11 @@ impl Drop for Session {
     }
 }
 
-/// The kernel driver of the GPU that VA-API uses (its first render node).
+/// The kernel driver of the GPU that VA-API uses: the shell's render node
+/// (decision 0044), else libva's default, the first one.
 pub(super) fn gpu_kernel_driver() -> String {
-    std::fs::read_link("/sys/class/drm/renderD128/device/driver")
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_default()
+    let node = tvos_av::hw_device().unwrap_or_else(|| "/dev/dri/renderD128".into());
+    tvos_display::gpu::node_driver(std::path::Path::new(&node))
 }
 
 /// The font for text subtitles: the UI's (Inter), installed with the

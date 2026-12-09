@@ -9,6 +9,7 @@ links = "tav"
 
 [dependencies]
 libc.workspace = true
+log.workspace = true
 
 [build-dependencies]
 cc.workspace = true

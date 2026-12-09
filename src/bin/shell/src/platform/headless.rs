@@ -178,6 +178,7 @@ impl app::Host for FakeTv {
                 })
                 .flatten(),
             driver: if self.gpu_vrr { "amdgpu" } else { "i915" }.into(),
+            render_node: None,
             max_bpc: Some((8, 12)),
             hdr_metadata: self.hdr,
         })

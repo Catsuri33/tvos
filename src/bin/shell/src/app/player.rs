@@ -313,6 +313,10 @@ impl Shell {
             hdr_pq: d.hdr_pq,
             hdr_hlg: d.hdr_hlg,
             hdr_unavailable: self.hdr_unavailable(),
+            render_node: d
+                .render_node
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
         })
     }
 

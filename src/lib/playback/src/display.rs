@@ -178,6 +178,7 @@ mod tests {
             hdr_pq: true,
             hdr_hlg: false,
             hdr_unavailable: None,
+            render_node: None,
         }
     }
 

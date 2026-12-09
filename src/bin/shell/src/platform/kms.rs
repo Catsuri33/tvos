@@ -377,6 +377,7 @@ impl Host for KmsHost {
             vrr_capable: d.info.vrr_capable,
             edid: d.info.edid.clone(),
             driver: d.info.driver.clone(),
+            render_node: d.info.render_node.clone(),
             max_bpc: d.info.max_bpc,
             hdr_metadata: d.info.hdr_metadata,
             video_planes: d.info.video_planes && !self.planes_refused.get(),

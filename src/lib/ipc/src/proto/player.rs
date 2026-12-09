@@ -255,6 +255,10 @@ pub struct DisplayCaps {
     /// driver), if it can't.
     #[serde(default)]
     pub hdr_unavailable: Option<String>,
+    /// The render node of the GPU driving the TV (`/dev/dri/renderD129`):
+    /// the one to decode on (decision 0044). None: the player's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render_node: Option<String>,
 }
 
 /// What the display should do for the video that opened: decided by the

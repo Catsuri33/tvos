@@ -90,6 +90,9 @@ pub struct DisplayInfo {
     pub vrr_capable: bool,
     /// The GPU's kernel driver ("i915", "amdgpu", "virtio_gpu").
     pub driver: String,
+    /// The render node that draws and decodes for this card (decision
+    /// 0044), if there is one.
+    pub render_node: Option<std::path::PathBuf>,
     /// The connector's `max bpc` property: its value and the most the
     /// driver allows. `None` without the property (no deep colour).
     pub max_bpc: Option<(u64, u64)>,
@@ -220,6 +223,7 @@ impl KmsDisplay {
         preferred_hz: Option<f64>,
     ) -> io::Result<Self> {
         let card = Card(OpenOptions::new().read(true).write(true).open(path)?);
+        let gpu = crate::gpu::Gpu::for_card(path);
         let driver = card
             .get_driver()
             .map(|d| d.name().to_string_lossy().into_owned())
@@ -362,11 +366,15 @@ impl KmsDisplay {
 
         let mode = to_mode(&drm_mode);
         log::info!(
-            "display: {conn_name} {} ({}), {} modes offered{}, driver {driver}, present {present:?}",
+            "display: {conn_name} {} ({}), {} modes offered{}, driver {driver}, render node {}, present {present:?}",
             mode.label(),
             if current_mode.map(|m| to_mode(&m)) == Some(mode) { "kept firmware mode" } else { "mode set" },
             offered.len(),
-            edid.as_ref().and_then(|e| e.name.as_ref()).map(|n| format!(", TV: {n}")).unwrap_or_default()
+            edid.as_ref().and_then(|e| e.name.as_ref()).map(|n| format!(", TV: {n}")).unwrap_or_default(),
+            gpu.render_node
+                .as_ref()
+                .map(|r| format!("{} ({})", r.display(), gpu.render_driver))
+                .unwrap_or_else(|| "none".into())
         );
 
         Ok(Self {
@@ -394,6 +402,7 @@ impl KmsDisplay {
                 native,
                 vrr_capable,
                 driver,
+                render_node: gpu.render_node,
                 max_bpc,
                 hdr_metadata,
                 video_planes: planes.is_some(),

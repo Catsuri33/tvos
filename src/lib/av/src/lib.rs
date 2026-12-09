@@ -73,6 +73,29 @@ struct RawOpenOpts {
     no_video: c_int,
     no_audio: c_int,
     protocols: *const c_char,
+    hw_device: *const c_char,
+}
+
+/// The render node hardware decoding opens (decision 0044), for every
+/// title opened from now on.
+static HW_DEVICE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Decode on the GPU behind this render node (`/dev/dri/renderD129`); None:
+/// the decoder library's default (libva: the first render node).
+pub fn set_hw_device(node: Option<&str>) {
+    let mut d = HW_DEVICE.lock().unwrap();
+    if d.as_deref() != node {
+        log::info!(
+            "av: hardware decoding on {}",
+            node.unwrap_or("the default GPU")
+        );
+        *d = node.map(str::to_owned);
+    }
+}
+
+/// The render node set with [`set_hw_device`].
+pub fn hw_device() -> Option<String> {
+    HW_DEVICE.lock().unwrap().clone()
 }
 
 #[allow(non_camel_case_types)]
@@ -576,6 +599,9 @@ impl Media {
             .as_deref()
             .map(|p| CString::new(p).map_err(|e| e.to_string()))
             .transpose()?;
+        let hw_device = hw_device()
+            .map(|d| CString::new(d).map_err(|e| e.to_string()))
+            .transpose()?;
         let raw = RawOpenOpts {
             hwaccel: o.hwaccel as c_int,
             format: format.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
@@ -584,6 +610,7 @@ impl Media {
             no_video: !o.video as c_int,
             no_audio: !o.audio as c_int,
             protocols: protocols.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
+            hw_device: hw_device.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()),
         };
         let mut err = [0 as c_char; 256];
         let t = unsafe { tav_open_ex(url, io, &raw, err.as_mut_ptr(), err.len() as c_int) };

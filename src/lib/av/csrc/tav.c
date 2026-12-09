@@ -218,7 +218,7 @@ static enum AVPixelFormat get_hw_format(AVCodecContext *ctx, const enum AVPixelF
     return fmts[0] == AV_PIX_FMT_VAAPI ? fmts[1] : fmts[0];
 }
 
-static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwaccel) {
+static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwaccel, const char *hw_device) {
     AVStream *st = t->fmt->streams[idx];
     const AVCodec *codec = avcodec_find_decoder(st->codecpar->codec_id);
     if (!codec)
@@ -233,7 +233,7 @@ static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwacce
     c->opaque = t;
     if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
         c->thread_count = 0; /* as many as there are cores */
-        if (hwaccel && av_hwdevice_ctx_create(&t->hw, AV_HWDEVICE_TYPE_VAAPI, NULL, NULL, 0) == 0) {
+        if (hwaccel && av_hwdevice_ctx_create(&t->hw, AV_HWDEVICE_TYPE_VAAPI, hw_device, NULL, 0) == 0) {
             c->hw_device_ctx = av_buffer_ref(t->hw);
             c->get_format = get_hw_format;
             /* Room in the surface pool for the last frame (vlast) and for
@@ -406,9 +406,9 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
         if (t->synth_fps.num <= 0 || t->synth_fps.den <= 0)
             t->synth_fps = (AVRational){25, 1};
     }
-    if (t->vi >= 0 && (r = open_decoder(t, t->vi, &t->vdec, hwaccel)) < 0)
+    if (t->vi >= 0 && (r = open_decoder(t, t->vi, &t->vdec, hwaccel, o->hw_device)) < 0)
         goto fail;
-    if (t->ai >= 0 && (r = open_decoder(t, t->ai, &t->adec, 0)) < 0)
+    if (t->ai >= 0 && (r = open_decoder(t, t->ai, &t->adec, 0, NULL)) < 0)
         goto fail;
     for (unsigned i = 0; i < t->fmt->nb_streams; i++)
         if ((int)i != t->vi && (int)i != t->ai)
@@ -2201,7 +2201,7 @@ int tav_select_audio(tav *t, int id) {
     if (id < 0 || id >= (int)t->fmt->nb_streams || t->fmt->streams[id]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO)
         return AVERROR(EINVAL);
     AVCodecContext *c = NULL;
-    int r = open_decoder(t, id, &c, 0);
+    int r = open_decoder(t, id, &c, 0, NULL);
     if (r < 0)
         return r;
     avcodec_free_context(&t->adec);

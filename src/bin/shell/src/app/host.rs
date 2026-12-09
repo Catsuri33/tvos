@@ -73,6 +73,8 @@ pub struct DisplayState {
     pub edid: Option<tvos_display::edid::Edid>,
     /// The GPU's kernel driver.
     pub driver: String,
+    /// The render node that draws and decodes (decision 0044).
+    pub render_node: Option<std::path::PathBuf>,
     /// The connector's `max bpc` value and the most the driver allows.
     pub max_bpc: Option<(u64, u64)>,
     /// The driver can send HDR metadata to the TV.

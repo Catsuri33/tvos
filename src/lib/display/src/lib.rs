@@ -2,6 +2,7 @@
 
 pub mod caps;
 pub mod edid;
+pub mod gpu;
 pub mod hdr;
 pub mod kms;
 pub mod modes;
