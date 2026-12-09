@@ -241,14 +241,8 @@ impl VideoLayer {
         }
         if self.imported[i].is_none() {
             let pidfd = self.pidfd.as_ref().ok_or("not a plane ring")?;
-            let fd = unsafe { libc::syscall(libc::SYS_pidfd_getfd, pidfd.as_fd(), s.fd, 0) };
-            if fd < 0 {
-                return Err(format!(
-                    "can't take the player's surface: {}",
-                    std::io::Error::last_os_error()
-                ));
-            }
-            let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+            let fds = take_fds(pidfd, &s.fds[..(s.planes as usize).min(4)])?;
+            let fds: Vec<_> = fds.iter().map(|f| f.as_fd()).collect();
             let d = Dmabuf {
                 width: s.width,
                 height: s.height,
@@ -259,7 +253,7 @@ impl VideoLayer {
                 pitches: s.pitches,
             };
             let fb = disp
-                .import_video(fd.as_fd(), &d)
+                .import_video(&fds, &d)
                 .map_err(|e| format!("{}: {e}", fourcc_name(s.fourcc)))?;
             self.imported[i] = Some(fb);
         }
@@ -629,6 +623,30 @@ fn over(top: u32, under: u32) -> u32 {
         (((top >> shift) & 0xff) + (((under >> shift) & 0xff) * k + 127) / 255).min(255) << shift
     };
     ch(24) | ch(16) | ch(8) | ch(0)
+}
+
+/// The player's DMA-BUFs `remote` (its fds, one per plane) in this
+/// process: each buffer taken once, planes sharing it sharing the fd.
+fn take_fds(pidfd: &OwnedFd, remote: &[i32]) -> Result<Vec<std::sync::Arc<OwnedFd>>, String> {
+    let mut taken: Vec<(i32, std::sync::Arc<OwnedFd>)> = Vec::new();
+    let mut out = Vec::with_capacity(remote.len());
+    for &r in remote {
+        if let Some((_, f)) = taken.iter().find(|(t, _)| *t == r) {
+            out.push(f.clone());
+            continue;
+        }
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_getfd, pidfd.as_fd(), r, 0) };
+        if fd < 0 {
+            return Err(format!(
+                "can't take the player's surface: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let f = std::sync::Arc::new(unsafe { OwnedFd::from_raw_fd(fd as i32) });
+        taken.push((r, f.clone()));
+        out.push(f);
+    }
+    Ok(out)
 }
 
 /// "P010", "NV12": a DRM format's name.

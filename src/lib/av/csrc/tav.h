@@ -71,10 +71,11 @@ struct tav_info {
 #define TAV_MAX_SURFACES 64
 #define TAV_MAX_HELD 16
 
-/* One decoder surface as a DMA-BUF: its fd (this process's), its size, DRM
- * format and modifier, and where its planes are in it. */
+/* One decoder surface as DMA-BUFs: the fd (this process's) each plane is
+ * in (the same one for every plane of a single buffer; -1 past `planes`),
+ * its size, DRM format and modifier, and where its planes are. */
 typedef struct tav_surface {
-    int fd;
+    int fd[4];
     uint32_t width, height, fourcc;
     uint64_t modifier;
     uint32_t planes;

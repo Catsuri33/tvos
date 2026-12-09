@@ -476,7 +476,7 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                             let table: Vec<RingSurface> = surfaces
                                 .iter()
                                 .map(|s| RingSurface {
-                                    fd: s.fd,
+                                    fds: s.fds,
                                     width: s.size.0,
                                     height: s.size.1,
                                     fourcc: s.fourcc,

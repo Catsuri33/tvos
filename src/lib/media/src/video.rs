@@ -31,7 +31,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 
-const MAGIC: u32 = 0x7476_6632; // "tvf2"
+const MAGIC: u32 = 0x7476_6633; // "tvf3"
 pub const MAX_SLOTS: usize = 16;
 /// Surfaces a plane ring can list (the decoder's pool).
 pub const MAX_SURFACES: usize = 64;
@@ -45,12 +45,14 @@ pub enum Kind {
     Planes,
 }
 
-/// A decoder surface shared as a DMA-BUF: its fd in the player, size, DRM
-/// format and modifier, and its planes' offsets and pitches.
+/// A decoder surface shared as DMA-BUFs: the fd in the player of the
+/// buffer each plane is in (planes of one buffer share it; -1 past
+/// `planes`), size, DRM format and modifier, and its planes' offsets and
+/// pitches.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Surface {
-    pub fd: i32,
+    pub fds: [i32; 4],
     pub width: u32,
     pub height: u32,
     pub fourcc: u32,
@@ -726,7 +728,7 @@ mod tests {
             (Kind::Planes, Some(std::process::id() as i32))
         );
         let s = Surface {
-            fd: 7,
+            fds: [7, 7, -1, -1],
             width: 3840,
             height: 2176,
             fourcc: 1,
@@ -736,8 +738,29 @@ mod tests {
             pitches: [7680; 4],
         };
         w.set_surfaces(1, &[s]);
-        w.set_surfaces(1, &[s, Surface { fd: 8, ..s }]);
-        assert_eq!(r.surfaces(), (1, vec![s, Surface { fd: 8, ..s }]));
+        w.set_surfaces(
+            1,
+            &[
+                s,
+                Surface {
+                    fds: [8, 8, -1, -1],
+                    ..s
+                },
+            ],
+        );
+        assert_eq!(
+            r.surfaces(),
+            (
+                1,
+                vec![
+                    s,
+                    Surface {
+                        fds: [8, 8, -1, -1],
+                        ..s
+                    }
+                ]
+            )
+        );
         let f = PlaneFrame {
             surface: 1,
             src: [0, 0, 3840, 2160],
@@ -771,8 +794,23 @@ mod tests {
         r.release_shown_except(b);
         assert!(w.acquire().is_some(), "the old one is free after the flip");
         // A new decoder: a new table.
-        w.set_surfaces(2, &[Surface { fd: 9, ..s }]);
-        assert_eq!(r.surfaces(), (2, vec![Surface { fd: 9, ..s }]));
+        w.set_surfaces(
+            2,
+            &[Surface {
+                fds: [9, 10, -1, -1],
+                ..s
+            }],
+        );
+        assert_eq!(
+            r.surfaces(),
+            (
+                2,
+                vec![Surface {
+                    fds: [9, 10, -1, -1],
+                    ..s
+                }]
+            )
+        );
     }
 
     #[test]

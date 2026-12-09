@@ -157,7 +157,8 @@ impl VideoFb {
 
 struct Planar<'a> {
     d: &'a Dmabuf,
-    gem: BufferHandle,
+    /// Each plane's buffer handle.
+    gem: [Option<BufferHandle>; 4],
     format: DrmFourcc,
 }
 
@@ -175,31 +176,53 @@ impl PlanarBuffer for Planar<'_> {
         self.d.pitches
     }
     fn handles(&self) -> [Option<BufferHandle>; 4] {
-        std::array::from_fn(|i| (i < self.d.planes as usize).then_some(self.gem))
+        self.gem
     }
     fn offsets(&self) -> [u32; 4] {
         self.d.offsets
     }
 }
 
-pub(super) fn import(card: &Card, fd: BorrowedFd<'_>, d: &Dmabuf) -> io::Result<VideoFb> {
+/// A framebuffer of the DMA-BUFs `fds` (one per plane of `d`, planes of
+/// one buffer giving the same buffer).
+pub(super) fn import(card: &Card, fds: &[BorrowedFd<'_>], d: &Dmabuf) -> io::Result<VideoFb> {
     let format = DrmFourcc::try_from(d.fourcc)
         .map_err(|_| io::Error::other(format!("unknown DRM format {:#x}", d.fourcc)))?;
-    if d.planes == 0 || d.planes > 4 {
+    let n = d.planes as usize;
+    if n == 0 || n > 4 || fds.len() < n {
         return Err(io::Error::other("bad plane count"));
     }
-    let gem = card.prime_fd_to_buffer(fd)?;
-    let p = Planar { d, gem, format };
-    let flags = if d.modifier != MOD_INVALID {
-        FbCmd2Flags::MODIFIERS
-    } else {
-        FbCmd2Flags::empty()
-    };
-    let fb = card.add_planar_framebuffer(&p, flags);
-    // The framebuffer holds the memory now. The handle goes at once: a
-    // buffer imported twice gets the same handle, which closing later for
-    // one framebuffer would take from the other.
-    let _ = card.close_buffer(gem);
+    let mut gem = [None; 4];
+    let mut result = Ok(());
+    for (g, fd) in gem.iter_mut().zip(fds).take(n) {
+        // The same buffer twice gives the same handle.
+        match card.prime_fd_to_buffer(*fd) {
+            Ok(h) => *g = Some(h),
+            Err(e) => {
+                result = Err(e);
+                break;
+            }
+        }
+    }
+    let fb = result.and_then(|()| {
+        let p = Planar { d, gem, format };
+        let flags = if d.modifier != MOD_INVALID {
+            FbCmd2Flags::MODIFIERS
+        } else {
+            FbCmd2Flags::empty()
+        };
+        card.add_planar_framebuffer(&p, flags)
+    });
+    // The framebuffer holds the memory now. The handles go at once (each
+    // once): a buffer imported twice gets the same handle, which closing
+    // later for one framebuffer would take from the other.
+    let mut closed: Vec<BufferHandle> = Vec::new();
+    for h in gem.into_iter().flatten() {
+        if !closed.contains(&h) {
+            let _ = card.close_buffer(h);
+            closed.push(h);
+        }
+    }
     Ok(VideoFb { fb: fb? })
 }
 

@@ -614,9 +614,22 @@ static void pt_write(tav *t, AVPacket *pkt) {
     avio_flush(t->spdif->pb);
 }
 
+/* A surface's fds, each closed once (planes may share one). */
+static void surface_close(tav_surface *s) {
+    for (int p = 0; p < 4; p++) {
+        if (s->fd[p] < 0)
+            continue;
+        int dup = 0;
+        for (int q = 0; q < p; q++)
+            dup |= s->fd[q] == s->fd[p];
+        if (!dup)
+            close(s->fd[p]);
+    }
+}
+
 static void gsurf_clear(tav *t) {
     for (int i = 0; i < t->ngsurf; i++)
-        close(t->gsurf[i].fd);
+        surface_close(&t->gsurf[i]);
     t->ngsurf = 0;
     av_buffer_unref(&t->gpool);
     t->ggen++;
@@ -1349,23 +1362,39 @@ static int plane_surface(tav *t, const AVFrame *f, char *why, int whylen) {
         snprintf(why, whylen, "the driver can't export its surfaces (%s)", vaErrorStr(st));
         return -1;
     }
-    if (d.num_objects != 1 || d.num_layers != 1 || d.layers[0].num_planes > 4) {
-        for (uint32_t i = 0; i < d.num_objects; i++)
+    /* Composed: one layer, one format, its planes in one buffer (Intel)
+     * or one buffer each (Mesa's drivers may). */
+    int bad = d.num_objects < 1 || d.num_objects > 4 || d.num_layers != 1 || d.layers[0].num_planes < 1 ||
+              d.layers[0].num_planes > 4;
+    for (uint32_t p = 0; !bad && p < d.layers[0].num_planes; p++)
+        bad = d.layers[0].object_index[p] >= d.num_objects;
+    if (bad) {
+        for (uint32_t i = 0; i < d.num_objects && i < 4; i++)
             close(d.objects[i].fd);
         snprintf(why, whylen, "surfaces in %u buffers, %u layers", d.num_objects, d.num_layers);
         return -1;
     }
     tav_surface *s = &t->gsurf[t->ngsurf];
     memset(s, 0, sizeof *s);
-    s->fd = d.objects[0].fd;
+    for (int p = 0; p < 4; p++)
+        s->fd[p] = -1;
     s->width = d.width;
     s->height = d.height;
     s->fourcc = d.layers[0].drm_format;
     s->modifier = d.objects[0].drm_format_modifier;
     s->planes = d.layers[0].num_planes;
     for (uint32_t p = 0; p < s->planes; p++) {
+        s->fd[p] = d.objects[d.layers[0].object_index[p]].fd;
         s->offset[p] = d.layers[0].offset[p];
         s->pitch[p] = d.layers[0].pitch[p];
+    }
+    /* Buffers no plane uses (none expected) aren't kept. */
+    for (uint32_t i = 0; i < d.num_objects; i++) {
+        int used = 0;
+        for (uint32_t p = 0; p < s->planes; p++)
+            used |= d.layers[0].object_index[p] == i;
+        if (!used)
+            close(d.objects[i].fd);
     }
     t->gid[t->ngsurf] = id;
     return t->ngsurf++;

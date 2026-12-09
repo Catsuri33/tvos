@@ -105,7 +105,7 @@ type tav = std::ffi::c_void;
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct RawSurface {
-    fd: c_int,
+    fd: [c_int; 4],
     width: u32,
     height: u32,
     fourcc: u32,
@@ -269,8 +269,9 @@ pub struct Info {
 /// A decoder surface as a DMA-BUF (see [`Media::plane_surfaces`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Surface {
-    /// In this process.
-    pub fd: i32,
+    /// The DMA-BUF each plane is in, in this process (the same fd for
+    /// planes sharing a buffer; -1 past `planes`).
+    pub fds: [i32; 4],
     pub size: (u32, u32),
     /// DRM format (fourcc) and modifier.
     pub fourcc: u32,
@@ -845,7 +846,7 @@ impl Media {
         let list = raw
             .iter()
             .map(|s| Surface {
-                fd: s.fd,
+                fds: s.fd,
                 size: (s.width, s.height),
                 fourcc: s.fourcc,
                 modifier: s.modifier,
@@ -2215,7 +2216,7 @@ mod gpu {
             "{s:?}"
         );
         assert!(
-            unsafe { libc::fcntl(s.fd, libc::F_GETFD) } >= 0,
+            unsafe { libc::fcntl(s.fds[0], libc::F_GETFD) } >= 0,
             "the DMA-BUF fd is open"
         );
         println!("surface {s:?}, modifier {:#x}", s.modifier);

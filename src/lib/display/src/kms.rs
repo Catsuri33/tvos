@@ -1007,10 +1007,15 @@ impl KmsDisplay {
 }
 
 impl KmsDisplay {
-    /// Make a decoder surface (the player's DMA-BUF, `fd` dup'ed into this
-    /// process) a framebuffer for the video plane.
-    pub fn import_video(&self, fd: std::os::fd::BorrowedFd<'_>, d: &Dmabuf) -> io::Result<VideoFb> {
-        planes::import(&self.card, fd, d)
+    /// Make a decoder surface (the player's DMA-BUFs, dup'ed into this
+    /// process: one fd per plane, shared by planes of one buffer) a
+    /// framebuffer for the video plane.
+    pub fn import_video(
+        &self,
+        fds: &[std::os::fd::BorrowedFd<'_>],
+        d: &Dmabuf,
+    ) -> io::Result<VideoFb> {
+        planes::import(&self.card, fds, d)
     }
 
     /// Let go of a video framebuffer once the screen no longer shows it.
