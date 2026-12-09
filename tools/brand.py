@@ -6,7 +6,8 @@ The glyph and the wordmark are geometry, not type (docs/brand.md):
 - the wordmark: every letter a solid block with windows cut into it, on
   one grid (x-height 24 units, stems 5.25, horizontals 4.5, outer corners
   6.5, square terminals), the two t's sharing one crossbar;
-- the glyph: two concentric arches, the m's arch taken on its own.
+- the glyph: a cabochon, a polished stone with no facets, and the one
+  highlight the light leaves on it.
 
 Rerun it after changing a parameter; the files it writes are committed.
 
@@ -22,11 +23,11 @@ import subprocess
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # The palette (docs/brand.md). Graphite and Chalk are the two grounds;
-# Lichen is the accent on Graphite, Moss stands in for it on Chalk.
+# Sky is the accent on Graphite, Cobalt stands in for it on Chalk.
 GRAPHITE = "#0E0D0C"
 CHALK = "#F2EEE7"
-LICHEN = "#C9F24A"
-MOSS = "#4F6B00"
+SKY = "#7AB8FF"
+COBALT = "#1F5FAF"
 
 # The wordmark's grid, in units of a 24-unit x-height.
 S = 5.25        # stem: every upright
@@ -40,8 +41,16 @@ E_WIDTH, E_EYE = 22, 6
 GAPS = [3.6, 2.6, 0, 3.2]  # after m, a, t, t: by eye, 0 joins the t's
 DOT, DOT_GAP = 5.25, 2.6   # the full stop: one stem square
 
-# The glyph, on a 48-unit square: two arches, each a stem of 6, 3 apart.
-G_STROKE, G_GAP, G_R = 6, 3, 20
+# The glyph, on a 48-unit square: the stone is a pill G_W by G_H, centred;
+# the highlight is a band G_BAND thick, an arc of the ellipse G_RX by G_RY
+# centred on the stone, from G_FROM to G_TO degrees (0 is right, 90 down).
+G_W, G_H = 38, 30
+G_RX, G_RY, G_BAND = 11.5, 8.5, 4.2
+G_FROM, G_TO = 196, 262
+
+# The lockup, in wordmark units: the stone is LOCK_STONE tall, centred on
+# the x-height, LOCK_GAP before the m.
+LOCK_STONE, LOCK_GAP = 28, 9
 
 
 def f(v):
@@ -102,18 +111,33 @@ def letters():
     return out, x + DOT_GAP
 
 
-def arch(x0, x1, r_out, stroke):
-    """An arch standing on y = 48, its outer edge from x0 to x1, its
-    curves centred at the glyph's common centre (24, 4 + G_R)."""
-    cy, r_in = 4 + G_R, r_out - stroke
-    return p("M", x0, 48, "V", cy, "A", r_out, r_out, "0 0 1", x1, cy, "V48H", x1 - stroke, "V", cy,
-             "A", r_in, r_in, "0 0 0", x0 + stroke, cy, "V48Z")
+def glyph_paths():
+    """(stone, highlight) of the glyph, on 0..48, both filled shapes."""
+    import math
+    x0, y0, r = 24 - G_W / 2, 24 - G_H / 2, G_H / 2
+    stone = p("M", x0 + r, y0, "H", x0 + G_W - r, "A", r, r, "0 0 1", x0 + G_W - r, y0 + G_H,
+              "H", x0 + r, "A", r, r, "0 0 1", x0 + r, y0, "Z")
+    h = G_BAND / 2
+
+    def pt(rx, ry, a):
+        return 24 + rx * math.cos(math.radians(a)), 24 + ry * math.sin(math.radians(a))
+
+    (ox0, oy0), (ox1, oy1) = pt(G_RX + h, G_RY + h, G_FROM), pt(G_RX + h, G_RY + h, G_TO)
+    (ix0, iy0), (ix1, iy1) = pt(G_RX - h, G_RY - h, G_FROM), pt(G_RX - h, G_RY - h, G_TO)
+    c0 = math.dist((ox0, oy0), (ix0, iy0)) / 2
+    c1 = math.dist((ox1, oy1), (ix1, iy1)) / 2
+    light = p("M", ox0, oy0, "A", G_RX + h, G_RY + h, "0 0 1", ox1, oy1, "A", c1, c1, "0 0 1", ix1, iy1,
+              "A", G_RX - h, G_RY - h, "0 0 0", ix0, iy0, "A", c0, c0, "0 0 1", ox0, oy0, "Z")
+    return stone, light
 
 
-def glyph_arches():
-    """(outer arch, inner arch) of the glyph, on 0..48, concentric."""
-    k = G_STROKE + G_GAP
-    return arch(4, 44, G_R, G_STROKE), arch(4 + k, 44 - k, G_R - k, G_STROKE)
+def lock_geometry():
+    """(scale of the glyph, its box's x and y, the wordmark's x), in wordmark
+    units, y from the top of the ascender."""
+    k = LOCK_STONE / G_H
+    gx = -(24 - G_W / 2) * k
+    gy = ASCENDER + 12 - 24 * k
+    return k, gx, gy, G_W * k + LOCK_GAP
 
 
 # ---- SVG files -------------------------------------------------------------
@@ -133,36 +157,37 @@ def word_body(ink, accent, dot=True):
 
 
 def glyph_body(ink, accent):
-    o, i = glyph_arches()
-    return f'<path fill="{ink}" d="{o}"/><path fill="{accent}" d="{i}"/>'
+    stone, light = glyph_paths()
+    if accent == ink:
+        # One colour: the highlight is cut out of the stone.
+        return f'<path fill="{ink}" fill-rule="evenodd" d="{stone}{light}"/>'
+    return f'<path fill="{ink}" d="{stone}"/><path fill="{accent}" d="{light}"/>'
 
 
 def files():
     out = {}
     # The glyph, with a sixth of its size as clear space.
-    for name, ink, acc in [("glyph", CHALK, LICHEN), ("glyph-light", GRAPHITE, MOSS),
+    for name, ink, acc in [("glyph", CHALK, SKY), ("glyph-light", GRAPHITE, COBALT),
                            ("glyph-mono", GRAPHITE, GRAPHITE), ("glyph-mono-chalk", CHALK, CHALK)]:
         out[f"{name}.svg"] = svg((-8, -8, 64, 64), glyph_body(ink, acc))
     # The app icon: the glyph on a Graphite tile.
     out["icon.svg"] = svg((0, 0, 48, 48), f'<rect width="48" height="48" rx="11" fill="{GRAPHITE}"/>'
-                          f'<g transform="translate(9.6 8.4) scale(0.6)">{glyph_body(CHALK, LICHEN)}</g>')
+                          f'<g transform="translate(9.6 9.6) scale(0.6)">{glyph_body(CHALK, SKY)}</g>')
     # The wordmark.
     pad = 8
-    for name, ink, acc, dot in [("wordmark", GRAPHITE, MOSS, True), ("wordmark-chalk", CHALK, LICHEN, True),
-                                ("wordmark-plain", GRAPHITE, MOSS, False)]:
+    for name, ink, acc, dot in [("wordmark", GRAPHITE, COBALT, True), ("wordmark-chalk", CHALK, SKY, True),
+                                ("wordmark-plain", GRAPHITE, COBALT, False)]:
         body, w = word_body(ink, acc, dot)
         out[f"{name}.svg"] = svg((-pad, -ASCENDER - pad, w + 2 * pad, 24 + ASCENDER + 2 * pad), body)
-    # The lockup: the glyph as tall as the wordmark (ascender to baseline), then
-    # the word; the banners put it on its ground.
-    for name, ink, acc, ground in [("banner", GRAPHITE, MOSS, CHALK), ("banner-dark", CHALK, LICHEN, GRAPHITE),
-                                   ("lockup", GRAPHITE, MOSS, None), ("lockup-chalk", CHALK, LICHEN, None)]:
+    # The lockup (lock_geometry); the banners put it on its ground.
+    for name, ink, acc, ground in [("banner", GRAPHITE, COBALT, CHALK), ("banner-dark", CHALK, SKY, GRAPHITE),
+                                   ("lockup", GRAPHITE, COBALT, None), ("lockup-chalk", CHALK, SKY, None)]:
+        k, gx, gy, wx = lock_geometry()
         h = 24 + ASCENDER
-        k = h / 48
         body, w = word_body(ink, acc)
-        gx = h + 10
-        lock = (f'<g transform="translate(0 {f(-ASCENDER)}) scale({f(k)})">{glyph_body(ink, acc)}</g>'
-                f'<g transform="translate({f(gx)} 0)">{body}</g>')
-        total = gx + w
+        lock = (f'<g transform="translate({f(gx)} {f(gy - ASCENDER)}) scale({f(k)})">{glyph_body(ink, acc)}</g>'
+                f'<g transform="translate({f(wx)} 0)">{body}</g>')
+        total = wx + w
         if ground:
             bg = f'<rect x="-40" y="{f(-ASCENDER - 28)}" width="{f(total + 80)}" height="{f(h + 56)}" fill="{ground}"/>'
             out[f"{name}.svg"] = svg((-40, -ASCENDER - 28, total + 80, h + 56), bg + lock)
@@ -175,15 +200,16 @@ def files():
 
 def slint():
     ls, end = letters()
-    o, i = glyph_arches()
+    stone, light = glyph_paths()
+    k, gx, gy, wx = lock_geometry()
     rows = ",\n".join(f'        {{ x: {f(x)}, w: {f(w)}, d: "{d}" }}' for x, w, d in ls)
     return f'''// Generated by tools/brand.py: edit the parameters there, not this file.
 // The Matte glyph and wordmark (docs/brand.md), drawn from their geometry.
 
 import {{ Theme }} from "theme.slint";
 
-// The glyph: two arches, the outer in `color`, the inner in `accent`.
-// `size` is its side; it stands on its bottom edge.
+// The glyph: a cabochon in `color`, its highlight in `accent`.
+// `size` is the side of its square; the stone is centred in it.
 export component Glyph {{
     in property <length> size: 48px;
     in property <color> color: Theme.text;
@@ -191,8 +217,8 @@ export component Glyph {{
     width: root.size;
     height: root.size;
     for part[k] in [
-        {{ d: "{o}" }},
-        {{ d: "{i}" }},
+        {{ d: "{stone}" }},
+        {{ d: "{light}" }},
     ]: Path {{
         width: 100%;
         height: 100%;
@@ -236,6 +262,30 @@ export component Wordmark {{
         height: {f(DOT)} * root.u;
         border-radius: {f(DOT / 4)} * root.u;
         background: Theme.accent;
+    }}
+}}
+
+// The glyph and the wordmark side by side, the stone centred on the
+// x-height. `size` is the wordmark's x-height.
+export component Lockup {{
+    in property <length> size: 24px;
+    in property <color> color: Theme.text;
+    in property <color> accent: Theme.accent;
+    property <length> u: root.size / 24;
+    width: {f(wx + end + DOT)} * root.u;
+    height: {f(24 + ASCENDER)} * root.u;
+    Glyph {{
+        x: {f(gx)} * root.u;
+        y: {f(gy)} * root.u;
+        size: {f(48 * k)} * root.u;
+        color: root.color;
+        accent: root.accent;
+    }}
+    Wordmark {{
+        x: {f(wx)} * root.u;
+        y: 0;
+        size: root.size;
+        color: root.color;
     }}
 }}
 '''
