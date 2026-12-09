@@ -4,7 +4,7 @@ export BR2_DL_DIR := justfile_directory() / "dl"
 br := "make -C buildroot BR2_EXTERNAL=" + justfile_directory() / "external"
 run_dir := env_var_or_default("XDG_RUNTIME_DIR", "/tmp") / "tvos"
 
-# Compact output for coding agents: `just agent=1 <recipe>`, or TVOS_AGENT=1 in
+# Compact output for coding agents: `just agent=true <recipe>`, or TVOS_AGENT=true in
 # the environment. Builds, tests, images and boot tests then print a summary
 # (errors, failing tests, warnings) and keep their full output in a log: see
 # tools/agent-run.sh. Exported so that a recipe calling `just` keeps it.

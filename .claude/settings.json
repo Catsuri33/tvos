@@ -1,16 +1,16 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "env": {
-    "TVOS_AGENT": "1"
+    "TVOS_AGENT": "true"
   },
   "permissions": {
     "allow": [
       "Bash(just test)",
       "Bash(just build)",
-      "Bash(just agent=1 test)",
-      "Bash(just agent=1 build)",
+      "Bash(just agent=true test)",
+      "Bash(just agent=true build)",
       "Bash(just test -p:*)",
-      "Bash(just agent=1 test -p:*)",
+      "Bash(just agent=true test -p:*)",
       "Bash(tools/agent-run.sh log:*)"
     ],
     "deny": [
