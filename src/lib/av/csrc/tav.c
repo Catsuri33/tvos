@@ -1434,6 +1434,21 @@ static int plane_surface_drm(tav *t, const AVFrame *f, char *why, int whylen) {
 }
 
 #ifdef TAV_VAAPI
+#define DRM_FOURCC(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
+
+/* The picture's format from a surface exported a layer per plane: NV12
+ * (R8 + GR88) or P010 (R16 + GR1616); 0 for anything else. */
+static uint32_t composed_fourcc(const VADRMPRIMESurfaceDescriptor *d) {
+    if (d->num_layers != 2)
+        return 0;
+    uint32_t y = d->layers[0].drm_format, uv = d->layers[1].drm_format;
+    if (y == DRM_FOURCC('R', '8', ' ', ' ') && uv == DRM_FOURCC('G', 'R', '8', '8'))
+        return DRM_FOURCC('N', 'V', '1', '2');
+    if (y == DRM_FOURCC('R', '1', '6', ' ') && uv == DRM_FOURCC('G', 'R', '3', '2'))
+        return DRM_FOURCC('P', '0', '1', '0');
+    return 0;
+}
+
 /* The table index of the surface behind a VAAPI frame, exporting it as a
  * DMA-BUF the first time it is seen; <0 if it can't be. */
 static int plane_surface_va(tav *t, const AVFrame *f, char *why, int whylen) {
@@ -1446,16 +1461,47 @@ static int plane_surface_va(tav *t, const AVFrame *f, char *why, int whylen) {
     VADRMPRIMESurfaceDescriptor d;
     VAStatus st = vaExportSurfaceHandle(dpy, id, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
                                         VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_COMPOSED_LAYERS, &d);
+    int separate = 0;
+    if (st != VA_STATUS_SUCCESS) {
+        /* A layer per plane: all nvidia-vaapi-driver exports (decision
+         * 0046). Put back together into the picture's format below. */
+        st = vaExportSurfaceHandle(dpy, id, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
+                                   VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS, &d);
+        separate = 1;
+    }
     if (st != VA_STATUS_SUCCESS) {
         snprintf(why, whylen, "the driver can't export its surfaces (%s)", vaErrorStr(st));
         return -1;
     }
-    /* Composed: one layer, one format, its planes in one buffer (Intel)
-     * or one buffer each (Mesa's drivers may). */
-    int bad = d.num_objects < 1 || d.num_objects > 4 || d.num_layers != 1 || d.layers[0].num_planes < 1 ||
-              d.layers[0].num_planes > 4;
-    for (uint32_t p = 0; !bad && p < d.layers[0].num_planes; p++)
-        bad = d.layers[0].object_index[p] >= d.num_objects;
+    /* The picture as one layer: its format, and each plane's buffer,
+     * offset and pitch. Composed: one layer, its planes in one buffer
+     * (Intel) or one buffer each (Mesa's drivers may). Separate: one
+     * single-plane layer per plane. */
+    uint32_t fourcc = 0, nplanes = 0, obj[4] = {0}, off[4] = {0}, pitch[4] = {0};
+    int bad = d.num_objects < 1 || d.num_objects > 4;
+    if (!bad && !separate) {
+        bad = d.num_layers != 1 || d.layers[0].num_planes < 1 || d.layers[0].num_planes > 4;
+        if (!bad) {
+            fourcc = d.layers[0].drm_format;
+            nplanes = d.layers[0].num_planes;
+            for (uint32_t p = 0; p < nplanes; p++) {
+                obj[p] = d.layers[0].object_index[p];
+                off[p] = d.layers[0].offset[p];
+                pitch[p] = d.layers[0].pitch[p];
+            }
+        }
+    } else if (!bad) {
+        fourcc = composed_fourcc(&d);
+        bad = !fourcc || d.layers[0].num_planes != 1 || d.layers[1].num_planes != 1;
+        nplanes = 2;
+        for (uint32_t p = 0; !bad && p < nplanes; p++) {
+            obj[p] = d.layers[p].object_index[0];
+            off[p] = d.layers[p].offset[0];
+            pitch[p] = d.layers[p].pitch[0];
+        }
+    }
+    for (uint32_t p = 0; !bad && p < nplanes; p++)
+        bad = obj[p] >= d.num_objects;
     if (bad) {
         for (uint32_t i = 0; i < d.num_objects && i < 4; i++)
             close(d.objects[i].fd);
@@ -1468,19 +1514,19 @@ static int plane_surface_va(tav *t, const AVFrame *f, char *why, int whylen) {
         s->fd[p] = -1;
     s->width = d.width;
     s->height = d.height;
-    s->fourcc = d.layers[0].drm_format;
-    s->modifier = d.objects[0].drm_format_modifier;
-    s->planes = d.layers[0].num_planes;
+    s->fourcc = fourcc;
+    s->modifier = d.objects[obj[0]].drm_format_modifier;
+    s->planes = nplanes;
     for (uint32_t p = 0; p < s->planes; p++) {
-        s->fd[p] = d.objects[d.layers[0].object_index[p]].fd;
-        s->offset[p] = d.layers[0].offset[p];
-        s->pitch[p] = d.layers[0].pitch[p];
+        s->fd[p] = d.objects[obj[p]].fd;
+        s->offset[p] = off[p];
+        s->pitch[p] = pitch[p];
     }
     /* Buffers no plane uses (none expected) aren't kept. */
     for (uint32_t i = 0; i < d.num_objects; i++) {
         int used = 0;
         for (uint32_t p = 0; p < s->planes; p++)
-            used |= d.layers[0].object_index[p] == i;
+            used |= obj[p] == i;
         if (!used)
             close(d.objects[i].fd);
     }
