@@ -343,6 +343,11 @@ impl Shell {
         // The app that asked hears where it stopped (before what is known
         // of the title is dropped).
         let finished = self.player.state == Some(PlaybackState::Ended);
+        if !finished && self.sleep_timer == Some(SleepTimer::WhenEnds) {
+            // Stopped before its end: there is no "this" to wait for.
+            log::info!("sleep timer: playback stopped, off");
+            self.sleep_timer = None;
+        }
         let error = self.player.error.take();
         self.playback_ended(finished, error);
         self.services.player(PlayerCommand::Stop);
@@ -450,6 +455,10 @@ impl Shell {
                 self.player.state = Some(state);
                 if state == PlaybackState::Ended && self.nav.screen == Screen::Player {
                     self.stop_playback();
+                }
+                if state == PlaybackState::Ended {
+                    // "When this ends" (decision 0049).
+                    self.sleep_timer_title_ended();
                 }
             }
             PlayerEvent::Position { position_ms } => self.player.position_ms = position_ms,

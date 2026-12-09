@@ -3,15 +3,17 @@ import { QuickTileData, ChoiceRow, NotificationRow } from "types.slint";
 import { AppIcon, Icon, IconButton, OptionRow, QuickTile } from "@tvos/components.slint";
 
 // Side panel over the current screen. Opens with Menu or from Home's top bar.
-// The Audio output tile opens its list of devices in the panel itself.
+// The Audio output and Sleep timer tiles open their list in the panel itself.
 export component QuickSettingsPanel {
     in property <bool> open;
     in property <int> focus-index;
     in property <[QuickTileData]> tiles;
     // Focus indices after the tiles: power off, restart, sleep, settings.
-    in property <bool> audio-open;
-    in property <int> audio-focus;
-    in property <[ChoiceRow]> audio-options;
+    in property <bool> list-open;
+    // Its title: "Audio output" or "Sleep timer".
+    in property <string> list-title;
+    in property <int> list-focus;
+    in property <[ChoiceRow]> list-options;
     // Newest first. Focus: 0 = "Clear all", i + 1 = notification i.
     in property <[NotificationRow]> notifications;
     in property <int> notif-focus;
@@ -61,7 +63,7 @@ export component QuickSettingsPanel {
                     font-size: 24px;
                 }
             }
-            if !root.audio-open: GridLayout {
+            if !root.list-open: GridLayout {
                 spacing: 16px;
                 for t[i] in root.tiles: QuickTile {
                     row: floor(i / 2);
@@ -75,7 +77,7 @@ export component QuickSettingsPanel {
                     focused: root.open && root.focus-index == i;
                 }
             }
-            if root.audio-open: VerticalLayout {
+            if root.list-open: VerticalLayout {
                 spacing: 12px;
                 HorizontalLayout {
                     spacing: 8px;
@@ -88,24 +90,24 @@ export component QuickSettingsPanel {
                         color: Theme.text-2;
                     }
                     Text {
-                        text: "Audio output";
+                        text: root.list-title;
                         color: Theme.text;
                         font-family: Theme.ui-font;
                         font-size: 28px;
                         font-weight: 600;
                     }
                 }
-                for o[i] in root.audio-options: OptionRow {
+                for o[i] in root.list-options: OptionRow {
                     radio: true;
                     label: o.label;
                     description: o.description;
                     available: o.available;
                     selected: o.selected;
-                    focused: root.open && root.audio-focus == i;
+                    focused: root.open && root.list-focus == i;
                 }
             }
             // Notifications, between the tiles and the buttons.
-            if !root.audio-open: VerticalLayout {
+            if !root.list-open: VerticalLayout {
                 vertical-stretch: 1;
                 spacing: 16px;
                 HorizontalLayout {
@@ -218,11 +220,11 @@ export component QuickSettingsPanel {
                     }
                 }
             }
-            if root.audio-open: Rectangle { vertical-stretch: 1; }
+            if root.list-open: Rectangle { vertical-stretch: 1; }
             // Power off, restart and sleep on the left; Settings on the right.
             // The focused button's name shows above it.
             property <int> button: root.focus-index - root.tiles.length;
-            if !root.audio-open: VerticalLayout {
+            if !root.list-open: VerticalLayout {
                 vertical-stretch: 0;
                 spacing: 16px;
                 HorizontalLayout {

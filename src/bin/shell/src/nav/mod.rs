@@ -65,14 +65,16 @@ pub const TOP_QUICK: usize = 0;
 pub const TOP_SETTINGS: usize = 1;
 pub const TOP_COUNT: usize = 2;
 
-/// Quick settings layout: two tiles side by side, then a row of buttons:
-/// power off, restart and sleep on the left, Settings on the right.
+/// Quick settings layout: two tiles side by side, the sleep timer's under
+/// the first, then a row of buttons: power off, restart and sleep on the
+/// left, Settings on the right.
 pub const QS_NETWORK: usize = 0;
 pub const QS_AUDIO: usize = 1;
-pub const QS_POWER_OFF: usize = 2;
-pub const QS_RESTART: usize = 3;
-pub const QS_SLEEP: usize = 4;
-pub const QS_SETTINGS: usize = 5;
+pub const QS_TIMER: usize = 2;
+pub const QS_POWER_OFF: usize = 3;
+pub const QS_RESTART: usize = 4;
+pub const QS_SLEEP: usize = 5;
+pub const QS_SETTINGS: usize = 6;
 
 pub const ALL_APPS_COLUMNS: usize = 6;
 
@@ -113,6 +115,9 @@ pub enum DialogKind {
         from_home: bool,
         on_home: bool,
     },
+    /// The sleep timer's last minute (decision 0049): Keep watching or
+    /// Sleep now; it sleeps on its own at zero.
+    SleepSoon,
 }
 
 /// What was picked in an app tile's options.
@@ -128,6 +133,10 @@ pub enum AppChoice {
 /// nothing at the new rate, pressing OK blindly still gets the picture back.
 pub const CONFIRM_KEEP: usize = 0;
 pub const CONFIRM_REVERT: usize = 1;
+
+/// The sleep timer's dialog buttons: keeping on, the safe choice, first.
+pub const SLEEP_KEEP: usize = 0;
+pub const SLEEP_NOW: usize = 1;
 
 /// Power dialog buttons, safe choice first.
 pub const POWER_SLEEP: usize = 0;
@@ -156,6 +165,8 @@ pub struct Counts {
     /// Options of the quick settings' audio output list (`false` =
     /// unavailable), while it is open.
     pub quick_audio: Vec<bool>,
+    /// Choices of the sleep timer's list.
+    pub quick_timer: usize,
     /// Notifications in the history.
     pub notifications: usize,
     /// The player's buttons on screen, left to right.
@@ -214,6 +225,13 @@ pub enum Effect {
     QuickAudioOpen,
     /// Option `i` chosen in the quick settings' audio output list.
     QuickAudioChoose(usize),
+    /// OK on the Sleep timer tile: open its list.
+    QuickTimerOpen,
+    /// Choice `i` of the sleep timer's list.
+    QuickTimerChoose(usize),
+    /// Answer to "Going to sleep in N s": sleep now (true), or keep
+    /// watching (false: Back too, the timer is off).
+    SleepSoon(bool),
     /// "Clear all" in the quick settings' notifications.
     ClearNotifications,
     /// Play if paused, pause if playing (OK, the Play/Pause key).
@@ -278,6 +296,9 @@ pub struct Nav {
     /// The audio output list is open in quick settings, with this option
     /// focused.
     pub quick_audio: Option<usize>,
+    /// The sleep timer's list is open in quick settings, with this choice
+    /// focused.
+    pub quick_timer: Option<usize>,
     /// Focus is in the quick settings' notifications: 0 = "Clear all",
     /// i + 1 = notification i (newest first).
     pub quick_notif: Option<usize>,
@@ -320,6 +341,7 @@ impl Nav {
             all_apps: 0,
             quick: QS_NETWORK,
             quick_audio: None,
+            quick_timer: None,
             quick_notif: None,
             player_button: None,
             player_panel: false,
@@ -453,6 +475,7 @@ impl Nav {
         self.quick_open = true;
         self.quick = QS_NETWORK;
         self.quick_audio = None;
+        self.quick_timer = None;
         self.quick_notif = None;
     }
 
@@ -476,6 +499,21 @@ impl Nav {
     /// Open the audio output list in quick settings, focus on `focus`.
     pub fn open_quick_audio(&mut self, focus: usize) {
         self.quick_audio = Some(focus);
+    }
+
+    /// Open the sleep timer's list in quick settings, focus on `focus`.
+    pub fn open_quick_timer(&mut self, focus: usize) {
+        self.quick_timer = Some(focus);
+    }
+
+    /// "Going to sleep in N s", focus on Keep watching. Over whatever is
+    /// on screen; quick settings close.
+    pub fn open_sleep_soon(&mut self) {
+        self.quick_open = false;
+        self.dialog = Some(Dialog {
+            kind: DialogKind::SleepSoon,
+            focus: SLEEP_KEEP,
+        });
     }
 
     pub fn open_power_dialog(&mut self) {

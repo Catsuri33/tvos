@@ -38,7 +38,7 @@ impl Nav {
     pub(super) fn handle_dialog(&mut self, mut d: Dialog, action: Action) -> Vec<Effect> {
         let len = match d.kind {
             DialogKind::Power => POWER_COUNT,
-            DialogKind::ConfirmMode => 2,
+            DialogKind::ConfirmMode | DialogKind::SleepSoon => 2,
             DialogKind::AppOptions {
                 from_home: true, ..
             } => 3,
@@ -62,12 +62,17 @@ impl Nav {
                 self.dialog = None;
                 match d.kind {
                     DialogKind::ConfirmMode => vec![Effect::ConfirmMode(false)],
+                    DialogKind::SleepSoon => vec![Effect::SleepSoon(false)],
                     _ => vec![Effect::Moved],
                 }
             }
             Action::Ok if d.kind == DialogKind::ConfirmMode => {
                 self.dialog = None;
                 vec![Effect::ConfirmMode(d.focus == CONFIRM_KEEP)]
+            }
+            Action::Ok if d.kind == DialogKind::SleepSoon => {
+                self.dialog = None;
+                vec![Effect::SleepSoon(d.focus == SLEEP_NOW)]
             }
             Action::Ok if matches!(d.kind, DialogKind::AppOptions { .. }) => {
                 self.dialog = None;
@@ -134,13 +139,41 @@ impl Nav {
                 _ => vec![],
             };
         }
+        if let Some(f) = self.quick_timer {
+            return match action {
+                Action::Up | Action::Down => {
+                    let d = if action == Action::Up { -1 } else { 1 };
+                    match step(f, c.quick_timer, d) {
+                        Some(i) => {
+                            self.quick_timer = Some(i);
+                            vec![Effect::Moved]
+                        }
+                        None => vec![],
+                    }
+                }
+                Action::Ok if f < c.quick_timer => {
+                    self.quick_timer = None;
+                    vec![Effect::QuickTimerChoose(f)]
+                }
+                Action::Back | Action::Left => {
+                    self.quick_timer = None;
+                    vec![Effect::Moved]
+                }
+                Action::Menu => {
+                    self.quick_timer = None;
+                    self.quick_open = false;
+                    vec![Effect::Moved]
+                }
+                _ => vec![],
+            };
+        }
         // Between the tiles and the buttons: "Clear all", then the list.
         if let Some(f) = self.quick_notif {
             let n = c.notifications;
             return match action {
                 Action::Up if f == 0 => {
                     self.quick_notif = None;
-                    self.quick = QS_NETWORK;
+                    self.quick = QS_TIMER;
                     vec![Effect::Moved]
                 }
                 Action::Up => {
@@ -172,7 +205,8 @@ impl Nav {
         let q = self.quick;
         let into_list = c.notifications > 0;
         match action {
-            Action::Down if q < QS_POWER_OFF && into_list => {
+            // From the tiles of the last row (Audio has none under it).
+            Action::Down if (q == QS_AUDIO || q == QS_TIMER) && into_list => {
                 self.quick_notif = Some(0);
                 return vec![Effect::Moved];
             }
@@ -189,12 +223,14 @@ impl Nav {
             Action::Right if q == QS_NETWORK || (QS_POWER_OFF..QS_SETTINGS).contains(&q) => {
                 Some(q + 1)
             }
-            Action::Up if q >= QS_POWER_OFF => Some(if q == QS_SETTINGS {
-                QS_AUDIO
-            } else {
-                QS_NETWORK
-            }),
-            Action::Down if q == QS_NETWORK => Some(QS_POWER_OFF),
+            // Nothing beside the timer: Audio, above on the right.
+            Action::Right if q == QS_TIMER => Some(QS_AUDIO),
+            Action::Up if q >= QS_POWER_OFF => {
+                Some(if q == QS_SETTINGS { QS_AUDIO } else { QS_TIMER })
+            }
+            Action::Up if q == QS_TIMER => Some(QS_NETWORK),
+            Action::Down if q == QS_NETWORK => Some(QS_TIMER),
+            Action::Down if q == QS_TIMER => Some(QS_POWER_OFF),
             Action::Down if q == QS_AUDIO => Some(QS_SETTINGS),
             _ => None,
         };
@@ -213,6 +249,7 @@ impl Nav {
                     vec![Effect::OpenUri("settings:network")]
                 }
                 QS_AUDIO => vec![Effect::QuickAudioOpen],
+                QS_TIMER => vec![Effect::QuickTimerOpen],
                 QS_POWER_OFF => vec![Effect::Poweroff],
                 QS_RESTART => vec![Effect::Restart],
                 QS_SLEEP => {
