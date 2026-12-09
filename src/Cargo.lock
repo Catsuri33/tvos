@@ -5787,6 +5787,7 @@ name = "tvos-display"
 version = "0.2.0"
 dependencies = [
  "drm 0.15.0",
+ "drm-ffi",
  "libc",
  "log",
  "tvos-policy",

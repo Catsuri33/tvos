@@ -340,10 +340,11 @@ pub struct Details {
     pub subtitle_tracks: u32,
     /// Threads of the software decoder.
     pub decode_threads: u32,
-    /// The VA-API driver's description, when the GPU decodes.
+    /// What decodes in hardware: the VA-API driver's description, or
+    /// "V4L2 request API (hevc)" (the Raspberry Pis, decision 0045).
     pub hw_driver: String,
-    /// What the decoder hands out ("vaapi": frames in GPU memory) and,
-    /// for those, the format they are copied out in ("p010le").
+    /// What the decoder hands out ("vaapi", "drm_prime": frames in GPU
+    /// memory) and, for those, their own format ("p010le", "rpi4_10").
     pub frame_format: String,
     pub frame_sw_format: String,
     pub frames_decoded: u64,
@@ -414,7 +415,8 @@ pub const EXTERNAL: usize = 10000;
 /// How a source is opened.
 #[derive(Debug, Clone)]
 pub struct OpenOptions {
-    /// Decode video on the GPU (VA-API) when it can.
+    /// Decode video in hardware when it can: VA-API, or the Pis' V4L2
+    /// decoders (DRM-PRIME frames).
     pub hwaccel: bool,
     /// The demuxer ("hevc", "ac3"), when the bytes don't say; None probes.
     pub format: Option<String>,

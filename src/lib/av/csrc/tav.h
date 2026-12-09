@@ -35,7 +35,7 @@ struct tav_info {
     int width, height;   /* 0 without video */
     int fps_num, fps_den;
     int transfer; /* 0 SDR, 1 PQ (HDR10), 2 HLG */
-    int hw;       /* video decoded by the GPU (VA-API) */
+    int hw;       /* video decoded in hardware (VA-API, or the Pis' V4L2 decoders) */
     int audio_channels, audio_rate;
     char video_codec[32], audio_codec[32], audio_lang[16], title[256];
     /* Details for the player's information panel. */
@@ -50,8 +50,8 @@ struct tav_info {
     char audio_sample_format[16];
     int audio_tracks, subtitle_tracks;
     int decode_threads;      /* software decoding threads */
-    char hw_driver[160];     /* VA-API driver vendor string, if on the GPU */
-    char frame_format[32];   /* what the decoder hands out: "vaapi", "yuv420p" */
+    char hw_driver[160];     /* VA-API driver vendor string, or "V4L2 request API (hevc)" */
+    char frame_format[32];   /* what the decoder hands out: "vaapi", "drm_prime", "yuv420p" */
     char frame_sw_format[32];/* frames copied from the GPU are in this format */
     int64_t frames_decoded, gpu_frames;
     char tone_map[64];       /* how HDR is tone-mapped: "Natural · PQ peak 1000 nits"; "" for SDR */
@@ -148,7 +148,7 @@ struct tav_open_opts {
     const char *hw_device;
 };
 
-/* `hwaccel`: decode video on the GPU (VA-API) when it can. */
+/* `hwaccel`: decode video in hardware when it can (VA-API, else DRM-PRIME). */
 /* `io` (may be NULL): read the title through it, not from `url`; it must
  * outlive the tav. */
 tav *tav_open(const char *url, const struct tav_io *io, int hwaccel, char *err, int errlen);

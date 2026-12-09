@@ -804,13 +804,15 @@ impl Session {
                 bitrate_kbps: kbps(d.video_bitrate),
                 gpu: i.hw,
                 gpu_driver: d.hw_driver.clone(),
-                kernel_driver: if i.hw {
+                // The render node's driver decodes with VA-API; the Pis'
+                // V4L2 decoders (decision 0045) are named by `gpu_driver`.
+                kernel_driver: if i.hw && !d.hw_driver.starts_with("V4L2") {
                     gpu_kernel_driver()
                 } else {
                     String::new()
                 },
                 threads: d.decode_threads,
-                frame_format: if d.frame_format == "vaapi" {
+                frame_format: if d.frame_format == "vaapi" || d.frame_format == "drm_prime" {
                     d.frame_sw_format.clone()
                 } else {
                     d.frame_format.clone()

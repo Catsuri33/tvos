@@ -471,6 +471,14 @@ impl Kms {
                         // The next frame goes another way: all of the UI.
                         v.fresh = true;
                     }
+                    if let Some(why) = v.take_gl_refused() {
+                        // Pixels from the player, as when no plane takes
+                        // its frames and the GPU can't either.
+                        self.planes_refused.set(true);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            with_shell(|s| s.video_planes_refused(why));
+                        });
+                    }
                 }
                 if shown {
                     *scanned_out = true;

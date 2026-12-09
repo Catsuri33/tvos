@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 drm.workspace = true
+drm-ffi.workspace = true
 libc.workspace = true
 log.workspace = true
 tvos-policy.workspace = true

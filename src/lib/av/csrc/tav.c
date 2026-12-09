@@ -6,8 +6,8 @@
  * FFmpeg's ABI (the image has 6.1, desktops have newer) and of bindgen.
  *
  * What lives here is mechanics only: demux, decode (VA-API when the GPU
- * has it, software otherwise), scale to the screen, convert audio, ALSA
- * writes. Every decision (which stream, which device, when a frame is
+ * has it, the SoC's V4L2 decoders on the Raspberry Pis, software
+ * otherwise), scale to the screen, convert audio, ALSA writes. Every decision (which stream, which device, when a frame is
  * shown, A/V sync) is made in Rust.
  */
 #include "tav.h"
@@ -19,6 +19,7 @@
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_drm.h>
 #include <unistd.h>
 #ifdef TAV_VAAPI
 #include <libavutil/hwcontext_vaapi.h>
@@ -34,6 +35,7 @@ typedef unsigned int VASurfaceID;
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <math.h>
 #include <libavutil/pixdesc.h>
 #include <stdarg.h>
@@ -129,8 +131,9 @@ struct tav {
     AVFrame *vlast;
     /* Frames on a display plane (tav_video_plane): the decoder's surfaces
      * as DMA-BUFs (exported once each, for the pool `gpool`), and the
-     * frames kept alive while the screen may show them. */
-    VASurfaceID gid[TAV_MAX_SURFACES];
+     * frames kept alive while the screen may show them. Each is known by
+     * its VA surface, or (DRM-PRIME) the fd of its first buffer. */
+    uintptr_t gid[TAV_MAX_SURFACES];
     tav_surface gsurf[TAV_MAX_SURFACES];
     int ngsurf;
     /* The pool the table is for: a reference, so that it can't be freed
@@ -210,14 +213,28 @@ static void err_str(int e, char *err, int len) {
 
 static void vpp_free(tav *t);
 
+/* A frame decoded in hardware: a VA-API surface, or DMA-BUFs (DRM-PRIME:
+ * the Raspberry Pis' V4L2 request decoders, decision 0045). */
+static int hw_frame(const AVFrame *f) {
+    return f->format == AV_PIX_FMT_VAAPI || f->format == AV_PIX_FMT_DRM_PRIME;
+}
+
 static enum AVPixelFormat get_hw_format(AVCodecContext *ctx, const enum AVPixelFormat *fmts) {
-    for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++)
-        if (*p == AV_PIX_FMT_VAAPI)
-            return *p;
-    /* The GPU can't decode this one: let FFmpeg fall back to software. */
     struct tav *t = ctx->opaque;
+    enum AVHWDeviceType type = ((AVHWDeviceContext *)t->hw->data)->type;
+    enum AVPixelFormat want = type == AV_HWDEVICE_TYPE_DRM ? AV_PIX_FMT_DRM_PRIME : AV_PIX_FMT_VAAPI;
+    for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++)
+        if (*p == want)
+            return *p;
+    /* The hardware can't decode this one: let FFmpeg fall back to
+     * software (the first format that isn't a hardware one). */
     t->hw_active = 0;
-    return fmts[0] == AV_PIX_FMT_VAAPI ? fmts[1] : fmts[0];
+    for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++) {
+        const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(*p);
+        if (d && !(d->flags & AV_PIX_FMT_FLAG_HWACCEL))
+            return *p;
+    }
+    return fmts[0];
 }
 
 static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwaccel, const char *hw_device) {
@@ -235,7 +252,11 @@ static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwacce
     c->opaque = t;
     if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
         c->thread_count = 0; /* as many as there are cores */
-        if (hwaccel && av_hwdevice_ctx_create(&t->hw, AV_HWDEVICE_TYPE_VAAPI, hw_device, NULL, 0) == 0) {
+        /* VA-API (the PC GPUs), else a DRM device for decoders that give
+         * DMA-BUFs (the Pis' V4L2 request decoders find their own V4L2
+         * device; FFmpeg without them decodes in software). */
+        if (hwaccel && (av_hwdevice_ctx_create(&t->hw, AV_HWDEVICE_TYPE_VAAPI, hw_device, NULL, 0) == 0 ||
+                        av_hwdevice_ctx_create(&t->hw, AV_HWDEVICE_TYPE_DRM, hw_device, NULL, 0) == 0)) {
             c->hw_device_ctx = av_buffer_ref(t->hw);
             c->get_format = get_hw_format;
             /* Room in the surface pool for the last frame (vlast) and for
@@ -425,7 +446,9 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
     }
     t->vpts_us = t->apts_us = AV_NOPTS_VALUE;
     t->last_format = t->last_sw_format = AV_PIX_FMT_NONE;
-    if (t->hw) {
+    if (t->hw && ((AVHWDeviceContext *)t->hw->data)->type == AV_HWDEVICE_TYPE_DRM) {
+        snprintf(t->hw_driver, sizeof t->hw_driver, "V4L2 request API (%s)", t->vdec->codec->name);
+    } else if (t->hw) {
         /* Which VA-API driver (and so which GPU) decodes: libva's own
          * description, asked at run time so libva stays optional. */
         AVHWDeviceContext *dev = (AVHWDeviceContext *)t->hw->data;
@@ -737,7 +760,8 @@ void tav_info(tav *t, struct tav_info *i) {
         snprintf(i->range, sizeof i->range, "%s", p->color_range == AVCOL_RANGE_JPEG ? "full" : p->color_range == AVCOL_RANGE_MPEG ? "limited" : "");
         i->video_bitrate = p->bit_rate;
         i->decode_threads = t->vdec ? t->vdec->thread_count : 0;
-        i->hw = t->hw_active && (t->frames_decoded == 0 || t->last_format == AV_PIX_FMT_VAAPI);
+        i->hw = t->hw_active && (t->frames_decoded == 0 || t->last_format == AV_PIX_FMT_VAAPI ||
+                                 t->last_format == AV_PIX_FMT_DRM_PRIME);
         snprintf(i->hw_driver, sizeof i->hw_driver, "%s", i->hw ? t->hw_driver : "");
         n = t->last_format != AV_PIX_FMT_NONE ? av_get_pix_fmt_name(t->last_format) : NULL;
         snprintf(i->frame_format, sizeof i->frame_format, "%s", n ? n : "");
@@ -935,7 +959,7 @@ int tav_next(tav *t, int64_t *pts_us) {
                 av_frame_unref(t->vlast);
                 t->frames_decoded++;
                 t->last_format = t->frame->format;
-                t->gpu_frames += t->frame->format == AV_PIX_FMT_VAAPI;
+                t->gpu_frames += hw_frame(t->frame);
                 /* GPU frames stay on the GPU until shown (tav_video). */
                 av_frame_move_ref(t->vlast, t->frame);
                 if (t->synth)
@@ -1003,13 +1027,15 @@ int tav_next(tav *t, int64_t *pts_us) {
  * reusing its buffers while the size and format stay the same. */
 static AVFrame *shown_frame(tav *t) {
     AVFrame *f = t->vlast;
-    if (f->format != AV_PIX_FMT_VAAPI)
+    if (!hw_frame(f))
         return f;
     /* Map the surface and copy it out with streaming loads: GPU memory is
      * mapped uncached, where plain copies crawl. A 4K 10-bit frame on i915
      * (Tiger Lake): 19 ms through av_hwframe_transfer_data (the driver
-     * copies it first), 13 ms this way, most of it the mapping. */
-    AVFrame *map = av_frame_alloc();
+     * copies it first), 13 ms this way, most of it the mapping.
+     * DRM-PRIME frames (the Pis' decoders) are in Broadcom's SAND layout:
+     * only FFmpeg's copy turns them into planar YUV (8 or 10-bit). */
+    AVFrame *map = f->format == AV_PIX_FMT_VAAPI ? av_frame_alloc() : NULL;
     if (map) {
         map->format = ((AVHWFramesContext *)f->hw_frames_ctx->data)->sw_format;
         /* Direct: the surface itself (no copy by the driver first). */
@@ -1335,27 +1361,87 @@ static void fit_picture(const tav *t, const AVFrame *f, int *x0, int *y0, int *w
 
 /* ------------------------------------------------- display planes ---- */
 
-#ifdef TAV_VAAPI
-/* The table index of the surface behind a VAAPI frame, exporting it as a
- * DMA-BUF the first time it is seen; <0 if it can't be. A new surface pool
- * (the decoder started again: new size, new stream) empties the table. */
-static int plane_surface(tav *t, const AVFrame *f, char *why, int whylen) {
-    AVHWFramesContext *fc = (AVHWFramesContext *)f->hw_frames_ctx->data;
+/* The table index of the surface known as `id` in the pool of `f`; -1 if
+ * it isn't in the table yet (there is room for it), -2 if it can't be. A
+ * new surface pool (the decoder started again: new size, new stream)
+ * empties the table. */
+static int known_surface(tav *t, const AVFrame *f, uintptr_t id, char *why, int whylen) {
     if (!t->gpool || t->gpool->data != f->hw_frames_ctx->data) {
         gsurf_clear(t);
         if (!(t->gpool = av_buffer_ref(f->hw_frames_ctx))) {
             snprintf(why, whylen, "out of memory");
-            return -1;
+            return -2;
         }
     }
-    VASurfaceID id = (VASurfaceID)(uintptr_t)f->data[3];
     for (int i = 0; i < t->ngsurf; i++)
         if (t->gid[i] == id)
             return i;
     if (t->ngsurf == TAV_MAX_SURFACES) {
         snprintf(why, whylen, "more than %d decoder surfaces", TAV_MAX_SURFACES);
+        return -2;
+    }
+    return -1;
+}
+
+/* The table index of the surface behind a DRM-PRIME frame (the Pis'
+ * decoders: its DMA-BUFs dup'ed the first time it is seen, NV12 or P030
+ * in Broadcom's SAND128 layout, as the modifier says); <0 if it can't be. */
+static int plane_surface_drm(tav *t, const AVFrame *f, char *why, int whylen) {
+    const AVDRMFrameDescriptor *d = (const AVDRMFrameDescriptor *)f->data[0];
+    if (!d || d->nb_objects < 1 || d->nb_objects > 4 || d->nb_layers != 1 || d->layers[0].nb_planes < 1 ||
+        d->layers[0].nb_planes > 4) {
+        snprintf(why, whylen, "frames in %d buffers, %d layers", d ? d->nb_objects : 0, d ? d->nb_layers : 0);
         return -1;
     }
+    const AVDRMLayerDescriptor *l = &d->layers[0];
+    for (int p = 0; p < l->nb_planes; p++)
+        if (l->planes[p].object_index < 0 || l->planes[p].object_index >= d->nb_objects) {
+            snprintf(why, whylen, "a plane outside the frame's buffers");
+            return -1;
+        }
+    uintptr_t id = (uintptr_t)d->objects[0].fd;
+    int i = known_surface(t, f, id, why, whylen);
+    if (i != -1)
+        return i < 0 ? -1 : i;
+    tav_surface *s = &t->gsurf[t->ngsurf];
+    memset(s, 0, sizeof *s);
+    for (int p = 0; p < 4; p++)
+        s->fd[p] = -1;
+    /* The surface's whole size, as a VA surface's: the frame's own may be
+     * cropped. */
+    const AVHWFramesContext *fc = (const AVHWFramesContext *)f->hw_frames_ctx->data;
+    s->width = fc->width;
+    s->height = fc->height;
+    s->fourcc = l->format;
+    s->modifier = d->objects[l->planes[0].object_index].format_modifier;
+    s->planes = l->nb_planes;
+    /* One fd of ours per buffer (FFmpeg keeps its own): planes of one
+     * buffer share it. */
+    int mine[4] = {-1, -1, -1, -1};
+    for (int p = 0; p < l->nb_planes; p++) {
+        int o = l->planes[p].object_index;
+        if (mine[o] < 0 && (mine[o] = fcntl(d->objects[o].fd, F_DUPFD_CLOEXEC, 3)) < 0) {
+            surface_close(s);
+            snprintf(why, whylen, "can't keep the decoder's buffers");
+            return -1;
+        }
+        s->fd[p] = mine[o];
+        s->offset[p] = (uint32_t)l->planes[p].offset;
+        s->pitch[p] = (uint32_t)l->planes[p].pitch;
+    }
+    t->gid[t->ngsurf] = id;
+    return t->ngsurf++;
+}
+
+#ifdef TAV_VAAPI
+/* The table index of the surface behind a VAAPI frame, exporting it as a
+ * DMA-BUF the first time it is seen; <0 if it can't be. */
+static int plane_surface_va(tav *t, const AVFrame *f, char *why, int whylen) {
+    AVHWFramesContext *fc = (AVHWFramesContext *)f->hw_frames_ctx->data;
+    VASurfaceID id = (VASurfaceID)(uintptr_t)f->data[3];
+    int known = known_surface(t, f, id, why, whylen);
+    if (known != -1)
+        return known < 0 ? -1 : known;
     VADisplay dpy = ((AVVAAPIDeviceContext *)fc->device_ctx->hwctx)->display;
     VADRMPRIMESurfaceDescriptor d;
     VAStatus st = vaExportSurfaceHandle(dpy, id, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
@@ -1402,6 +1488,26 @@ static int plane_surface(tav *t, const AVFrame *f, char *why, int whylen) {
     return t->ngsurf++;
 }
 #endif
+
+/* The table index of the surface behind a hardware frame; <0 if it can't
+ * go on a plane (`why`). */
+static int plane_surface(tav *t, const AVFrame *f, char *why, int whylen) {
+    if (f->format == AV_PIX_FMT_DRM_PRIME)
+        return plane_surface_drm(t, f, why, whylen);
+#ifdef TAV_VAAPI
+    return plane_surface_va(t, f, why, whylen);
+#else
+    snprintf(why, whylen, "built without VA-API");
+    return -1;
+#endif
+}
+
+/* The shell's shader can tone-map these frames: it imports their planes
+ * one by one (NV12, P010 in a linear or GPU layout), which the Pis'
+ * SAND frames aren't: those are tone-mapped by the CPU. */
+static int shell_can_tone_map(const tav *t, const AVFrame *f) {
+    return t->shell_tone_map && !t->out_transfer && f->format == AV_PIX_FMT_VAAPI;
+}
 
 /* ------------------------------------------ tone mapping on the GPU ---- */
 
@@ -1650,7 +1756,10 @@ fail:
 /* HDR frame `f` for an SDR screen: 0 if the GPU tone-maps it (so it can go
  * on a plane), else 1 and why the CPU must. */
 static int gpu_tone_blocker(tav *t, const AVFrame *f, int transfer, char *why, int whylen) {
-    (void)f;
+    if (f->format != AV_PIX_FMT_VAAPI) {
+        snprintf(why, whylen, "HDR tone-mapped by the CPU (the decoder can't)");
+        return 1;
+    }
     if (transfer != TONE_PQ) {
         snprintf(why, whylen, "HLG tone-mapped by the CPU");
         return 1;
@@ -1680,22 +1789,23 @@ void tav_set_shell_tone_map(tav *t, int on) { t->shell_tone_map = on; }
 
 int tav_plane_blocker(tav *t, char *why, int whylen) {
     const AVFrame *f = t->vlast;
-#ifndef TAV_VAAPI
-    (void)f;
-    snprintf(why, whylen, "built without VA-API");
-    return 1;
-#endif
-    if (f->format != AV_PIX_FMT_VAAPI || !f->hw_frames_ctx) {
+    if (!hw_frame(f) || !f->hw_frames_ctx) {
         snprintf(why, whylen, "decoded in software");
         return 1;
     }
+#ifndef TAV_VAAPI
+    if (f->format == AV_PIX_FMT_VAAPI) {
+        snprintf(why, whylen, "built without VA-API");
+        return 1;
+    }
+#endif
     int transfer = frame_transfer(t, f);
     if (transfer && transfer != t->out_transfer) {
         /* The GPU's video processing first (its frames can go on a
          * plane); else the shell's shader, on an SDR screen. */
         if (gpu_tone_blocker(t, f, transfer, why, whylen) == 0)
             return 0;
-        if (t->shell_tone_map && !t->out_transfer) {
+        if (shell_can_tone_map(t, f)) {
             why[0] = 0;
             return 0;
         }
@@ -1717,10 +1827,6 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
         return AVERROR(EINVAL);
     if (tav_plane_blocker(t, why, whylen))
         return 0;
-#ifndef TAV_VAAPI
-    (void)pf;
-    return 0;
-#else
     int transfer = frame_transfer(t, f);
     /* HDR for an SDR screen: tone-mapped by the GPU into a surface of its
      * own, which goes on the plane instead (NV12, BT.709). */
@@ -1732,10 +1838,15 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
     if (transfer && transfer != t->out_transfer) {
         peak = content_peak(t, f);
         char vwhy[96];
-        if (gpu_tone_blocker(t, f, transfer, vwhy, sizeof vwhy) == 0 &&
-            (mapped = vpp_tone_map(t, f, peak, vwhy, sizeof vwhy)))
+        if (gpu_tone_blocker(t, f, transfer, vwhy, sizeof vwhy) == 0
+#ifdef TAV_VAAPI
+            && (mapped = vpp_tone_map(t, f, peak, vwhy, sizeof vwhy))
+#else
+            && 0
+#endif
+        )
             f = mapped;
-        else if (t->shell_tone_map && !t->out_transfer)
+        else if (shell_can_tone_map(t, f))
             to_shell = 1;
         else {
             snprintf(why, whylen, "%s", vwhy);
@@ -1747,9 +1858,14 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
         av_frame_free(&mapped);
         return 0;
     }
-    /* Decoding (and tone mapping) is done before the screen reads it. */
-    VADisplay dpy = ((AVVAAPIDeviceContext *)((AVHWFramesContext *)f->hw_frames_ctx->data)->device_ctx->hwctx)->display;
-    vaSyncSurface(dpy, t->gid[i]);
+#ifdef TAV_VAAPI
+    /* Decoding (and tone mapping) is done before the screen reads it (a
+     * DRM-PRIME frame is done when the decoder hands it out). */
+    if (f->format == AV_PIX_FMT_VAAPI) {
+        VADisplay dpy = ((AVVAAPIDeviceContext *)((AVHWFramesContext *)f->hw_frames_ctx->data)->device_ctx->hwctx)->display;
+        vaSyncSurface(dpy, (VASurfaceID)t->gid[i]);
+    }
+#endif
     if (!t->held[hold] && !(t->held[hold] = av_frame_alloc())) {
         av_frame_free(&mapped);
         return AVERROR(ENOMEM);
@@ -1800,7 +1916,6 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
          * converted while the TV was still in SDR). */
         t->tone_desc[0] = 0;
     return 1;
-#endif
 }
 
 /* ------------------------------------------- subtitles as a layer ---- */

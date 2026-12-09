@@ -98,6 +98,9 @@ pub struct VideoLayer {
     gl_gen: u64,
     gl_pixels: Option<(usize, i64)>,
     gl_subs: Option<SubtitleLayer>,
+    /// The GPU can't draw the player's surfaces (why): the player is to
+    /// send pixels ([`Self::take_gl_refused`]).
+    gl_refused: Option<String>,
 }
 
 /// A kind of picture the display took on its video plane: format, table
@@ -208,6 +211,7 @@ impl VideoLayer {
             gl_gen: u64::MAX,
             gl_pixels: None,
             gl_subs: None,
+            gl_refused: None,
         })
     }
 
@@ -290,7 +294,10 @@ impl VideoLayer {
         }
         let f = self.ring.plane_frame(slot);
         let i = f.surface as usize;
-        self.gl_surface(c, i)?;
+        if let Err(e) = self.gl_surface(c, i) {
+            self.gl_refused.get_or_insert_with(|| e.clone());
+            return Err(e);
+        }
         let draw = YuvDraw {
             src: f.src,
             dst: f.dst,
@@ -372,6 +379,14 @@ impl VideoLayer {
         let s = *table
             .get(i)
             .ok_or_else(|| format!("surface {i} isn't in the player's table"))?;
+        if s.modifier >> 56 == MOD_VENDOR_BROADCOM {
+            // The Pis' decoders (decision 0045): a plane shows these, the
+            // shader's plane-by-plane import can't read them.
+            return Err(format!(
+                "the GPU can't draw {} in Broadcom's SAND layout",
+                fourcc_name(s.fourcc)
+            ));
+        }
         if s.planes < 2 {
             return Err(format!("{} in {} plane", fourcc_name(s.fourcc), s.planes));
         }
@@ -389,6 +404,12 @@ impl VideoLayer {
         )?;
         self.gl_surfaces[i] = Some(surface);
         Ok(())
+    }
+
+    /// Why the GPU can't draw the player's surfaces, once: the player is
+    /// then asked for pixels, as when the display refuses its plane.
+    pub fn take_gl_refused(&mut self) -> Option<String> {
+        self.gl_refused.take()
     }
 
     /// The GPU's frame with this one is on screen: the plane frames before
@@ -810,6 +831,9 @@ impl VideoLayer {
         }
     }
 }
+
+/// DRM_FORMAT_MOD_VENDOR_BROADCOM: the top byte of a SAND modifier.
+const MOD_VENDOR_BROADCOM: u64 = 0x07;
 
 /// A premultiplied SDR UI pixel for the UI plane: ARGB8888.
 fn argb(p: &PremultipliedRgbaColor) -> u32 {

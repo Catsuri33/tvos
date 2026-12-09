@@ -8,12 +8,12 @@
 //! Nothing of the picture passes through the CPU.
 
 use super::{enum_value, find_prop, prop_value, Card};
-use drm::buffer::{DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
+use drm::buffer::Handle as BufferHandle;
 use drm::control::{
     atomic::AtomicModeReq, crtc, framebuffer, plane, property, Device as ControlDevice, FbCmd2Flags,
 };
 use std::io;
-use std::os::fd::BorrowedFd;
+use std::os::fd::{AsFd, BorrowedFd};
 
 const NV12: u32 = u32::from_le_bytes(*b"NV12");
 const ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
@@ -275,39 +275,11 @@ impl VideoFb {
     }
 }
 
-struct Planar<'a> {
-    d: &'a Dmabuf,
-    /// Each plane's buffer handle.
-    gem: [Option<BufferHandle>; 4],
-    format: DrmFourcc,
-}
-
-impl PlanarBuffer for Planar<'_> {
-    fn size(&self) -> (u32, u32) {
-        (self.d.width, self.d.height)
-    }
-    fn format(&self) -> DrmFourcc {
-        self.format
-    }
-    fn modifier(&self) -> Option<DrmModifier> {
-        (self.d.modifier != MOD_INVALID).then(|| DrmModifier::from(self.d.modifier))
-    }
-    fn pitches(&self) -> [u32; 4] {
-        self.d.pitches
-    }
-    fn handles(&self) -> [Option<BufferHandle>; 4] {
-        self.gem
-    }
-    fn offsets(&self) -> [u32; 4] {
-        self.d.offsets
-    }
-}
-
 /// A framebuffer of the DMA-BUFs `fds` (one per plane of `d`, planes of
-/// one buffer giving the same buffer).
+/// one buffer giving the same buffer). By its fourcc as it is: the
+/// Raspberry Pis' 10-bit frames are P030 (in Broadcom's SAND layout,
+/// decision 0045), which drm-fourcc doesn't name.
 pub(super) fn import(card: &Card, fds: &[BorrowedFd<'_>], d: &Dmabuf) -> io::Result<VideoFb> {
-    let format = DrmFourcc::try_from(d.fourcc)
-        .map_err(|_| io::Error::other(format!("unknown DRM format {:#x}", d.fourcc)))?;
     let n = d.planes as usize;
     if n == 0 || n > 4 || fds.len() < n {
         return Err(io::Error::other("bad plane count"));
@@ -325,13 +297,32 @@ pub(super) fn import(card: &Card, fds: &[BorrowedFd<'_>], d: &Dmabuf) -> io::Res
         }
     }
     let fb = result.and_then(|()| {
-        let p = Planar { d, gem, format };
-        let flags = if d.modifier != MOD_INVALID {
-            FbCmd2Flags::MODIFIERS
-        } else {
-            FbCmd2Flags::empty()
-        };
-        card.add_planar_framebuffer(&p, flags)
+        let with_modifier = d.modifier != MOD_INVALID;
+        let handles = gem.map(|h| h.map_or(0, u32::from));
+        let modifier = std::array::from_fn(|i| {
+            if with_modifier && i < n {
+                d.modifier
+            } else {
+                0
+            }
+        });
+        let cmd = drm_ffi::mode::add_fb2(
+            card.as_fd(),
+            d.width,
+            d.height,
+            d.fourcc,
+            &handles,
+            &d.pitches,
+            &d.offsets,
+            &modifier,
+            if with_modifier {
+                FbCmd2Flags::MODIFIERS.bits()
+            } else {
+                0
+            },
+        )?;
+        drm::control::from_u32::<framebuffer::Handle>(cmd.fb_id)
+            .ok_or_else(|| io::Error::other("the driver gave framebuffer 0"))
     });
     // The framebuffer holds the memory now. The handles go at once (each
     // once): a buffer imported twice gets the same handle, which closing
