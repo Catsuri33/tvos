@@ -315,7 +315,7 @@ impl Settings {
         let r = rows.info(
             "Source",
             match a.source {
-                AppSource::System => "Comes with TV OS",
+                AppSource::System => "Comes with Matte",
                 AppSource::Installed => "Installed",
                 AppSource::Sandboxed => "Signed, sandboxed",
             },
@@ -390,7 +390,7 @@ impl Settings {
         let r = rows.info("Cache", size(|u| u.cache));
         r.busy = usage.is_none();
         r.description =
-            "What the app can fetch again. TV OS empties it by itself when space runs short."
+            "What the app can fetch again. Matte empties it by itself when space runs short."
                 .into();
         rows.info("Total", size(Usage::total));
 

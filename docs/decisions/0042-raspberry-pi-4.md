@@ -1,6 +1,6 @@
 # 0042: Raspberry Pi 4, on Raspberry Pi's kernel
 
-**Decision.** TV OS has a `rpi4` board: the Raspberry Pi 4 Model B, Pi 400
+**Decision.** Matte has a `rpi4` board: the Raspberry Pi 4 Model B, Pi 400
 and Compute Module 4, 64-bit. Its kernel is Raspberry Pi's fork
 (`raspberrypi/linux`), branch `rpi-7.3.y`, pinned to a commit, not
 mainline. The goal is hardware video decoding on the Pi; this decision

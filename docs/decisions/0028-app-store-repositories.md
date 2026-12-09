@@ -1,6 +1,6 @@
 # 0028: The app store and its repositories
 
-**Decision.** TV OS gets a system app, the App Store (`tvos.store`), that
+**Decision.** Matte gets a system app, the App Store (`tvos.store`), that
 installs apps from *repositories*. A repository is one static TOML file,
 `tvos-repo.toml`, that lists apps; each app points to a GitHub repository
 and is installed from that repository's latest release. This decision is

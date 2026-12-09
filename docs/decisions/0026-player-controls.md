@@ -1,14 +1,14 @@
 # 0026: The player's controls
 
 **Decision.** The player's controls follow the layout of the design
-mockups (`atv-player*.jpg`, December 2026) in TV OS's own look:
+mockups (`atv-player*.jpg`, December 2026) in Matte's own look:
 
 - **Bottom left**: badges (picture size 4K/HD/SD, HDR10 or HLG, the sound
   of the audio track in use: Dolby Atmos, DTS:X, 5.1, 7.1), then the title
   and its subtitle.
 - **Bottom right, on the title's line**: round buttons, in this order:
   About (i), Subtitles, Audio, Chapters, Info (•••). Focused, a button is
-  white (as every button on TV OS).
+  white (as every button on Matte).
 - **Under them**: the progress bar across the screen, cut into chapters
   (6 px apart), the playhead a white line; the time played under the
   playhead (with a pause sign when paused), "Ends at 16:15" and the time

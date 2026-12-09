@@ -1,6 +1,6 @@
 [package]
 name = "tvos-api"
-description = "Varlink for TV OS's system APIs (decision 0039): the wire protocol with fd passing and hard bounds, and the interfaces' types"
+description = "Varlink for Matte's system APIs (decision 0039): the wire protocol with fd passing and hard bounds, and the interfaces' types"
 version.workspace = true
 publish.workspace = true
 edition.workspace = true

@@ -1,4 +1,4 @@
-# TV OS kernel for QEMU x86_64, on top of board/common/linux.fragment;
+# Matte kernel for QEMU x86_64, on top of board/common/linux.fragment;
 # built-in firmware from firmware.list. `tools/kernel-config.sh qemu
 # <kernel-src>` regenerates linux.config.
 

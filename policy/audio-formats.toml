@@ -1,4 +1,4 @@
-# Audio formats TV OS will output.
+# Audio formats Matte will output.
 #
 # Passthrough: compressed bitstreams sent untouched to the AV receiver over
 # HDMI (IEC 61937). A format is passed through only if it is listed here AND

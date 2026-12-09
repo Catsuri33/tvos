@@ -93,7 +93,7 @@ qemu = subprocess.Popen([
 try:
     check(not wait_serial("Kernel panic", 8) and qemu.poll() is None, "no kernel panic (root found on the USB stick)")
     if not DEV:
-        check(wait_serial("init info: TV OS init", 30), "tvos-init runs from the squashfs root on the stick")
+        check(wait_serial("init info: Matte init", 30), "tvos-init runs from the squashfs root on the stick")
         check(wait_serial("netd info: eth0: 10.0.2.15", 30), "netd configured the Intel e1000e NIC over DHCP")
         check(wait_serial('system disks ["sda"]', 10), "devd treats the boot stick as the system disk")
         check(wait_serial("no DRM device with a connected output", 10), "shell reports the missing GPU")
@@ -149,7 +149,7 @@ if DEV:
           "PAT enabled (write-combined display buffers)")
     check("eth0: 10.0.2.15" in cat(f"/log/{latest}/netd.log"), "netd.log saved")
     check("no DRM device" in cat(f"/log/{latest}/shell.log"), "shell.log saved, with why it couldn't start")
-    check("TV OS init" in cat(f"/log/{latest}/init.log") or "development build" in cat(f"/log/{latest}/init.log"),
+    check("Matte init" in cat(f"/log/{latest}/init.log") or "development build" in cat(f"/log/{latest}/init.log"),
           "init.log saved")
 
 print(f"\n{len(failures)} failure(s); logs in {OUT}")

@@ -112,7 +112,7 @@ impl Endpoint {
     pub fn parse(s: &str) -> Result<Self, String> {
         let s = s.trim();
         if s.starts_with('[') || s.parse::<Ipv6Addr>().is_ok() {
-            return Err("The server's address is IPv6, which TV OS doesn't support".into());
+            return Err("The server's address is IPv6, which Matte doesn't support".into());
         }
         let Some((host, port)) = s.rsplit_once(':') else {
             return Err("The server's address needs its port, like vpn.example.org:51820".into());
@@ -345,7 +345,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
     let private_key = private_key.ok_or("The private key is missing")?;
     let Some(&address) = addresses.first() else {
         return Err(if ipv6 {
-            "The box's address in the VPN is only IPv6, which TV OS doesn't support".into()
+            "The box's address in the VPN is only IPv6, which Matte doesn't support".into()
         } else {
             "The box's address in the VPN is missing".into()
         });

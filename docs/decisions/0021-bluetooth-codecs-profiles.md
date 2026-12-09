@@ -12,7 +12,7 @@ profiles it offers (Settings > Remotes & devices > the device > Profiles).
 (no library), Opus. Buildroot's bluez-alsa package has no switch for
 LDAC, FastStream or LC3-SWB; `external/external.mk` adds them and orders
 bluez-alsa's configure after the libraries. fdk-aac's license isn't
-GPL-compatible; it only links into bluealsa (MIT), never into TV OS code.
+GPL-compatible; it only links into bluealsa (MIT), never into Matte code.
 
 The default order is LDAC, aptX HD, aptX, AAC, SBC, then FastStream (low
 latency at about SBC's quality: only by choice, Auto never picks it). Opus

@@ -13,7 +13,7 @@ log.workspace = true
 sha2.workspace = true
 # The registry protocol and its token auth: not ours to write (the plan).
 # Async; driven from a current-thread runtime of its own, so the rest of
-# TV OS stays blocking (decision 0020).
+# Matte stays blocking (decision 0020).
 oci-client = { version = "0.18", default-features = false, features = ["rustls-tls"] }
 tokio = { version = "1", default-features = false, features = ["rt", "time"] }
 futures-util = { version = "0.3", default-features = false }

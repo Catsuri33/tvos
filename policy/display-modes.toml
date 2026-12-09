@@ -1,4 +1,4 @@
-# Display modes TV OS will ever set.
+# Display modes Matte will ever set.
 #
 # The EDID the TV sends may list dozens of modes. A mode is only used if it
 # appears here; everything else is ignored. Refresh rates are listed exactly

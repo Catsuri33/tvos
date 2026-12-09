@@ -1,6 +1,6 @@
 # 0020: Events, not polling
 
-**Decision.** A TV OS process sleeps until something tells it to look:
+**Decision.** A Matte process sleeps until something tells it to look:
 a kernel event, a D-Bus signal, a message from another process, a file
 changing, or a deadline of its own. Nothing looks again "every N
 seconds" in case something changed. A periodic look is allowed only as a
@@ -45,5 +45,5 @@ reports while playing).
   queue is full).
 
 **Why.** Polling costs CPU and wake-ups on an idle box, and still shows
-changes late (up to a period). With events, an idle TV OS sleeps, and a
+changes late (up to a period). With events, an idle Matte sleeps, and a
 change shows as soon as it happens.

@@ -621,7 +621,7 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
             };
             let status = BtStatus {
                 adapter: Some(BtAdapter {
-                    name: "TV OS".into(),
+                    name: "Matte".into(),
                     address: "8C:F8:C5:12:34:56".into(),
                     powered: true,
                     discovering: true,

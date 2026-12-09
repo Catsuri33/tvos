@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/RichardDorian/tvos/docs/apps/oci-manifest.schema.json",
-  "title": "TV OS app manifest (OCI config blob, application/vnd.tvos.app.config.v1+json)",
+  "title": "Matte app manifest (OCI config blob, application/vnd.tvos.app.config.v1+json)",
   "description": "Decision 0035. tvos-app-manifest is the reference: it also checks what JSON Schema can't (no duplicate permissions, media:ro and :rw together).",
   "type": "object",
   "additionalProperties": false,

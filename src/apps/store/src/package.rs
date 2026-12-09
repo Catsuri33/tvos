@@ -61,7 +61,7 @@ pub fn parse(
         .get("format")
         .and_then(|f| f.as_integer());
     if format.is_some_and(|f| f > FORMAT as i64) {
-        return Err(format!("its package is a newer format: update TV OS"));
+        return Err(format!("its package is a newer format: update Matte"));
     }
     let m: RawManifest = toml::from_str(text)
         .map_err(|e| format!("its {MANIFEST} isn't valid ({})", e.message()))?;
@@ -223,7 +223,7 @@ mod tests {
             "dev.dimmarr.jellyfin",
             "x86_64"
         )
-        .contains("update TV OS"));
+        .contains("update Matte"));
         let path = manifest("").replace("file = \"tvos-jellyfin", "file = \"../tvos-jellyfin");
         assert!(err(&path, "dev.dimmarr.jellyfin", "x86_64").contains("isn't a file"));
         let big = manifest("").replace("6356095", &(MAX_SIZE + 1).to_string());

@@ -223,7 +223,7 @@ pub(super) fn open_disc(at: &tvos_disc::Location) -> Result<Media, String> {
     let disc = tvos_disc::Disc::open(&at.root, at.kind)?;
     if disc.encrypted {
         return Err(format!(
-            "This {} is copy-protected: TV OS can't play it",
+            "This {} is copy-protected: Matte can't play it",
             at.kind.name()
         ));
     }
@@ -747,7 +747,7 @@ impl Session {
         log::info!("live: paused longer than what is kept");
         self.seek_line(&ts, t, false);
         (self.sh.send)(PlayerEvent::Notice {
-            message: "Paused longer than TV OS keeps: playing from the oldest part kept".into(),
+            message: "Paused longer than Matte keeps: playing from the oldest part kept".into(),
         });
         true
     }

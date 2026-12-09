@@ -9,7 +9,7 @@
 //!   (the settings file, which the shell replaces with a rename);
 //! - `Uevents`: the kernel's device events, filtered by subsystem.
 //!
-//! The kernels TV OS builds always have inotify (`CONFIG_INOTIFY_USER`).
+//! The kernels Matte builds always have inotify (`CONFIG_INOTIFY_USER`).
 //! Where it is missing (an odd development kernel), `wait_for` and
 //! `on_change` say so in the log and fall back to looking every second:
 //! slower, never stuck.

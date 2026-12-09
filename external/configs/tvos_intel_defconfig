@@ -1,4 +1,4 @@
-# TV OS for PCs with Intel integrated graphics (mini PCs, desktops, laptops),
+# Matte for PCs with Intel integrated graphics (mini PCs, desktops, laptops),
 # booted straight from UEFI from the internal disk or a USB stick. On top of
 # common.fragment (tools/configure.sh).
 

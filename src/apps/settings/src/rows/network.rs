@@ -49,7 +49,7 @@ impl Settings {
                 let r = rows.info("Wi-Fi", "No adapter");
                 r.header = "WI-FI".into();
                 r.icon = icon("wifi", ui);
-                r.description = "This box has no Wi-Fi adapter that TV OS supports.".into();
+                r.description = "This box has no Wi-Fi adapter that Matte supports.".into();
             }
             Some(w) => {
                 let want = self.store.get().wifi_enabled;

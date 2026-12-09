@@ -96,6 +96,8 @@ fn clean_name(name: &str) -> String {
     }
 }
 
+// Written by TV OS, the system's name before Matte: files on existing
+// boxes carry it, so it stays (decision 0045).
 const NAME_LINE: &str = "# TV OS name: ";
 
 fn load(dir: &Path) -> Vec<Saved> {

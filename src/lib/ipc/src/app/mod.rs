@@ -1,7 +1,7 @@
 //! Messages between an app and the shell (decision 0022).
 //!
 //! The shell starts every app itself and talks to it over a socket pair it
-//! made for that app: one JSON document per line, like every other TV OS
+//! made for that app: one JSON document per line, like every other Matte
 //! socket. The app never connects anywhere to reach the shell, so the
 //! shell always knows which app a message comes from.
 //!

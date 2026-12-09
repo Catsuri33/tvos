@@ -40,7 +40,7 @@ JSON Schema in `docs/apps/oci-manifest.schema.json`), v1:
 | `color`, `mono`, `handles` | | As `app.toml` (decision 0022): Home's tile's colour and two letters, and the links it opens. |
 
 Unknown keys are refused at every level (`deny_unknown_fields`), as every
-format of TV OS.
+format of Matte.
 
 **Permissions v1:** `storage.shared.media:ro`, `storage.shared.media:rw`
 (the viewer's drives, through the storage API), `network`. `ui`,

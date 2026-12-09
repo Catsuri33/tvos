@@ -5,7 +5,7 @@
 //!
 //! Behind a small C layer over libdvdread and libbluray. Copy protection is
 //! theirs to undo: libdvdread loads libdvdcss, libbluray loads libaacs and
-//! libbdplus, at run time, when the system has them (TV OS doesn't ship
+//! libbdplus, at run time, when the system has them (Matte doesn't ship
 //! them). Without them, a protected disc is listed with `encrypted` set,
 //! and isn't played.
 //!

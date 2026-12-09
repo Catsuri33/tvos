@@ -62,7 +62,7 @@ pass it to the UI as properties (`focused: root.focus == i`); the design
 system's components draw focus as the rest of the system does (a white
 fill for rows, a ring for tiles, animated with `Theme.focus-move`).
 `tvos_app::step(index, len, delta)` moves within a list without
-wrapping, as everywhere on TV OS.
+wrapping, as everywhere on Matte.
 `tvos_app::update_model(&model, rows)` refreshes a `VecModel` with new
 rows, touching only those that changed, so a list keeps its focus and
 scroll when it is refreshed.

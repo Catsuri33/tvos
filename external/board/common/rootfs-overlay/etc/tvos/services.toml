@@ -1,4 +1,4 @@
-# Everything TV OS runs, in start order. Nothing else is started.
+# Everything Matte runs, in start order. Nothing else is started.
 # init restarts a service that exits, with backoff (100 ms doubling to 10 s).
 #
 # A service with `ready_socket` (under /run/tvos) or `ready_path` is waited
@@ -9,7 +9,7 @@
 # shows warnings and errors unless this is a development build
 # (`tvos.dev`) or the kernel command line has `tvos.console=all`.
 
-hostname = "tvos"
+hostname = "matte"
 
 # The data partition holds settings. If it can't be mounted the box still
 # boots, on a tmpfs, and settings are not kept. init mounts every [[mount]]

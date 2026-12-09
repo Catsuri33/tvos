@@ -197,7 +197,7 @@ pub fn parse(url: &str, text: &str, system: &HashSet<String>) -> Result<Index, S
         None => return Err("it isn't a repository file (no format)".into()),
         Some(f) if f > FORMAT as i64 => {
             return Err(format!(
-                "it is format {f}, and this TV OS reads format {FORMAT}: update TV OS"
+                "it is format {f}, and this version of Matte reads format {FORMAT}: update Matte"
             ))
         }
         Some(f) if f < 1 => return Err(format!("format {f} doesn't exist")),
@@ -460,7 +460,7 @@ mod tests {
         ))
         .unwrap();
         let i = parse(URL, &text, &system()).unwrap();
-        assert_eq!(i.name, "TV OS");
+        assert_eq!(i.name, "Matte");
         assert!(i.skipped.is_empty(), "{:?}", i.skipped);
         let j = i
             .apps
@@ -477,7 +477,7 @@ mod tests {
     fn reads_the_documented_example() {
         let text = r##"
 format = 1
-name = "TV OS Community"
+name = "Matte Community"
 description = "Apps from the community."
 homepage = "https://github.com/example/tvos-apps"
 
@@ -590,7 +590,7 @@ min_os = "0.4"
         assert!(
             parse(URL, "format = 3\nname = \"R\"\nwhatever = 1", &system())
                 .unwrap_err()
-                .contains("update TV OS")
+                .contains("update Matte")
         );
         assert!(parse(URL, "name = \"R\"", &system()).is_err());
         assert!(

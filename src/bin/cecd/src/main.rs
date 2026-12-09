@@ -136,7 +136,7 @@ impl Adapter {
         la.cec_version = 6; // CEC 2.0
         la.num_log_addrs = 1;
         la.vendor_id = 0xffffff; // none
-        la.osd_name[..5].copy_from_slice(b"TV OS");
+        la.osd_name[..5].copy_from_slice(b"Matte");
         la.primary_device_type[0] = 4; // playback
         la.log_addr_type[0] = 3; // playback
         la.all_device_types[0] = 0x10; // playback

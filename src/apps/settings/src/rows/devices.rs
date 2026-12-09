@@ -252,7 +252,7 @@ impl Settings {
         let Some(adapter) = &bt.adapter else {
             let r = rows.info("Bluetooth", "No adapter");
             r.header = "BLUETOOTH".into();
-            r.description = "This box has no Bluetooth adapter that TV OS supports.".into();
+            r.description = "This box has no Bluetooth adapter that Matte supports.".into();
             accessories(&mut rows);
             return rows.finish();
         };

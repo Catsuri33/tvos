@@ -1,4 +1,4 @@
-# Writing apps for TV OS
+# Writing apps for Matte
 
 An app is a program of its own, with a manifest, that the shell starts
 when the viewer opens it. It draws its own UI with [Slint](https://slint.dev)

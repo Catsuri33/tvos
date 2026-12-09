@@ -120,7 +120,7 @@ the launcher, and there's no OS update service yet.
 | `dev.dimmarr.jellyfin` | installed, from the official repository | Network, player (with headers), content for Home, text input, notifications, LocalStorage and CacheStorage |
 | `examples/hello` | sample | UI only |
 
-Every app TV OS ships is a system app. **Jellyfin is the only installed
+Every app Matte ships is a system app. **Jellyfin is the only installed
 app**, and it has its own developer (DimMarr/tvos-jellyfin). The plan says
 no external developers exist. The user's answer: Jellyfin stays in the
 official repository as a non-system app, breaking changes are fine, and the

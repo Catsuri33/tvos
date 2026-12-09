@@ -1,6 +1,6 @@
 # Architecture
 
-TV OS is a normal Linux base, configured deliberately, with a small core of
+Matte is a normal Linux base, configured deliberately, with a small core of
 our own code where display, video timing, input and audio decisions happen.
 Rule: use software that does work when told and exposes its decisions as
 settings we control; own the code wherever policy lives.

@@ -1,4 +1,4 @@
-//! Connections to the other TV OS processes.
+//! Connections to the other Matte processes.
 //!
 //! Each service gets a background thread that reconnects on its own; updates
 //! are delivered to the UI thread through a sink. The shell never blocks on

@@ -1,4 +1,4 @@
-//! HTTP(S) for TV OS: the one client everything uses (decision 0024).
+//! HTTP(S) for Matte: the one client everything uses (decision 0024).
 //!
 //! [`Client`] is for small requests (an API, a picture), with a size limit
 //! on every answer. [`stream::Stream`] reads media: by range, buffered

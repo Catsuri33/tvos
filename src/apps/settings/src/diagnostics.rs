@@ -89,7 +89,7 @@ pub fn display_lines(d: Option<&DisplayState>) -> Vec<Line> {
     let Some(d) = d else {
         let mut l = line("Display", "None");
         l.header = "DISPLAY".into();
-        l.description = "TV OS doesn't own a display in this mode.".into();
+        l.description = "Matte doesn't own a display in this mode.".into();
         return vec![l];
     };
     let e = d.edid.as_ref();

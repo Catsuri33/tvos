@@ -1,4 +1,4 @@
-//! Build-script helper for TV OS apps (docs/apps/building.md).
+//! Build-script helper for Matte apps (docs/apps/building.md).
 //!
 //! In the app's `build.rs`:
 //!

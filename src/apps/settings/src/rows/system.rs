@@ -5,7 +5,7 @@ use super::*;
 impl Settings {
     pub(crate) fn system_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
-        rows.info("Version", format!("TV OS {}", env!("CARGO_PKG_VERSION")))
+        rows.info("Version", format!("Matte {}", env!("CARGO_PKG_VERSION")))
             .header = "ABOUT".into();
         rows.info("Kernel", self.kernel.as_str());
         let up = std::fs::read_to_string("/proc/uptime")
@@ -159,7 +159,7 @@ impl Settings {
             return rows.finish();
         }
         for (source, header, origin) in [
-            (AppSource::System, "SYSTEM APPS", "Comes with TV OS"),
+            (AppSource::System, "SYSTEM APPS", "Comes with Matte"),
             (AppSource::Sandboxed, "SANDBOXED APPS", "Signed, sandboxed"),
             (AppSource::Installed, "INSTALLED APPS", "Installed"),
         ] {

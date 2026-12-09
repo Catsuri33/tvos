@@ -132,7 +132,7 @@ fn main() {
     app.on_event(|e| with(|f| f.event(e)));
     if tvos_app::headless() {
         // Drives for screenshots: `volume:LABEL=/dir` (mounted there) or
-        // `volume:LABEL=!fstype` (a format TV OS doesn't read).
+        // `volume:LABEL=!fstype` (a format Matte doesn't read).
         app.on_script_step(|step| {
             let Some(spec) = step.strip_prefix("volume:") else {
                 return false;
@@ -313,7 +313,7 @@ impl Files {
                 .flash("Viewing photos isn't in this build", Tone::Info),
             fs::Kind::Subtitle | fs::Kind::Other => self
                 .app
-                .flash("TV OS can't open this kind of file", Tone::Info),
+                .flash("Matte can't open this kind of file", Tone::Info),
         }
     }
 

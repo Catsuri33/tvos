@@ -16,7 +16,7 @@ and checks `SO_PEERCRED`'s uid against the app's. A permission the app
 doesn't have is a socket that doesn't exist. An app never sends its id.
 
 **Who serves what.** The plan draws separate `ui` and `lifecycle`
-services. On TV OS the shell already owns the display, input, focus and
+services. On Matte the shell already owns the display, input, focus and
 the stack of apps (decisions 0002, 0022), and splitting that state across
 processes would make every focus change a round trip. So the shell serves
 `ui.v1` and `lifecycle.v1`; it is the one that asks appd to launch an app
@@ -25,7 +25,7 @@ by `tvos-storaged` (`src/bin/storaged`), a new service of its own, which
 appd gives its listening fds through `org.tvos.service.v1.Attach`.
 
 **Our own Varlink implementation.** The Rust options are `varlink`
-(old, generated code, no fd passing) and `zlink` (async only). TV OS's
+(old, generated code, no fd passing) and `zlink` (async only). Matte's
 daemons are threads and blocking calls on purpose (decision 0020), and fd
 passing with hard bounds is the part that matters most here. The wire
 protocol is small: JSON objects ended by a NUL byte,

@@ -1,8 +1,8 @@
-//! Varlink for TV OS's system APIs (decision 0039).
+//! Varlink for Matte's system APIs (decision 0039).
 //!
 //! [`wire`] is the protocol with fds and bounds, [`rpc`] requests, replies
 //! and errors, and each interface module the method names and parameter
-//! types, held to `api/*.varlink` by tests. Blocking, on purpose: TV OS's
+//! types, held to `api/*.varlink` by tests. Blocking, on purpose: Matte's
 //! daemons are threads (decision 0020).
 
 pub mod idl;

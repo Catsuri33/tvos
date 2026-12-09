@@ -1,4 +1,4 @@
-# TV OS kernel for PCs with an NVIDIA graphics card, Turing (GTX 16xx,
+# Matte kernel for PCs with an NVIDIA graphics card, Turing (GTX 16xx,
 # RTX 20xx) and newer (decision 0046), on an Intel or AMD CPU. On top of
 # board/common/linux.fragment, board/common/x86 and board/common/efi;
 # built-in firmware from firmware.list. `tools/kernel-config.sh nvidia

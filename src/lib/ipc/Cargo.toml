@@ -1,6 +1,6 @@
 [package]
 name = "tvos-ipc"
-description = "Messages exchanged between TV OS processes, and the Unix-socket transport that carries them"
+description = "Messages exchanged between Matte processes, and the Unix-socket transport that carries them"
 version.workspace = true
 publish.workspace = true
 edition.workspace = true

@@ -269,7 +269,7 @@ pub fn builtin(
             reply(
                 c,
                 &serde_json::json!({
-                    "vendor": "TV OS",
+                    "vendor": "Matte",
                     "product": vendor,
                     "version": env!("CARGO_PKG_VERSION"),
                     "url": "https://github.com/RichardDorian/tvos",

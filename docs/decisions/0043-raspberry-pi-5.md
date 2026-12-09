@@ -1,6 +1,6 @@
 # 0043: Raspberry Pi 5, on the same kernel as the Pi 4
 
-**Decision.** TV OS has a `rpi5` board: the Raspberry Pi 5 Model B, Pi 500
+**Decision.** Matte has a `rpi5` board: the Raspberry Pi 5 Model B, Pi 500
 and Compute Module 5 (on its IO board), 64-bit. Its kernel is Raspberry
 Pi's fork at the same pinned `rpi-7.3.y` commit as the `rpi4` board
 (decision 0042), with its own configuration.

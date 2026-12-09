@@ -1,5 +1,5 @@
 #!/bin/sh
-# Boot the TV OS image in QEMU.
+# Boot the Matte image in QEMU.
 #   run-qemu.sh [headless] [options]
 #
 #   (no mode)              a window (GTK), serial console on stdio

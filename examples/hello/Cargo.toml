@@ -1,4 +1,4 @@
-# An app outside the TV OS workspace, built the way an app in its own
+# An app outside the Matte workspace, built the way an app in its own
 # repository is (docs/apps/building.md). Here the SDK comes from this
 # checkout; in an app's own repository it comes from git:
 #

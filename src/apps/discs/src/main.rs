@@ -364,7 +364,7 @@ impl Discs {
     fn play(&mut self, entry: &Entry, disc: &Disc, title: &Title, resume: bool) {
         if disc.encrypted {
             self.app.flash(
-                "This disc is copy-protected: TV OS can't play it",
+                "This disc is copy-protected: Matte can't play it",
                 Tone::Warning,
             );
             return;
@@ -664,7 +664,7 @@ impl Discs {
                     Content::NotVideo => "No film on this disc: its files are in Files.".into(),
                     Content::Failed(why) => format!("This disc can't be read: {why}."),
                     Content::Video(d) if d.encrypted => format!(
-                        "{} · Copy-protected: TV OS can't play protected discs yet.",
+                        "{} · Copy-protected: Matte can't play protected discs yet.",
                         d.kind.name()
                     ),
                     Content::Video(d) => match d.main_title() {

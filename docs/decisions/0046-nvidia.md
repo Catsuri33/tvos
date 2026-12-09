@@ -1,6 +1,6 @@
 # 0046: An NVIDIA board, with NVIDIA's open kernel modules and its libraries
 
-**Decision.** TV OS has an `nvidia` board: PCs with an NVIDIA graphics
+**Decision.** Matte has an `nvidia` board: PCs with an NVIDIA graphics
 card, Turing (GTX 16xx, RTX 20xx) and newer, on an Intel or AMD CPU. Its
 image carries NVIDIA's driver 620.85.02: the open kernel modules, built
 from source against the board's kernel and loaded by tvos-init; the GSP

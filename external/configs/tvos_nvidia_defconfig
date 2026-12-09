@@ -1,4 +1,4 @@
-# TV OS for PCs with an NVIDIA graphics card, Turing (GTX 16xx, RTX 20xx)
+# Matte for PCs with an NVIDIA graphics card, Turing (GTX 16xx, RTX 20xx)
 # and newer (decision 0046), booted straight from UEFI. On top of
 # common.fragment (tools/configure.sh).
 

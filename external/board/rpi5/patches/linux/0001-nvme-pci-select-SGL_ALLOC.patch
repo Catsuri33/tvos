@@ -1,4 +1,4 @@
-From: TV OS <noreply@invalid>
+From: Matte <noreply@invalid>
 Subject: [PATCH] nvme-pci: select SGL_ALLOC
 
 Raspberry Pi's nvme-pci frees its host memory buffer with sgl_free(),

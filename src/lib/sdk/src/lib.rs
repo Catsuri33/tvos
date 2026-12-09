@@ -1,4 +1,4 @@
-//! The SDK of a sandboxed TV OS app (decisions 0035 to 0039): the
+//! The SDK of a sandboxed Matte app (decisions 0035 to 0039): the
 //! system's APIs as blocking calls, and one channel of events.
 //!
 //! ```no_run

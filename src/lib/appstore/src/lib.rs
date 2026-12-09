@@ -14,7 +14,7 @@ use std::fmt;
 #[derive(Debug)]
 pub enum Error {
     Oci(tvos_oci::Error),
-    /// Not a TV OS app artifact.
+    /// Not a Matte app artifact.
     Artifact(String),
     Manifest(tvos_app_manifest::Error),
     Trust(tvos_app_trust::Error),

@@ -18,7 +18,7 @@ const TITLES: [(&str, &str); 3] = [
 fn main() {
     // First: connects to the shell and installs the platform Slint draws
     // with.
-    let app = tvos_app::start().expect("started by the TV OS shell");
+    let app = tvos_app::start().expect("started by the Matte shell");
     let ui = HelloWindow::new().unwrap();
     let rows: Vec<SettingRow> =
         TITLES.iter().map(|(t, _)| SettingRow { label: (*t).into(), kind: 3, ..Default::default() }).collect();

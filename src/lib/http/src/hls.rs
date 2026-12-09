@@ -492,7 +492,7 @@ impl Inner {
                     }
                     Some(k) => {
                         return Err(Stop::Failed(format!(
-                            "this channel is encrypted with {}, which TV OS can't read",
+                            "this channel is encrypted with {}, which Matte can't read",
                             k.method
                         )))
                     }

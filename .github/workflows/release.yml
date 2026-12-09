@@ -58,6 +58,6 @@ jobs:
           set -eu
           ls -lh dist
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --title "TV OS $TAG" --generate-notes
+            gh release create "$TAG" --verify-tag --title "Matte $TAG" --generate-notes
           fi
           gh release upload "$TAG" dist/* --clobber

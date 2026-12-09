@@ -190,7 +190,7 @@ pub fn unavailable_reason(v: &Volume, supported: &str) -> Option<String> {
     match &v.state {
         VolumeState::Mounted { .. } => None,
         VolumeState::Unsupported => {
-            Some(format!("This drive is formatted as {}, which TV OS doesn't read. Supported formats: {supported}.", v.format))
+            Some(format!("This drive is formatted as {}, which Matte doesn't read. Supported formats: {supported}.", v.format))
         }
         VolumeState::NotMounted => Some("Drives aren't mounted in development mode (devd runs without --manage).".into()),
         VolumeState::Failed { message } => Some(format!("This drive couldn't be opened: {message}.")),

@@ -123,7 +123,7 @@ fn main() {
         if let Some(h) = &cfg.hostname {
             set_hostname(h);
         }
-        log::info!("TV OS init {}", env!("CARGO_PKG_VERSION"));
+        log::info!("Matte init {}", env!("CARGO_PKG_VERSION"));
         // Before the shell: it needs the display the modules drive.
         load_modules(&cfg.module);
         make_nodes(&cfg.node);

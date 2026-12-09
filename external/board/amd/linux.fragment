@@ -1,4 +1,4 @@
-# TV OS kernel for an AMD Ryzen mini PC (RDNA2/RDNA3 integrated graphics).
+# Matte kernel for an AMD Ryzen mini PC (RDNA2/RDNA3 integrated graphics).
 # On top of board/common/linux.fragment and board/common/efi/linux.fragment;
 # built-in firmware from firmware.list. `tools/kernel-config.sh amd
 # <kernel-src>` regenerates linux.config.

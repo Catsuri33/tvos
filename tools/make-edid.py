@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the EDID of the simulated TV used by the QEMU board.
 
-QEMU's own EDID describes a 60 Hz monitor. A TV offers more, and TV OS
+QEMU's own EDID describes a 60 Hz monitor. A TV offers more, and Matte
 decisions depend on it, so the QEMU kernel gets this EDID instead
 (drm.edid_firmware=, built into the kernel):
 

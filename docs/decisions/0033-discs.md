@@ -62,7 +62,7 @@ title is played as it is.
 
 ## Copy protection
 
-TV OS ships no descrambler. libdvdread is built without libdvdcss
+Matte ships no descrambler. libdvdread is built without libdvdcss
 (`external/package/libdvdread-nocss`); Buildroot's own package links it
 in. libaacs and libbdplus aren't in the image. Both libraries load these
 at run time when they are on the system: libdvdread loads

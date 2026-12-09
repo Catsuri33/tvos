@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live CPU, memory and disk figures of the running TV OS VM.
+"""Live CPU, memory and disk figures of the running Matte VM.
 
     tools/vm-top.py [qmp-socket] [--interval SECONDS]
 
@@ -166,7 +166,7 @@ def main():
                      if b.get("device") not in empty}
             cur = (t, proc, threads, disks)
 
-            out = ["\033[H\033[2J", f"TV OS VM  pid {pid}  {status}  "
+            out = ["\033[H\033[2J", f"Matte VM  pid {pid}  {status}  "
                    f"(every {a.interval:g} s, Ctrl-C to quit)\n\n"]
             if prev:
                 dt = t - prev[0]

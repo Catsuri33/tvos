@@ -58,7 +58,7 @@ hand, and is small: crun creates the app's cgroup itself
   `oom_score_adj` so the kernel kills it before the app on screen.
 
 **Abstract Unix sockets and signals.** With the host network namespace
-an app can connect to any `@name` socket. TV OS's own services use paths
+an app can connect to any `@name` socket. Matte's own services use paths
 in `/run/tvos` only; `tools/audit-sockets.sh` lists listening sockets in a
 booted image and fails on an abstract or a TCP/UDP listener not in its
 list. On kernels with Landlock ABI 6 (6.12+), appd puts crun in a Landlock

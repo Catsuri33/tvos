@@ -6,7 +6,7 @@ does the decoding, sound and display decisions; the player adds the screen.
 
 Apps play with the system's player: the same screen, controls, audio and
 subtitle tracks, Info panel, refresh rate and HDR switching as everywhere
-on TV OS ([decisions 0003, 0004, 0013, 0026](../decisions/)). The app says
+on Matte ([decisions 0003, 0004, 0013, 0026](../decisions/)). The app says
 what to play, and optionally what it is (About), its chapters and its
 trickplay pictures; the player takes the screen until the viewer stops.
 

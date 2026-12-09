@@ -6,7 +6,7 @@ catalog; versions and downloads come from each app's latest GitHub release.
 
 ```toml
 format = 1
-name = "TV OS Community"
+name = "Matte Community"
 description = "Apps from the community."
 homepage = "https://github.com/example/tvos-apps"
 
@@ -54,7 +54,7 @@ then empty.
 | `screenshots` | | Pictures for the detail screen. |
 | `categories` | | From the fixed list: `video`, `music`, `games`, `tools`, `other`. |
 | `channel` | | `stable` (default): the latest release. `prerelease`: the latest, prereleases included. |
-| `min_os` | | The oldest TV OS it works on; older systems show it greyed out. |
+| `min_os` | | The oldest Matte it works on; older systems show it greyed out. |
 
 `icon` and `screenshots` are a path or an `https` URL. A path is relative
 to the repository file's URL, so a repository keeps its pictures next to

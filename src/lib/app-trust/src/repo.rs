@@ -56,7 +56,7 @@ pub fn parse(text: &str) -> Result<Keyring, String> {
     match format {
         Some(1) => return Ok(Keyring::default()),
         Some(FORMAT) => {}
-        Some(f) => return Err(format!("format {f} isn't one this TV OS reads")),
+        Some(f) => return Err(format!("format {f} isn't one this version of Matte reads")),
         None => return Err("it isn't a repository file (no format)".into()),
     }
     let mut out = Keyring::default();

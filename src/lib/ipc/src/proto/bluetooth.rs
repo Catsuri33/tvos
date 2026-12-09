@@ -55,7 +55,7 @@ pub struct BtStatus {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BtAdapter {
-    /// What other devices see ("TV OS").
+    /// What other devices see ("Matte").
     pub name: String,
     pub address: String,
     pub powered: bool,

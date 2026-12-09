@@ -4,7 +4,7 @@
 [GhadiSaab/tvos-encore](https://github.com/GhadiSaab/tvos-encore)) is an
 App Store app that makes the TV a Spotify Connect speaker. It runs
 Spotify's own headless Connect player, **Soloist**, and is its screen. For
-it, TV OS gets an **audio stream**: an app on screen hands sound it makes
+it, Matte gets an **audio stream**: an app on screen hands sound it makes
 to the system player, without the player screen
 ([Sound](../apps/audio.md)).
 
@@ -23,7 +23,7 @@ to the system player, without the player screen
   back through a public relay (ntfy.sh) sealed with AES-GCM under a key
   that only the QR code holds. The TV serves nothing. The key is a
   secret: kept in the app's data, 0600, never logged.
-- Soloist may not be redistributed. Neither TV OS nor Encore's package
+- Soloist may not be redistributed. Neither Matte nor Encore's package
   carries it: Encore downloads it from Spotify's CDN into its own data,
   keeps the last build that worked, looks for a new one every few days
   (ETag) and swaps it in at once. A build stops working 90 days after it
@@ -34,7 +34,7 @@ to the system player, without the player screen
 
 ## The audio bridge
 
-Soloist plays through PulseAudio or PipeWire, loaded at run time; TV OS
+Soloist plays through PulseAudio or PipeWire, loaded at run time; Matte
 has neither (decision 0001) and doesn't get them. Encore's package
 carries its own `lib/libpulse.so.0`: a small library that implements
 exactly the part of PulseAudio's asynchronous API Soloist uses, found

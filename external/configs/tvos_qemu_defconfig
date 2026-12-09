@@ -1,4 +1,4 @@
-# TV OS for QEMU x86_64: the development and test target. virtio-gpu stands
+# Matte for QEMU x86_64: the development and test target. virtio-gpu stands
 # in for the GPU, virtio-net for Ethernet, a PS/2 keyboard for the remote.
 # On top of common.fragment (tools/configure.sh).
 

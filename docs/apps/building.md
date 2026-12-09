@@ -1,7 +1,7 @@
 # Building an app
 
 [examples/hello](../../examples/hello) is a complete app in a folder of
-its own, outside the TV OS workspace. This page goes through what it
+its own, outside the Matte workspace. This page goes through what it
 needs.
 
 ## The crate
@@ -50,7 +50,7 @@ slint::include_modules!();
 
 fn main() {
     // First, before any Slint component: connects to the shell.
-    let app = tvos_app::start().expect("started by the TV OS shell");
+    let app = tvos_app::start().expect("started by the Matte shell");
     let ui = HelloWindow::new().unwrap();
     let handle = app.clone();
     app.on_event(move |event| match event {

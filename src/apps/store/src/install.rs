@@ -265,7 +265,7 @@ fn unpack(package: &[u8], dir: &Path) -> Result<(), Error> {
 /// when there are), a program inside the folder.
 fn check(p: &Package, dir: &Path) -> Result<Manifest, Error> {
     let m = tvos_app::manifest::load(dir)
-        .map_err(|e| Error::Package(format!("it isn't a TV OS app ({e})")))?;
+        .map_err(|e| Error::Package(format!("it isn't a Matte app ({e})")))?;
     if let Some(id) = p.id.as_deref().filter(|id| *id != m.id) {
         return Err(Error::Package(format!("it is {}, not {id}", m.id)));
     }

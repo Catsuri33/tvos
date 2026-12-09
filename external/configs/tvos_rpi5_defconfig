@@ -1,4 +1,4 @@
-# TV OS for the Raspberry Pi 5 (Model B, Pi 500, Compute Module 5), booted
+# Matte for the Raspberry Pi 5 (Model B, Pi 500, Compute Module 5), booted
 # by the Pi's EEPROM bootloader from the SD card, a USB drive or an NVMe
 # drive. On top of common.fragment and aarch64.fragment
 # (tools/configure.sh). See board/rpi5/README.md and

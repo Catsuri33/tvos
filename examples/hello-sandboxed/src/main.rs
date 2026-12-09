@@ -31,7 +31,7 @@ fn play(i: usize) {
 fn main() {
     // First: the system's APIs, and the platform Slint draws with.
     let app = Box::leak(Box::new(
-        tvos_sdk::App::connect().expect("started by TV OS in its sandbox"),
+        tvos_sdk::App::connect().expect("started by Matte in its sandbox"),
     ));
     platform::install(app);
 

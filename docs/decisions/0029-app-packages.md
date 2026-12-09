@@ -25,7 +25,7 @@ package's `app.toml` must be the same; the release's version and
 `app.toml`'s too. The hash proves the download is the file its release
 announced, not that the app is safe: as decision 0028 says, trust is the
 repository and the app's author. The App Store says so on the page of
-every app not installed yet ("TV OS doesn't review the apps of
+every app not installed yet ("Matte doesn't review the apps of
 repositories, and doesn't keep them apart from the rest of the box").
 
 **A package** is a tar.gz with the app's folder at its root (`app.toml`,

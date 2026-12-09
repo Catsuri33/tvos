@@ -58,7 +58,7 @@ fn artifact(bytes: &[u8]) -> Result<(Descriptor, Descriptor, Option<Descriptor>)
     }
     if m.artifact_type.as_deref() != Some(am::ARTIFACT_TYPE) {
         return Err(Error::Artifact(format!(
-            "it isn't a TV OS app (artifactType {:?})",
+            "it isn't a Matte app (artifactType {:?})",
             m.artifact_type
         )));
     }

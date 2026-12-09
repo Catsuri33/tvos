@@ -19,7 +19,7 @@ config BR2_PACKAGE_TVOS
 	depends on BR2_TOOLCHAIN_HAS_THREADS # libbluray
 	depends on !BR2_STATIC_LIBS # libbluray
 	help
-	  The TV OS userspace: init (PID 1), shell (UI), player, netd,
+	  The Matte userspace: init (PID 1), shell (UI), player, netd,
 	  btd, devd, audiod, cecd, the system's apps, plus the policy files
 	  that define what the box supports.
 

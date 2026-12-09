@@ -1,4 +1,4 @@
-# TV OS tasks. `just --list` shows them all.
+# Matte tasks. `just --list` shows them all.
 
 export BR2_DL_DIR := justfile_directory() / "dl"
 br := "make -C buildroot BR2_EXTERNAL=" + justfile_directory() / "external"
@@ -79,7 +79,7 @@ image board="qemu":
     fi
     {{q}}make -C output/{{board}}
 
-# Rebuild only the TV OS userspace into an existing image.
+# Rebuild only the Matte userspace into an existing image.
 image-userspace board="qemu":
     {{q}}make -C output/{{board}} tvos-rebuild all
 
@@ -143,7 +143,7 @@ hw-logs:
     #!/bin/sh
     set -eu
     dev=/dev/disk/by-label/data
-    [ -e "$dev" ] || { echo "no partition labelled 'data': plug the TV OS stick in"; exit 1; }
+    [ -e "$dev" ] || { echo "no partition labelled 'data': plug the Matte stick in"; exit 1; }
     mnt=$(findmnt -n -o TARGET --source "$dev" | head -n1 || true)
     mounted_here=no
     if [ -z "$mnt" ]; then

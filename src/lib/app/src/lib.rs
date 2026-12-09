@@ -1,4 +1,4 @@
-//! The TV OS app SDK (docs/apps/).
+//! The Matte app SDK (docs/apps/).
 //!
 //! An app is its own process, started by the shell. It draws its own UI
 //! with Slint, and the shell shows it full screen; the shell keeps the
@@ -106,7 +106,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::NotStarted => f.write_str(
-                "not started by the TV OS shell (run it from Home, or with --headless --script)",
+                "not started by the Matte shell (run it from Home, or with --headless --script)",
             ),
             Error::Io(e) => write!(f, "talking to the shell: {e}"),
             Error::Protocol(e) => write!(f, "shell protocol: {e}"),

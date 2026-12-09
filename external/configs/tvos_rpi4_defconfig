@@ -1,4 +1,4 @@
-# TV OS for the Raspberry Pi 4 (Model B, Pi 400, Compute Module 4), booted
+# Matte for the Raspberry Pi 4 (Model B, Pi 400, Compute Module 4), booted
 # by the Pi's own firmware from the SD card or a USB drive. On top of
 # common.fragment and aarch64.fragment (tools/configure.sh). See
 # board/rpi4/README.md and docs/decisions/0042-raspberry-pi-4.md.

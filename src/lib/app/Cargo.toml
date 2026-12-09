@@ -1,6 +1,6 @@
 [package]
 name = "tvos-app"
-description = "The TV OS app SDK: run an app's Slint UI on the shell's screen, get remote actions, use the system's player, publish to Home, open URIs"
+description = "The Matte app SDK: run an app's Slint UI on the shell's screen, get remote actions, use the system's player, publish to Home, open URIs"
 version.workspace = true
 publish.workspace = true
 edition.workspace = true

@@ -1,4 +1,4 @@
-<!-- TV OS under libvirt / virt-manager. Same machine as run-qemu.sh.
+<!-- Matte under libvirt / virt-manager. Same machine as run-qemu.sh.
      Installed by tools/libvirt-install.sh, which fills in @IMAGES@.
      What matters (the kernel has no drivers for anything else):
        - video model virtio (not QXL/VGA/Bochs): the shell needs virtio-gpu KMS

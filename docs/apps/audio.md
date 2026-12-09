@@ -1,6 +1,6 @@
 # Sound
 
-Only the system player makes sound on TV OS ([decision 0001](../decisions/0001-no-pipewire.md)):
+Only the system player makes sound on Matte ([decision 0001](../decisions/0001-no-pipewire.md)):
 it follows the output the viewer chose, Bluetooth, the volume of each
 device and its delay. An app that makes its own sound (a music service's
 player, a synthesiser) hands it to the player through an **audio stream**
@@ -37,7 +37,7 @@ app.run(move |event| match event {
   into: `audio::Writer` writes the WAV header, then the samples. A stream
   already open ends first.
 - A live stream keeps at most 250 ms decoded ahead, and its pipe is kept
-  small. The producer still has its own buffering, but the TV OS player
+  small. The producer still has its own buffering, but the Matte player
   adds no 2 s video-playback queue. Writes block once the pipe is full,
   which paces the app.
 - `audio_pause()` holds the sound at once, `audio_resume()` goes on.

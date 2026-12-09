@@ -1,4 +1,4 @@
-# TV OS for an AMD Ryzen mini PC (RDNA2/RDNA3 iGPU), booted straight from
+# Matte for an AMD Ryzen mini PC (RDNA2/RDNA3 iGPU), booted straight from
 # UEFI. On top of common.fragment (tools/configure.sh).
 
 BR2_x86_x86_64_v3=y

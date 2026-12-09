@@ -1,4 +1,4 @@
-# Restructuring TV OS
+# Restructuring Matte
 
 A review of the whole tree (about 100,000 lines: 43 crates, the Slint UI,
 the Buildroot external tree) for what to refactor, and how the project
@@ -148,7 +148,7 @@ What changes compared with today, and why:
   inotify watcher, the settings store and policy loading are spread over
   `tvos-ipc`, `tvos-watch`, `tvos-settings` and `tvos-policy`, and every
   service depends on most of them. One `tvos-core` with feature flags
-  would be the one place to find "how a TV OS process behaves".
+  would be the one place to find "how a Matte process behaves".
 * **Fewer, broader app crates.** `app-manifest`, `app-trust`, `oci`,
   `appstore` and `sandbox` are only ever used together by appd, appctl
   and the shell. One `tvos-apps` crate with those modules would keep the

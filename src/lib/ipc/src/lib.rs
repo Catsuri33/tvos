@@ -1,4 +1,4 @@
-//! Inter-process messages for TV OS.
+//! Inter-process messages for Matte.
 //!
 //! Every process exposes one Unix stream socket under the run directory
 //! (`/run/tvos/<service>.sock` on the box, `$TVOS_RUN_DIR` in desktop mode).
