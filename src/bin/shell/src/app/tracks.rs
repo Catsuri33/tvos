@@ -3,7 +3,7 @@
 //! (when the app gave them), and what picking a row does.
 
 use super::*;
-use tvos_ipc::app::{Chapter, PlayAbout};
+use matte_ipc::app::{Chapter, PlayAbout};
 
 /// One row of a list panel.
 #[derive(Debug, Clone, PartialEq)]
@@ -19,7 +19,7 @@ pub(super) fn track_label(t: &Track, n: usize) -> String {
     let mut parts = vec![t
         .language
         .as_deref()
-        .and_then(tvos_media::lang::name)
+        .and_then(matte_media::lang::name)
         .unwrap_or_else(|| format!("Track {n}"))];
     if t.forced {
         parts.push("Forced".into());

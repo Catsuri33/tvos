@@ -1,5 +1,5 @@
 [package]
-name = "tvos-api"
+name = "matte-api"
 description = "Varlink for Matte's system APIs (decision 0039): the wire protocol with fd passing and hard bounds, and the interfaces' types"
 version.workspace = true
 publish.workspace = true

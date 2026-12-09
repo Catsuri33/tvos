@@ -1,4 +1,4 @@
-//! The unpack worker (decision 0038): `tvos-appd --unpack <mkfs.erofs>`,
+//! The unpack worker (decision 0038): `matte-appd --unpack <mkfs.erofs>`,
 //! started by appd with the downloaded blob on stdin and the image file
 //! (already created, owned by the worker's uid) as fd 3. It drops what it
 //! can before it reads a byte, then pipes the checked tar into mkfs.erofs.
@@ -8,8 +8,8 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use tvos_appstore::store::Converter;
-use tvos_appstore::{unpack, Error};
+use matte_appstore::store::Converter;
+use matte_appstore::{unpack, Error};
 
 /// The uid the worker runs as on the box: not an app's, not root.
 pub const UNPACK_UID: u32 = 199_999;

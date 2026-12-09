@@ -5,7 +5,7 @@
 slint::include_modules!();
 
 use slint::{ComponentHandle, ModelRc, VecModel};
-use tvos_app::{Action, Channel, ChannelKind, ContentItem, Event, PlayRequest, Tone};
+use matte_app::{Action, Channel, ChannelKind, ContentItem, Event, PlayRequest, Tone};
 
 /// What it offers: a title and where to play it from. Any URL FFmpeg
 /// reads: a file in the app's folder, a stream...
@@ -18,7 +18,7 @@ const TITLES: [(&str, &str); 3] = [
 fn main() {
     // First: connects to the shell and installs the platform Slint draws
     // with.
-    let app = tvos_app::start().expect("started by the Matte shell");
+    let app = matte_app::start().expect("started by the Matte shell");
     let ui = HelloWindow::new().unwrap();
     let rows: Vec<SettingRow> =
         TITLES.iter().map(|(t, _)| SettingRow { label: (*t).into(), kind: 3, ..Default::default() }).collect();
@@ -45,7 +45,7 @@ fn main() {
 
     let weak = ui.as_weak();
     let handle = app.clone();
-    let play = move |app: &tvos_app::App, i: usize| {
+    let play = move |app: &matte_app::App, i: usize| {
         let (title, url) = TITLES[i];
         app.play(PlayRequest { url: url.into(), title: title.into(), subtitle: "Hello".into(), start_ms: 0, ..Default::default() });
     };
@@ -62,7 +62,7 @@ fn main() {
             Event::Action { action, .. } => match action {
                 Action::Up | Action::Down => {
                     let d = if action == Action::Up { -1 } else { 1 };
-                    if let Some(i) = tvos_app::step(ui.get_focused_row() as usize, TITLES.len(), d) {
+                    if let Some(i) = matte_app::step(ui.get_focused_row() as usize, TITLES.len(), d) {
                         ui.set_focused_row(i as i32);
                     }
                 }

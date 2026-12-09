@@ -2,19 +2,19 @@
 //! after the other.
 //!
 //! They come from a folder holding `featured.toml` and the backdrop images
-//! it names (`$TVOS_FEATURED_DIR`, else `/usr/share/tvos/featured`). For
+//! it names (`$MATTE_FEATURED_DIR`, else `/usr/share/matte/featured`). For
 //! now it is a fixed stand-in shipped with the system; an online catalogue
 //! (TMDB) will fill a folder of the same shape later.
 //!
 //! Pictures are decoded once, off the UI thread: backdrops scaled to fill
 //! the 1920x1080 stage, logos trimmed of their transparent margins and
 //! scaled to fit where the title goes, both at the window's scale
-//! (`tvos_picture`). Drawing them is then a copy.
+//! (`matte_picture`). Drawing them is then a copy.
 
 use serde::Deserialize;
 use slint::{Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 use std::path::{Path, PathBuf};
-use tvos_picture::px;
+use matte_picture::px;
 
 /// The stage the UI is drawn on (the platform scales it to the screen).
 const STAGE: (u32, u32) = (1920, 1080);
@@ -70,14 +70,14 @@ pub struct Featured {
     pub item: Item,
     pub backdrop: SharedPixelBuffer<Rgb8Pixel>,
     /// At its size on the stage, at most `LOGO_BOX`; premultiplied
-    /// (`tvos_picture::rgba_image`).
+    /// (`matte_picture::rgba_image`).
     pub logo: Option<SharedPixelBuffer<Rgba8Pixel>>,
 }
 
 pub fn dir() -> PathBuf {
-    std::env::var_os("TVOS_FEATURED_DIR")
+    std::env::var_os("MATTE_FEATURED_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/share/tvos/featured"))
+        .unwrap_or_else(|| PathBuf::from("/usr/share/matte/featured"))
 }
 
 /// Every title in `dir` whose backdrop loads, in the file's order. No
@@ -148,7 +148,7 @@ pub fn prepare(item: Item, dir: &Path, scale: f32) -> Option<Featured> {
 }
 
 /// A featured title an app published (decision 0022), as Home shows them.
-pub fn from_app(title: &str, uri: &str, d: &tvos_ipc::app::FeaturedDetails) -> Item {
+pub fn from_app(title: &str, uri: &str, d: &matte_ipc::app::FeaturedDetails) -> Item {
     Item {
         title: title.into(),
         kind: if d.kind == "series" {
@@ -172,7 +172,7 @@ pub fn from_app(title: &str, uri: &str, d: &tvos_ipc::app::FeaturedDetails) -> I
 /// Decode a logo, cut its transparent margins and scale it down to fit
 /// `LOGO_BOX` (never up), at `scale`.
 fn logo(path: &Path, scale: f32) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
-    let img = tvos_picture::open(path)?.into_rgba8();
+    let img = matte_picture::open(path)?.into_rgba8();
     let (w, h) = img.dimensions();
     // The smallest rectangle holding every pixel that isn't (almost) clear.
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
@@ -186,18 +186,18 @@ fn logo(path: &Path, scale: f32) -> Result<SharedPixelBuffer<Rgba8Pixel>, String
     }
     let img = image::imageops::crop_imm(&img, x0, y0, x1 - x0, y1 - y0).to_image();
     // Its size on the stage, then in the window's pixels.
-    let (w, h) = tvos_picture::contain_size(img.dimensions(), LOGO_BOX, false);
-    let img = tvos_picture::resize_rgba(&img, px((w as f32, h as f32), scale));
-    Ok(tvos_picture::rgba_buffer(&img))
+    let (w, h) = matte_picture::contain_size(img.dimensions(), LOGO_BOX, false);
+    let img = matte_picture::resize_rgba(&img, px((w as f32, h as f32), scale));
+    Ok(matte_picture::rgba_buffer(&img))
 }
 
 /// Decode an image and scale it to fill the stage at `scale`, cropped in
 /// the middle.
 fn backdrop(path: &Path, scale: f32) -> Result<SharedPixelBuffer<Rgb8Pixel>, String> {
-    let img = tvos_picture::open(path)?.into_rgb8();
-    let mut img = tvos_picture::cover_rgb(&img, px((STAGE.0 as f32, STAGE.1 as f32), scale));
+    let img = matte_picture::open(path)?.into_rgb8();
+    let mut img = matte_picture::cover_rgb(&img, px((STAGE.0 as f32, STAGE.1 as f32), scale));
     shade(&mut img, scale);
-    Ok(tvos_picture::rgb_buffer(&img))
+    Ok(matte_picture::rgb_buffer(&img))
 }
 
 /// The shades Home draws over a backdrop so its text and apps read on any
@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn logos_are_trimmed_and_fit_the_box() {
-        let dir = std::env::temp_dir().join(format!("tvos-logo-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-logo-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // 2000x1000, transparent but for a 1600x400 block at (100, 50).
         let mut img = image::RgbaImage::new(2000, 1000);

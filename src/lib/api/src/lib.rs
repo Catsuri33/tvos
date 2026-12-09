@@ -22,14 +22,14 @@ pub use rpc::{CallError, Empty, Fault, Reply, Request};
 pub use wire::{Connection, Error, Message};
 
 /// Where the APIs are inside an app's container.
-pub const APP_SOCKET_DIR: &str = "/run/tvos";
+pub const APP_SOCKET_DIR: &str = "/run/matte";
 
 /// appd's socket on the host.
-pub const APPD_SOCKET: &str = "/run/tvos/appd.varlink";
+pub const APPD_SOCKET: &str = "/run/matte/appd.varlink";
 
-/// A service's control socket for `org.tvos.service.v1` (appd → service).
+/// A service's control socket for `org.matte.service.v1` (appd → service).
 pub fn service_socket(service: &str) -> String {
-    format!("/run/tvos/{service}.varlink")
+    format!("/run/matte/{service}.varlink")
 }
 
 #[cfg(test)]

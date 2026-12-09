@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn detects_disc_layouts_whatever_the_case() {
-        let dir = std::env::temp_dir().join(format!("tvos-disc-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-disc-{}", std::process::id()));
         let bd = dir.join("bd/BDMV");
         let dvd = dir.join("dvd/video_ts");
         std::fs::create_dir_all(&bd).unwrap();

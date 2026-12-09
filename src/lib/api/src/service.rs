@@ -1,12 +1,12 @@
-//! `org.tvos.service.v1` (api/org.tvos.service.v1.varlink): appd hands a
+//! `org.matte.service.v1` (api/org.matte.service.v1.varlink): appd hands a
 //! service the listening socket of one app's API.
 
 use serde::{Deserialize, Serialize};
 
-pub const INTERFACE: &str = "org.tvos.service.v1";
-pub const ATTACH: &str = "org.tvos.service.v1.Attach";
-pub const DETACH: &str = "org.tvos.service.v1.Detach";
-pub const ERROR_UNKNOWN_API: &str = "org.tvos.service.v1.UnknownApi";
+pub const INTERFACE: &str = "org.matte.service.v1";
+pub const ATTACH: &str = "org.matte.service.v1.Attach";
+pub const DETACH: &str = "org.matte.service.v1.Detach";
+pub const ERROR_UNKNOWN_API: &str = "org.matte.service.v1.UnknownApi";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use tvos_app_manifest::{Api, Manifest};
+use matte_app_manifest::{Api, Manifest};
 
 /// The user inside the container. Two uids are mapped: this one, the
 /// app's, and root, which the runtime needs to set the container up and
@@ -30,7 +30,7 @@ pub struct Input<'a> {
 }
 
 /// Where in the container (decision 0037).
-pub const SOCKET_DIR: &str = "/run/tvos";
+pub const SOCKET_DIR: &str = "/run/matte";
 /// The host's DNS servers: netd's folder, nothing else in it, mounted
 /// read-only (same path inside) with the `network` permission. Every
 /// payload's `/etc/resolv.conf` links to `resolv.conf` in it.
@@ -38,7 +38,7 @@ pub const DNS_DIR: &str = "/run/dns";
 pub const TMP_BYTES: u64 = 64 * 1024 * 1024;
 
 pub fn cgroup_path(id: &str) -> String {
-    format!("/tvos/apps/{id}")
+    format!("/matte/apps/{id}")
 }
 
 /// The OOM score: frozen apps are killed first.
@@ -66,9 +66,9 @@ pub fn generate(i: &Input) -> Value {
     let mut env: Vec<String> = vec![
         "PATH=/usr/local/bin:/usr/bin:/bin".into(),
         "HOME=/data".into(),
-        format!("TVOS_APP_ID={}", m.id),
-        format!("TVOS_APP_VERSION={}", m.version),
-        format!("TVOS_API_DIR={SOCKET_DIR}"),
+        format!("MATTE_APP_ID={}", m.id),
+        format!("MATTE_APP_VERSION={}", m.version),
+        format!("MATTE_API_DIR={SOCKET_DIR}"),
         "XDG_RUNTIME_DIR=/run".into(),
         "XDG_CACHE_HOME=/cache".into(),
         "TMPDIR=/tmp".into(),

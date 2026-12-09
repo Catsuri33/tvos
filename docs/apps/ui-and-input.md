@@ -3,7 +3,7 @@
 ## Starting
 
 ```rust
-let app = tvos_app::start()?;     // first thing in main
+let app = matte_app::start()?;     // first thing in main
 let ui = MyWindow::new()?;         // then the Slint components
 app.on_event(move |e| { ... });
 ui.show()?;
@@ -21,7 +21,7 @@ where to keep its files and what the viewer prefers.
 
 ## Events
 
-`on_event` gets every `tvos_app::Event`, on the UI thread:
+`on_event` gets every `matte_app::Event`, on the UI thread:
 
 | Event | When |
 |---|---|
@@ -61,20 +61,20 @@ The app keeps its own focus: which row, which tile. Keep it in Rust and
 pass it to the UI as properties (`focused: root.focus == i`); the design
 system's components draw focus as the rest of the system does (a white
 fill for rows, a ring for tiles, animated with `Theme.focus-move`).
-`tvos_app::step(index, len, delta)` moves within a list without
+`matte_app::step(index, len, delta)` moves within a list without
 wrapping, as everywhere on Matte.
-`tvos_app::update_model(&model, rows)` refreshes a `VecModel` with new
+`matte_app::update_model(&model, rows)` refreshes a `VecModel` with new
 rows, touching only those that changed, so a list keeps its focus and
 scroll when it is refreshed.
 
 ## The design system
 
-`@tvos/theme.slint`: `Theme` (colours, type, spacing, radii, motion) and
-`Icons` (SVG path data for `Icon`). `@tvos/components.slint`: `ListRow`,
+`@matte/theme.slint`: `Theme` (colours, type, spacing, radii, motion) and
+`Icons` (SVG path data for `Icon`). `@matte/components.slint`: `ListRow`,
 `OptionRow`, `NavItem`, `AppTile`, `QuickTile`, `Switch`, `Icon`,
 `IconButton`, `FocusRing`, `SectionHeader`, `Hint`, `DialogButton`,
-`VolumeBar`. `@tvos/types.slint`: the rows they show (`SettingRow`,
-`ChoiceRow`, `NavEntry`, `DialogOption`). `@tvos/choice.slint`:
+`VolumeBar`. `@matte/types.slint`: the rows they show (`SettingRow`,
+`ChoiceRow`, `NavEntry`, `DialogOption`). `@matte/choice.slint`:
 `ChoiceScreen`, a setting's options with what each does.
 
 Draw at 1920x1080 with `Theme.margin-x` and `Theme.margin-y` around the

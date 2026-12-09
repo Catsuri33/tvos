@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tvos_http::{Client, Fetched};
+use matte_http::{Client, Fetched};
 
 /// A folder of copies, by URL.
 #[derive(Debug, Clone)]
@@ -56,7 +56,7 @@ impl Cache {
                 }
                 Ok(bytes)
             }
-            Err(tvos_http::Error::Status(404)) => Err("there is no such file (404)".into()),
+            Err(matte_http::Error::Status(404)) => Err("there is no such file (404)".into()),
             Err(e) => Err(e.to_string()),
         }
     }
@@ -64,13 +64,13 @@ impl Cache {
 
 /// Decode a picture (PNG, JPEG, WebP) and make it fill exactly `px`
 /// (physical pixels), cut in the middle, for the UI thread to show with
-/// `tvos_picture::rgba_image` (premultiplied).
+/// `matte_picture::rgba_image` (premultiplied).
 pub fn picture(
     bytes: &[u8],
     px: (u32, u32),
 ) -> Result<slint::SharedPixelBuffer<slint::Rgba8Pixel>, String> {
-    let img = tvos_picture::from_bytes(bytes)?.into_rgba8();
-    Ok(tvos_picture::rgba_buffer(&tvos_picture::cover_rgba(
+    let img = matte_picture::from_bytes(bytes)?.into_rgba8();
+    Ok(matte_picture::rgba_buffer(&matte_picture::cover_rgba(
         &img, px,
     )))
 }

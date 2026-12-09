@@ -42,7 +42,7 @@ sticker on the box.
 - Clear space: a sixth of its size on every side.
 - Beside the wordmark, the glyph is 33 units tall, centred a little above
   the x-height's middle, 10 units before the m.
-- In Slint, from `@tvos/components.slint`: `Glyph` (`size`, `color`,
+- In Slint, from `@matte/components.slint`: `Glyph` (`size`, `color`,
   `accent`, `ground`) and `Lockup` (the glyph and the wordmark, `size`
   being the x-height). `ground` is the colour behind them: the grooves are
   drawn in it.
@@ -73,7 +73,7 @@ letters aren't set in a font. They are built on one grid:
 - `lockup.svg`, `lockup-chalk.svg`: the glyph, as tall as the word from
   ascender to baseline, then the word. `banner.svg`, `banner-dark.svg`:
   the same on its ground.
-- In Slint: `Wordmark` from `@tvos/components.slint` (`size` is its
+- In Slint: `Wordmark` from `@matte/components.slint` (`size` is its
   x-height; `dot: false` drops the full stop). The boot splash shows the
   lockup, Home's top bar a small one.
 

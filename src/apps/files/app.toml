@@ -1,8 +1,8 @@
 # Files: a system app (decision 0022, docs/apps/manifest.md).
-id = "tvos.files"
+id = "matte.files"
 name = "Files"
 version = "0.2.0"
-exec = "tvos-files"
+exec = "matte-files"
 color = "#1E7A50"
 mono = "Fi"
 banner = "banner.png"

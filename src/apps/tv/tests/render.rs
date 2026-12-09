@@ -12,7 +12,7 @@ fn render(name: &str, script: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join(format!("{name}.png"));
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let status = Command::new(env!("CARGO_BIN_EXE_tvos-tv"))
+    let status = Command::new(env!("CARGO_BIN_EXE_matte-tv"))
         .args([
             "--headless",
             "--data",
@@ -22,10 +22,10 @@ fn render(name: &str, script: &str) -> PathBuf {
             "--script",
             &format!("{NOW} live-demo {script} shot:{}", out.display()),
         ])
-        .env("TVOS_POLICY_DIR", repo.join("policy"))
+        .env("MATTE_POLICY_DIR", repo.join("policy"))
         .env("TZ", "UTC")
         .status()
-        .expect("run tvos-tv");
+        .expect("run matte-tv");
     assert!(status.success());
     out
 }
@@ -69,7 +69,7 @@ fn the_preview_is_asked_for_where_focus_rests_not_on_the_way() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tv-render");
     std::fs::create_dir_all(&dir).unwrap();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let out = Command::new(env!("CARGO_BIN_EXE_tvos-tv"))
+    let out = Command::new(env!("CARGO_BIN_EXE_matte-tv"))
         .args([
             "--headless",
             "--data",
@@ -81,10 +81,10 @@ fn the_preview_is_asked_for_where_focus_rests_not_on_the_way() {
             "--script",
             &format!("{NOW} live-demo down down down down wait:1500"),
         ])
-        .env("TVOS_POLICY_DIR", repo.join("policy"))
+        .env("MATTE_POLICY_DIR", repo.join("policy"))
         .env("TZ", "UTC")
         .output()
-        .expect("run tvos-tv");
+        .expect("run matte-tv");
     assert!(out.status.success());
     let log =
         String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);

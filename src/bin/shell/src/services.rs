@@ -7,7 +7,7 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
-use tvos_ipc::*;
+use matte_ipc::*;
 
 #[derive(Debug, Clone)]
 pub enum Update {
@@ -23,11 +23,11 @@ pub enum Update {
     Shell(ShellMessage),
     Cec(Option<CecStatus>),
     /// The remotes, keyboards and controllers the device backend reads.
-    InputDevices(Vec<tvos_input::InputDevice>),
+    InputDevices(Vec<matte_input::InputDevice>),
     /// A request from the app of run `generation` (decision 0022).
     App {
         generation: u64,
-        req: Box<tvos_ipc::app::AppRequest>,
+        req: Box<matte_ipc::app::AppRequest>,
     },
     /// A frame from an app, copied out of its surface.
     AppFrame {
@@ -205,13 +205,13 @@ fn spawn_subscription<Req, Msg>(
 /// installs at once. After a lost connection (appd restarted, maybe rolled
 /// an update back meanwhile) the apps are read again too.
 fn watch_appd(sink: Sink) {
-    use tvos_api::{appd, rpc, Connection, Empty};
+    use matte_api::{appd, rpc, Connection, Empty};
     let _ = std::thread::Builder::new()
         .name("appd changes".into())
         .spawn(move || {
             let mut connected_before = false;
             loop {
-                let watch = Connection::connect(std::path::Path::new(tvos_api::APPD_SOCKET))
+                let watch = Connection::connect(std::path::Path::new(matte_api::APPD_SOCKET))
                     .ok()
                     .and_then(|mut c| {
                         rpc::send_call(&mut c, appd::CHANGES, &Empty {}, true, &[]).ok()?;
@@ -233,8 +233,8 @@ fn watch_appd(sink: Sink) {
 }
 
 fn watch_settings(sink: Sink) {
-    let path = tvos_settings::data_dir().join("settings.toml");
-    if let Err(e) = tvos_watch::on_change(&path, move || sink(Update::SettingsFile)) {
+    let path = matte_settings::data_dir().join("settings.toml");
+    if let Err(e) = matte_watch::on_change(&path, move || sink(Update::SettingsFile)) {
         log::warn!(
             "{}: can't watch ({e}): changes made elsewhere show after a restart",
             path.display()

@@ -11,8 +11,8 @@ mod player;
 mod tests;
 
 use crate::keyboard;
-use tvos_app::step;
-use tvos_ipc::Action;
+use matte_app::step;
+use matte_ipc::Action;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {

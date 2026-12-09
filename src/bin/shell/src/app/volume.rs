@@ -18,7 +18,7 @@ pub(super) struct LocalVolume {
 
 #[derive(Default)]
 pub(super) struct VolumeView {
-    pub(super) policy: Option<tvos_policy::VolumePolicy>,
+    pub(super) policy: Option<matte_policy::VolumePolicy>,
     /// The indicator shows until then (after a volume key).
     pub(super) osd_until: Option<Instant>,
     /// The level Mute went down from, to come back to.

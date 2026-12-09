@@ -11,17 +11,17 @@ settings we control; own the code wherever policy lives.
 |---|---|---|
 | Firmware / boot | UEFI boots the kernel's EFI stub directly (no menu); QEMU boots `-kernel` | board config |
 | Kernel | tinyconfig + shared and per-board fragments, no modules; firmware built in | `external/board/{common,*}/linux.fragment`, `firmware.list` |
-| PID 1 | `tvos-init`: mounts, ordered start, supervision, shutdown | `/etc/tvos/services.toml` |
+| PID 1 | `matte-init`: mounts, ordered start, supervision, shutdown | `/etc/matte/services.toml` |
 | Policy | display modes, audio formats, storage, keymaps | `policy/*.toml` |
 | Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd` | our code |
-| Apps | Files, Live TV, DVD/Blu-ray, IPTV, Settings, the App Store, installed apps: processes the shell starts, each drawing its own UI | `/usr/share/tvos/apps`, `/data/apps`, `policy/apps.toml` |
+| Apps | Files, Live TV, DVD/Blu-ray, IPTV, Settings, the App Store, installed apps: processes the shell starts, each drawing its own UI | `/usr/share/matte/apps`, `/data/apps`, `policy/apps.toml` |
 | Third-party daemons | `dbus-daemon`, `iwd` (Wi-Fi), `bluetoothd` (BlueZ), `bluealsa` (A2DP) | started and supervised by init; driven by netd, btd and audiod |
 | UI | Slint, used only as a renderer; we own KMS and evdev | `src/ui/*.slint` |
 
 ## Processes
 
 ```
-                          tvos-init (PID 1)
+                          matte-init (PID 1)
    ┌─────────┬─────────┬─────────┼─────────┬─────────┬─────────┐
  shell     player    netd      btd       devd     audiod     cecd
  KMS+evdev FFmpeg,   DHCPv4,   pairing,  netlink, outputs,  /dev/cec*
@@ -30,14 +30,14 @@ settings we control; own the code wherever policy lives.
                      WireGuard
    ▲  ▲       │         │         │         │        │         │
    │  └───────┴─────────┴─────────┴─────────┴────────┴─────────┘
-   │        JSON lines over Unix sockets in /run/tvos
+   │        JSON lines over Unix sockets in /run/matte
    ├── evdev (/dev/input) for remotes, keyboards and controllers
    └── video frames from the player (memory-mapped frame ring)
 
  netd, btd and audiod talk D-Bus to iwd, bluetoothd and bluealsa.
 ```
 
-* Every process owns one socket, `/run/tvos/<name>.sock`. Messages are the
+* Every process owns one socket, `/run/matte/<name>.sock`. Messages are the
   enums in `src/lib/ipc/src/proto/` (a module per service), one JSON
   document per line.
 * Apps (decision 0022) are started by the shell, not init, while they are
@@ -47,7 +47,7 @@ settings we control; own the code wherever policy lives.
   (decision 0034), DVD/Blu-ray (decision 0033), Settings and the App Store
   are the system's apps; channel providers publish channels the shell keeps
   (`/data/live`) and may be started without a screen to answer it; the App Store installs the others
-  (Jellyfin) from repositories into `/data/apps` (decisions 0028, 0029). Their API, `tvos-app`, is
+  (Jellyfin) from repositories into `/data/apps` (decisions 0028, 0029). Their API, `matte-app`, is
   documented in [docs/apps](apps/). Apps keep data in LocalStorage
   (`/data/app-data/<id>`) and CacheStorage (`/data/app-cache/<id>`), which
   the shell empties when the data partition runs short (decision 0031).
@@ -63,7 +63,7 @@ settings we control; own the code wherever policy lives.
 
 1. Firmware logo (UEFI, or nothing in QEMU).
 2. Kernel draws nothing: no VT, no fbcon, no logo; console on serial.
-3. `tvos-init` starts the shell before anything else.
+3. `matte-init` starts the shell before anything else.
 4. The shell keeps the firmware's display mode if `display-modes.toml`
    accepts it (no blanking), draws the splash as its first frame, then fades
    into Home after 1.2 s. A box never set up shows setup first: Settings,
@@ -74,7 +74,7 @@ settings we control; own the code wherever policy lives.
 ## The UI
 
 `src/lib/app/ui/` holds the design system as Slint, shared by the shell
-and every app (imported as `@tvos`): `theme.slint` (tokens from the
+and every app (imported as `@matte`): `theme.slint` (tokens from the
 "TV OS — Launcher & Design System" canvas), `components.slint` (buttons,
 tiles, rows, switches, nav items, quick tiles, hints, toasts, dialog
 buttons), `types.slint` and `choice.slint`. The shell's own screens are in
@@ -108,7 +108,7 @@ Backends (`src/bin/shell/src/platform/`):
 ## Input
 
 The shell watches `/dev/input` for devtmpfs nodes and reads their evdev
-capabilities. `tvos-input` identifies keyboards by their letter keys,
+capabilities. `matte-input` identifies keyboards by their letter keys,
 gamepads by their buttons or hat axes, and remotes by their navigation,
 selection and media keys. The type is per node, so a separate media-key
 node works even when it has no arrows or Enter. BlueZ and uhid supply

@@ -1,9 +1,9 @@
-//! `tvos-appctl`: OCI apps from the command line (decisions 0035 to 0038).
+//! `matte-appctl`: OCI apps from the command line (decisions 0035 to 0038).
 //!
 //! ```text
-//! tvos-appctl inspect <ref> [--repo <tvos-repo.toml>] [--insecure <host>]...
-//! tvos-appctl keygen <dir>                                   (signing)
-//! tvos-appctl pack <manifest.json> <payload-dir> <oci-dir> --tag <t>
+//! matte-appctl inspect <ref> [--repo <matte-repo.toml>] [--insecure <host>]...
+//! matte-appctl keygen <dir>                                   (signing)
+//! matte-appctl pack <manifest.json> <payload-dir> <oci-dir> --tag <t>
 //!                  [--key <key.pem>] [--reference <ref>] [--tag-signature]
 //!                  [--banner <banner.png>]
 //! ```
@@ -14,19 +14,19 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use tvos_app_trust as trust;
+use matte_app_trust as trust;
 
 mod daemon;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  tvos-appctl inspect <ref> [--repo <tvos-repo.toml>] [--insecure <host>]...\n  \
-         tvos-appctl keygen <dir>\n  \
-         tvos-appctl pack <manifest.json> <payload-dir> <oci-dir> --tag <tag> [--key <key.pem>] [--reference <ref>] [--tag-signature] [--banner <png>]\n  \
-         tvos-appctl install <ref> [--repo <file>] [--insecure <host>]...\n  \
-         tvos-appctl uninstall|clear-data|launch|stop|rollback <id>\n  \
-         tvos-appctl list\n  \
-         tvos-appctl logs <id>"
+        "usage:\n  matte-appctl inspect <ref> [--repo <matte-repo.toml>] [--insecure <host>]...\n  \
+         matte-appctl keygen <dir>\n  \
+         matte-appctl pack <manifest.json> <payload-dir> <oci-dir> --tag <tag> [--key <key.pem>] [--reference <ref>] [--tag-signature] [--banner <png>]\n  \
+         matte-appctl install <ref> [--repo <file>] [--insecure <host>]...\n  \
+         matte-appctl uninstall|clear-data|launch|stop|rollback <id>\n  \
+         matte-appctl list\n  \
+         matte-appctl logs <id>"
     );
     ExitCode::from(2)
 }
@@ -99,11 +99,11 @@ fn inspect(o: &Opts) -> Result<bool, String> {
     for s in &ring.skipped {
         eprintln!("repository: skipped {s}");
     }
-    let mut src = tvos_oci::open(reference, &o.insecure).map_err(|e| e.to_string())?;
+    let mut src = matte_oci::open(reference, &o.insecure).map_err(|e| e.to_string())?;
     let keys = |id: &str| ring.usable(id);
     // A failed signature still shows the manifest when it can be read: it
     // is what the viewer would be refused, and why.
-    match tvos_appstore::head::fetch(src.as_mut(), &keys) {
+    match matte_appstore::head::fetch(src.as_mut(), &keys) {
         Ok(h) => {
             println!("artifact   {}", src.describe());
             println!("digest     {}", h.oci_manifest.digest);
@@ -160,14 +160,14 @@ fn keygen(o: &Opts) -> Result<bool, String> {
 
 #[cfg(feature = "signing")]
 fn pack(o: &Opts) -> Result<bool, String> {
-    use tvos_appstore::pack;
+    use matte_appstore::pack;
     let [manifest, payload_dir, out] = o.positional.as_slice() else {
         return Err("pack takes a manifest, a payload folder and an output folder".into());
     };
     let tag = o.tag.as_deref().ok_or("pack needs --tag")?;
     let config = std::fs::read(manifest).map_err(|e| format!("{manifest}: {e}"))?;
     // Packing a manifest a box would refuse helps nobody.
-    let m = tvos_app_manifest::parse(&config).map_err(|e| format!("{manifest}: {e}"))?;
+    let m = matte_app_manifest::parse(&config).map_err(|e| format!("{manifest}: {e}"))?;
     let tar = pack::tar_dir(payload_dir.as_ref()).map_err(|e| e.to_string())?;
     let payload = pack::zstd(&tar);
     let key = match &o.key {
@@ -184,7 +184,7 @@ fn pack(o: &Opts) -> Result<bool, String> {
         Some(p) => {
             let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
             if !b.starts_with(b"\x89PNG\r\n\x1a\n")
-                || b.len() as u64 > tvos_app_manifest::MAX_BANNER_BYTES
+                || b.len() as u64 > matte_app_manifest::MAX_BANNER_BYTES
             {
                 return Err(format!("{}: a PNG of 1 MiB at most", p.display()));
             }
@@ -214,7 +214,7 @@ fn main() -> ExitCode {
     let o = match opts(rest) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("tvos-appctl: {e}");
+            eprintln!("matte-appctl: {e}");
             return usage();
         }
     };
@@ -232,7 +232,7 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
-            eprintln!("tvos-appctl: {e}");
+            eprintln!("matte-appctl: {e}");
             ExitCode::FAILURE
         }
     }

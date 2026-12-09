@@ -4,7 +4,7 @@
 //! not a kill).
 
 use serde_json::{json, Value};
-use tvos_app_manifest::Arch;
+use matte_app_manifest::Arch;
 
 /// Syscalls every app may make, on every architecture. Derived from
 /// crun/podman's default profile, without what needs a capability we

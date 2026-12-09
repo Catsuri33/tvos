@@ -41,23 +41,23 @@ impl Log for Logger {
     fn flush(&self) {}
 }
 
-/// A development build (`tvos.dev` on the kernel command line, or
-/// `TVOS_DEV=1` on a PC): logs are kept on the data partition and say more
+/// A development build (`matte.dev` on the kernel command line, or
+/// `MATTE_DEV=1` on a PC): logs are kept on the data partition and say more
 /// about what happens (what the user pressed, playback every few seconds),
 /// for debugging a real box.
 pub fn development() -> bool {
     static DEV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *DEV.get_or_init(|| {
-        std::env::var("TVOS_DEV").is_ok_and(|v| v == "1")
+        std::env::var("MATTE_DEV").is_ok_and(|v| v == "1")
             || std::fs::read_to_string("/proc/cmdline")
-                .is_ok_and(|c| c.split_whitespace().any(|w| w == "tvos.dev"))
+                .is_ok_and(|c| c.split_whitespace().any(|w| w == "matte.dev"))
     })
 }
 
-/// Install the logger. The level comes from `TVOS_LOG` (error, warn, info,
+/// Install the logger. The level comes from `MATTE_LOG` (error, warn, info,
 /// debug, trace); without it, `info`.
 pub fn init(service: &'static str) {
-    let level = match std::env::var("TVOS_LOG").as_deref() {
+    let level = match std::env::var("MATTE_LOG").as_deref() {
         Ok("error") => LevelFilter::Error,
         Ok("warn") => LevelFilter::Warn,
         Ok("debug") => LevelFilter::Debug,

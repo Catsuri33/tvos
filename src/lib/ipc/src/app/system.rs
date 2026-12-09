@@ -84,7 +84,7 @@ pub enum SystemEvent {
     /// what happened, for a toast.
     ModeResult { kept: bool, message: String },
     /// Live TV: what the channel providers published, the favourites or
-    /// the channels watched changed (read them with `tvos_live::Store`);
+    /// the channels watched changed (read them with `matte_live::Store`);
     /// `refreshing`, the providers publishing again right now.
     LiveTv {
         revision: u64,
@@ -174,7 +174,7 @@ pub(crate) fn is_zero(n: &usize) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AppSource {
-    /// Part of the system image (`/usr/share/tvos/apps`).
+    /// Part of the system image (`/usr/share/matte/apps`).
     System,
     /// Installed on the data partition (`/data/apps`).
     Installed,

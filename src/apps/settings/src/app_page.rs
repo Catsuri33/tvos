@@ -45,7 +45,7 @@ pub enum Clear {
 pub fn folders(data: &Path, id: &str) -> (PathBuf, PathBuf) {
     (
         data.join("app-data").join(id),
-        tvos_storage::cache_dir(data, id),
+        matte_storage::cache_dir(data, id),
     )
 }
 
@@ -64,9 +64,9 @@ pub fn measure(data: &Path, id: &str, dir: &Path, sandboxed: bool) -> Usage {
         (dir.to_path_buf(), local, cache)
     };
     Usage {
-        program: tvos_storage::dir_size(&program),
-        local: tvos_storage::dir_size(&local),
-        cache: tvos_storage::dir_size(&cache),
+        program: matte_storage::dir_size(&program),
+        local: matte_storage::dir_size(&local),
+        cache: matte_storage::dir_size(&cache),
     }
 }
 
@@ -83,7 +83,7 @@ pub fn permission_label(p: &str) -> String {
 /// Empty app `id`'s `store`.
 pub fn clear(data: &Path, id: &str, store: Clear) -> std::io::Result<()> {
     let (local, cache) = folders(data, id);
-    tvos_storage::empty_dir(match store {
+    matte_storage::empty_dir(match store {
         Clear::Cache => &cache,
         Clear::Local => &local,
     })
@@ -98,7 +98,7 @@ impl Settings {
 
     /// App icon `path` at `size` (logical pixels), once decoded.
     pub(super) fn app_icon(&self, path: Option<&str>, size: (f32, f32)) -> Option<slint::Image> {
-        let key = (path?.to_string(), tvos_picture::px(size, self.scale()));
+        let key = (path?.to_string(), matte_picture::px(size, self.scale()));
         self.app_icons.get(&key).cloned().flatten()
     }
 
@@ -109,7 +109,7 @@ impl Settings {
         let mut want = Vec::new();
         for path in self.apps.iter().filter_map(|a| a.icon.clone()) {
             for size in [ROW_ICON, CARD_ICON] {
-                let key = (path.clone(), tvos_picture::px(size, scale));
+                let key = (path.clone(), matte_picture::px(size, scale));
                 if !self.app_icons.contains_key(&key) {
                     self.app_icons.insert(key.clone(), None);
                     want.push(key);
@@ -125,17 +125,17 @@ impl Settings {
                 let decoded: Vec<_> = want
                     .into_iter()
                     .filter_map(|(path, px)| {
-                        let img = tvos_picture::open(Path::new(&path))
+                        let img = matte_picture::open(Path::new(&path))
                             .map_err(|e| log::warn!("apps: {path}: {e}"))
                             .ok()?
                             .into_rgba8();
-                        let img = tvos_picture::cover_rgba(&img, px);
-                        Some(((path, px), tvos_picture::rgba_buffer(&img)))
+                        let img = matte_picture::cover_rgba(&img, px);
+                        Some(((path, px), matte_picture::rgba_buffer(&img)))
                     })
                     .collect();
                 later(move |s| {
                     for (key, buf) in decoded {
-                        s.app_icons.insert(key, Some(tvos_picture::rgba_image(buf)));
+                        s.app_icons.insert(key, Some(matte_picture::rgba_image(buf)));
                     }
                 });
             });
@@ -170,16 +170,16 @@ impl Settings {
             return;
         };
         let dir = PathBuf::from(&a.dir);
-        let sandboxed = a.source == tvos_app::AppSource::Sandboxed;
-        let data = tvos_settings::data_dir();
+        let sandboxed = a.source == matte_app::AppSource::Sandboxed;
+        let data = matte_settings::data_dir();
         let spawned = std::thread::Builder::new()
             .name("app-usage".into())
             .spawn(move || {
                 let usage = measure(&data, &id, &dir, sandboxed);
                 let appd = sandboxed
                     .then(|| {
-                        use tvos_api::appd;
-                        appd::call::<_, appd::ListReply>(appd::LIST, &tvos_api::Empty {})
+                        use matte_api::appd;
+                        appd::call::<_, appd::ListReply>(appd::LIST, &matte_api::Empty {})
                             .map_err(|e| log::warn!("apps: appd: {e}"))
                             .ok()?
                             .apps
@@ -212,7 +212,7 @@ impl Settings {
         let spawned = std::thread::Builder::new()
             .name("app-rollback".into())
             .spawn(move || {
-                use tvos_api::appd;
+                use matte_api::appd;
                 let r = appd::call::<_, appd::VersionReply>(
                     appd::ROLLBACK,
                     &appd::Id { id: id.clone() },
@@ -247,17 +247,17 @@ impl Settings {
             return;
         }
         let name = a.name.clone();
-        let sandboxed = (a.source == tvos_app::AppSource::Sandboxed).then(|| PathBuf::from(&a.dir));
-        let data = tvos_settings::data_dir();
+        let sandboxed = (a.source == matte_app::AppSource::Sandboxed).then(|| PathBuf::from(&a.dir));
+        let data = matte_settings::data_dir();
         let spawned = std::thread::Builder::new()
             .name("app-clear".into())
             .spawn(move || {
                 let r = match (&sandboxed, store) {
-                    (Some(dir), Clear::Cache) => tvos_storage::empty_dir(&sandboxed_folders(dir).2),
+                    (Some(dir), Clear::Cache) => matte_storage::empty_dir(&sandboxed_folders(dir).2),
                     // appd empties its data and its cache.
                     (Some(_), Clear::Local) => {
-                        use tvos_api::appd;
-                        appd::call::<_, tvos_api::Empty>(
+                        use matte_api::appd;
+                        appd::call::<_, matte_api::Empty>(
                             appd::CLEAR_DATA,
                             &appd::Id { id: id.clone() },
                         )
@@ -293,7 +293,7 @@ impl Settings {
 
     /// The open app's page: what it is, its sizes, the two buttons.
     pub(super) fn app_page_rows(&self, id: &str) -> (Vec<SettingRow>, Vec<RowId>) {
-        use tvos_app::AppSource;
+        use matte_app::AppSource;
         let mut rows = Rows::default();
         let Some(a) = self.app_info(id) else {
             let r = rows.info("Not installed", "");
@@ -375,7 +375,7 @@ impl Settings {
             .map(|(_, u)| *u);
         let size = |f: fn(&Usage) -> u64| {
             usage.map_or("Measuring…".to_string(), |u| {
-                tvos_settings::labels::size(f(&u))
+                matte_settings::labels::size(f(&u))
             })
         };
         let r = rows.info("App", size(|u| u.program));
@@ -454,12 +454,12 @@ mod tests {
 
     #[test]
     fn an_apps_stores_are_measured_and_cleared_apart() {
-        let data = std::env::temp_dir().join(format!("tvos-settings-app-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("matte-settings-app-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let id = "org.example.a";
         let (local_dir, cache_dir) = folders(&data, id);
-        let local = tvos_storage::LocalStorage::new(tvos_storage::local_dir(&local_dir));
-        let cache = tvos_storage::CacheStorage::new(&cache_dir);
+        let local = matte_storage::LocalStorage::new(matte_storage::local_dir(&local_dir));
+        let cache = matte_storage::CacheStorage::new(&cache_dir);
         local.set("token", vec![0u8; 40_000]).unwrap();
         cache.set("poster", vec![0u8; 200_000]).unwrap();
         let program = data.join("apps/a");
@@ -489,7 +489,7 @@ mod tests {
     /// A sandboxed app: appd's folder holds its versions, data and cache.
     #[test]
     fn a_sandboxed_apps_folders_are_appds() {
-        let dir = std::env::temp_dir().join(format!("tvos-settings-sbx-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-settings-sbx-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (sub, n) in [
             ("versions/1.0.0", 30_000),

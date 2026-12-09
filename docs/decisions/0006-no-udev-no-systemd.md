@@ -1,6 +1,6 @@
 # 0006: Our own init; no udev, no systemd
 
-`tvos-init` mounts, starts the services listed in `services.toml` in order
+`matte-init` mounts, starts the services listed in `services.toml` in order
 and supervises them. Device nodes come from devtmpfs; nothing reacts to
 them unless one of our services handles that device class. Filesystem
 labels (`LABEL=data`) are resolved by init reading the ext4 superblock,
@@ -30,12 +30,12 @@ blocked in their logger, the shell's render thread included. The console
 is now opened non-blocking: a line that doesn't fit is dropped and counted
 (`[console: N lines dropped, see /run/log]`). Release builds echo only
 warnings, errors and lines not in our logger's format (third-party
-daemons, panics); a development build (`tvos.dev`) or `tvos.console=all`
+daemons, panics); a development build (`matte.dev`) or `matte.console=all`
 on the kernel command line echoes everything. The log files always get
 every line.
 
 **DRM debug in development builds.** init sets `drm.debug=0x10` (atomic
-commits; `tvos.drmdebug=<mask>` changes it, 0 turns it off) so that a commit
+commits; `matte.drmdebug=<mask>` changes it, 0 turns it off) so that a commit
 the kernel finds busy says which object it was busy with. That output is
 dozens of lines per commit, so it stays out of `kernel.log`: the last 1500
 lines are held in memory, and when the driver says something is busy, timed

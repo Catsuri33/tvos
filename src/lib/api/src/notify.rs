@@ -1,12 +1,12 @@
-//! `org.tvos.notify.v1` (api/org.tvos.notify.v1.varlink, decision 0040).
+//! `org.matte.notify.v1` (api/org.matte.notify.v1.varlink, decision 0040).
 
 use serde::{Deserialize, Serialize};
 
-pub const INTERFACE: &str = "org.tvos.notify.v1";
-pub const NOTIFY: &str = "org.tvos.notify.v1.Notify";
+pub const INTERFACE: &str = "org.matte.notify.v1";
+pub const NOTIFY: &str = "org.matte.notify.v1.Notify";
 
-pub const ERROR_TOO_LONG: &str = "org.tvos.notify.v1.TooLong";
-pub const ERROR_TOO_OFTEN: &str = "org.tvos.notify.v1.TooOften";
+pub const ERROR_TOO_LONG: &str = "org.matte.notify.v1.TooLong";
+pub const ERROR_TOO_OFTEN: &str = "org.matte.notify.v1.TooOften";
 
 /// Characters in one toast, at most.
 pub const MAX_TEXT: usize = 200;

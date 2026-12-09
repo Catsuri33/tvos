@@ -1,16 +1,16 @@
 //! The UI drawn by the GPU (decision 0044): Slint's FemtoVG renderer on
 //! OpenGL ES, with our own EGL context on a GBM device made on the
-//! display's card (`tvos_gl`). Each frame is drawn into a buffer of a GBM
+//! display's card (`matte_gl`). Each frame is drawn into a buffer of a GBM
 //! surface, which the display flips to as it is
 //! (`KmsDisplay::present_gpu`): no copy.
 //!
 //! Video under the UI is drawn into the same frame by the GPU when no
-//! display plane takes it (`tvos_gl::compose`): Slint calls us back once
+//! display plane takes it (`matte_gl::compose`): Slint calls us back once
 //! the frame is cleared, before it draws the UI ([`GpuWindow::set_underlay`]).
 //!
 //! Where the frame can't be shown as FemtoVG drew it, a final pass on the
 //! GPU makes the one the display shows ([`GpuWindow::render_post`],
-//! `tvos_gl::compose`): the UI plane above video on a plane (decision
+//! `matte_gl::compose`): the UI plane above video on a plane (decision
 //! 0017), the UI over the subtitles with its transparency; and, while the
 //! TV is in HDR, the whole screen in a 10-bit buffer, video in the signal
 //! as it is and the UI converted into it. The CPU never touches a pixel.
@@ -28,9 +28,9 @@ use std::ffi::CStr;
 use std::num::NonZeroU32;
 use std::os::fd::{AsFd, OwnedFd};
 use std::rc::{Rc, Weak};
-use tvos_display::kms::{GpuBuffer, KmsDisplay};
-use tvos_gl::compose::Compositor;
-use tvos_gl::Gles;
+use matte_display::kms::{GpuBuffer, KmsDisplay};
+use matte_gl::compose::Compositor;
+use matte_gl::Gles;
 
 /// Draws the video under the UI: the compositor, the screen's size.
 type Underlay = Box<dyn Fn(&mut Compositor, (u32, u32))>;
@@ -152,14 +152,14 @@ impl WindowAdapter for GpuWindow {
 
 /// The surface's format: ARGB, so that a frame read back over video keeps
 /// its transparency; shown as XRGB (the display drops the alpha).
-const FORMAT: u32 = tvos_gl::ARGB8888;
+const FORMAT: u32 = matte_gl::ARGB8888;
 
 impl GpuWindow {
     /// The GPU's context on `display`'s card, and a surface of its size.
     /// Fails, saying why, when the GPU can't draw: no Mesa, no driver for
     /// it, EGL failing, or only an OpenGL on the CPU.
     pub fn new(display: &KmsDisplay) -> Result<Rc<Self>, String> {
-        let modifiers = display.primary_modifiers(tvos_gl::XRGB8888);
+        let modifiers = display.primary_modifiers(matte_gl::XRGB8888);
         Self::on(display.card_fd(), display.size(), &modifiers, true, false)
     }
 
@@ -292,7 +292,7 @@ impl GpuWindow {
         }
         self.held.borrow_mut().clear();
         self.previous.borrow_mut().clear();
-        let modifiers = display.primary_modifiers(tvos_gl::XRGB8888);
+        let modifiers = display.primary_modifiers(matte_gl::XRGB8888);
         self.gl
             .borrow_mut()
             .create_surface(size, &modifiers, true)?;
@@ -371,15 +371,15 @@ impl GpuWindow {
         let c = c.as_mut().ok_or("no compositor")?;
         c.grab_ui(size)?;
         let (fourcc, signal, clear) = match post {
-            Post::Screen { signal } => (tvos_gl::ARGB2101010, signal, [0.0, 0.0, 0.0, 1.0]),
-            Post::UiPlane { signal } => (tvos_gl::ARGB8888, signal, [0.0; 4]),
+            Post::Screen { signal } => (matte_gl::ARGB2101010, signal, [0.0, 0.0, 0.0, 1.0]),
+            Post::UiPlane { signal } => (matte_gl::ARGB8888, signal, [0.0; 4]),
         };
         c.begin_target(
             size,
             fourcc,
             || match post {
                 // Shown as XRGB2101010, as the display's own HDR buffers.
-                Post::Screen { .. } => display.primary_modifiers(tvos_gl::XRGB2101010),
+                Post::Screen { .. } => display.primary_modifiers(matte_gl::XRGB2101010),
                 Post::UiPlane { .. } => display.ui_plane_modifiers(fourcc),
             },
             clear,
@@ -486,7 +486,7 @@ impl GpuWindow {
 }
 
 /// A GPU buffer as the display takes it.
-fn gpu_buffer(b: &tvos_gl::Buffer) -> GpuBuffer {
+fn gpu_buffer(b: &matte_gl::Buffer) -> GpuBuffer {
     GpuBuffer {
         key: b.key,
         width: b.width,

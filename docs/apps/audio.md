@@ -8,7 +8,7 @@ player, a synthesiser) hands it to the player through an **audio stream**
 doesn't take the screen: the app stays on it and keeps drawing.
 
 ```rust
-use tvos_app::{audio, AudioEvent, Event};
+use matte_app::{audio, AudioEvent, Event};
 
 if app.has_feature(audio::FEATURE) {
     app.audio_start(44_100, 2);

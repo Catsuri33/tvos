@@ -4,10 +4,10 @@
 `lifecycle` (decision 0039), each on its own socket in the container,
 given only to an app whose manifest's `min_api` names it:
 
-- `org.tvos.player.v1`: `Play` an http(s) URL with the system player,
+- `org.matte.player.v1`: `Play` an http(s) URL with the system player,
   `Events` for progress and the end;
-- `org.tvos.content.v1`: `Publish` and `Unpublish` rows on Home;
-- `org.tvos.notify.v1`: `Notify`, a toast.
+- `org.matte.content.v1`: `Publish` and `Unpublish` rows on Home;
+- `org.matte.notify.v1`: `Notify`, a toast.
 
 They are what Jellyfin needs to leave the old app system (the phase 0
 inventory), and they carry the same requests as the old protocol's `Play`,

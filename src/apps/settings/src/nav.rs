@@ -1,8 +1,8 @@
 //! Focus and navigation in Settings: a pure state machine, as the shell's
 //! (the views only render it).
 
-use tvos_app::step;
-use tvos_app::Action;
+use matte_app::step;
+use matte_app::Action;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {

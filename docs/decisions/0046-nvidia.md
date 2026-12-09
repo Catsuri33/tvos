@@ -3,7 +3,7 @@
 **Decision.** Matte has an `nvidia` board: PCs with an NVIDIA graphics
 card, Turing (GTX 16xx, RTX 20xx) and newer, on an Intel or AMD CPU. Its
 image carries NVIDIA's driver 620.85.02: the open kernel modules, built
-from source against the board's kernel and loaded by tvos-init; the GSP
+from source against the board's kernel and loaded by matte-init; the GSP
 firmware; and NVIDIA's closed userspace libraries, unmodified. The UI is
 drawn by NVIDIA's OpenGL ES (through libglvnd); video is decoded by NVDEC
 through nvidia-vaapi-driver, so the player's VA-API path works as on the

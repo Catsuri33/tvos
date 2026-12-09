@@ -3,7 +3,7 @@
 # the payload's tar, the ui buffer checks' arithmetic.
 #   cd src/fuzz && cargo +nightly fuzz run <target>
 [package]
-name = "tvos-fuzz"
+name = "matte-fuzz"
 version = "0.0.0"
 edition = "2021"
 publish = false
@@ -14,10 +14,10 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 serde_json = "1"
-tvos-api = { path = "../lib/api" }
-tvos-app-manifest = { path = "../lib/app-manifest" }
-tvos-appstore = { path = "../lib/appstore" }
-tvos-app-trust = { path = "../lib/app-trust" }
+matte-api = { path = "../lib/api" }
+matte-app-manifest = { path = "../lib/app-manifest" }
+matte-appstore = { path = "../lib/appstore" }
+matte-app-trust = { path = "../lib/app-trust" }
 
 [workspace]
 

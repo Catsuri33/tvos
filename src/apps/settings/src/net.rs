@@ -69,7 +69,7 @@ impl Settings {
     /// output: Ok if btd can be asked to connect it, else why not. None for
     /// other devices.
     pub(super) fn bt_audio_connectable(&self, id: &str) -> Option<Result<(), String>> {
-        tvos_settings::outputs::bt_connectable(self.store.get(), self.bt.as_ref(), id)
+        matte_settings::outputs::bt_connectable(self.store.get(), self.bt.as_ref(), id)
     }
 
     pub(super) fn bt_device(&self, address: &str) -> Option<&BtDevice> {

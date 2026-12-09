@@ -1,5 +1,5 @@
 [package]
-name = "tvos-input"
+name = "matte-input"
 description = "Reads remote and keyboard input straight from evdev and maps it to actions"
 version.workspace = true
 publish.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 libc.workspace = true
-tvos-watch.workspace = true
+matte-watch.workspace = true
 log.workspace = true
-tvos-ipc.workspace = true
-tvos-policy.workspace = true
+matte-ipc.workspace = true
+matte-policy.workspace = true

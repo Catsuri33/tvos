@@ -1,7 +1,7 @@
 # 0031: LocalStorage and CacheStorage
 
 **Decision.** Apps keep data through two system APIs, values by key
-(`tvos-storage`, `src/lib/storage`; in the SDK `app.local_storage()` and
+(`matte-storage`, `src/lib/storage`; in the SDK `app.local_storage()` and
 `app.cache_storage()`, [docs/apps/storage.md](../apps/storage.md)):
 
 - **LocalStorage** (`/data/app-data/<id>/local-storage`): kept until the

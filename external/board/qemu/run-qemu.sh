@@ -152,7 +152,7 @@ exec qemu-system-x86_64 \
     -machine q35 $ACCEL -smp "$CPUS" -m "$MEM" \
     -rtc base="$RTC" \
     -kernel "$DIR/bzImage" \
-    -append "root=/dev/vda ro rootfstype=squashfs console=ttyS0 quiet loglevel=3 init=/sbin/init tvos.console=all drm.edid_firmware=Virtual-1:edid/tvos-tv.bin" \
+    -append "root=/dev/vda ro rootfstype=squashfs console=ttyS0 quiet loglevel=3 init=/sbin/init matte.console=all drm.edid_firmware=Virtual-1:edid/matte-tv.bin" \
     -drive file="$DIR/rootfs.squashfs",if=virtio,format=raw,readonly=on \
     -drive file="$DATA_DISK",if=virtio,format=raw \
     -vga none -device $GPU_DEV,xres=1920,yres=1080,edid=on \

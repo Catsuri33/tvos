@@ -1,13 +1,13 @@
-//! `org.tvos.content.v1` (api/org.tvos.content.v1.varlink, decision 0040).
+//! `org.matte.content.v1` (api/org.matte.content.v1.varlink, decision 0040).
 
 use serde::{Deserialize, Serialize};
 
-pub const INTERFACE: &str = "org.tvos.content.v1";
-pub const PUBLISH: &str = "org.tvos.content.v1.Publish";
-pub const UNPUBLISH: &str = "org.tvos.content.v1.Unpublish";
+pub const INTERFACE: &str = "org.matte.content.v1";
+pub const PUBLISH: &str = "org.matte.content.v1.Publish";
+pub const UNPUBLISH: &str = "org.matte.content.v1.Unpublish";
 
-pub const ERROR_REFUSED: &str = "org.tvos.content.v1.Refused";
-pub const ERROR_BAD_PICTURE: &str = "org.tvos.content.v1.BadPicture";
+pub const ERROR_REFUSED: &str = "org.matte.content.v1.Refused";
+pub const ERROR_BAD_PICTURE: &str = "org.matte.content.v1.BadPicture";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

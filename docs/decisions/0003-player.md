@@ -1,8 +1,8 @@
 # 0003: One player, built from libraries
 
-**Decision.** The OS has one media player: the `tvos-player` service, with
+**Decision.** The OS has one media player: the `matte-player` service, with
 the shell's single player screen (two layers since decision 0027: the Video
-Playback API, `tvos-playback`, and the Video Player API on top). Everything that plays goes through it:
+Playback API, `matte-playback`, and the Video Player API on top). Everything that plays goes through it:
 the Files app's videos and music today, and any app later. Decoding is FFmpeg (libavformat, libavcodec, VA-API on the GPU when
 it can, dav1d for AV1); sound is alsa-lib. The clock, A/V sync, frame
 pacing, letterboxing decisions and track choice are our own code. libmpv
@@ -11,7 +11,7 @@ exactly the part we want to own.
 
 ## How it fits together
 
-- **`tvos-av`** (`src/lib/av`): a small C layer (`csrc/tav.c`) over FFmpeg
+- **`matte-av`** (`src/lib/av`): a small C layer (`csrc/tav.c`) over FFmpeg
   and alsa-lib, so Rust sees plain functions and buffers, never FFmpeg's
   struct layouts (the image has FFmpeg 9.0, desktops as new or newer). Mechanics
   only: demux, decode, scale to the screen with black bars, convert audio
@@ -49,9 +49,9 @@ exactly the part we want to own.
   are joined only where their times follow on; a chunk is stamped with
   its first piece's time, so the clock is the same as before.
 - **Titles on a server** (`http`, `https`) are read by the player itself
-  (`tvos-http`) and handed to FFmpeg, which has no network of its own
+  (`matte-http`) and handed to FFmpeg, which has no network of its own
   (decision 0024).
-- **The frame ring** (`tvos_media::video`): a memory-mapped file of frames
+- **The frame ring** (`matte_media::video`): a memory-mapped file of frames
   at the screen's size (BGRX), each with its presentation time, plus the
   clock. The player writes frames, the shell shows them; slots change
   hands with atomics, a seek bumps a generation so old frames are never
@@ -73,7 +73,7 @@ exactly the part we want to own.
 - **Subtitles are drawn into the frames** by the player, at the frame's
   time, so they are exactly in sync and cost the shell nothing. Text
   (SRT, ASS, WebVTT) is laid out by libass in the UI's font (Inter,
-  installed in /usr/share/tvos/fonts), with the fonts the file carries;
+  installed in /usr/share/matte/fonts), with the fonts the file carries;
   it may use the black bars below a wide film. Pictures (PGS, DVD, DVB)
   are scaled from the disc's frame onto the picture.
 

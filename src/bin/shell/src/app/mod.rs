@@ -19,10 +19,10 @@ use crate::{
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use tvos_display::Mode;
-use tvos_ipc::app::AppEvent;
-use tvos_ipc::*;
-use tvos_settings::{KeyboardLayout, PowerButton, Store};
+use matte_display::Mode;
+use matte_ipc::app::AppEvent;
+use matte_ipc::*;
+use matte_settings::{KeyboardLayout, PowerButton, Store};
 
 mod apps_view;
 mod audio_stream;
@@ -120,14 +120,14 @@ pub struct Shell {
     featured: FeaturedView,
     m_featured: Rc<VecModel<crate::FeaturedItem>>,
     /// The featured titles apps published, as last loaded.
-    apps_featured: Vec<(String, tvos_ipc::app::ContentItem)>,
+    apps_featured: Vec<(String, matte_ipc::app::ContentItem)>,
     cec: Option<CecStatus>,
     /// devd's drives, once it has said (for the toasts when they change).
     volumes: Option<Vec<Volume>>,
     /// The batteries devd reads, once it has said, and what the viewer was
     /// told about them and Bluetooth's (decision 0036).
     batteries: Option<Vec<Battery>>,
-    battery_watch: tvos_settings::batteries::Watch,
+    battery_watch: matte_settings::batteries::Watch,
     apps: AppsView,
     /// Live TV (decision 0034).
     live: LiveView,
@@ -150,7 +150,7 @@ pub struct Shell {
     home_move: Option<Moving>,
     /// Remotes, keyboards and controllers read from evdev; `None` where
     /// keys come from a desktop window or a script instead.
-    input_devices: Option<Vec<tvos_input::InputDevice>>,
+    input_devices: Option<Vec<matte_input::InputDevice>>,
 
     player: PlayerView,
     /// An app's audio stream (decision 0041).
@@ -226,7 +226,7 @@ struct ViewCache {
     quick_audio: Option<AudioPage>,
 }
 
-use tvos_app::update_model;
+use matte_app::update_model;
 
 /// Run `f` on the shell from any thread (on the UI thread, later), then
 /// push the result to the window.
@@ -270,7 +270,7 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
 
 impl Shell {
     pub fn new(ui: &AppWindow, services: Services, host: Rc<dyn Host>, store: Store) -> Self {
-        tvos_settings::zones::apply(store.get().time_zone.as_deref());
+        matte_settings::zones::apply(store.get().time_zone.as_deref());
         let s = Self {
             ui: ui.as_weak(),
             nav: Nav::new(),
@@ -281,7 +281,7 @@ impl Shell {
             net: None,
             audio: None,
             volume: VolumeView {
-                policy: match tvos_policy::AudioPolicy::load() {
+                policy: match matte_policy::AudioPolicy::load() {
                     Ok(p) => Some(p.volume),
                     Err(e) => {
                         log::error!("{e}");
@@ -466,7 +466,7 @@ impl Shell {
             return;
         }
         if self.store.get().time_zone != zone {
-            tvos_settings::zones::apply(self.store.get().time_zone.as_deref());
+            matte_settings::zones::apply(self.store.get().time_zone.as_deref());
             // Their times too.
             self.notifications_shown = None;
         }
@@ -546,7 +546,7 @@ impl Shell {
         // Development builds log what the user does, to follow a session on
         // real hardware afterwards. Never on the keyboard screen: the keys
         // pressed there spell what is typed (a Wi-Fi password).
-        let dev = tvos_ipc::logger::development();
+        let dev = matte_ipc::logger::development();
         let before = dev.then(|| self.place());
         if dev && self.nav.screen != Screen::Keyboard {
             log::info!(

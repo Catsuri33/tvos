@@ -19,7 +19,7 @@ films and shows with the system's player.
 - **Direct play only.** The player gets the original file
   (`/Videos/<id>/stream?static=true`). What the box can't decode is
   refused with the player's usual message; nothing is transcoded.
-- **`tvos-http`** is the one HTTP client: `ureq` with rustls and the Mozilla
+- **`matte-http`** is the one HTTP client: `ureq` with rustls and the Mozilla
   roots compiled in. FFmpeg stays built without network and reads
   through our own AVIO (`tav_io`), with no protocol allowed behind it, so a
   playlist served as a film can't open local files or other hosts.

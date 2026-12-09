@@ -8,8 +8,8 @@ mod sound;
 mod system;
 
 use super::*;
-use tvos_app::TextLayout;
-use tvos_settings::{batteries, zones};
+use matte_app::TextLayout;
+use matte_settings::{batteries, zones};
 
 pub(super) const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Network & internet", "wifi"),
@@ -176,7 +176,7 @@ pub(super) fn pcm_rate_label(r: u32) -> String {
     if r == 0 {
         "Auto".into()
     } else {
-        tvos_settings::labels::rate(r)
+        matte_settings::labels::rate(r)
     }
 }
 
@@ -192,7 +192,7 @@ pub(super) fn pcm_channels_label(c: u32) -> String {
     if c == 0 {
         "Auto".into()
     } else {
-        tvos_settings::labels::channels(c)
+        matte_settings::labels::channels(c)
     }
 }
 
@@ -201,7 +201,7 @@ pub(super) fn pcm_rate_description(r: u32) -> String {
         0 => "The content's own rate where the device takes it, else 48 kHz.".into(),
         r => format!(
             "Everything is resampled to {}.",
-            tvos_settings::labels::rate(r)
+            matte_settings::labels::rate(r)
         ),
     }
 }
@@ -589,13 +589,13 @@ impl Settings {
             // The shell's power menu, on that choice: the viewer confirms.
             RowId::Restart => {
                 self.app.system(SystemRequest::PowerMenu {
-                    focus: tvos_app::PowerAction::Restart,
+                    focus: matte_app::PowerAction::Restart,
                 });
                 Ok(())
             }
             RowId::Poweroff => {
                 self.app.system(SystemRequest::PowerMenu {
-                    focus: tvos_app::PowerAction::PowerOff,
+                    focus: matte_app::PowerAction::PowerOff,
                 });
                 Ok(())
             }

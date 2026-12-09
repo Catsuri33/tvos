@@ -1,4 +1,4 @@
-//! QEMU smoke test only (`tvos-netd --testbed-ap wlan1`, started by the
+//! QEMU smoke test only (`matte-netd --testbed-ap wlan1`, started by the
 //! QEMU board's services.d/wifi-testbed.toml): a WPA2 access point on the
 //! second simulated radio, so the box's real Wi-Fi path (iwd station, the
 //! shell's password entry, netd's DHCP) runs end to end inside the VM.
@@ -9,21 +9,21 @@
 use crate::{udp_on, wg, Ctl};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
-use tvos_dbus::{managed_objects, prop};
+use matte_dbus::{managed_objects, prop};
 use zbus::blocking::Connection;
 use zbus::zvariant::Value;
 
-pub const SSID: &str = "TVOS-Test";
-pub const PASSPHRASE: &str = "tvostest1234";
+pub const SSID: &str = "Matte-Test";
+pub const PASSPHRASE: &str = "mattetest1234";
 const AP_ADDR: Ipv4Addr = Ipv4Addr::new(192, 168, 77, 1);
 const LEASE_ADDR: Ipv4Addr = Ipv4Addr::new(192, 168, 77, 10);
 
 /// The server of the VPN on the test stick (tools/make-test-drive.sh), in
-/// this same network stack (`tvos-netd --testbed-vpn`, services.d/
+/// this same network stack (`matte-netd --testbed-vpn`, services.d/
 /// vpn-testbed.toml). The handshake is real; data isn't tried here, since
 /// both ends' addresses are the box's own (tools/vpn-test.sh does).
 pub fn run_vpn() -> ! {
-    use tvos_wireguard::{parse_cidrs, Key};
+    use matte_wireguard::{parse_cidrs, Key};
     const IFACE: &str = "wgtest";
     let key = |k| Key::parse(k).expect("test key");
     let peer = wg::Peer {

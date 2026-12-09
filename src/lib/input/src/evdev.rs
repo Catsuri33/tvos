@@ -5,8 +5,8 @@ use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tvos_ipc::Action;
-use tvos_policy::Keymap;
+use matte_ipc::Action;
+use matte_policy::Keymap;
 
 const EV_SYN: u16 = 0x00;
 const SYN_REPORT: u16 = 0;
@@ -429,12 +429,12 @@ const RESCAN_POLLING: Duration = Duration::from_secs(2);
 
 /// inotify on the input directory: a new device is seen at once.
 /// ATTRIB: devtmpfs creates the node, then its mode may change.
-fn dir_watch(dir: &Path) -> Option<tvos_watch::DirWatch> {
-    let mask = tvos_watch::IN_CREATE
-        | tvos_watch::IN_ATTRIB
-        | tvos_watch::IN_DELETE
-        | tvos_watch::IN_MOVED_TO;
-    match tvos_watch::DirWatch::new(dir, mask) {
+fn dir_watch(dir: &Path) -> Option<matte_watch::DirWatch> {
+    let mask = matte_watch::IN_CREATE
+        | matte_watch::IN_ATTRIB
+        | matte_watch::IN_DELETE
+        | matte_watch::IN_MOVED_TO;
+    match matte_watch::DirWatch::new(dir, mask) {
         Ok(w) => Some(w),
         Err(e) => {
             log::warn!(
@@ -460,7 +460,7 @@ pub struct EvdevReader {
     repeat_from: Option<(u64, u16, u16)>, // device, event type, physical code
     next_id: u64,
     last_scan: Option<Instant>,
-    watch: Option<tvos_watch::DirWatch>,
+    watch: Option<matte_watch::DirWatch>,
     /// A device came or went since `take_devices_changed`.
     devices_changed: bool,
 }
@@ -871,7 +871,7 @@ mod tests {
         let mut r = reader_with_two_keyboards();
         let mut out = vec![];
         r.feed(0, &[key(103, 1), syn(SYN_REPORT)], Instant::now(), &mut out);
-        assert_eq!(out[0].action, Some(tvos_ipc::Action::Up));
+        assert_eq!(out[0].action, Some(matte_ipc::Action::Up));
         assert!(
             r.repeater.timeout(Instant::now()).is_some(),
             "Up repeats while held"
@@ -923,7 +923,7 @@ mod tests {
         let ok = *r
             .keymap
             .iter()
-            .find(|(_, a)| **a == tvos_ipc::Action::Ok)
+            .find(|(_, a)| **a == matte_ipc::Action::Ok)
             .expect("OK mapped")
             .0;
         let mut out = vec![];
@@ -937,8 +937,8 @@ mod tests {
         assert_eq!(
             events,
             [
-                (Some(tvos_ipc::Action::Ok), false),
-                (Some(tvos_ipc::Action::Ok), true)
+                (Some(matte_ipc::Action::Ok), false),
+                (Some(matte_ipc::Action::Ok), true)
             ]
         );
         out.clear();
@@ -965,8 +965,8 @@ mod tests {
         assert_eq!(
             events,
             [
-                (Some(tvos_ipc::Action::Home), false),
-                (Some(tvos_ipc::Action::Home), true)
+                (Some(matte_ipc::Action::Home), false),
+                (Some(matte_ipc::Action::Home), true)
             ]
         );
     }
@@ -1015,7 +1015,7 @@ mod tests {
         reader.feed(0, &[key(398, 1)], Instant::now(), &mut out);
         assert_eq!(
             out.first().and_then(|event| event.action),
-            Some(tvos_ipc::Action::Menu)
+            Some(matte_ipc::Action::Menu)
         );
     }
 
@@ -1028,7 +1028,7 @@ mod tests {
         r.feed(1, &[key(103, 0)], now, &mut out);
         assert_eq!(
             r.repeater.poll(now + Duration::from_secs(1)),
-            Some(tvos_ipc::Action::Up)
+            Some(matte_ipc::Action::Up)
         );
 
         r.devices[1].pad = Some(Pad {
@@ -1050,7 +1050,7 @@ mod tests {
         );
         assert_eq!(
             r.repeater.poll(now + Duration::from_secs(1)),
-            Some(tvos_ipc::Action::Up)
+            Some(matte_ipc::Action::Up)
         );
         r.feed(1, &[axis(ABS_Y, 0)], now, &mut out);
         assert_eq!(r.repeater.timeout(now), None);
@@ -1152,7 +1152,7 @@ mod tests {
         r.devices[1].pad = Some(Pad::default());
         r.feed(1, &[key(BTN_SOUTH, 1)], now, &mut out);
         assert_eq!(out.len(), 4);
-        assert!(out.iter().all(|ev| ev.action == Some(tvos_ipc::Action::Ok)));
+        assert!(out.iter().all(|ev| ev.action == Some(matte_ipc::Action::Ok)));
         assert!(out[0].submit);
         assert!(out[1..]
             .iter()
@@ -1188,7 +1188,7 @@ mod tests {
             assert_known_keys(map.keys.keys().filter(|key| key.parse::<usize>().is_err()));
         }
         for file in ["text.toml", "text-fr.toml", "text-de.toml"] {
-            let map = tvos_policy::TextMap::load_from(&dir.join(file)).unwrap();
+            let map = matte_policy::TextMap::load_from(&dir.join(file)).unwrap();
             assert_known_keys(map.keys.keys());
         }
     }

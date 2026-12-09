@@ -1,7 +1,7 @@
 //! Policy: what the box supports, loaded from TOML files and validated.
 //!
-//! Policy lives in `/etc/tvos/policy` on the box (read-only root) and in the
-//! repository's `policy/` directory in desktop mode (`$TVOS_POLICY_DIR`).
+//! Policy lives in `/etc/matte/policy` on the box (read-only root) and in the
+//! repository's `policy/` directory in desktop mode (`$MATTE_POLICY_DIR`).
 //! A policy file that fails to parse or validate is a hard error: the service
 //! that needs it refuses to start rather than guessing.
 
@@ -9,7 +9,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use tvos_ipc::Action;
+use matte_ipc::Action;
 
 mod apps;
 mod audio;
@@ -48,9 +48,9 @@ impl std::error::Error for PolicyError {}
 type Result<T> = std::result::Result<T, PolicyError>;
 
 pub fn policy_dir() -> PathBuf {
-    std::env::var_os("TVOS_POLICY_DIR")
+    std::env::var_os("MATTE_POLICY_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/etc/tvos/policy"))
+        .unwrap_or_else(|| PathBuf::from("/etc/matte/policy"))
 }
 
 fn load<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn time_policies_from_the_repository() {
-        let qemu = "../external/board/qemu/rootfs-overlay/etc/tvos/policy/time.toml";
+        let qemu = "../external/board/qemu/rootfs-overlay/etc/matte/policy/time.toml";
         for f in ["time.toml", qemu] {
             let p = TimePolicy::load_from(&repo_policy().join(f)).unwrap();
             assert!(p.servers.contains(&"time.cloudflare.com".to_string()));
@@ -192,7 +192,7 @@ mod tests {
         assert!((db(95) - db(90) - step).abs() < 0.01 && (db(10) - db(5) - step).abs() < 0.01);
         assert_eq!(v.step(98, 1), 100);
         assert_eq!(v.step(3, -1), 0);
-        assert_eq!(v.initial(tvos_ipc::OutputKind::Hdmi), 100);
+        assert_eq!(v.initial(matte_ipc::OutputKind::Hdmi), 100);
     }
 
     #[test]
@@ -221,7 +221,7 @@ mod tests {
         let cec = Keymap::load_from(&dir.join("keymaps/cec.toml")).unwrap();
         assert_eq!(cec.lookup("0D"), Some(Action::Back));
         let qemu = DisplayPolicy::load_from(
-            &dir.join("../external/board/qemu/rootfs-overlay/etc/tvos/policy/display-modes.toml"),
+            &dir.join("../external/board/qemu/rootfs-overlay/etc/matte/policy/display-modes.toml"),
         )
         .unwrap();
         assert_eq!(qemu.ui[0].height, 1080);
@@ -232,14 +232,14 @@ mod tests {
     fn the_kernel_command_line_picks_the_renderer() {
         use crate::Renderer;
         assert_eq!(
-            Renderer::from_cmdline("quiet tvos.renderer=software"),
+            Renderer::from_cmdline("quiet matte.renderer=software"),
             Some(Renderer::Software)
         );
         assert_eq!(
-            Renderer::from_cmdline("tvos.renderer=gpu loglevel=3"),
+            Renderer::from_cmdline("matte.renderer=gpu loglevel=3"),
             Some(Renderer::Gpu)
         );
-        assert_eq!(Renderer::from_cmdline("tvos.renderer=fast"), None);
+        assert_eq!(Renderer::from_cmdline("matte.renderer=fast"), None);
         assert_eq!(Renderer::from_cmdline("quiet"), None);
     }
 
@@ -261,7 +261,7 @@ mod tests {
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../policy/apps.toml"),
         )
         .unwrap();
-        assert_eq!(p.dirs[0], Path::new("/usr/share/tvos/apps"));
+        assert_eq!(p.dirs[0], Path::new("/usr/share/matte/apps"));
         assert!(
             AppsPolicy::parse(Path::new("x"), "dirs = [\"apps\"]\nstop_timeout_ms = 1000").is_err(),
             "relative dir"

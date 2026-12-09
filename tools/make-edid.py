@@ -18,7 +18,7 @@ decisions depend on it, so the QEMU kernel gets this EDID instead
   - HDMI 2.1 VRR from 48 Hz up to the mode's refresh (HDMI Forum VSDB,
     VRRmax 0; virtio-gpu can't use it, which is the point: the box must
     notice and say so),
-  - name "TVOS Test TV", manufacturer "TVS".
+  - name "Matte Test TV", manufacturer "TVS".
 
 usage: tools/make-edid.py <out.bin>
 """
@@ -65,7 +65,7 @@ def base_block():
     b += bytes([0xEE, 0x91, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54])  # sRGB primaries
     b += bytes([0x20, 0, 0]) + b"\x01\x01" * 8  # 640x480p60 (required), no standard timings
     b += dtd(148500, 1920, 280, 88, 44, 1080, 45, 4, 5, 1100, 620)  # 1080p60, preferred
-    b += text_descriptor(0xFC, "TVOS Test TV")
+    b += text_descriptor(0xFC, "Matte Test TV")
     b += bytes([0, 0, 0, 0xFD, 0, 23, 121, 15, 140, 30, 0x00, 0x0A]) + b" " * 6  # range limits: 23-121 Hz, 15-140 kHz, 300 MHz
     b += bytes([0, 0, 0, 0x10, 0]) + bytes(13)  # dummy
     b += bytes([1])                             # one extension

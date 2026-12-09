@@ -8,13 +8,13 @@
        - keyboard: PS/2 (always present on q35) or any USB keyboard
        - sound: Intel HD-Audio with an output codec -->
 <domain type="kvm">
-  <name>tvos</name>
+  <name>matte</name>
   <memory unit="MiB">1024</memory>
   <vcpu>2</vcpu>
   <os>
     <type arch="x86_64" machine="q35">hvm</type>
     <kernel>@IMAGES@/bzImage</kernel>
-    <cmdline>root=/dev/vda ro rootfstype=squashfs console=ttyS0 quiet loglevel=3 init=/sbin/init drm.edid_firmware=Virtual-1:edid/tvos-tv.bin</cmdline>
+    <cmdline>root=/dev/vda ro rootfstype=squashfs console=ttyS0 quiet loglevel=3 init=/sbin/init drm.edid_firmware=Virtual-1:edid/matte-tv.bin</cmdline>
   </os>
   <features><acpi/></features>
   <cpu mode="host-passthrough"/>

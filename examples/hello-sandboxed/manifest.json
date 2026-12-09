@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "dev.tvos.hello-sandboxed",
+  "id": "dev.matte.hello-sandboxed",
   "version": "1.0.0",
   "name": "Hello (sandboxed)",
   "entrypoint": ["/app/bin/hello-sandboxed"],

@@ -12,7 +12,7 @@ reports while playing).
 
 | Process | Follows | Through |
 |---|---|---|
-| btd | BlueZ's adapter and devices | `tvos_dbus::Follower`: `InterfacesAdded` / `InterfacesRemoved` / `PropertiesChanged`, one full read at start and when bluetoothd restarts (`NameOwnerChanged`) |
+| btd | BlueZ's adapter and devices | `matte_dbus::Follower`: `InterfacesAdded` / `InterfacesRemoved` / `PropertiesChanged`, one full read at start and when bluetoothd restarts (`NameOwnerChanged`) |
 | netd | iwd's station and networks | the same follower; `GetOrderedNetworks` asked again on each change (iwd has no signal-strength property) |
 | devd | the batteries of connected devices | uevents (`power_supply`); several drivers send none when the level changes: a look every minute, only while such a device is connected (decision 0036) |
 | netd | the VPN's handshakes | no event exists: a look when the next one is due, at most every 2 s for the first 20 s, then about every 3 minutes, only while a VPN is on (decision 0032) |
@@ -21,7 +21,7 @@ reports while playing).
 | the shell | CPU, memory, load and temperature for the system stats overlay | no event exists: read every second, only while Settings > Diagnostics turns it on and the screen is awake |
 | audiod | sound cards; jacks and HDMI ELD; Bluetooth sinks | kernel uevents (`sound`); ALSA control events (`SNDRV_CTL_IOCTL_SUBSCRIBE_EVENTS`); the follower on bluez-alsa |
 | cecd | adapters; its own addresses; the TV's EDID for a Pulse-Eight | uevents (`cec`, `tty`, `drm`); the CEC device's events (`CEC_DQEVENT`) |
-| every reader of the settings | the settings file | inotify on its directory (`tvos_settings::Reader::watched`) |
+| every reader of the settings | the settings file | inotify on its directory (`matte_settings::Reader::watched`) |
 | the shell | audiod, init, cecd, netd, btd, devd | a subscription to each: the service pushes its status on every change (`Publisher`) |
 | the player | the active output | a subscription to audiod |
 | the shell's display loop | a frame published while paused | `PlayerEvent::Frame` |
@@ -33,7 +33,7 @@ reports while playing).
 
 - Subscribe before reading the current state, so nothing that changes in
   between is missed.
-- A service's loop is woken (`tvos_ipc::Wake`) by everything its status
+- A service's loop is woken (`matte_ipc::Wake`) by everything its status
   depends on: signals, requests that change its state, the settings file.
   Wakes that come while it works are merged.
 - A loop that waits on deadlines only counts the ones still ahead: a

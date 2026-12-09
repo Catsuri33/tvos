@@ -13,11 +13,11 @@ use std::fmt;
 
 #[derive(Debug)]
 pub enum Error {
-    Oci(tvos_oci::Error),
+    Oci(matte_oci::Error),
     /// Not a Matte app artifact.
     Artifact(String),
-    Manifest(tvos_app_manifest::Error),
-    Trust(tvos_app_trust::Error),
+    Manifest(matte_app_manifest::Error),
+    Trust(matte_app_trust::Error),
     /// The payload's content.
     Payload(String),
     Io(String),

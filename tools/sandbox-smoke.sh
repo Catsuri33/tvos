@@ -28,11 +28,11 @@ for net in no yes; do
     perms='"ui"'
     [ "$net" = yes ] && perms='"network"'
     cat > "$W/manifest.json" <<EOF
-{"schemaVersion":1,"id":"dev.tvos.escape","version":"1.0.0","name":"Escape",
+{"schemaVersion":1,"id":"dev.matte.escape","version":"1.0.0","name":"Escape",
  "entrypoint":["/bin/sh","/data/escape.sh","$net"],"arch":"x86_64",
  "min_api":{"ui":1},"permissions":[$perms],"limits":{"memory_mib":64,"pids":32}}
 EOF
-    (cd "$ROOT/src" && cargo run -q -p tvos-sandbox --example print-spec -- \
+    (cd "$ROOT/src" && cargo run -q -p matte-sandbox --example print-spec -- \
         "$W/manifest.json" "$(id -u)" "$TARGET" "$W/data" "$W/cache" "$W/sockets") |
         python3 -c '
 import json, sys
@@ -49,5 +49,5 @@ s["process"]["user"] = {"uid": 0, "gid": 0}
 s["process"]["args"].append("0")
 json.dump(s, sys.stdout, indent=1)' "$(id -u)" > "$W/bundle/config.json"
     echo "== network permission: $net"
-    "$RUNTIME" --root "$W/state" run --bundle "$W/bundle" "tvos-escape-$$-$net"
+    "$RUNTIME" --root "$W/state" run --bundle "$W/bundle" "matte-escape-$$-$net"
 done

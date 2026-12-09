@@ -9,10 +9,10 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tvos_app_manifest::Api;
-use tvos_appstore::store::Launchable;
-use tvos_sandbox::crun::{self, Container};
-use tvos_sandbox::spec;
+use matte_app_manifest::Api;
+use matte_appstore::store::Launchable;
+use matte_sandbox::crun::{self, Container};
+use matte_sandbox::spec;
 
 /// An update that doesn't say Ready within this is rolled back.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -236,7 +236,7 @@ fn tune_cgroup(id: &str, foreground: bool) {
 }
 
 /// How a crun child ended. `crun run` deletes the app's cgroup as it
-/// exits, so OOM kills are counted on the parent (`/tvos/apps`, whose
+/// exits, so OOM kills are counted on the parent (`/matte/apps`, whose
 /// memory.events counts its children's): a kill between launch and exit
 /// with the app killed by SIGKILL is taken as the app's.
 pub fn exit_of(id: &str, status: std::process::ExitStatus, oom_kills_before: u64) -> Exit {
@@ -251,7 +251,7 @@ pub fn exit_of(id: &str, status: std::process::ExitStatus, oom_kills_before: u64
 }
 
 pub fn oom_kills() -> u64 {
-    let p = PathBuf::from("/sys/fs/cgroup/tvos/apps/memory.events");
+    let p = PathBuf::from("/sys/fs/cgroup/matte/apps/memory.events");
     std::fs::read_to_string(p)
         .ok()
         .and_then(|t| {

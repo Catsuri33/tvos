@@ -30,7 +30,7 @@ DEV = BOARD.endswith("-dev")
 os.makedirs(OUT, exist_ok=True)
 SERIAL = os.path.join(OUT, "serial.log")
 DISK = os.path.join(OUT, "disk.img")   # a copy: the test never touches the build output
-QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"tvos-efi-{BOARD}.sock")
+QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"matte-efi-{BOARD}.sock")
 shutil.copy(os.path.join(IMAGES, "disk.img"), DISK)
 
 
@@ -93,7 +93,7 @@ qemu = subprocess.Popen([
 try:
     check(not wait_serial("Kernel panic", 8) and qemu.poll() is None, "no kernel panic (root found on the USB stick)")
     if not DEV:
-        check(wait_serial("init info: Matte init", 30), "tvos-init runs from the squashfs root on the stick")
+        check(wait_serial("init info: Matte init", 30), "matte-init runs from the squashfs root on the stick")
         check(wait_serial("netd info: eth0: 10.0.2.15", 30), "netd configured the Intel e1000e NIC over DHCP")
         check(wait_serial('system disks ["sda"]', 10), "devd treats the boot stick as the system disk")
         check(wait_serial("no DRM device with a connected output", 10), "shell reports the missing GPU")

@@ -13,8 +13,8 @@ help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
 case "${1:-}" in -h|--help) help ;; esac
 if [ "${1:-}" != inside ]; then
     cd "$(dirname "$0")/../src"
-    BIN=$(cargo test -p tvos-netd --no-run 2>&1 | sed -n 's/.*(\(target[^)]*\)).*/\1/p')
-    [ -x "$BIN" ] || { echo "tvos-netd's tests didn't build"; exit 1; }
+    BIN=$(cargo test -p matte-netd --no-run 2>&1 | sed -n 's/.*(\(target[^)]*\)).*/\1/p')
+    [ -x "$BIN" ] || { echo "matte-netd's tests didn't build"; exit 1; }
     for t in ${1:-real_tunnel kill_switch}; do
         unshare -Urnm "$(command -v sh)" ../tools/vpn-test.sh inside "$PWD/$BIN" "$t"
     done
@@ -81,4 +81,4 @@ export VPN_SERVER_PID="$SERVER"
 # Time servers by address: the kill switch keeps names in anyway.
 mkdir "$DATA/policy"
 echo 'servers = ["192.0.2.123"]' > "$DATA/policy/time.toml"
-TVOS_POLICY_DIR="$DATA/policy" TVOS_DATA_DIR="$DATA" TVOS_RUN_DIR="$DATA/run/tvos" "$2" --ignored --exact "vpn::tests::$3" --nocapture
+MATTE_POLICY_DIR="$DATA/policy" MATTE_DATA_DIR="$DATA" MATTE_RUN_DIR="$DATA/run/matte" "$2" --ignored --exact "vpn::tests::$3" --nocapture

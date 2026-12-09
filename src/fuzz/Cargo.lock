@@ -2060,7 +2060,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
-name = "tvos-api"
+name = "matte-api"
 version = "0.1.0"
 dependencies = [
  "libc",
@@ -2070,7 +2070,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tvos-app-manifest"
+name = "matte-app-manifest"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -2078,7 +2078,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tvos-app-trust"
+name = "matte-app-trust"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
@@ -2091,7 +2091,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tvos-appstore"
+name = "matte-appstore"
 version = "0.1.0"
 dependencies = [
  "libc",
@@ -2100,25 +2100,25 @@ dependencies = [
  "serde",
  "serde_json",
  "tar",
- "tvos-app-manifest",
- "tvos-app-trust",
- "tvos-oci",
+ "matte-app-manifest",
+ "matte-app-trust",
+ "matte-oci",
 ]
 
 [[package]]
-name = "tvos-fuzz"
+name = "matte-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "serde_json",
- "tvos-api",
- "tvos-app-manifest",
- "tvos-app-trust",
- "tvos-appstore",
+ "matte-api",
+ "matte-app-manifest",
+ "matte-app-trust",
+ "matte-appstore",
 ]
 
 [[package]]
-name = "tvos-oci"
+name = "matte-oci"
 version = "0.1.0"
 dependencies = [
  "futures-util",

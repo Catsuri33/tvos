@@ -20,8 +20,8 @@ The image carries NVIDIA's driver 620.85.02 (`external/package/nvidia-gpu`):
 
 - the open kernel modules (MIT or GPL-2.0), built against the board's
   kernel, which is pinned (7.3.7) and is the only one with loadable
-  modules. tvos-init loads them before the shell and makes their device
-  files (`etc/tvos/services.d/nvidia.toml` in the overlay);
+  modules. matte-init loads them before the shell and makes their device
+  files (`etc/matte/services.d/nvidia.toml` in the overlay);
 - the GSP firmware, in `/lib/firmware/nvidia/620.85.02/`;
 - NVIDIA's libraries for EGL and OpenGL ES (through libglvnd), the GBM
   backend, CUDA and NVDEC, unmodified.
@@ -31,7 +31,7 @@ distributing these files with Linux if their binaries aren't modified and
 the Agreement goes to each recipient. Buildroot doesn't strip them
 (`BR2_STRIP_EXCLUDE_FILES` in the defconfig), the Agreement is in the image
 (`/usr/share/licenses/nvidia-gpu/LICENSE`), and the release puts it next to
-the image (`tvos-<tag>-nvidia-NVIDIA-LICENSE.txt`). Section 2.1 limits the
+the image (`matte-<tag>-nvidia-NVIDIA-LICENSE.txt`). Section 2.1 limits the
 firmware to NVIDIA's hardware, the only place it loads.
 
 Updating the driver: `NVIDIA_GPU_VERSION` (and the egl-gbm version) in the

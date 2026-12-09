@@ -1,9 +1,9 @@
 # DVD/Blu-ray: a system app (decision 0022, docs/apps/manifest.md) that
 # plays DVD-Video and Blu-ray discs (decision 0033).
-id = "tvos.discs"
+id = "matte.discs"
 name = "DVD/Blu-ray"
 version = "0.2.0"
-exec = "tvos-discs"
+exec = "matte-discs"
 color = "#8C3A55"
 mono = "Di"
 banner = "banner.png"

@@ -1,5 +1,5 @@
 //! Repositories (decision 0028, docs/apps/repository.md): where one is, and
-//! what its `tvos-repo.toml` lists.
+//! what its `matte-repo.toml` lists.
 //!
 //! A wrong header or a file that can't be read fails the whole repository;
 //! a wrong `[[apps]]` entry is skipped with why, and the rest loads.
@@ -69,7 +69,7 @@ pub fn locate(text: &str) -> Result<String, String> {
         None => "HEAD",
     };
     Ok(format!(
-        "https://raw.githubusercontent.com/{owner}/{name}/{git_ref}/tvos-repo.toml"
+        "https://raw.githubusercontent.com/{owner}/{name}/{git_ref}/matte-repo.toml"
     ))
 }
 
@@ -160,7 +160,7 @@ struct RawApp {
     #[serde(default)]
     source: Option<String>,
     /// Format 2: the OCI repository and its signing keys (appd reads the
-    /// keys, see `tvos_app_trust::repo`).
+    /// keys, see `matte_app_trust::repo`).
     #[serde(default)]
     oci: Option<String>,
     #[serde(default)]
@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn locates_what_was_typed() {
-        let main = format!("{RAW}/DimMarr/tvos-jellyfin/HEAD/tvos-repo.toml");
+        let main = format!("{RAW}/DimMarr/tvos-jellyfin/HEAD/matte-repo.toml");
         assert_eq!(locate("DimMarr/tvos-jellyfin"), Ok(main.clone()));
         assert_eq!(
             locate(" https://github.com/DimMarr/tvos-jellyfin "),
@@ -424,11 +424,11 @@ mod tests {
         );
         assert_eq!(
             locate("o/r@v1.0"),
-            Ok(format!("{RAW}/o/r/v1.0/tvos-repo.toml"))
+            Ok(format!("{RAW}/o/r/v1.0/matte-repo.toml"))
         );
         assert_eq!(
             locate("https://github.com/o/r/tree/feat/x"),
-            Ok(format!("{RAW}/o/r/feat/x/tvos-repo.toml"))
+            Ok(format!("{RAW}/o/r/feat/x/matte-repo.toml"))
         );
         assert_eq!(
             locate("https://apps.example.org/tv/repo.toml"),
@@ -447,16 +447,16 @@ mod tests {
     }
 
     fn system() -> HashSet<String> {
-        ["tvos.files".to_string()].into()
+        ["matte.files".to_string()].into()
     }
 
-    const URL: &str = "https://raw.githubusercontent.com/o/apps/HEAD/tvos-repo.toml";
+    const URL: &str = "https://raw.githubusercontent.com/o/apps/HEAD/matte-repo.toml";
 
     #[test]
     fn reads_the_official_repository() {
         let text = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../tvos-repo.toml"
+            "/../../../matte-repo.toml"
         ))
         .unwrap();
         let i = parse(URL, &text, &system()).unwrap();
@@ -572,7 +572,7 @@ min_os = "0.4"
             "format = 1\nname = \"R\"\n{}{}{}{}{}{}{}{}",
             entry("good", ""),
             entry("good", ""),
-            entry("tvos.files", ""),
+            entry("matte.files", ""),
             entry("Bad.Id", ""),
             entry("cat", "categories = [\"news\"]"),
             entry("pic", "icon = \"../secret.png\""),

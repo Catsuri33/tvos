@@ -10,8 +10,8 @@ installs the others from repositories ([decisions 0028](../decisions/0028-app-st
 and [0029](../decisions/0029-app-packages.md)), such as
 [Jellyfin](https://github.com/DimMarr/tvos-jellyfin).
 
-The API is the `tvos-app` crate (`src/lib/app`) and the build helper
-`tvos-app-build` (`src/lib/app-build`). An app can live in its own
+The API is the `matte-app` crate (`src/lib/app`) and the build helper
+`matte-app-build` (`src/lib/app-build`). An app can live in its own
 repository: [examples/hello](../../examples/hello) is one, built outside
 this workspace.
 
@@ -19,8 +19,8 @@ this workspace.
 |---|---|
 | [Building an app](building.md) | The crate, `build.rs`, installing it, a first app |
 | [The manifest](manifest.md) | `app.toml`: id, name, program, tile, URIs |
-| [The repository](repository.md) | `tvos-repo.toml`: the catalog the App Store installs from |
-| [Releasing an app](package.md) | The package and `tvos-package.toml` the App Store installs |
+| [The repository](repository.md) | `matte-repo.toml`: the catalog the App Store installs from |
+| [Releasing an app](package.md) | The package and `matte-package.toml` the App Store installs |
 | [UI and input](ui-and-input.md) | `start`, `run`, events, actions, focus, the design system, text entry |
 | [Video player](player.md) | `play`, `PlaybackProgress`, `PlaybackEnded`, resuming, servers |
 | [Sound](audio.md) | `audio_start`: sound the app makes itself, played while it stays on screen |
@@ -41,8 +41,8 @@ the system's own apps stay as above for now.
 
 | Page | What it covers |
 |---|---|
-| [Quickstart](sdk-quickstart.md) | `tvos-sdk`: a surface, frames, events |
-| [System APIs](api.md) | `org.tvos.lifecycle.v1`, `ui.v1`, `storage.v1`, `player.v1`, `content.v1`, `notify.v1` |
+| [Quickstart](sdk-quickstart.md) | `matte-sdk`: a surface, frames, events |
+| [System APIs](api.md) | `org.matte.lifecycle.v1`, `ui.v1`, `storage.v1`, `player.v1`, `content.v1`, `notify.v1` |
 | [Publishing](oci-publishing.md) | The manifest, the payload, `oras push`, `cosign sign`, the repository's keys |
 | [Manifest schema](oci-manifest.schema.json) | JSON Schema of the app manifest |
 
@@ -51,7 +51,7 @@ the system's own apps stay as above for now.
 1. The viewer opens it: its tile on Home or All apps, or a link it opens
    (a card on Home, another app).
 2. The shell starts its program with a socket (fd 3) and a surface
-   (fd 4). `tvos_app::start()` connects to them.
+   (fd 4). `matte_app::start()` connects to them.
 3. The app gets `Event::Open(None)` (its start screen) or
    `Event::Open(Some(uri))`, and draws. Its tile shows until its first
    frame.

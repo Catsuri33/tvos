@@ -2,7 +2,7 @@
 """Boot the QEMU image headless and drive it like a remote.
 
 Checks, in order:
-  1. tvos-init starts and the shell puts its first frame on screen; netd
+  1. matte-init starts and the shell puts its first frame on screen; netd
      gets an address over DHCP (QEMU user networking: 10.0.2.15) and the
      time from a server here (the box starts in 2001); the data partition
      is new, so setup comes before Home: Home does nothing there, the
@@ -86,7 +86,7 @@ ARGS = _ap.parse_args()
 IMAGES, OUT = ARGS.images, ARGS.out
 GPU = ARGS.gpu
 os.makedirs(OUT, exist_ok=True)
-QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "tvos-qmp.sock")
+QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "matte-qmp.sock")
 SERIAL = os.path.join(OUT, "serial.log")
 # The test VPN's private key, as tools/make-test-drive.sh writes it.
 VPN_KEY = "uBhqbiTG+uLb7qVXQXj6ICzir+DYsyYSh/QiPQjNXmI="
@@ -199,18 +199,18 @@ def install_jellyfin(q):
     its latest release is found, downloaded, checked, unpacked, on Home."""
     at = mark()
     q.key("home", *["left"] * 8, *["right"] * 5, "ret")  # Files, Live TV, DVD/Blu-ray, IPTV, Settings, [App Store]
-    check(wait_for("apps: tvos.store drew its first frame", 15, at), "App Store started as its own process and drew")
+    check(wait_for("apps: matte.store drew its first frame", 15, at), "App Store started as its own process and drew")
     check(wait_re(r"store: refreshing ", 10, at), "App Store: refreshing its repositories")
     time.sleep(3)
     q.shot("08d-store")
     q.key("ret")  # Jellyfin, the official repository's first app
-    check(wait_re(r"store: tvos\.jellyfin: latest release \S+", 30, at), "App Store: Jellyfin's latest release found")
+    check(wait_re(r"store: matte\.jellyfin: latest release \S+", 30, at), "App Store: Jellyfin's latest release found")
     time.sleep(0.5)
     q.shot("08d2-store-jellyfin")
     q.key("ret")  # Install
     check(wait_for("store: Install dev.dimmarr.jellyfin", 5, at), "App Store: installing Jellyfin")
     check(wait_for("store: Install dev.dimmarr.jellyfin: done", 180, at), "App Store: Jellyfin downloaded, checked and unpacked")
-    check(wait_re(r"apps: \d+ \(.*tvos\.jellyfin", 10, at), "the shell read the apps again: Jellyfin is one")
+    check(wait_re(r"apps: \d+ \(.*matte\.jellyfin", 10, at), "the shell read the apps again: Jellyfin is one")
     time.sleep(1)
     q.shot("08e-store-installed")
     q.key("esc", "esc")
@@ -375,7 +375,7 @@ try:
     time.sleep(1)
     # A new box: setup (decision 0045) instead of Home, Home held away.
     check(wait_for("setup: starting (try 1)", 5), "a new box opens setup before Home")
-    check(wait_for("apps: tvos.settings drew its first frame", 15), "setup drew")
+    check(wait_for("apps: matte.settings drew its first frame", 15), "setup drew")
     time.sleep(0.6)
     q.shot("02s-setup-welcome")
     # Home does nothing here: were Home on screen, the OKs below would
@@ -419,7 +419,7 @@ try:
     q.shot("03-home-apps-focus")
     launched = mark()
     q.key("up", "up", "right", "ret")  # the top bar's Settings button (past the featured title, if any)
-    check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
+    check(wait_for("apps: matte.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     time.sleep(0.6)
     q.shot("05-settings-display")
     # Resolution, on its own screen: every resolution the simulated TV
@@ -482,19 +482,19 @@ try:
 
     # Wi-Fi: join the test access point (QEMU's second simulated radio)
     # through the UI, typing the password on the (emulated) keyboard.
-    check(wait_for("wifi: in range: TVOS-Test", 30), "Wi-Fi scan found the test access point")
+    check(wait_for("wifi: in range: Matte-Test", 30), "Wi-Fi scan found the test access point")
     time.sleep(1.0)
-    q.key("down", "ret")           # the Wi-Fi switch, then the only network: TVOS-Test
+    q.key("down", "ret")           # the Wi-Fi switch, then the only network: Matte-Test
     time.sleep(0.5)
     q.shot("06b-wifi-password")
-    q.key(*list("tvostest1234"))   # typed like a real keyboard (evdev text keys)
+    q.key(*list("mattetest1234"))   # typed like a real keyboard (evdev text keys)
     q.shot("06c-wifi-typed")
     q.key("ret")                   # Enter submits
-    check(wait_for("wifi: connected to TVOS-Test", 20), "iwd joined TVOS-Test (WPA2) with the typed password")
+    check(wait_for("wifi: connected to Matte-Test", 20), "iwd joined Matte-Test (WPA2) with the typed password")
     check(wait_for("wlan0: 192.168.77.10", 20), "netd got an address on wlan0 over DHCP")
     time.sleep(1.5)
     q.shot("06d-wifi-connected")  # Ethernet is connected too: "Ethernet is used first"
-    check("tvostest1234" not in serial_text(), "the password never appears in any log")
+    check("mattetest1234" not in serial_text(), "the password never appears in any log")
     # The Wi-Fi switch (the first row): off powers the radio down, on brings
     # it back and iwd rejoins the saved network by itself.
     q.key(*["up"] * 12)          # up to the top (focus stops there)
@@ -506,7 +506,7 @@ try:
     at = mark()
     q.key("ret")
     check(wait_for("wifi: wlan0 on", 5, at), "Wi-Fi switched on")
-    check(wait_for("wlan0: 192.168.77.10", 30, at), "back on, it rejoined TVOS-Test and got its address")
+    check(wait_for("wlan0: 192.168.77.10", 30, at), "back on, it rejoined Matte-Test and got its address")
     time.sleep(1.0)
     q.key("left")
     for _ in range(6):  # Display, Sound, Remotes & devices, Accessibility, Apps, [System]
@@ -615,7 +615,7 @@ try:
     time.sleep(2.5)  # the shell's next audiod poll
     launched = mark()
     q.key("home", "up", "up", "right", "ret", "left", "down", "right")  # Settings > Sound
-    check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
+    check(wait_for("apps: matte.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     time.sleep(0.6)
     q.shot("09c-settings-sound")
     q.key("down", "ret")  # the device's page (in use: first in the list)
@@ -645,7 +645,7 @@ try:
     check(serial_text().count("(Analog, Line out, hw:0,0) [active]") > n, "USB audio unplugged: sound back on the analog output")
     q.key("home")
 
-    # Bluetooth: two virtual controllers (btvirt); the second one is "TVOS
+    # Bluetooth: two virtual controllers (btvirt); the second one is "MATTE
     # Test Speaker" (services.d/bt-testbed.toml). Settings > Remotes &
     # devices > Pair a new device scans while open; OK on the speaker pairs
     # and connects it, and it becomes the active audio output.
@@ -653,24 +653,24 @@ try:
           "btd registered its agent and found the box's adapter")
     launched = mark()
     q.key("up", "up", "right", "ret", "left", "down", "down")  # Settings > Remotes & devices
-    check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
+    check(wait_for("apps: matte.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     time.sleep(1.0)
     q.key("right", "down", "ret")  # Pair a new device, under the Bluetooth switch
-    check(wait_for("bt: found TVOS Test Speaker", 30), "the scan found the virtual speaker")
+    check(wait_for("bt: found Matte Test Speaker", 30), "the scan found the virtual speaker")
     time.sleep(1.5)
     q.shot("09g-bluetooth-found")
     # Its row, the first (focus stays on Search for devices when the
     # speaker turns up after the page opened: Up, which does nothing on
     # the first row); OK pairs.
     q.key("up", "ret")
-    check(wait_for("bt: paired TVOS Test Speaker", 30), "paired with the speaker")
-    check(wait_for("bt: connected TVOS Test Speaker", 30), "connected to the speaker")
-    check(wait_for("(Bluetooth, TVOS Test Speaker, bluealsa:DEV=", 15) and
-          re.search(r"TVOS Test Speaker, bluealsa:DEV=[0-9A-F:]+,PROFILE=a2dp\) \[active\]", serial_text()) is not None,
+    check(wait_for("bt: paired Matte Test Speaker", 30), "paired with the speaker")
+    check(wait_for("bt: connected Matte Test Speaker", 30), "connected to the speaker")
+    check(wait_for("(Bluetooth, Matte Test Speaker, bluealsa:DEV=", 15) and
+          re.search(r"Matte Test Speaker, bluealsa:DEV=[0-9A-F:]+,PROFILE=a2dp\) \[active\]", serial_text()) is not None,
           "the speaker is an audio output, in use (connected last)")
     # The speaker's bluez-alsa has the box's codecs but no LDAC decoder:
     # Auto takes the next in bluetooth.toml's order (decision 0021).
-    check(wait_re(r"TVOS Test Speaker, bluealsa:DEV=\S+\) \[active\]: .*codec aptX-HD of \[", 15),
+    check(wait_re(r"Matte Test Speaker, bluealsa:DEV=\S+\) \[active\]: .*codec aptX-HD of \[", 15),
           "Auto picked aptX HD, the best codec both sides take")
     q.key("left")                  # back to Remotes & devices, the speaker paired
     time.sleep(1.5)
@@ -687,7 +687,7 @@ try:
     at = mark()
     q.key("ret")
     check(wait_for("bt: adapter on", 5, at), "Bluetooth switched on")
-    check(wait_for("bt: reconnected TVOS Test Speaker", 30, at), "back on, the speaker reconnected")
+    check(wait_for("bt: reconnected Matte Test Speaker", 30, at), "back on, the speaker reconnected")
     check(wait_for("PROFILE=a2dp) [active]", 15, at), "and it is the audio output again")
     time.sleep(1.0)
     # Auto connect, on the speaker's page: off, it stays connected, but
@@ -696,7 +696,7 @@ try:
     time.sleep(0.5)
     at = mark()
     q.key("down", "ret")           # Status, [Auto connect]
-    check(wait_for("bt: TVOS Test Speaker: auto connect off", 5, at), "auto connect off")
+    check(wait_for("bt: Matte Test Speaker: auto connect off", 5, at), "auto connect off")
     time.sleep(2.0)
     check("disconnected" not in serial_text()[at:], "the speaker stays connected")
     q.shot("09j-bluetooth-device")
@@ -704,10 +704,10 @@ try:
     # on again connects it.
     at = mark()
     q.key("down", "down", "down", "ret")  # Auto connect, Disconnect, Audio, [Remote control]
-    check(wait_for("bt: TVOS Test Speaker: remote off", 10, at), "Remote control switched off on the speaker")
+    check(wait_for("bt: Matte Test Speaker: remote off", 10, at), "Remote control switched off on the speaker")
     at = mark()
     q.key("ret")
-    check(wait_re(r"bt: TVOS Test Speaker: (remote on|can't connect remote)", 15, at), "and on again")
+    check(wait_re(r"bt: Matte Test Speaker: (remote on|can't connect remote)", 15, at), "and on again")
     time.sleep(1.0)
     q.key("left", "up")            # back to the list, the Bluetooth switch
     at = mark()
@@ -716,7 +716,7 @@ try:
     q.key("ret")
     check(wait_for("bt: adapter on", 5, at), "Bluetooth on again")
     time.sleep(10)
-    check("bt: reconnected TVOS Test Speaker" not in serial_text()[at:], "auto connect off: the speaker isn't brought back")
+    check("bt: reconnected Matte Test Speaker" not in serial_text()[at:], "auto connect off: the speaker isn't brought back")
     q.key("down", "ret")           # the speaker's page
     time.sleep(0.5)
     at = mark()
@@ -724,7 +724,7 @@ try:
     check(wait_for(") connected", 30, at), "Connect brings it back")
     check("connected by itself" not in serial_text()[at:], "and btd lets that connection stand")
     q.key("up", "ret")             # [Auto connect] on again
-    check(wait_for("bt: TVOS Test Speaker: auto connect on", 5, at), "auto connect on")
+    check(wait_for("bt: Matte Test Speaker: auto connect on", 5, at), "auto connect on")
     check(wait_for("PROFILE=a2dp) [active]", 15, at), "the speaker is the audio output again")
     time.sleep(1.0)
     # Disconnected, it is still in Quick settings' audio output list, and
@@ -737,10 +737,10 @@ try:
     time.sleep(0.5)
     q.shot("09k-quick-audio-bluetooth")
     at = mark()
-    # Auto, Line out, [TVOS Test Speaker] (focus skips the unplugged USB
+    # Auto, Line out, [Matte Test Speaker] (focus skips the unplugged USB
     # device, which can't be chosen)
     q.key("down", "down", "ret")
-    check(wait_for("bt: connecting TVOS Test Speaker", 5, at), "choosing the speaker asks btd to connect it")
+    check(wait_for("bt: connecting Matte Test Speaker", 5, at), "choosing the speaker asks btd to connect it")
     check(wait_for(") connected", 30, at), "the speaker connected")
     check(wait_for("PROFILE=a2dp) [active]", 15, at), "and sound goes to it")
     q.key("esc", "esc")
@@ -751,7 +751,7 @@ try:
     # KEY_ENTER. Choose French through a gamepad hat and its South button.
     launched = mark()
     q.key("home", "up", "up", "right", "ret", "left", "down", "down", "right")
-    check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
+    check(wait_for("apps: matte.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     q.key(*["down"] * 30)  # Keyboard layout is always the last row
     input_bin = os.path.join(OUT, "input-fixture")
     subprocess.run([os.path.join(HOST, "..", "bin", "x86_64-linux-gcc"),
@@ -797,7 +797,7 @@ try:
     # the physical position for Q now types A, and the number row types é.
     launched = mark()
     q.key("up", "up", "right", "ret", "left", "down", "right")  # Settings > Sound
-    check(wait_for("apps: tvos.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
+    check(wait_for("apps: matte.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     q.key("down", "ret", "down", "ret")  # active output > Name
     q.key("c", "q", "f", "2", "caps_lock", "2", "caps_lock")
     q.chord("ctrl", "h")  # emits neither text nor the Home shortcut
@@ -810,7 +810,7 @@ try:
     time.sleep(0.4)
     q.shot("09m-bluetooth-codec")
     q.key("down", "down", "down", "ret")
-    check(wait_for("bluetooth: TVOS Test Speaker now AAC", 10, at), "the speaker's Codec setting switched it to AAC")
+    check(wait_for("bluetooth: Matte Test Speaker now AAC", 10, at), "the speaker's Codec setting switched it to AAC")
     check(wait_for("codec AAC of [", 10, at), "audiod reports AAC in use")
     q.key("home")
 
@@ -831,7 +831,7 @@ try:
     q.shot("11-toast-drive-connected")
     launched = mark()
     q.key("home", *["left"] * 8, "ret")  # Files: the first app on Home
-    check(wait_for("apps: tvos.files drew its first frame", 15, launched), "Files started as its own process and drew")
+    check(wait_for("apps: matte.files drew its first frame", 15, launched), "Files started as its own process and drew")
     time.sleep(0.8)
     q.shot("12-files-drives")
     q.key("right", "down", "down", "ret")  # TV Shows (folders: Movies, Photos, TV Shows)
@@ -894,16 +894,16 @@ try:
     # channels and guide come from the host (tools/live-testbed.py).
     at = mark()
     q.key("home", *["left"] * 8, "right", "right", "right", "ret")  # Files, Live TV, DVD/Blu-ray, [IPTV]
-    check(wait_for("apps: tvos.iptv drew its first frame", 15, at), "IPTV started as its own process and drew")
+    check(wait_for("apps: matte.iptv drew its first frame", 15, at), "IPTV started as its own process and drew")
     # It looks for playlists on the drives on a thread of its own.
     time.sleep(3)
     q.key("right", "down", "ret")  # Add a playlist: Playlist address, [Channels.m3u]
-    check(wait_for("live: tvos.iptv published 2 channels", 30, at), "IPTV published the stick's playlist")
+    check(wait_for("live: matte.iptv published 2 channels", 30, at), "IPTV published the stick's playlist")
     time.sleep(1)
     q.shot("21a-iptv-playlist")
     at = mark()
     q.key("home", *["left"] * 8, "right", "ret")  # Live TV
-    check(wait_for("apps: tvos.tv drew its first frame", 15, at), "Live TV started as its own process and drew")
+    check(wait_for("apps: matte.tv drew its first frame", 15, at), "Live TV started as its own process and drew")
     time.sleep(1.5)
     q.shot("21b-live-tv")
     at = mark()
@@ -944,7 +944,7 @@ try:
     # row) > Add a VPN > From a USB drive > Test VPN > Add and connect.
     at = mark()
     q.key("home", "up", "up", "right", "ret")
-    check(wait_for("apps: tvos.settings drew its first frame", 15, at), "Settings opened for the VPN")
+    check(wait_for("apps: matte.settings drew its first frame", 15, at), "Settings opened for the VPN")
     time.sleep(0.6)
     q.key("left", "up", "right", *["down"] * 25)
     time.sleep(0.5)
@@ -1038,7 +1038,7 @@ check(re.search(r'\[audio_devices\."usb:[0-9a-f]{4}:[0-9a-f]{4}:[^"]*"\]\nname =
 check(re.search(r'\[audio_devices\."bt:[^"]*"\]\nname = "[^"]*"\ndisplay_name = "caféÉ@"', r.stdout) is not None,
       "the speaker's AZERTY name persisted with Caps Lock, Ctrl and AltGr (caféÉ@)")
 r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "ls -l /iwd", DATA], capture_output=True, text=True)
-check("TVOS-Test.psk" in r.stdout, "iwd saved the network on the data partition")
+check("Matte-Test.psk" in r.stdout, "iwd saved the network on the data partition")
 r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "ls -l /wireguard", DATA], capture_output=True, text=True)
 check(re.search(r"100600 .*[0-9a-f]{8}\.conf", r.stdout) is not None, "the VPN is saved on the data partition, private to root")
 

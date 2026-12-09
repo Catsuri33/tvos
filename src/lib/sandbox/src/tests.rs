@@ -1,7 +1,7 @@
 use crate::seccomp;
 use crate::spec::{self, Input};
 use std::path::PathBuf;
-use tvos_app_manifest as am;
+use matte_app_manifest as am;
 
 fn manifest(perms: &str, arch: &str) -> am::Manifest {
     am::parse(
@@ -186,8 +186,8 @@ fn spec_invariants() {
             "/data",
             "/cache",
             "/run/dns",
-            "/run/tvos/ui.sock",
-            "/run/tvos/lifecycle.sock"
+            "/run/matte/ui.sock",
+            "/run/matte/lifecycle.sock"
         ]
     );
     let dns = s["mounts"]
@@ -207,7 +207,7 @@ fn spec_invariants() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|m| m["destination"] == "/run/tvos/storage.sock"));
+        .any(|m| m["destination"] == "/run/matte/storage.sock"));
     // The DNS servers only with the network permission.
     assert!(!s2["mounts"]
         .as_array()
@@ -251,6 +251,6 @@ fn spec_invariants() {
         .iter()
         .map(|e| e.as_str().unwrap())
         .collect();
-    assert!(env.contains(&"TVOS_APP_ID=com.example.player"));
+    assert!(env.contains(&"MATTE_APP_ID=com.example.player"));
     assert_eq!(env.last(), Some(&"RUST_LOG=info"));
 }

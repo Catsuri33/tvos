@@ -31,7 +31,7 @@ every LDAC stream at start (`--ldac-quality`, `--ldac-abr`), so it is
 `ldac_quality` in the policy: adaptive (the default: 990 kbps, lower when
 the link can't keep up), high, standard or mobile.
 
-**Starting bluealsa.** init runs `tvos-btd --exec-bluealsa`, which reads
+**Starting bluealsa.** init runs `matte-btd --exec-bluealsa`, which reads
 the policy and becomes bluealsa with its flags: init still supervises
 bluealsa itself. Arguments after it go to bluealsa as they are (the QEMU
 testbed's speaker gives its own profile, and gets the box's codecs).

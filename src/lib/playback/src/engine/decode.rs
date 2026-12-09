@@ -138,19 +138,19 @@ pub(super) fn make_ring(
 }
 
 /// The ring's matrix for a frame's.
-fn encoding(e: tvos_av::YcbcrEncoding) -> Encoding {
+fn encoding(e: matte_av::YcbcrEncoding) -> Encoding {
     match e {
-        tvos_av::YcbcrEncoding::Bt601 => Encoding::Bt601,
-        tvos_av::YcbcrEncoding::Bt709 => Encoding::Bt709,
-        tvos_av::YcbcrEncoding::Bt2020 => Encoding::Bt2020,
+        matte_av::YcbcrEncoding::Bt601 => Encoding::Bt601,
+        matte_av::YcbcrEncoding::Bt709 => Encoding::Bt709,
+        matte_av::YcbcrEncoding::Bt2020 => Encoding::Bt2020,
     }
 }
 
 /// HDR for the shell to tone-map, as the ring says it: transfer (1 PQ, 2
 /// HLG), curve, peak.
-fn ring_hdr((t, c, peak): (tvos_av::Transfer, tvos_av::ToneMapping, u32)) -> (u8, u8, u32) {
+fn ring_hdr((t, c, peak): (matte_av::Transfer, matte_av::ToneMapping, u32)) -> (u8, u8, u32) {
     let t = match t {
-        tvos_av::Transfer::Hlg => 2,
+        matte_av::Transfer::Hlg => 2,
         _ => 1,
     };
     (t, c as u8, peak)
@@ -778,18 +778,18 @@ pub fn summary(s: &PlaybackStats) -> String {
     parts.join(" · ")
 }
 
-pub(super) fn tone_mapping(t: tvos_settings::ToneMapping) -> tvos_av::ToneMapping {
-    use tvos_settings::ToneMapping as S;
+pub(super) fn tone_mapping(t: matte_settings::ToneMapping) -> matte_av::ToneMapping {
+    use matte_settings::ToneMapping as S;
     match t {
-        S::Natural => tvos_av::ToneMapping::Natural,
-        S::Bright => tvos_av::ToneMapping::Bright,
-        S::Filmic => tvos_av::ToneMapping::Filmic,
-        S::Reference => tvos_av::ToneMapping::Reference,
+        S::Natural => matte_av::ToneMapping::Natural,
+        S::Bright => matte_av::ToneMapping::Bright,
+        S::Filmic => matte_av::ToneMapping::Filmic,
+        S::Reference => matte_av::ToneMapping::Reference,
     }
 }
 
-pub(super) fn tone_mapping_from(v: u8) -> tvos_av::ToneMapping {
-    use tvos_av::ToneMapping as T;
+pub(super) fn tone_mapping_from(v: u8) -> matte_av::ToneMapping {
+    use matte_av::ToneMapping as T;
     [T::Natural, T::Bright, T::Filmic, T::Reference]
         .into_iter()
         .find(|t| *t as u8 == v)

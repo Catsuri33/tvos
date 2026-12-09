@@ -7,7 +7,7 @@ use crate::apps::content::Content;
 use crate::apps::process::{Running, Start};
 use crate::apps::Registry;
 use crate::{HomeCard, HomeRow};
-use tvos_ipc::app::{
+use matte_ipc::app::{
     AppInfo, AppRequest, ChannelKind, PlayRequest, PlaybackProgress, PlaybackResult, Preferences,
     TextRequest, Tone,
 };
@@ -54,7 +54,7 @@ pub(super) struct AppsView {
     /// What system apps were last told: the display, the input devices,
     /// the apps (`None`: tell them again).
     pub(super) news: Option<SystemNews>,
-    /// The window's scale the pictures were made for (`tvos_picture`):
+    /// The window's scale the pictures were made for (`matte_picture`):
     /// another, and they are made again.
     pictures_scale: f32,
     /// Apps the policy has draw with the CPU (decision 0044).
@@ -65,8 +65,8 @@ pub(super) struct AppsView {
 }
 
 pub(super) type SystemNews = (
-    Option<tvos_ipc::app::DisplayInfo>,
-    Option<Vec<tvos_ipc::app::InputDeviceInfo>>,
+    Option<matte_ipc::app::DisplayInfo>,
+    Option<Vec<matte_ipc::app::InputDeviceInfo>>,
     Vec<AppInfo>,
     (u64, Vec<String>),
 );
@@ -74,7 +74,7 @@ pub(super) type SystemNews = (
 impl Shell {
     /// Load the apps and what they published; fill Home and All apps.
     pub(super) fn apps_init(&mut self, ui: &AppWindow) {
-        let policy = match tvos_policy::AppsPolicy::load() {
+        let policy = match matte_policy::AppsPolicy::load() {
             Ok(p) => Some(p),
             Err(e) => {
                 log::error!("{e}");
@@ -108,7 +108,7 @@ impl Shell {
             .iter()
             .map(|a| {
                 let m = &a.manifest;
-                let img = match tvos_picture::open(&m.banner) {
+                let img = match matte_picture::open(&m.banner) {
                     Ok(img) => Some(img.into_rgba8()),
                     // A sandboxed app without a banner layer.
                     Err(_) if m.banner.as_os_str().is_empty() => None,
@@ -120,8 +120,8 @@ impl Shell {
                 let at = |size| {
                     img.as_ref()
                         .map(|i| {
-                            let i = tvos_picture::cover_rgba(i, tvos_picture::px(size, scale));
-                            tvos_picture::rgba_image(tvos_picture::rgba_buffer(&i))
+                            let i = matte_picture::cover_rgba(i, matte_picture::px(size, scale));
+                            matte_picture::rgba_image(matte_picture::rgba_buffer(&i))
                         })
                         .unwrap_or_default()
                 };
@@ -157,14 +157,14 @@ impl Shell {
                 if path.as_os_str().is_empty() {
                     return None;
                 }
-                let img = tvos_picture::open(path)
+                let img = matte_picture::open(path)
                     .map_err(|e| log::warn!("apps: {}: {e}", path.display()))
                     .ok()?
                     .into_rgba8();
-                let img = tvos_picture::cover_rgba(&img, tvos_picture::px(TOAST_ICON, scale));
+                let img = matte_picture::cover_rgba(&img, matte_picture::px(TOAST_ICON, scale));
                 Some((
                     m.id.clone(),
-                    tvos_picture::rgba_image(tvos_picture::rgba_buffer(&img)),
+                    matte_picture::rgba_image(matte_picture::rgba_buffer(&img)),
                 ))
             })
             .collect();
@@ -172,7 +172,7 @@ impl Shell {
     }
 
     /// The window's scale: pictures are made at their size times it, so
-    /// that the renderer copies them pixel for pixel (`tvos_picture`).
+    /// that the renderer copies them pixel for pixel (`matte_picture`).
     pub(super) fn picture_scale(&self) -> f32 {
         self.ui
             .upgrade()
@@ -767,7 +767,7 @@ impl Shell {
             p.chapters.len()
         );
         // A file URI is escaped (`%20`); the player opens the path as it is.
-        let url = match tvos_app::uri::file_path(&p.url) {
+        let url = match matte_app::uri::file_path(&p.url) {
             Some(path) => format!("file://{}", path.display()),
             None => p.url,
         };
@@ -1017,15 +1017,15 @@ pub(super) fn fill_picture(
     size: (f32, f32),
     scale: f32,
 ) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>> {
-    let img = match tvos_picture::open(std::path::Path::new(path)) {
+    let img = match matte_picture::open(std::path::Path::new(path)) {
         Ok(i) => i.into_rgb8(),
         Err(e) => {
             log::warn!("apps: {path}: {e}");
             return None;
         }
     };
-    let img = tvos_picture::cover_rgb(&img, tvos_picture::px(size, scale));
-    Some(tvos_picture::rgb_buffer(&img))
+    let img = matte_picture::cover_rgb(&img, matte_picture::px(size, scale));
+    Some(matte_picture::rgb_buffer(&img))
 }
 
 /// What the player opens for an app's `Play`: its URL as a container, or,
@@ -1035,8 +1035,8 @@ pub(super) fn fill_picture(
 pub(super) fn play_input(
     url: String,
     headers: Vec<(String, String)>,
-    audio: Vec<tvos_ipc::app::PlayAudio>,
-    subtitles: Vec<tvos_ipc::app::PlaySubtitle>,
+    audio: Vec<matte_ipc::app::PlayAudio>,
+    subtitles: Vec<matte_ipc::app::PlaySubtitle>,
 ) -> PlayerInput {
     if audio.is_empty() && subtitles.is_empty() {
         return PlayerInput::container(url, headers);
@@ -1089,7 +1089,7 @@ pub(super) fn play_input(
 #[cfg(test)]
 mod play_input_tests {
     use super::*;
-    use tvos_ipc::app::{PlayAudio, PlaySubtitle};
+    use matte_ipc::app::{PlayAudio, PlaySubtitle};
 
     #[test]
     fn a_plain_url_is_a_container() {

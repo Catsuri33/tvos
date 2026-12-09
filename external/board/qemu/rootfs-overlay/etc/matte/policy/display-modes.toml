@@ -1,0 +1,56 @@
+# QEMU board override of policy/display-modes.toml.
+#
+# The "TV" here is a window on the host, usually 1080p or smaller, and the
+# virtual GPU copies every frame to the host. A 4K UI would be rendered at
+# four times the cost and then scaled down by the viewer, which makes text
+# shimmer. So the VM runs the UI at its design size, 1080p. Only the
+# `outputs` and `ui` lists differ from the shipped policy.
+# The VM's only output is virtio-gpu's.
+outputs = ["Virtual"]
+
+keep_firmware_mode = true
+
+# What draws the UI (docs/decisions/0044-rendering.md):
+#   "gpu"       the GPU, with OpenGL ES (Mesa's driver for it). If it can't
+#               (no driver, EGL failing, or only an OpenGL on the CPU), the
+#               CPU draws and the shell logs why.
+#   "software"  the CPU, always (Slint's software renderer).
+# matte.renderer=gpu|software on the kernel command line overrides this.
+renderer = "gpu"
+
+# Mode the UI runs in, in order of preference. The first one the TV supports
+# wins (refresh compared within 0.1 Hz). This is "Auto" in Settings; the
+# user may instead pick any refresh rate the TV offers at that resolution
+# and this file allows there (ui or playback lists). The UI is drawn at 1920x1080 and
+# scaled x2 for 2160p.
+ui = [
+  { width = 1920, height = 1080, refresh = 60.0 },
+  { width = 1920, height = 1080, refresh = 59.94 },
+  { width = 1280, height = 720,  refresh = 60.0 },
+]
+
+# Modes playback may switch to when "Match content frame rate" is on.
+[[playback]]
+width = 3840
+height = 2160
+refresh = [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0]
+
+[[playback]]
+width = 1920
+height = 1080
+refresh = [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0]
+
+[refresh_matching]
+# How far a mode's refresh may be from the content rate to count as a match,
+# in Hz. 0.01 separates 23.976 from 24.
+tolerance_hz = 0.01
+# Also accept integer multiples of the content rate (e.g. 50 Hz for 25 fps).
+allow_multiples = true
+# Seconds to stay in a playback mode after a video ends, so a queue of
+# episodes does not blank the TV twice between each one.
+linger_secs = 8
+# "Seamless only" in Settings: follow the content's frame rate with
+# variable refresh rate (no mode change, no blackout) when the TV declares
+# a VRR range (HDMI 2.1 or FreeSync) and the GPU driver reports
+# vrr_capable. Never used by the other matching settings.
+vrr = true

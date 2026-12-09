@@ -23,7 +23,7 @@ moves, and would still leave H.264 to the CPU. The fork has both, and its
 the shared kernel fragment applies unchanged.
 
 What it costs: a second kernel source to move by hand (the pin in
-`tvos_rpi4_defconfig`, then `just kernel-config rpi4`), and the fork's
+`matte_rpi4_defconfig`, then `just kernel-config rpi4`), and the fork's
 own drivers in staging (VCHIQ, `bcm2835-codec`, `snd_bcm2835`).
 
 ## The board

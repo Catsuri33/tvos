@@ -1,7 +1,7 @@
 # Protocol
 
-What `tvos-app` speaks with the shell, for whoever writes an app without
-it. The types are in `tvos_ipc::app` (`src/lib/ipc/src/app/`);
+What `matte-app` speaks with the shell, for whoever writes an app without
+it. The types are in `matte_ipc::app` (`src/lib/ipc/src/app/`);
 `APP_PROTOCOL` is their version.
 
 ## File descriptors
@@ -36,7 +36,7 @@ When the shell itself draws with the GPU ([decision
 0044](../decisions/0044-rendering.md)), `Welcome::features` has
 `"gpu-surface"` and `Welcome::render_node` names the GPU
 (`/dev/dri/renderD128`). The app may then draw with that GPU (OpenGL ES on
-a GBM device made on the render node; `tvos-app` does it with Slint's
+a GBM device made on the render node; `matte-app` does it with Slint's
 FemtoVG) into a few buffers of its own, in turn, and send each frame as
 
 ```json

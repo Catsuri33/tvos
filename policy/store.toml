@@ -1,8 +1,8 @@
 # The App Store's repositories (decision 0028, docs/apps/repository.md).
 #
 # The repositories that come with the system (read-only root). The ones the
-# viewer adds in the store's settings are kept in /data/app-data/tvos.store.
-# Each is `owner/repo` (tvos-repo.toml at the root of its default branch),
+# viewer adds in the store's settings are kept in /data/app-data/matte.store.
+# Each is `owner/repo` (matte-repo.toml at the root of its default branch),
 # `owner/repo@ref`, or an https URL.
 
 repositories = ["RichardDorian/tvos"]

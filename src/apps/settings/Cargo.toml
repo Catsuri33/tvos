@@ -1,5 +1,5 @@
 [package]
-name = "tvos-settings-app"
+name = "matte-settings-app"
 description = "Settings: the system app for every setting of the box, and the apps installed"
 version.workspace = true
 publish.workspace = true
@@ -7,7 +7,7 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "tvos-settings"
+name = "matte-settings"
 path = "src/main.rs"
 
 [dependencies]
@@ -15,20 +15,20 @@ slint.workspace = true
 serde.workspace = true
 libc.workspace = true
 log.workspace = true
-tvos-app.workspace = true
-tvos-api.workspace = true
-tvos-ipc.workspace = true
-tvos-policy.workspace = true
-tvos-settings.workspace = true
-tvos-storage.workspace = true
-tvos-picture.workspace = true
-tvos-display.workspace = true
-tvos-input.workspace = true
-tvos-watch.workspace = true
-tvos-wireguard.workspace = true
+matte-app.workspace = true
+matte-api.workspace = true
+matte-ipc.workspace = true
+matte-policy.workspace = true
+matte-settings.workspace = true
+matte-storage.workspace = true
+matte-picture.workspace = true
+matte-display.workspace = true
+matte-input.workspace = true
+matte-watch.workspace = true
+matte-wireguard.workspace = true
 
 [build-dependencies]
-tvos-app-build.workspace = true
+matte-app-build.workspace = true
 
 [dev-dependencies]
 png.workspace = true

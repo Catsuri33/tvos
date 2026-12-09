@@ -15,7 +15,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-pub use tvos_ipc::app::FEATURE_AUDIO_STREAM as FEATURE;
+pub use matte_ipc::app::FEATURE_AUDIO_STREAM as FEATURE;
 
 /// Keep the kernel FIFO small: a live stream already has buffers in its
 /// producer and in the player.
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn writes_a_header_then_samples_once_someone_reads() {
-        let dir = std::env::temp_dir().join(format!("tvos-audio-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-audio-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s.wav");
         let _ = std::fs::remove_file(&path);

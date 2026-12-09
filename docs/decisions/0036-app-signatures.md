@@ -3,11 +3,11 @@
 **Decision.** Every sandboxed app (decision 0035) is signed with cosign,
 key-based: `cosign sign --key cosign.key --tlog-upload=false <ref>@<digest>`.
 No keyless signing, no Fulcio, no Rekor: a box checks a signature offline
-with one public key. The keys are in the app repository (`tvos-repo.toml`,
+with one public key. The keys are in the app repository (`matte-repo.toml`,
 decision 0028), never in the artifact or the registry. Verification is
-`tvos-app-trust` (`src/lib/app-trust`).
+`matte-app-trust` (`src/lib/app-trust`).
 
-**Keys in `tvos-repo.toml` format 2.** Each `[[apps]]` entry of a sandboxed
+**Keys in `matte-repo.toml` format 2.** Each `[[apps]]` entry of a sandboxed
 app gets its OCI reference and its keys:
 
 ```toml
@@ -92,7 +92,7 @@ digest against the one recorded at install.
 **Implementation.** The `sigstore` crate was looked at: its cosign
 verification goes through its OCI client and its own trust root types,
 async, with Rekor and Fulcio code we don't want on a box. Key-based
-verification is one ECDSA check, so `tvos-app-trust` does it on RustCrypto
+verification is one ECDSA check, so `matte-app-trust` does it on RustCrypto
 (`p256`, `ecdsa`, `sha2`, `spki`, `base64ct`): no hand-written
 cryptography, digests compared in constant time (`subtle`), no algorithm
 negotiation.
@@ -100,7 +100,7 @@ negotiation.
 **Tested without cosign.** The cosign binary wasn't available where this
 was written, so tests make cosign's format themselves (same payload,
 same annotation, same DER signature). `tools/cosign-interop.sh` checks the
-real `cosign sign` output against `tvos-appctl inspect` once cosign is
+real `cosign sign` output against `matte-appctl inspect` once cosign is
 installed.
 
 **Not yet.** TUF-style freshness (a revocation reaches a box only when it

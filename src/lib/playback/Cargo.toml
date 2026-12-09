@@ -1,5 +1,5 @@
 [package]
-name = "tvos-playback"
+name = "matte-playback"
 description = "The Video Playback API: decoding, sound, the clock and A/V sync, with no user interface"
 version.workspace = true
 publish.workspace = true
@@ -9,11 +9,11 @@ license.workspace = true
 [dependencies]
 log.workspace = true
 libc.workspace = true
-tvos-ipc.workspace = true
-tvos-media.workspace = true
-tvos-av.workspace = true
-tvos-http.workspace = true
-tvos-display.workspace = true
-tvos-policy.workspace = true
-tvos-settings.workspace = true
-tvos-disc.workspace = true
+matte-ipc.workspace = true
+matte-media.workspace = true
+matte-av.workspace = true
+matte-http.workspace = true
+matte-display.workspace = true
+matte-policy.workspace = true
+matte-settings.workspace = true
+matte-disc.workspace = true

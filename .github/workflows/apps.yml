@@ -82,12 +82,12 @@ jobs:
       - name: Test
         working-directory: src
         env:
-          TVOS_MKFS_EROFS: /usr/local/bin/mkfs.erofs
+          MATTE_MKFS_EROFS: /usr/local/bin/mkfs.erofs
         run: |
           cargo test --locked \
-            -p tvos-app-manifest -p tvos-app-trust -p tvos-oci -p tvos-appstore \
-            -p tvos-api -p tvos-sandbox -p tvos-sdk -p tvos-appd -p tvos-appctl \
-            -p tvos-storaged
+            -p matte-app-manifest -p matte-app-trust -p matte-oci -p matte-appstore \
+            -p matte-api -p matte-sandbox -p matte-sdk -p matte-appd -p matte-appctl \
+            -p matte-storaged
       - name: Golden specs are current
         working-directory: src
         run: git diff --exit-code lib/sandbox/tests/golden

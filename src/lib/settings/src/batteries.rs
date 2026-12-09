@@ -2,7 +2,7 @@
 //! show them, and when to say one is running low (decision 0036).
 
 use std::collections::{HashMap, HashSet};
-use tvos_ipc::{Battery, BatteryLevel, BtDeviceKind, BtStatus};
+use matte_ipc::{Battery, BatteryLevel, BtDeviceKind, BtStatus};
 
 /// Low, then almost empty: at or under these, in percent.
 pub const LOW: u8 = 20;
@@ -171,7 +171,7 @@ pub fn demo() -> Vec<Battery> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tvos_ipc::BtDevice;
+    use matte_ipc::BtDevice;
 
     const PAD: &str = "A0:5A:5E:00:00:03";
 

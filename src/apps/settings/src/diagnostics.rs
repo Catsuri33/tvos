@@ -3,9 +3,9 @@
 //! the box does with it. Values only, as the devices state them.
 
 use crate::DisplayState;
-use tvos_display::edid::{Edid, VrrSource};
-use tvos_display::Mode;
-use tvos_ipc::{AudioOutput, AudioStatus};
+use matte_display::edid::{Edid, VrrSource};
+use matte_display::Mode;
+use matte_ipc::{AudioOutput, AudioStatus};
 
 /// One line of the page. `header` starts a section.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -458,7 +458,7 @@ fn device_lines(o: &AudioOutput, active: bool) -> Vec<Line> {
     let d = &o.details;
     let mut out = Vec::new();
     let connection = if d.connection.is_empty() {
-        tvos_settings::labels::output_kind(o.kind).to_string()
+        matte_settings::labels::output_kind(o.kind).to_string()
     } else {
         d.connection.clone()
     };
@@ -508,7 +508,7 @@ fn device_lines(o: &AudioOutput, active: bool) -> Vec<Line> {
     let supported: Vec<&str> = o
         .supported_passthrough
         .iter()
-        .map(|f| tvos_settings::labels::passthrough_short(f))
+        .map(|f| matte_settings::labels::passthrough_short(f))
         .collect();
     let mut l = line(
         "Passthrough",
@@ -522,7 +522,7 @@ fn device_lines(o: &AudioOutput, active: bool) -> Vec<Line> {
         let on: Vec<&str> = o
             .passthrough
             .iter()
-            .map(|f| tvos_settings::labels::passthrough_short(f))
+            .map(|f| matte_settings::labels::passthrough_short(f))
             .collect();
         l.description = if on.is_empty() {
             "Off with this device's settings.".into()
@@ -602,7 +602,7 @@ pub fn decoder_lines(devices: Option<&[crate::decoders::Device]>) -> Vec<Line> {
     out
 }
 
-pub fn bt_lines(status: Option<&tvos_ipc::BtStatus>) -> Vec<Line> {
+pub fn bt_lines(status: Option<&matte_ipc::BtStatus>) -> Vec<Line> {
     let first = |mut l: Line| {
         l.header = "BLUETOOTH".into();
         l
@@ -645,7 +645,7 @@ pub fn bt_lines(status: Option<&tvos_ipc::BtStatus>) -> Vec<Line> {
     out
 }
 
-pub fn battery_lines(list: &[tvos_ipc::Battery]) -> Vec<Line> {
+pub fn battery_lines(list: &[matte_ipc::Battery]) -> Vec<Line> {
     let mut out: Vec<Line> = list
         .iter()
         .map(|b| {
@@ -743,8 +743,8 @@ mod tests {
 
     #[test]
     fn simulated_tv_page() {
-        let e = tvos_display::edid::parse(include_bytes!(
-            "../../../../external/board/qemu/firmware/edid/tvos-tv.bin"
+        let e = matte_display::edid::parse(include_bytes!(
+            "../../../../external/board/qemu/firmware/edid/matte-tv.bin"
         ))
         .unwrap();
         let d = DisplayState {
@@ -782,6 +782,6 @@ mod tests {
         assert_eq!(get("HDMI"), "HDMI 2.x · TMDS 600 MHz");
         assert_eq!(get("E-AC-3"), "8 ch · Atmos");
         assert_eq!(get("1920 × 1080 (native)"), "2 rates");
-        assert_eq!(lines[0].header, "DISPLAY · TVOS Test TV");
+        assert_eq!(lines[0].header, "DISPLAY · Matte Test TV");
     }
 }

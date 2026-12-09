@@ -1,5 +1,5 @@
 //! An app's release (decision 0029, docs/apps/package.md): the
-//! `tvos-package.toml` it publishes, and the package for this box in it.
+//! `matte-package.toml` it publishes, and the package for this box in it.
 //!
 //! The stable channel finds the latest release without GitHub's API,
 //! through `releases/latest/download/<file>`; that redirect follows the
@@ -15,7 +15,7 @@ use std::time::Duration;
 pub const FORMAT: u32 = 1;
 
 /// The release file this store looks for.
-pub const MANIFEST: &str = "tvos-package.toml";
+pub const MANIFEST: &str = "matte-package.toml";
 
 /// The largest package the store downloads, in bytes.
 pub const MAX_SIZE: u64 = 256 << 20;
@@ -48,7 +48,7 @@ struct RawPackage {
     sha256: String,
 }
 
-/// Read a release's `tvos-package.toml`: the package for `arch`, its file
+/// Read a release's `matte-package.toml`: the package for `arch`, its file
 /// at `url_of(file)`. `id` is the app's, as its repository lists it.
 pub fn parse(
     text: &str,
@@ -102,8 +102,8 @@ pub fn parse(
     })
 }
 
-fn client() -> tvos_http::Client {
-    tvos_http::Client::new(Duration::from_secs(10), Duration::from_secs(30))
+fn client() -> matte_http::Client {
+    matte_http::Client::new(Duration::from_secs(10), Duration::from_secs(30))
 }
 
 /// The latest release of `owner/repo`, for the app `id`.
@@ -113,8 +113,8 @@ pub fn latest(
     prerelease: bool,
 ) -> Result<Release, String> {
     let arch = std::env::consts::ARCH;
-    let not_found = |e: tvos_http::Error| match e {
-        tvos_http::Error::Status(404) => format!("{owner}/{repo} has no release with a {MANIFEST}"),
+    let not_found = |e: matte_http::Error| match e {
+        matte_http::Error::Status(404) => format!("{owner}/{repo} has no release with a {MANIFEST}"),
         e => format!("couldn't reach GitHub ({e})"),
     };
     if !prerelease {
@@ -145,7 +145,7 @@ pub fn latest(
             2 << 20,
         )
         .map_err(|e| match e {
-            tvos_http::Error::Status(403 | 429) => {
+            matte_http::Error::Status(403 | 429) => {
                 "GitHub refuses for now (too many requests): try again in an hour".into()
             }
             e => not_found(e),
@@ -212,7 +212,7 @@ mod tests {
     fn refuses_what_doesnt_fit() {
         let url = |f: &str| f.to_string();
         let err = |text: &str, id: &str, arch: &str| parse(text, id, arch, url).unwrap_err();
-        assert!(err(&manifest(""), "tvos.other", "x86_64").contains("not tvos.other"));
+        assert!(err(&manifest(""), "matte.other", "x86_64").contains("not matte.other"));
         assert!(err(&manifest(""), "dev.dimmarr.jellyfin", "riscv64")
             .contains("no package for this box"));
         assert!(

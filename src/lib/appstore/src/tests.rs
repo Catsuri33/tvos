@@ -4,9 +4,9 @@ use crate::head;
 use crate::pack::{self, Signature};
 use crate::Error;
 use std::path::{Path, PathBuf};
-use tvos_app_trust::sign::KeyPair;
-use tvos_app_trust::{self as trust, RepoKey};
-use tvos_oci::testing::TestRegistry;
+use matte_app_trust::sign::KeyPair;
+use matte_app_trust::{self as trust, RepoKey};
+use matte_oci::testing::TestRegistry;
 
 pub const ID: &str = "com.example.player";
 
@@ -26,7 +26,7 @@ pub fn manifest_json(id: &str, version: &str) -> Vec<u8> {
 }
 
 pub fn tempdir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("tvos-appstore-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("matte-appstore-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -64,8 +64,8 @@ fn keys_for<'a>(
     }
 }
 
-fn open(dir: &Path) -> Box<dyn tvos_oci::Source> {
-    tvos_oci::open(&format!("oci:{}:1.0.0", dir.display()), &[]).unwrap()
+fn open(dir: &Path) -> Box<dyn matte_oci::Source> {
+    matte_oci::open(&format!("oci:{}:1.0.0", dir.display()), &[]).unwrap()
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn signed_referrer_verifies_without_the_payload() {
     )
     .unwrap();
     let reg = TestRegistry::start(&layout, true);
-    let mut src = tvos_oci::open(
+    let mut src = matte_oci::open(
         &format!("{}/example/player:1.0.0", reg.host),
         &[reg.host.clone()],
     )
@@ -118,7 +118,7 @@ fn tag_fallback_verifies() {
     )
     .unwrap();
     let reg = TestRegistry::start(&layout, false);
-    let mut src = tvos_oci::open(
+    let mut src = matte_oci::open(
         &format!("{}/example/player:1.0.0", reg.host),
         &[reg.host.clone()],
     )
@@ -213,7 +213,7 @@ fn tampered_config_is_refused() {
     std::fs::write(&path, changed).unwrap();
     let repo = [(ID, k.repo_key("k"))];
     let e = head::fetch(open(&layout).as_mut(), &keys_for(&repo)).unwrap_err();
-    assert!(matches!(e, Error::Oci(tvos_oci::Error::Digest(_))), "{e}");
+    assert!(matches!(e, Error::Oci(matte_oci::Error::Digest(_))), "{e}");
 
     // A re-made artifact with the changed config (new digests, so a new
     // manifest) isn't covered by the old signature.

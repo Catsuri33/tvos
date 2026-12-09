@@ -1,15 +1,15 @@
-//! `tvos-storaged`: `org.tvos.storage.v1` (decision 0039) for sandboxed
+//! `matte-storaged`: `org.matte.storage.v1` (decision 0039) for sandboxed
 //! apps with a `storage.shared.media` permission.
 //!
-//! appd hands it each app's listening socket (`org.tvos.service.v1.Attach`
-//! on `/run/tvos/storaged.varlink`). Apps never see a path: a location and
+//! appd hands it each app's listening socket (`org.matte.service.v1.Attach`
+//! on `/run/matte/storaged.varlink`). Apps never see a path: a location and
 //! everything under it are opaque handles, valid for that app's run. Every
 //! open is `openat2` from the location's root with `RESOLVE_BENEATH` and
 //! no symlinks or magic links, so a name, a `..` or a link on a drive can
 //! never lead outside it. The fd goes back with the reply.
 //!
 //! ```text
-//! tvos-storaged [--control /run/tvos/storaged.varlink] [--media /run/media]
+//! matte-storaged [--control /run/matte/storaged.varlink] [--media /run/media]
 //! ```
 
 mod handles;
@@ -21,8 +21,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tvos_api::rpc::{self, Fault, Request};
-use tvos_api::{idl, service, storage, Connection, Empty};
+use matte_api::rpc::{self, Fault, Request};
+use matte_api::{idl, service, storage, Connection, Empty};
 
 struct App {
     /// A copy of the listening socket: shut down on Detach, which wakes
@@ -266,8 +266,8 @@ fn serve_control(st: Arc<State>, s: UnixStream) {
 }
 
 fn main() {
-    tvos_ipc::logger::init("storaged");
-    let mut control = PathBuf::from(tvos_api::service_socket("storaged"));
+    matte_ipc::logger::init("storaged");
+    let mut control = PathBuf::from(matte_api::service_socket("storaged"));
     let mut media = PathBuf::from("/run/media");
     let a: Vec<String> = std::env::args().skip(1).collect();
     let mut it = a.iter();
@@ -276,7 +276,7 @@ fn main() {
             "--control" => control = it.next().cloned().unwrap_or_default().into(),
             "--media" => media = it.next().cloned().unwrap_or_default().into(),
             o => {
-                eprintln!("tvos-storaged: unknown argument {o}");
+                eprintln!("matte-storaged: unknown argument {o}");
                 std::process::exit(2);
             }
         }

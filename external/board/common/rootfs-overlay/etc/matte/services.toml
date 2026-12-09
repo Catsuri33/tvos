@@ -1,0 +1,143 @@
+# Everything Matte runs, in start order. Nothing else is started.
+# init restarts a service that exits, with backoff (100 ms doubling to 10 s).
+#
+# A service with `ready_socket` (under /run/matte) or `ready_path` is waited
+# for (up to 5 s, less if it exits) before the services after it start. A
+# service with `after_ready = false` doesn't wait: it starts right after the
+# one before it, and the next one that waits also waits for its readiness.
+# Output (stdout and stderr) goes to /run/log/<name>.log; the console only
+# shows warnings and errors unless this is a development build
+# (`matte.dev`) or the kernel command line has `matte.console=all`.
+
+hostname = "matte"
+
+# The data partition holds settings. If it can't be mounted the box still
+# boots, on a tmpfs, and settings are not kept. init mounts every [[mount]]
+# nosuid,nodev,noatime; `options` adds ro/noexec, or bind (a folder mounted
+# again on itself, with flags of its own); anything else goes to the
+# filesystem as mount data.
+[[mount]]
+source = "LABEL=data"
+target = "/data"
+fstype = "ext4"
+options = "noexec"
+fallback_tmpfs = true
+# Sandboxed apps need fs-verity and project quotas (decision 0038): a data
+# partition made before them gets the features at its next boot.
+ext4_features = ["verity", "quota", "project"]
+
+# Installed apps (decisions 0022, 0028): their programs run from here, so
+# this folder alone is mounted again without noexec (still nosuid,nodev).
+[[mount]]
+source = "/data/apps"
+target = "/data/apps"
+fstype = "none"
+options = "bind"
+
+# cgroup v2: appd puts each sandboxed app in /matte/apps/<id> (memory,
+# pids, CPU weight, the freezer; decision 0037).
+[[mount]]
+source = "cgroup2"
+target = "/sys/fs/cgroup"
+fstype = "cgroup2"
+options = "noexec"
+
+# appd's state (decision 0038): installed sandboxed apps, their data, its
+# database and keys. Root only; each app's data/cache is its own uid's.
+[[dir]]
+path = "/data/appd"
+mode = "0711"
+
+# Runtime directory for the D-Bus system bus (iwd's and BlueZ's only
+# interface), iwd's saved networks, VPN configurations and Bluetooth
+# pairings on the data partition, private to root.
+[[dir]]
+path = "/run/dbus"
+
+[[dir]]
+path = "/data/iwd"
+mode = "0700"
+
+[[dir]]
+path = "/data/wireguard"
+mode = "0700"
+
+[[dir]]
+path = "/data/bluetooth"
+mode = "0700"
+
+# The shell goes first so the splash is on screen within the first second.
+[[service]]
+name = "shell"
+exec = ["/usr/bin/matte-shell", "--backend", "kms"]
+ready_socket = "shell"
+
+# D-Bus only because iwd, BlueZ and bluez-alsa speak nothing else. It
+# needs nothing from the shell, so it starts while the shell draws the
+# splash (it is small); everything after it waits for both.
+[[service]]
+name = "dbus"
+exec = ["/usr/bin/dbus-daemon", "--system", "--nofork", "--nopidfile", "--nosyslog"]
+ready_path = "/run/dbus/system_bus_socket"
+after_ready = false
+
+# Wi-Fi association (WPA2/WPA3), see /etc/iwd/main.conf. Saved networks
+# live in /data/iwd.
+[[service]]
+name = "iwd"
+exec = ["/usr/libexec/iwd"]
+env = { STATE_DIRECTORY = "/data/iwd" }
+
+[[service]]
+name = "netd"
+exec = ["/usr/bin/matte-netd", "--manage"]
+
+# Bluetooth: pairing and bonding (keys in /data/bluetooth), controllers and
+# keyboards as input devices (HID through uhid), A2DP endpoints. See
+# /etc/bluetooth/main.conf.
+[[service]]
+name = "bluetoothd"
+exec = ["/usr/libexec/bluetooth/bluetoothd", "--nodetach"]
+env = { STATE_DIRECTORY = "/data/bluetooth" }
+
+# A2DP to headphones and speakers: encodes (SBC, AAC, aptX, LDAC...) and
+# sends what the player writes into its ALSA PCM. audiod lists its devices
+# as outputs. Codecs and profiles come from policy/bluetooth.toml: btd
+# reads it and becomes bluealsa (decision 0021).
+[[service]]
+name = "bluealsa"
+exec = ["/usr/bin/matte-btd", "--exec-bluealsa"]
+
+# Our side of Bluetooth: the agent, and the shell's view and requests.
+[[service]]
+name = "btd"
+exec = ["/usr/bin/matte-btd", "--manage"]
+
+[[service]]
+name = "devd"
+exec = ["/usr/bin/matte-devd", "--manage"]
+
+# The viewer's drives for sandboxed apps, by handle (decision 0039).
+[[service]]
+name = "storaged"
+exec = ["/usr/bin/matte-storaged"]
+ready_path = "/run/matte/storaged.varlink"
+
+# Installs, checks and runs sandboxed apps (decisions 0035 to 0039). The
+# shell asks it to launch one when the viewer opens it.
+[[service]]
+name = "appd"
+exec = ["/usr/bin/matte-appd"]
+ready_path = "/run/matte/appd.varlink"
+
+[[service]]
+name = "player"
+exec = ["/usr/bin/matte-player"]
+
+[[service]]
+name = "audiod"
+exec = ["/usr/bin/matte-audiod"]
+
+[[service]]
+name = "cecd"
+exec = ["/usr/bin/matte-cecd"]

@@ -1,18 +1,18 @@
-# Releasing an app: tvos-package.toml
+# Releasing an app: matte-package.toml
 
 The App Store installs an app from its GitHub repository's latest release
 ([decision 0029](../decisions/0029-app-packages.md)), once a repository
 lists it ([The repository](repository.md)). A release holds the package
-and a `tvos-package.toml` that describes it.
+and a `matte-package.toml` that describes it.
 [Jellyfin](https://github.com/DimMarr/tvos-jellyfin) is a complete example
-(`tools/package.sh`, `.github/workflows/release.yml`, `tvos-repo.toml`).
+(`tools/package.sh`, `.github/workflows/release.yml`, `matte-repo.toml`).
 
 ## The package
 
 A `.tar.gz` holding, at its root, what goes into `/data/apps/<id>/`:
 
 ```
-app.toml             id and version as in tvos-package.toml, exec = "bin/<program>"
+app.toml             id and version as in matte-package.toml, exec = "bin/<program>"
 bin/<program>        built for the box: x86_64-unknown-linux-gnu
 <files>              its banner and icon (app.toml), anything else it reads
 ```
@@ -22,7 +22,7 @@ bin/<program>        built for the box: x86_64-unknown-linux-gnu
 - `exec` must be a path inside the folder (`bin/...`): an installed app's
   program isn't in `/usr/bin`.
 - The program may need no shared library but glibc's (`libc`, `libm`) and
-  `libgcc_s`: the box has nothing else. `tvos-app` loads fontconfig at run
+  `libgcc_s`: the box has nothing else. `matte-app` loads fontconfig at run
   time for this; check with `objdump -p <program> | grep NEEDED`. Build on a
   glibc no newer than the box's (2.41): Ubuntu 24.04 is fine.
 - At most 256 MiB, and 1 GiB unpacked.
@@ -34,7 +34,7 @@ tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
 sha256sum <name>.tar.gz
 ```
 
-## tvos-package.toml
+## matte-package.toml
 
 Published in the same release, under that exact name:
 
@@ -56,11 +56,11 @@ the App Store downloads it from the same release. A box takes the
 
 ## Releasing
 
-Publish the package and `tvos-package.toml` as assets of a GitHub
+Publish the package and `matte-package.toml` as assets of a GitHub
 release. The App Store reads the latest one (or the latest prerelease, for
 `channel = "prerelease"` in the repository): boxes see the new version as
 soon as it is out, and say *Update available*. Never replace an asset of a
-published release: boxes that already read its `tvos-package.toml` would
+published release: boxes that already read its `matte-package.toml` would
 refuse the new file.
 
 ## Trying it

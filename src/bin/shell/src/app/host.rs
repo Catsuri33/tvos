@@ -1,6 +1,6 @@
 //! What the platform backend lets the shell do with the display.
 
-use tvos_display::Mode;
+use matte_display::Mode;
 
 /// A buffer an app's GPU draws into: its DMA-BUFs (taken from the app's
 /// process, one per plane) and their layout.
@@ -31,7 +31,7 @@ pub trait Host {
     /// Switch the TV to an HDR signal for HDR video, or back to SDR.
     fn set_hdr(
         &self,
-        _signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+        _signal: Option<(matte_display::hdr::Eotf, matte_display::hdr::Mastering)>,
     ) -> Result<(), String> {
         Err("no display owned in this backend".into())
     }
@@ -41,7 +41,7 @@ pub trait Host {
     fn switch_output(
         &self,
         mode: Option<Mode>,
-        hdr: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+        hdr: Option<(matte_display::hdr::Eotf, matte_display::hdr::Mastering)>,
     ) -> (Result<(), String>, Result<(), String>) {
         let m = if mode.is_some() {
             self.switch_mode(mode)
@@ -100,7 +100,7 @@ pub struct DisplayState {
     /// matching needs both.
     pub vrr_capable: bool,
     /// Everything the TV's EDID says, for Settings > Diagnostics.
-    pub edid: Option<tvos_display::edid::Edid>,
+    pub edid: Option<matte_display::edid::Edid>,
     /// The GPU's kernel driver.
     pub driver: String,
     /// The render node that draws and decodes (decision 0044).

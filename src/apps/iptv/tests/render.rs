@@ -11,12 +11,12 @@ fn render(name: &str, script: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join(format!("{name}.png"));
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let status = Command::new(env!("CARGO_BIN_EXE_tvos-iptv"))
+    let status = Command::new(env!("CARGO_BIN_EXE_matte-iptv"))
         .args(["--headless", "--data", &data.to_string_lossy()])
         .args(["--script", &format!("{script} shot:{}", out.display())])
-        .env("TVOS_POLICY_DIR", repo.join("policy"))
+        .env("MATTE_POLICY_DIR", repo.join("policy"))
         .status()
-        .expect("run tvos-iptv");
+        .expect("run matte-iptv");
     assert!(status.success());
     out
 }
@@ -73,12 +73,12 @@ fn an_imported_playlist_is_read_from_its_copy_once_the_stick_is_gone() {
     let _ = std::fs::remove_dir_all(&dir);
     let run = |script: &str| {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let status = Command::new(env!("CARGO_BIN_EXE_tvos-iptv"))
+        let status = Command::new(env!("CARGO_BIN_EXE_matte-iptv"))
             .args(["--headless", "--data", &dir.to_string_lossy()])
             .args(["--script", script])
-            .env("TVOS_POLICY_DIR", repo.join("policy"))
+            .env("MATTE_POLICY_DIR", repo.join("policy"))
             .status()
-            .expect("run tvos-iptv");
+            .expect("run matte-iptv");
         assert!(status.success());
     };
     // Imported from the stick (Add a playlist, its file)…

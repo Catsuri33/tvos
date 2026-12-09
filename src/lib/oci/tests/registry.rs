@@ -1,7 +1,7 @@
 //! The registry client against the test registry, and the layout.
 
-use tvos_oci::testing::TestRegistry;
-use tvos_oci::*;
+use matte_oci::testing::TestRegistry;
+use matte_oci::*;
 
 fn layout_with_artifact(dir: &std::path::Path) -> (String, String, Vec<u8>) {
     let l = Layout::create(dir, "1.0.0").unwrap();
@@ -12,9 +12,9 @@ fn layout_with_artifact(dir: &std::path::Path) -> (String, String, Vec<u8>) {
     let manifest = serde_json::to_vec(&serde_json::json!({
         "schemaVersion": 2,
         "mediaType": OCI_MANIFEST,
-        "artifactType": "application/vnd.tvos.app.v1",
-        "config": {"mediaType": "application/vnd.tvos.app.config.v1+json", "digest": cd, "size": cfg.len()},
-        "layers": [{"mediaType": "application/vnd.tvos.app.payload.v1.tar+zstd", "digest": pd, "size": payload.len()}],
+        "artifactType": "application/vnd.matte.app.v1",
+        "config": {"mediaType": "application/vnd.matte.app.config.v1+json", "digest": cd, "size": cfg.len()},
+        "layers": [{"mediaType": "application/vnd.matte.app.payload.v1.tar+zstd", "digest": pd, "size": payload.len()}],
     }))
     .unwrap();
     let md = l.put_manifest(&manifest, Some("1.0.0")).unwrap();
@@ -118,7 +118,7 @@ fn https_is_the_default() {
 }
 
 fn tempdir(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("tvos-oci-test-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("matte-oci-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d

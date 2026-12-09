@@ -1,6 +1,6 @@
-//! Slint on tvos-sdk: the platform a sandboxed app's Slint UI runs on.
-//! Copy this file into an app that moves from `tvos-app`; it replaces
-//! what `tvos_app::start()` installed.
+//! Slint on matte-sdk: the platform a sandboxed app's Slint UI runs on.
+//! Copy this file into an app that moves from `matte-app`; it replaces
+//! what `matte_app::start()` installed.
 //!
 //! - Slint's software renderer draws into the surface's buffer 0, at the
 //!   stage's size (1920x1080 times the screen's scale, the first `Resize`).
@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tvos_sdk::{App, Event, Rect};
+use matte_sdk::{App, Event, Rect};
 
 /// The stage apps are designed for: frames are this times the scale.
 pub const STAGE: (u32, u32) = (1920, 1080);
@@ -67,7 +67,7 @@ fn deliver(e: Event) {
 
 struct Proxy {
     jobs: Arc<Mutex<Vec<Job>>>,
-    waker: tvos_sdk::Waker,
+    waker: matte_sdk::Waker,
 }
 
 impl EventLoopProxy for Proxy {

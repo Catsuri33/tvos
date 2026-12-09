@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Run a command with compact output for coding agents (TVOS_AGENT=true just <recipe>).
+# Run a command with compact output for coding agents (MATTE_AGENT=true just <recipe>).
 #   tools/agent-run.sh <command> [args...]   run it, print a summary
 #   tools/agent-run.sh log [name] [regex]    grep a log (default: the last one)
-# The full output goes to $TVOS_AGENT_LOGS (default $XDG_RUNTIME_DIR/tvos/agent-logs)
+# The full output goes to $MATTE_AGENT_LOGS (default $XDG_RUNTIME_DIR/matte/agent-logs)
 # as <name>.log, where <name> is the command (cargo-test, make, qemu-smoke...).
 # Printed: one status line, then only what matters. For cargo, the compiler's
 # errors and deduplicated warnings, each failing test's output and the list of
@@ -12,7 +12,7 @@ set -uo pipefail
 help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
 case "${1:-}" in -h|--help|"") help ;; esac
 
-logs=${TVOS_AGENT_LOGS:-${XDG_RUNTIME_DIR:-/tmp}/tvos/agent-logs}
+logs=${MATTE_AGENT_LOGS:-${XDG_RUNTIME_DIR:-/tmp}/matte/agent-logs}
 mkdir -p "$logs"
 max=${AGENT_MAX_LINES:-60}
 

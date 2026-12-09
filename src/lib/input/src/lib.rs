@@ -11,8 +11,8 @@ mod repeat;
 pub use evdev::{key_name, EvdevReader};
 pub use repeat::Repeater;
 
-use tvos_ipc::Action;
-use tvos_policy::{Keymap, TextMap};
+use matte_ipc::Action;
+use matte_policy::{Keymap, TextMap};
 
 /// One logical input event delivered to the UI. A key can be a remote
 /// action, type a character, or both (Space is play/pause and a space);

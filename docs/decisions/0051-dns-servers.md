@@ -64,4 +64,4 @@ router's IPv6 resolver.
 `src/bin/netd/src/dns.rs`: the order (VPN, typed, DHCPv4 then IPv6), the
 place kept for the router's, lifetimes running out and renewed, the
 file's text. `ra.rs`: advertisements read, malformed ones ignored.
-`tvos-settings`: the addresses Settings accepts.
+`matte-settings`: the addresses Settings accepts.

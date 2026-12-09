@@ -4,7 +4,7 @@
 //! leaves.
 
 use std::time::Instant;
-use tvos_sdk::{App, Event};
+use matte_sdk::{App, Event};
 
 const W: u32 = 1280;
 const H: u32 = 720;
@@ -59,8 +59,8 @@ fn main() {
             0
         }
     };
-    // A toast, through org.tvos.notify.v1 (decision 0040).
-    match app.notify("OCI Hello is running in its sandbox", tvos_sdk::Tone::Info, false) {
+    // A toast, through org.matte.notify.v1 (decision 0040).
+    match app.notify("OCI Hello is running in its sandbox", matte_sdk::Tone::Info, false) {
         Ok(()) => eprintln!("oci-hello: toast shown"),
         Err(e) => eprintln!("oci-hello: no toast: {e}"),
     }
@@ -68,7 +68,7 @@ fn main() {
     let start = Instant::now();
     let mut free = vec![true; surface.buffer_count()];
     let mut frames = 0u64;
-    let draw_next = |surface: &mut tvos_sdk::Surface, free: &mut Vec<bool>| {
+    let draw_next = |surface: &mut matte_sdk::Surface, free: &mut Vec<bool>| {
         if let Some(i) = free.iter().position(|f| *f) {
             draw(surface.buffer_mut(i), start.elapsed().as_secs_f32(), entries);
             free[i] = false;

@@ -122,13 +122,13 @@ impl Settings {
     /// Why HDR "Auto" can't work on this TV, if it can't.
     pub(super) fn hdr_unavailable(&self) -> Option<String> {
         let d = self.display()?;
-        tvos_display::caps::hdr_unavailable(&d.caps())
+        matte_display::caps::hdr_unavailable(&d.caps())
     }
 
     /// Why a frame-rate matching option can't work with this TV and GPU.
     pub(super) fn frame_rate_unavailable(&self, m: FrameRateMatching) -> Option<String> {
         let d = self.display();
-        tvos_display::caps::frame_rate_unavailable(
+        matte_display::caps::frame_rate_unavailable(
             d.as_ref().map(|d| d.caps()).as_ref(),
             self.display_policy.as_ref(),
             m,
@@ -159,7 +159,7 @@ impl Settings {
         if size == d.auto_mode.size() {
             Some(d.auto_mode)
         } else {
-            tvos_display::modes::closest_rate(&d.offered, size, d.auto_mode.refresh)
+            matte_display::modes::closest_rate(&d.offered, size, d.auto_mode.refresh)
         }
     }
 
@@ -173,8 +173,8 @@ impl Settings {
         let hz = self.store.get().ui_refresh_hz;
         let at = |size: (u32, u32)| -> Option<(Option<f64>, Mode)> {
             let kept = hz.and_then(|hz| {
-                tvos_display::modes::find_refresh(
-                    &tvos_display::modes::rates_at(&d.offered, size),
+                matte_display::modes::find_refresh(
+                    &matte_display::modes::rates_at(&d.offered, size),
                     hz,
                 )
             });
@@ -196,9 +196,9 @@ impl Settings {
                 },
             });
         }
-        for size in tvos_display::modes::resolutions(&d.offered) {
+        for size in matte_display::modes::resolutions(&d.offered) {
             let Some((hz, mode)) = at(size) else { continue };
-            let rates = tvos_display::modes::rates_at(&d.offered, size);
+            let rates = matte_display::modes::rates_at(&d.offered, size);
             let top = rates.last().map(|m| m.rate_label()).unwrap_or_default();
             // 16:9 labels say "1080p"; the description gives the pixels.
             let mut description = if mode.size_label().ends_with('p') {
@@ -247,7 +247,7 @@ impl Settings {
                 },
             });
         }
-        for mode in tvos_display::modes::rates_at(&d.offered, size)
+        for mode in matte_display::modes::rates_at(&d.offered, size)
             .into_iter()
             .rev()
         {
@@ -350,8 +350,8 @@ impl Settings {
             ChoiceKind::AudioDelay => (
                 "Audio delay",
                 "Moves this device's sound later (+) or earlier (−) than the picture, to fix lip sync. Other devices keep their own delay.",
-                (tvos_settings::AUDIO_DELAY_MIN_MS..=tvos_settings::AUDIO_DELAY_MAX_MS)
-                    .step_by(tvos_settings::AUDIO_DELAY_STEP_MS as usize)
+                (matte_settings::AUDIO_DELAY_MIN_MS..=matte_settings::AUDIO_DELAY_MAX_MS)
+                    .step_by(matte_settings::AUDIO_DELAY_STEP_MS as usize)
                     .map(|ms| {
                         let d = match ms {
                             0 => "In step with the picture, as the device reports it.",
@@ -379,7 +379,7 @@ impl Settings {
             ),
             ChoiceKind::PcmChannels => {
                 let choices = pcm.map(|o| o.pcm_channels.clone()).unwrap_or_default();
-                let max = tvos_settings::labels::channels(choices.last().copied().unwrap_or(2));
+                let max = matte_settings::labels::channels(choices.last().copied().unwrap_or(2));
                 (
                     "Channels",
                     "The most channels this device gets when sound is decoded here. Changes apply within seconds, even while a video plays.",
@@ -389,7 +389,7 @@ impl Settings {
                             let d = match c {
                                 0 => format!("As many as the content has, up to {max}."),
                                 2 => "Surround is mixed down to two channels.".into(),
-                                c => format!("Up to {}: content with more channels is mixed down.", tvos_settings::labels::channels(c)),
+                                c => format!("Up to {}: content with more channels is mixed down.", matte_settings::labels::channels(c)),
                             };
                             opt(&pcm_channels_label(c), d, None, ChoiceValue::PcmChannels(c))
                         })
@@ -435,9 +435,9 @@ impl Settings {
                     // A Bluetooth device that isn't connected can still be
                     // chosen: choosing it connects it.
                     let (description, unavailable) = match (out, self.bt_audio_connectable(id)) {
-                        (Some(o), _) => (tvos_settings::labels::output_kind(o.kind).to_string(), None),
+                        (Some(o), _) => (matte_settings::labels::output_kind(o.kind).to_string(), None),
                         (None, Some(Ok(()))) => {
-                            let busy = tvos_settings::outputs::bt_address(id).and_then(|a| self.bt_device(a)).is_some_and(|d| d.busy);
+                            let busy = matte_settings::outputs::bt_address(id).and_then(|a| self.bt_device(a)).is_some_and(|d| d.busy);
                             (if busy { "Bluetooth · Connecting…" } else { "Bluetooth · Not connected: choosing it connects it" }.to_string(), None)
                         }
                         (None, Some(Err(why))) => (String::new(), Some(why)),

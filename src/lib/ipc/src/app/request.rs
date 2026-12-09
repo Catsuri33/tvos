@@ -166,7 +166,7 @@ pub enum Tone {
 pub struct PlayRequest {
     /// What the player opens: `file:///…`, `http(s)://…`, anything FFmpeg
     /// reads; a disc's title, `dvd://…?title=N`, `bluray://…?title=N`
-    /// (`tvos_disc::Location`).
+    /// (`matte_disc::Location`).
     pub url: String,
     /// Shown by the player's controls and information panel.
     pub title: String,
@@ -346,7 +346,7 @@ pub struct TextRequest {
     pub id: u32,
     /// "Wi-Fi password", "Name".
     pub title: String,
-    /// Under the title: what it is for ("for TVOS-Test").
+    /// Under the title: what it is for ("for Matte-Test").
     #[serde(default)]
     pub subtitle: String,
     /// What the field holds when it opens.

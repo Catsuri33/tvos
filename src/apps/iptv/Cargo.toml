@@ -1,5 +1,5 @@
 [package]
-name = "tvos-iptv"
+name = "matte-iptv"
 description = "IPTV: the system app that makes Live TV channels of M3U playlists and their XMLTV guide"
 version.workspace = true
 publish.workspace = true
@@ -11,16 +11,16 @@ slint.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tvos-app.workspace = true
-tvos-ipc.workspace = true
-tvos-live.workspace = true
-tvos-http.workspace = true
-tvos-picture.workspace = true
+matte-app.workspace = true
+matte-ipc.workspace = true
+matte-live.workspace = true
+matte-http.workspace = true
+matte-picture.workspace = true
 quick-xml = "0.41"
 flate2.workspace = true
 
 [build-dependencies]
-tvos-app-build.workspace = true
+matte-app-build.workspace = true
 
 [dev-dependencies]
 png.workspace = true

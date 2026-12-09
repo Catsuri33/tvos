@@ -1,28 +1,28 @@
 # 0035: Apps are OCI artifacts; the manifest is the config blob
 
 **Decision.** A sandboxed app is published as an OCI artifact
-(`artifactType: application/vnd.tvos.app.v1`) in any OCI registry, ghcr.io
+(`artifactType: application/vnd.matte.app.v1`) in any OCI registry, ghcr.io
 for the official repository. It replaces the GitHub release tarball and
-`tvos-package.toml` of decision 0029 for apps that run in the new sandbox
+`matte-package.toml` of decision 0029 for apps that run in the new sandbox
 (decision 0037). This is the first decision of the new app system planned
-in `tvos-app-system-migration-plan.md`; `docs/legacy-app-system.md` says
+in `matte-app-system-migration-plan.md`; `docs/legacy-app-system.md` says
 what it replaces.
 
 ```
 manifest  application/vnd.oci.image.manifest.v1+json
-  config  application/vnd.tvos.app.config.v1+json     the app manifest
-  layers  application/vnd.tvos.app.payload.v1.tar+zstd  exactly one
-          application/vnd.tvos.app.banner.v1+png       at most one
+  config  application/vnd.matte.app.config.v1+json     the app manifest
+  layers  application/vnd.matte.app.payload.v1.tar+zstd  exactly one
+          application/vnd.matte.app.banner.v1+png       at most one
 ```
 
 **The manifest is the config blob, not a layer.** It is small (64 KiB at
-most) and comes with the OCI manifest in two requests, so `tvos-appctl
+most) and comes with the OCI manifest in two requests, so `matte-appctl
 inspect` and the App Store can show an app's permissions and check its
 signature (decision 0036) before a byte of the payload is downloaded. A
 layer would have to be found by media type and fetched like any other
 blob, for nothing.
 
-**The app manifest** (JSON, `tvos-app-manifest`, `src/lib/app-manifest`,
+**The app manifest** (JSON, `matte-app-manifest`, `src/lib/app-manifest`,
 JSON Schema in `docs/apps/oci-manifest.schema.json`), v1:
 
 | Key | | |
@@ -32,7 +32,7 @@ JSON Schema in `docs/apps/oci-manifest.schema.json`), v1:
 | `version` | required | `MAJOR.MINOR.PATCH`, numbers only: updates compare them. |
 | `name` | required | 1 to 64 characters. |
 | `entrypoint` | required | Absolute path inside the payload, then its arguments. At most 64 entries. |
-| `env` | | At most 64 variables; names `[A-Z_][A-Z0-9_]*`, never `TVOS_*`, `LD_*` or `PATH`: the system sets those. |
+| `env` | | At most 64 variables; names `[A-Z_][A-Z0-9_]*`, never `MATTE_*`, `LD_*` or `PATH`: the system sets those. |
 | `arch` | required | `x86_64` or `aarch64` (Rust's names, as 0029). |
 | `min_api` | required | The lowest version of each API it needs (`ui`, `lifecycle`, `storage`). An API the box doesn't serve at that version fails the install. |
 | `permissions` | | A closed list (below). An unknown one fails the install. |
@@ -55,7 +55,7 @@ are refused; modes are normalized to `0644`/`0755` (no setuid, nothing
 writable), owner root. It must be
 self-contained (glibc or static), as 0029 already asked. The system adds
 the folders the sandbox mounts over (`/data`, `/cache`, `/tmp`, `/proc`,
-`/dev`, `/run`, `/sys`, `/.tvos`) at conversion, and refuses a payload that brings any of them (decision 0038), so the app doesn't need to.
+`/dev`, `/run`, `/sys`, `/.matte`) at conversion, and refuses a payload that brings any of them (decision 0038), so the app doesn't need to.
 
 **Why not keep app.toml.** The OCI config blob is JSON by the spec's
 tooling, and `oras push --config` takes it as is. The two formats live side
@@ -68,13 +68,13 @@ they are not OCI artifacts (decision 0037).
 **Addendum (phase 5): the banner is a layer.** Home's tile picture can't
 be a path in the payload: the payload is an erofs image mounted only while
 the app runs. It is an optional second layer instead
-(`application/vnd.tvos.app.banner.v1+png`, a 16:9 PNG, 1 MiB at most):
+(`application/vnd.matte.app.banner.v1+png`, a 16:9 PNG, 1 MiB at most):
 signed with the rest, since the OCI manifest names its digest; fetched
 after the signature checks, digest checked, kept next to the manifest
 (`banner.png`), and decoded by the shell with the bounded decoder it uses
 for every picture. The manifest's `banner` and `icon` keys are gone (no
-app was published with them). `tvos-appctl pack --banner <png>` adds it;
-with oras, a second file `banner.png:application/vnd.tvos.app.banner.v1+png`.
+app was published with them). `matte-appctl pack --banner <png>` adds it;
+with oras, a second file `banner.png:application/vnd.matte.app.banner.v1+png`.
 
 **Addendum (phase 5): `latest`.** The App Store installs what an app's
 `latest` tag points to, resolved to a digest when it is inspected; that

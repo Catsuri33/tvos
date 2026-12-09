@@ -1,5 +1,5 @@
 [package]
-name = "tvos-media"
+name = "matte-media"
 description = "Playback clock, frame pacing and media probing"
 version.workspace = true
 publish.workspace = true
@@ -8,5 +8,5 @@ license.workspace = true
 
 [dependencies]
 log.workspace = true
-tvos-ipc.workspace = true
+matte-ipc.workspace = true
 libc.workspace = true

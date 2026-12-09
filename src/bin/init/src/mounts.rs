@@ -250,7 +250,7 @@ pub(super) fn early_mounts(cfg: &Config) {
             Err(e) => log::error!("mount {} on {}: {e}", m.source, m.target),
         }
     }
-    let _ = std::fs::create_dir_all("/run/tvos");
+    let _ = std::fs::create_dir_all("/run/matte");
     let _ = std::fs::create_dir_all("/run/log");
 }
 

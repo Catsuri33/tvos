@@ -6,9 +6,9 @@ use std::time::Duration;
 
 /// Directory holding every service socket.
 pub fn run_dir() -> PathBuf {
-    std::env::var_os("TVOS_RUN_DIR")
+    std::env::var_os("MATTE_RUN_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/run/tvos"))
+        .unwrap_or_else(|| PathBuf::from("/run/matte"))
 }
 
 /// Socket path of a named service, e.g. `socket_path("netd")`.
@@ -76,7 +76,7 @@ impl Connection {
         let dir = run_dir();
         let _ = std::fs::create_dir_all(&dir);
         let watch =
-            tvos_watch::DirWatch::new(&dir, tvos_watch::IN_CREATE | tvos_watch::IN_MOVED_TO);
+            matte_watch::DirWatch::new(&dir, matte_watch::IN_CREATE | matte_watch::IN_MOVED_TO);
         let name = path
             .file_name()
             .map(|n| n.to_os_string())
@@ -222,8 +222,8 @@ mod tests {
 
     #[test]
     fn round_trip_over_socket() {
-        let dir = std::env::temp_dir().join(format!("tvos-ipc-test-{}", std::process::id()));
-        std::env::set_var("TVOS_RUN_DIR", &dir);
+        let dir = std::env::temp_dir().join(format!("matte-ipc-test-{}", std::process::id()));
+        std::env::set_var("MATTE_RUN_DIR", &dir);
         let server = Server::bind("echo").unwrap();
         std::thread::spawn(move || {
             server.serve(|mut c| {

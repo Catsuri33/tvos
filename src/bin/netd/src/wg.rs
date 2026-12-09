@@ -5,7 +5,7 @@
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
-use tvos_wireguard::{Cidr, Key};
+use matte_wireguard::{Cidr, Key};
 
 const NLMSG_HDR: usize = 16;
 const GENL_HDR: usize = 4;
@@ -472,7 +472,7 @@ mod tests {
     use super::*;
 
     fn cidr(s: &str) -> Cidr {
-        tvos_wireguard::parse_cidrs(s).unwrap().0[0]
+        matte_wireguard::parse_cidrs(s).unwrap().0[0]
     }
 
     #[test]

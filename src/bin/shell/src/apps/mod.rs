@@ -8,10 +8,10 @@ pub mod sandbox;
 pub mod sandbox_apis;
 
 use std::path::{Path, PathBuf};
-use tvos_app::manifest::{self, Manifest};
-use tvos_app::uri::{Pattern, Uri};
-use tvos_ipc::app::AppSource;
-use tvos_policy::AppsPolicy;
+use matte_app::manifest::{self, Manifest};
+use matte_app::uri::{Pattern, Uri};
+use matte_ipc::app::AppSource;
+use matte_policy::AppsPolicy;
 
 /// Where appd keeps the apps it installed (decision 0038).
 pub const SANDBOXED_APPS: &str = "/data/appd/apps";
@@ -161,7 +161,7 @@ impl Registry {
             let Ok(bytes) = std::fs::read(&path) else {
                 continue;
             };
-            let m = match tvos_app_manifest::parse(&bytes) {
+            let m = match matte_app_manifest::parse(&bytes) {
                 Ok(m) => m,
                 Err(e) => {
                     self.broken.push(Broken {
@@ -299,7 +299,7 @@ pub fn home_list(all: &[&str], order: &[String], hidden: &[String]) -> Vec<Strin
 
 /// Where an app keeps its own files: `<data>/app-data/<id>`.
 pub fn data_dir(id: &str) -> PathBuf {
-    tvos_settings::data_dir().join("app-data").join(id)
+    matte_settings::data_dir().join("app-data").join(id)
 }
 
 /// Where a program named without a slash is: next to the shell's own
@@ -367,31 +367,31 @@ mod tests {
 
     #[test]
     fn scans_orders_and_resolves() {
-        let root = std::env::temp_dir().join(format!("tvos-apps-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("matte-apps-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (sys, data) = (root.join("sys"), root.join("data"));
-        app(&sys, "files", "tvos.files", "\"file\"");
-        app(&sys, "settings", "tvos.settings", "\"settings\"");
+        app(&sys, "files", "matte.files", "\"file\"");
+        app(&sys, "settings", "matte.settings", "\"settings\"");
         app(&data, "movies", "org.example.movies", "\"tmdb\", \"file\"");
         app(&data, "shows", "org.example.shows", "\"tmdb://show\"");
-        app(&data, "fake", "tvos.files", "\"file\"");
+        app(&data, "fake", "matte.files", "\"file\"");
         std::fs::create_dir_all(data.join("broken")).unwrap();
         std::fs::write(data.join("broken/app.toml"), "id = 3").unwrap();
-        let p = policy("order = [\"tvos.settings\"]");
+        let p = policy("order = [\"matte.settings\"]");
         let r = Registry::scan(&[sys.clone(), data.clone()], &p);
         let ids: Vec<&str> = r.apps.iter().map(|a| a.manifest.id.as_str()).collect();
         assert_eq!(
             ids,
             [
-                "tvos.settings",
-                "tvos.files",
+                "matte.settings",
+                "matte.files",
                 "org.example.movies",
                 "org.example.shows"
             ],
             "policy order, then by name"
         );
         assert_eq!(r.broken.len(), 2, "a taken id and a bad manifest");
-        assert!(r.get("tvos.files").unwrap().system());
+        assert!(r.get("matte.files").unwrap().system());
         assert!(!r.get("org.example.movies").unwrap().system());
 
         let who = |u: &str| r.resolve(u).map(|a| a.manifest.id.clone());
@@ -406,7 +406,7 @@ mod tests {
         );
         assert_eq!(
             who("file:///run/media/A/x.mkv").as_deref(),
-            Some("tvos.files"),
+            Some("matte.files"),
             "a system app first"
         );
         assert_eq!(who("https://example.com"), None);

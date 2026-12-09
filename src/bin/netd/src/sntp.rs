@@ -16,8 +16,8 @@ use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
-use tvos_ipc::{ClockStatus, Wake};
-use tvos_settings::parse_time_server;
+use matte_ipc::{ClockStatus, Wake};
+use matte_settings::parse_time_server;
 
 /// 1 December 2026, in Unix time: no server can be right and say less. It
 /// also tells which of NTP's 136-year eras a time is in (one ends in 2036).
@@ -274,8 +274,8 @@ fn retry(n: u32) -> Duration {
 /// Keep the clock right, forever (in its own thread).
 pub fn run(shared: Shared) {
     let wake = WAKE.get_or_init(Wake::new);
-    let mut settings = tvos_settings::Reader::watched(self::wake);
-    let policy = match tvos_policy::TimePolicy::load() {
+    let mut settings = matte_settings::Reader::watched(self::wake);
+    let policy = match matte_policy::TimePolicy::load() {
         Ok(p) => p.servers,
         Err(e) => {
             log::error!("{e}");

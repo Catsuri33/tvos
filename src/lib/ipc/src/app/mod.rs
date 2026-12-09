@@ -6,7 +6,7 @@
 //! shell always knows which app a message comes from.
 //!
 //! What an app sends is an [`AppRequest`], what it receives an
-//! [`AppEvent`]. Apps use them through the `tvos-app` crate, which is the
+//! [`AppEvent`]. Apps use them through the `matte-app` crate, which is the
 //! documented API (docs/apps/); these types are its wire format.
 
 use crate::Action;
@@ -203,7 +203,7 @@ mod tests {
                 paused: true,
             }),
             AppEvent::Audio(AudioEvent::Started {
-                path: "/run/tvos/audio-3.wav".into(),
+                path: "/run/matte/audio-3.wav".into(),
             }),
             AppEvent::Audio(AudioEvent::Ended {
                 error: Some("No sound".into()),
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn live_tv_messages_round_trip() {
         let tf1 = ChannelRef {
-            provider: "tvos.iptv".into(),
+            provider: "matte.iptv".into(),
             channel: "tf1".into(),
         };
         let requests = [
@@ -249,7 +249,7 @@ mod tests {
                         id: "tf1".into(),
                         number: "1".into(),
                         name: "TF1".into(),
-                        logo: Some("/data/app-data/tvos.iptv/logos/tf1.png".into()),
+                        logo: Some("/data/app-data/matte.iptv/logos/tf1.png".into()),
                         groups: vec!["General".into()],
                         source: ChannelSource::Stream(LiveStream {
                             url: "http://tuner/auto/v1".into(),
@@ -320,7 +320,7 @@ mod tests {
             AppEvent::RefreshLineup { id: 2 },
             AppEvent::System(SystemEvent::LiveTv {
                 revision: 3,
-                refreshing: vec!["tvos.iptv".into()],
+                refreshing: vec!["matte.iptv".into()],
             }),
         ];
         for e in events {

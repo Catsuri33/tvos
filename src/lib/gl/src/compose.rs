@@ -27,7 +27,7 @@
 //! plane (ARGB8888, its transparency kept, the subtitles under the UI), and
 //! the whole screen while the TV is in HDR (10 bits: ARGB2101010, shown as
 //! XRGB; video in the signal as it is, the UI converted as
-//! `tvos_display::hdr::SdrInHdr` does on the CPU). No pixel goes through
+//! `matte_display::hdr::SdrInHdr` does on the CPU). No pixel goes through
 //! the CPU either way.
 
 use crate::ffi::*;
@@ -348,7 +348,7 @@ void main() {
 /// converted into the TV's HDR signal: BT.2020 primaries, SDR white at the
 /// reference white of BT.2408 (203 nits in PQ, 75% in HLG), as a TV shows
 /// SDR in HDR mode; premultiplied again in the signal's code values, which
-/// is how the CPU blends it over video (`tvos_display::hdr`).
+/// is how the CPU blends it over video (`matte_display::hdr`).
 const UI: &str = r#"#version 300 es
 precision highp float;
 uniform sampler2D tex;

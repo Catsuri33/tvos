@@ -1,4 +1,4 @@
-//! tvos-devd: device hotplug.
+//! matte-devd: device hotplug.
 //!
 //! Listens to kernel uevents on netlink. Every USB device is accepted: the
 //! kernel binds whichever built-in driver fits (keyboards, game
@@ -18,8 +18,8 @@ mod storage;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use tvos_ipc::*;
-use tvos_policy::StoragePolicy;
+use matte_ipc::*;
+use matte_policy::StoragePolicy;
 
 /// What subscribers are told when they come.
 #[derive(Default)]
@@ -191,7 +191,7 @@ fn netlink_socket() -> std::io::Result<i32> {
 }
 
 fn main() {
-    tvos_ipc::logger::init("devd");
+    matte_ipc::logger::init("devd");
     let manage = std::env::args().any(|a| a == "--manage");
     let storage_policy = match StoragePolicy::load() {
         Ok(p) => p,

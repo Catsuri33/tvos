@@ -1,12 +1,12 @@
 //! The keys appd checks apps with (decision 0036): each repository's, as
-//! the App Store (or `tvos-appctl --repo`) last handed them over, kept in
+//! the App Store (or `matte-appctl --repo`) last handed them over, kept in
 //! `<root>/keys.json` so launches work offline.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use tvos_app_trust::repo::Keyring;
-use tvos_app_trust::{self as trust, PublicKey};
+use matte_app_trust::repo::Keyring;
+use matte_app_trust::{self as trust, PublicKey};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,7 +29,7 @@ impl Keys {
 
     fn save(&self) -> Result<(), String> {
         let b = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        tvos_appstore::db::write_atomic(&self.path, &b).map_err(|e| e.to_string())
+        matte_appstore::db::write_atomic(&self.path, &b).map_err(|e| e.to_string())
     }
 
     /// A repository's file, read again (format 2 keys; format 1: none).
@@ -85,11 +85,11 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tvos_app_trust::sign::KeyPair;
+    use matte_app_trust::sign::KeyPair;
 
     #[test]
     fn keys_follow_the_repository_entry() {
-        let dir = std::env::temp_dir().join(format!("tvos-appd-keys-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-appd-keys-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let k = KeyPair::generate();
         let text = format!(

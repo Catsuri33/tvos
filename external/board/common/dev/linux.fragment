@@ -6,7 +6,7 @@
 #    GPU driver's console. The shell replaces it once it draws; if the
 #    shell can't start, the console (with every service's log) stays;
 #  - full kernel log level, no `quiet`;
-#  - `tvos.dev`: tvos-init keeps every boot's logs on the data partition
+#  - `matte.dev`: matte-init keeps every boot's logs on the data partition
 #    (/data/log/boot-<n>/), readable later on another computer;
 #  - a kernel panic stays on screen instead of rebooting.
 #
@@ -28,4 +28,4 @@ CONFIG_PANIC_TIMEOUT=0
 
 # console=tty0 last: /dev/console (where init and every service log) is the
 # screen. The serial port gets the kernel log too.
-CONFIG_CMDLINE="root=PARTLABEL=rootfs ro rootwait rootfstype=squashfs console=ttyS0,115200 console=tty0 loglevel=7 init=/sbin/init tvos.dev"
+CONFIG_CMDLINE="root=PARTLABEL=rootfs ro rootwait rootfstype=squashfs console=ttyS0,115200 console=tty0 loglevel=7 init=/sbin/init matte.dev"

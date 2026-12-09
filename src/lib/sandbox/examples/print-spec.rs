@@ -7,9 +7,9 @@ fn main() {
         eprintln!("usage: print-spec <manifest.json> <uid> <rootfs> <data> <cache> <sockets>");
         std::process::exit(2);
     };
-    let m = tvos_app_manifest::parse(&std::fs::read(manifest).expect("manifest"))
+    let m = matte_app_manifest::parse(&std::fs::read(manifest).expect("manifest"))
         .expect("valid manifest");
-    let spec = tvos_sandbox::spec::generate(&tvos_sandbox::spec::Input {
+    let spec = matte_sandbox::spec::generate(&matte_sandbox::spec::Input {
         manifest: &m,
         uid: uid.parse().expect("uid"),
         root_uid: uid.parse::<u32>().expect("uid").saturating_sub(1),

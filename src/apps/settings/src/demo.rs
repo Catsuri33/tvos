@@ -1,10 +1,10 @@
 //! Made-up devices and networks for headless screenshots
-//! (`tvos-settings --headless --script "tv net-demo ... shot:x.png"`): the
+//! (`matte-settings --headless --script "tv net-demo ... shot:x.png"`): the
 //! steps the SDK hands over (`App::on_script_step`).
 
 use crate::{DisplayState, Settings, Update};
 use std::rc::Rc;
-use tvos_display::Mode;
+use matte_display::Mode;
 
 /// Run one of the demo steps; whether `step` is one.
 pub fn step(s: &mut Settings, step: &str) -> bool {
@@ -13,7 +13,7 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
     } else if step == "apps-demo" {
         // The system's two apps, one installed (open, with a row on Home)
         // and a folder whose manifest is wrong.
-        use tvos_app::{AppInfo, AppSource};
+        use matte_app::{AppInfo, AppSource};
         let app = |id: &str, name: &str, source, dir: &str, handles: &[&str]| AppInfo {
             id: id.into(),
             name: name.into(),
@@ -22,7 +22,7 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
             dir: dir.into(),
             // The system's apps' own icons, from the source tree.
             icon: dir
-                .strip_prefix("/usr/share/tvos/apps/")
+                .strip_prefix("/usr/share/matte/apps/")
                 .map(|a| format!("{}/../{a}/icon.png", env!("CARGO_MANIFEST_DIR"))),
             handles: handles.iter().map(|h| h.to_string()).collect(),
             default_for: vec![],
@@ -37,20 +37,20 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
                 default_for: vec!["file".into()],
                 channels: 1,
                 ..app(
-                    "tvos.files",
+                    "matte.files",
                     "Files",
                     AppSource::System,
-                    "/usr/share/tvos/apps/files",
+                    "/usr/share/matte/apps/files",
                     &["file"],
                 )
             },
             AppInfo {
                 running: true,
                 ..app(
-                    "tvos.settings",
+                    "matte.settings",
                     "Settings",
                     AppSource::System,
-                    "/usr/share/tvos/apps/settings",
+                    "/usr/share/matte/apps/settings",
                     &["settings"],
                 )
             },
@@ -72,7 +72,7 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         ];
     } else if step == "audio-demo" {
         // An AV receiver on HDMI and a USB headset, the headset in use.
-        use tvos_ipc::*;
+        use matte_ipc::*;
         let fmts = |v: &[&str]| v.iter().map(|f| f.to_string()).collect::<Vec<_>>();
         let out = |id: &str, name: &str, kind, pass: &[&str], ch, pcm: &str| AudioOutput {
             id: id.into(),
@@ -188,7 +188,7 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
     } else if step == "bt-demo" {
         // A paired Xbox controller (connected) and headphones (off),
         // and what a scan found, a keyboard waiting for its code.
-        use tvos_ipc::*;
+        use matte_ipc::*;
         let dev =
             |address: &str, name: &str, kind, paired, connected, rssi, battery, audio| BtDevice {
                 address: address.into(),
@@ -274,10 +274,10 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         };
         s.update(Update::Bt(Some(status)));
     } else if step == "battery-demo" {
-        s.update(Update::Batteries(tvos_settings::batteries::demo()));
+        s.update(Update::Batteries(matte_settings::batteries::demo()));
     } else if step == "net-demo" {
         // Ethernet and Wi-Fi both connected.
-        use tvos_ipc::*;
+        use matte_ipc::*;
         let iface = |name: &str, kind, mac: &str, address: &str| Interface {
             name: name.into(),
             kind,
@@ -337,7 +337,7 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         s.update(Update::Net(Some(status)));
     } else if step == "ethernet-demo" {
         // On a cable, Wi-Fi in range but not joined (setup turns it off).
-        use tvos_ipc::*;
+        use matte_ipc::*;
         let status = NetStatus {
             interfaces: vec![Interface {
                 name: "eth0".into(),
@@ -368,7 +368,7 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         s.update(Update::Net(Some(status)));
     } else if step == "input-demo" {
         // What Settings > Remotes & devices lists on a box with a few devices.
-        use tvos_input::{Bus, DeviceKind, InputDevice};
+        use matte_input::{Bus, DeviceKind, InputDevice};
         let dev = |name: &str, kind, bus| InputDevice {
             name: name.into(),
             kind,
@@ -390,7 +390,7 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         ];
         s.input_devices = Some(list);
     } else if step == "wifi-demo" {
-        use tvos_ipc::*;
+        use matte_ipc::*;
         let net = |ssid: &str, security, signal_dbm, known, connected| WifiNetwork {
             ssid: ssid.into(),
             security,
@@ -407,7 +407,7 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
                 scanning: false,
                 networks: vec![
                     net("Living Room", WifiSecurity::Psk, -48, true, false),
-                    net("TVOS-Test", WifiSecurity::Psk, -60, false, false),
+                    net("Matte-Test", WifiSecurity::Psk, -60, false, false),
                     net("Cafe Guest", WifiSecurity::Open, -70, false, false),
                     net("Office", WifiSecurity::Enterprise, -74, false, false),
                     net("Neighbour 5G", WifiSecurity::Psk, -83, false, false),
@@ -423,7 +423,7 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         s.update(Update::Net(Some(status)));
     } else if step == "vpn-demo" {
         // Two saved, one in use.
-        use tvos_ipc::*;
+        use matte_ipc::*;
         let vpn = |id: &str, name: &str, routes: &[&str], dns: &[&str]| VpnProfile {
             id: id.into(),
             name: name.into(),
@@ -456,7 +456,7 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         s.update(Update::Net(Some(net)));
     } else if step == "vpn-blocked" {
         // After vpn-demo: Travel is in use, and its server is gone.
-        use tvos_ipc::*;
+        use matte_ipc::*;
         let mut net = s.net.clone().unwrap_or_default();
         if let Some(v) = &mut net.vpn {
             v.active = Some("00000002".into());
@@ -531,8 +531,8 @@ fn fake_tv(kind: &str) -> DisplayState {
         edid: hdr
             .then(|| {
                 let bin =
-                    include_bytes!("../../../../external/board/qemu/firmware/edid/tvos-tv.bin");
-                tvos_display::edid::parse(bin).ok()
+                    include_bytes!("../../../../external/board/qemu/firmware/edid/matte-tv.bin");
+                matte_display::edid::parse(bin).ok()
             })
             .flatten(),
         driver: if gpu_vrr { "amdgpu" } else { "i915" }.into(),

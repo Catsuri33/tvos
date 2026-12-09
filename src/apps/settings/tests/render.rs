@@ -10,18 +10,18 @@ fn render(name: &str, script: &str) -> PathBuf {
     // Factory settings every run.
     let _ = std::fs::remove_dir_all(dir.join(format!("data-{name}")));
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let status = Command::new(env!("CARGO_BIN_EXE_tvos-settings"))
+    let status = Command::new(env!("CARGO_BIN_EXE_matte-settings"))
         .args([
             "--headless",
             "--data",
             &dir.join("app-data").to_string_lossy(),
         ])
         .args(["--script", &format!("{script} shot:{}", out.display())])
-        .env("TVOS_POLICY_DIR", repo.join("policy"))
-        .env("TVOS_DATA_DIR", dir.join(format!("data-{name}")))
-        .env("TVOS_ZONEINFO", dir.join("zoneinfo"))
+        .env("MATTE_POLICY_DIR", repo.join("policy"))
+        .env("MATTE_DATA_DIR", dir.join(format!("data-{name}")))
+        .env("MATTE_ZONEINFO", dir.join("zoneinfo"))
         .status()
-        .expect("run tvos-settings");
+        .expect("run matte-settings");
     assert!(status.success());
     out
 }

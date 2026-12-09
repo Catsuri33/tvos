@@ -8,14 +8,14 @@
 //! announces lasts as long as it says, and goes with the link.
 
 use crate::Shared;
+use matte_ipc::LinkState;
+use matte_ipc::Wake;
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::net::{IpAddr, Ipv6Addr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tvos_ipc::LinkState;
-use tvos_ipc::Wake;
 
 const SOLICITATION: u8 = 133;
 const ADVERTISEMENT: u8 = 134;
@@ -78,12 +78,12 @@ pub fn rdnss(ra: &[u8]) -> Option<Vec<(Vec<Ipv6Addr>, u32)>> {
 
 /// The DNS servers typed in Settings, per link; those that can't be are
 /// left out (Settings checks them as they are typed).
-fn typed(settings: &tvos_settings::Settings) -> BTreeMap<String, Vec<IpAddr>> {
+fn typed(settings: &matte_settings::Settings) -> BTreeMap<String, Vec<IpAddr>> {
     settings
         .dns_servers
         .iter()
         .filter_map(
-            |(link, servers)| match tvos_settings::parse_dns_servers(&servers.join(",")) {
+            |(link, servers)| match matte_settings::parse_dns_servers(&servers.join(",")) {
                 Ok(s) if !s.is_empty() => Some((link.clone(), s)),
                 Ok(_) => None,
                 Err(e) => {
@@ -119,7 +119,7 @@ pub fn run(shared: Shared) {
             None
         }
     };
-    let mut settings = tvos_settings::Reader::watched(self::wake);
+    let mut settings = matte_settings::Reader::watched(self::wake);
     let mut up: HashSet<String> = HashSet::new();
     // Links to ask: when next, and how many times more.
     let mut solicit: Vec<(String, Instant, u8)> = Vec::new();

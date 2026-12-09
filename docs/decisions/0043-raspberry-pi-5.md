@@ -27,7 +27,7 @@ means changing both defconfigs and running `just kernel-config` for each.
   install `config.txt`, with no firmware variant.
 - **Its own serial console.** The kernel logs to the 3-pin debug UART
   (`ttyAMA10`). The development variant needs that port for its shell too,
-  so a board can now add a `tvos_<board>_dev.fragment` after `dev.fragment`
+  so a board can now add a `matte_<board>_dev.fragment` after `dev.fragment`
   (here: its kernel command line and the serial shell's port).
 - **More of the board is the kernel's.** RP1 on PCIe (`MFD_RP1`, its
   clocks and pins), Ethernet on RP1's Cadence GEM, USB on RP1's two DWC3

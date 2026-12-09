@@ -1,5 +1,5 @@
 [package]
-name = "tvos-av"
+name = "matte-av"
 description = "Decoding (FFmpeg, VA-API) and sound output (ALSA) for the player, behind a small C layer"
 version.workspace = true
 publish.workspace = true

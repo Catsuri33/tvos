@@ -18,6 +18,6 @@ ln -sfn ../run "$TARGET_DIR/var/run"
 rm -f "$TARGET_DIR/etc/inittab" "$TARGET_DIR/etc/init.d/rcS" "$TARGET_DIR/etc/init.d/rcK"
 rmdir "$TARGET_DIR/etc/init.d" 2>/dev/null || true
 
-# tvos-init must be PID 1.
-test -x "$TARGET_DIR/usr/bin/tvos-init"
+# matte-init must be PID 1.
+test -x "$TARGET_DIR/usr/bin/matte-init"
 test -L "$TARGET_DIR/sbin/init"

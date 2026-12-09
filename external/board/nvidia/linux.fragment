@@ -5,8 +5,8 @@
 # <kernel-src>` regenerates linux.config.
 
 # --- modules: NVIDIA's driver can't be built into the kernel (it is built
-# out of tree, package/nvidia-gpu). tvos-init loads it before the shell
-# (etc/tvos/services.d/nvidia.toml). Nothing else is a module. ---
+# out of tree, package/nvidia-gpu). matte-init loads it before the shell
+# (etc/matte/services.d/nvidia.toml). Nothing else is a module. ---
 CONFIG_MODULES=y
 
 # --- core: either CPU vendor ---

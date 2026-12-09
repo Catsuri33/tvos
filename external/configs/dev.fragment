@@ -1,12 +1,12 @@
 # Development variant: appended after common.fragment and
-# tvos_<board>_defconfig by tools/configure.sh for `<board>-dev` (amd-dev,
+# matte_<board>_defconfig by tools/configure.sh for `<board>-dev` (amd-dev,
 # intel-dev).
-BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_TVOS_PATH)/board/common/dev/linux.fragment"
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/linux.fragment"
 
 # A root shell on the serial port (ttyS0, 115200), no password: busybox for
-# the shell and tools (not its init: tvos-init stays PID 1), and a getty
+# the shell and tools (not its init: matte-init stays PID 1), and a getty
 # service from the dev overlay (board/common/dev/rootfs-overlay).
 BR2_PACKAGE_BUSYBOX=y
-BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_TVOS_PATH)/board/common/dev/busybox.fragment"
+BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/busybox.fragment"
 BR2_SYSTEM_BIN_SH_BUSYBOX=y
-BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_TVOS_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_TVOS_PATH)/board/common/dev/rootfs-overlay"
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_MATTE_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/rootfs-overlay"

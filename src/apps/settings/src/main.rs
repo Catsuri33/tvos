@@ -34,11 +34,11 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use tvos_app::{App, AppInfo, DisplayInfo, Event, SystemEvent, SystemRequest, TextRequest, Tone};
-use tvos_display::Mode;
-use tvos_ipc::*;
-use tvos_policy::DisplayPolicy;
-use tvos_settings::{
+use matte_app::{App, AppInfo, DisplayInfo, Event, SystemEvent, SystemRequest, TextRequest, Tone};
+use matte_display::Mode;
+use matte_ipc::*;
+use matte_policy::DisplayPolicy;
+use matte_settings::{
     FrameRateMatching, HdrMode, KeyboardLayout, PowerButton, Store, SubtitleBackground,
     SubtitleColour, SubtitleSize, SurroundMode, ToneMapping,
 };
@@ -71,7 +71,7 @@ pub struct DisplayState {
     pub tv_vrr: Option<(f64, f64)>,
     /// Whether the GPU driver can drive this output with VRR.
     pub vrr_capable: bool,
-    pub edid: Option<tvos_display::edid::Edid>,
+    pub edid: Option<matte_display::edid::Edid>,
     pub driver: String,
     pub max_bpc: Option<(u64, u64)>,
     pub hdr_metadata: bool,
@@ -82,7 +82,7 @@ pub struct DisplayState {
 
 impl DisplayState {
     fn from_info(d: DisplayInfo) -> Self {
-        let m = |w: tvos_app::WireMode| Mode::new(w.width, w.height, w.refresh);
+        let m = |w: matte_app::WireMode| Mode::new(w.width, w.height, w.refresh);
         Self {
             connector: d.connector,
             tv_name: d.tv_name,
@@ -95,7 +95,7 @@ impl DisplayState {
             hdr_hlg: d.hdr_hlg,
             tv_vrr: d.tv_vrr,
             vrr_capable: d.vrr_capable,
-            edid: d.edid.and_then(|raw| tvos_display::edid::parse(&raw).ok()),
+            edid: d.edid.and_then(|raw| matte_display::edid::parse(&raw).ok()),
             driver: d.driver,
             max_bpc: d.max_bpc,
             hdr_metadata: d.hdr_metadata,
@@ -109,8 +109,8 @@ impl DisplayState {
         self.tv_vrr.filter(|_| self.vrr_capable)
     }
 
-    pub fn caps(&self) -> tvos_display::caps::Caps<'_> {
-        tvos_display::caps::Caps {
+    pub fn caps(&self) -> matte_display::caps::Caps<'_> {
+        matte_display::caps::Caps {
             offered: &self.offered,
             ui_mode: self.ui_mode,
             hdr_pq: self.hdr_pq,
@@ -199,14 +199,14 @@ pub struct Settings {
     /// `nav` says.
     system_pages: Vec<SystemPage>,
     /// The time zones, read when first needed.
-    zones: std::cell::OnceCell<Vec<tvos_settings::zones::Zone>>,
+    zones: std::cell::OnceCell<Vec<matte_settings::zones::Zone>>,
     /// Network & internet > VPN: its pages, and the one being added.
     vpn: vpn::VpnUi,
     init_services: Option<Vec<ServiceStatus>>,
     cec: Option<CecStatus>,
     /// Remotes, keyboards and controllers the shell reads; `None` where
     /// keys come from a desktop window or a script instead.
-    input_devices: Option<Vec<tvos_input::InputDevice>>,
+    input_devices: Option<Vec<matte_input::InputDevice>>,
     batteries: Vec<Battery>,
     /// The hardware video decoders (Diagnostics); `None` until looked for.
     decoders: Option<Vec<decoders::Device>>,
@@ -217,7 +217,7 @@ pub struct Settings {
     /// What it takes on the disk, once measured (its id with it).
     app_usage: Option<(String, app_page::Usage)>,
     /// The open page's app as appd describes it (a sandboxed app).
-    app_appd: Option<tvos_api::appd::App>,
+    app_appd: Option<matte_api::appd::App>,
     /// Clear local storage was pressed once on this app's page: the next
     /// OK on it clears. Any other key disarms it.
     clear_armed: Option<String>,
@@ -265,7 +265,7 @@ pub fn later(f: impl FnOnce(&mut Settings) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with(f));
 }
 
-pub use tvos_app::update_model;
+pub use matte_app::update_model;
 
 pub fn icon(name: &str, ui: &SettingsWindow) -> SharedString {
     let i = ui.global::<Icons>();
@@ -328,7 +328,7 @@ fn category_of(uri: &str) -> usize {
 }
 
 fn main() {
-    let app = match tvos_app::start() {
+    let app = match matte_app::start() {
         Ok(a) => a,
         Err(e) => {
             log::error!("{e}");
@@ -389,7 +389,7 @@ fn main() {
     };
     SETTINGS.with(|s| *s.borrow_mut() = Some(settings));
     app.on_event(|e| with(|s| s.event(e)));
-    if tvos_app::headless() {
+    if matte_app::headless() {
         app.on_script_step(|step| {
             let mut known = false;
             with(|s| known = demo::step(s, step));
@@ -448,7 +448,7 @@ impl Settings {
                     s.display = display.map(|d| Rc::new(DisplayState::from_info(d)))
                 }
                 SystemEvent::InputDevices { devices } => {
-                    use tvos_input::{Bus, DeviceKind, InputDevice};
+                    use matte_input::{Bus, DeviceKind, InputDevice};
                     s.input_devices = devices.map(|list| {
                         list.into_iter()
                             .map(|d| InputDevice {
@@ -686,7 +686,7 @@ impl Settings {
             TextFor::Vpn(f) => self.vpn_typed(f, text),
             TextFor::TimeServer => {
                 let server = text.trim().to_string();
-                if !server.is_empty() && tvos_settings::parse_time_server(&server).is_none() {
+                if !server.is_empty() && matte_settings::parse_time_server(&server).is_none() {
                     return self.flash(format!("{server} isn't a server's name or address"), 2);
                 }
                 let server = (!server.is_empty()).then_some(server);
@@ -695,7 +695,7 @@ impl Settings {
                 }
             }
             TextFor::Dns(link) => {
-                let servers: Vec<String> = match tvos_settings::parse_dns_servers(text.trim()) {
+                let servers: Vec<String> = match matte_settings::parse_dns_servers(text.trim()) {
                     Ok(s) => s.iter().map(|a| a.to_string()).collect(),
                     Err(e) => return self.flash(e, 2),
                 };
@@ -741,7 +741,7 @@ impl Settings {
                 .as_ref()
                 .and_then(|b| b.adapter.as_ref())
                 .is_some_and(|a| a.powered)
-            && !tvos_app::headless();
+            && !matte_app::headless();
         match (want_scan, self.bt_scan) {
             (true, None) => {
                 self.bt_scan = Some(now);

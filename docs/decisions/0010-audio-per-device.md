@@ -65,7 +65,7 @@ sent as bitstreams with this device's settings), `max_pcm_channels`,
 `pcm_rate` and `pcm_sample_bits` (None: Auto), `delay_ms`, next to what
 the device supports (`pcm_rates`, `pcm_bits`, `pcm_channels`: what
 Settings offers). The player asks audiod and
-follows it; `tvos_alsa::decide` makes the per-stream choice from the same
+follows it; `matte_alsa::decide` makes the per-stream choice from the same
 settings (tested). The shell only edits settings and remembers devices.
 
 **Migration.** Files with the former global `surround` and

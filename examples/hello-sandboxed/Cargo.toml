@@ -1,11 +1,11 @@
 # examples/hello ported to the sandboxed app system (decisions 0035 to
 # 0040): the same Slint UI in the design system, drawn by Slint's software
-# renderer into tvos-sdk's buffers (src/platform.rs), the system player,
+# renderer into matte-sdk's buffers (src/platform.rs), the system player,
 # a row on Home and its own links. In an app's own repository these come
 # from git:
 #
-#   tvos-sdk = { git = "https://github.com/RichardDorian/tvos" }
-#   tvos-app-build = { git = "https://github.com/RichardDorian/tvos" }
+#   matte-sdk = { git = "https://github.com/RichardDorian/tvos" }
+#   matte-app-build = { git = "https://github.com/RichardDorian/tvos" }
 
 [package]
 name = "hello-sandboxed"
@@ -14,14 +14,14 @@ edition = "2021"
 publish = false
 
 [dependencies]
-tvos-sdk = { path = "../../src/lib/sdk" }
+matte-sdk = { path = "../../src/lib/sdk" }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-path"] }
 # Slint's font stack would link fontconfig; a payload has no libraries.
 # The design system embeds its fonts (Inter, Space Grotesk).
 fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
 
 [build-dependencies]
-tvos-app-build = { path = "../../src/lib/app-build" }
+matte-app-build = { path = "../../src/lib/app-build" }
 
 [profile.release]
 opt-level = "s"

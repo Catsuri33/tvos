@@ -40,7 +40,7 @@ naming one of the design system's icons (`icon = "film"`), as manifests
 did before icons, is refused: it must be a picture.
 
 The program starts in the app's folder (its working directory), with
-`TVOS_APP_ID` set. Its own data goes in `app.data_dir()`
+`MATTE_APP_ID` set. Its own data goes in `app.data_dir()`
 (`/data/app-data/<id>`), made for it.
 
 ## Where Home shows it

@@ -26,12 +26,12 @@ impl TestbedAgent {
 }
 
 /// Make adapter `hci` (a btvirt controller) a speaker anyone can pair
-/// with: "TVOS Test Speaker", discoverable and pairable. bluez-alsa
+/// with: "Matte Test Speaker", discoverable and pairable. bluez-alsa
 /// (`-i <hci> -p a2dp-sink`) gives it the A2DP sink.
 pub(super) fn testbed_peer(hci: &str) -> ! {
     let path = format!("/org/bluez/{hci}");
     // D-Bus object paths: letters, digits and underscores only.
-    let agent = "/tvos/btd/testbed_agent";
+    let agent = "/matte/btd/testbed_agent";
     let system = SystemBus::new(move |b| b.object_server().at(agent, TestbedAgent).map(|_| ()));
     let mut ready = false;
     loop {
@@ -60,14 +60,14 @@ pub(super) fn testbed_peer(hci: &str) -> ! {
                 &(a,),
             );
             let i = "org.bluez.Adapter1";
-            let r = set_prop(&bus, &path, i, "Alias", Value::from("TVOS Test Speaker"))
+            let r = set_prop(&bus, &path, i, "Alias", Value::from("Matte Test Speaker"))
                 .and_then(|_| set_prop(&bus, &path, i, "Powered", Value::from(true)))
                 .and_then(|_| set_prop(&bus, &path, i, "DiscoverableTimeout", Value::from(0u32)))
                 .and_then(|_| set_prop(&bus, &path, i, "Discoverable", Value::from(true)))
                 .and_then(|_| set_prop(&bus, &path, i, "Pairable", Value::from(true)));
             match r {
                 Ok(()) if !ready => {
-                    log::info!("testbed: {hci} is \"TVOS Test Speaker\", discoverable");
+                    log::info!("testbed: {hci} is \"Matte Test Speaker\", discoverable");
                     ready = true;
                 }
                 Err(e) => log::warn!("testbed: {hci}: {e}"),

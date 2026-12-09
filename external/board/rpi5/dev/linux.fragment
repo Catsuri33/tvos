@@ -1,4 +1,4 @@
 # Development variant of the Raspberry Pi 5, after
 # board/common/dev/linux.fragment: the same command line, with the kernel
 # log on the debug UART (ttyAMA10) instead of ttyS0.
-CONFIG_CMDLINE="root=PARTLABEL=rootfs ro rootwait rootfstype=squashfs console=ttyAMA10,115200 console=tty0 loglevel=7 init=/sbin/init tvos.dev"
+CONFIG_CMDLINE="root=PARTLABEL=rootfs ro rootwait rootfstype=squashfs console=ttyAMA10,115200 console=tty0 loglevel=7 init=/sbin/init matte.dev"

@@ -11,8 +11,8 @@
 //!   line that fits) instead of waiting;
 //! * in release builds only warnings and errors are echoed (and lines that
 //!   aren't in our logger's format: third-party daemons, panics); a
-//!   development build (`tvos.dev`, `TVOS_DEV=1`, a debug build) or
-//!   `tvos.console=all` on the kernel command line echoes everything.
+//!   development build (`matte.dev`, `MATTE_DEV=1`, a debug build) or
+//!   `matte.console=all` on the kernel command line echoes everything.
 //!
 //! The log files under /run/log (development builds: /data/log) always get
 //! every line; the console is only a view.
@@ -46,8 +46,8 @@ enum Out {
 /// Echo every line, not only warnings and errors?
 pub fn echo_all(cmdline: &str) -> bool {
     cfg!(debug_assertions)
-        || tvos_ipc::logger::development()
-        || cmdline.split_whitespace().any(|w| w == "tvos.console=all")
+        || matte_ipc::logger::development()
+        || cmdline.split_whitespace().any(|w| w == "matte.console=all")
 }
 
 /// Is this line echoed in a release build? Our services log
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn console_flag() {
-        assert!(echo_all("console=ttyS0 tvos.console=all quiet"));
+        assert!(echo_all("console=ttyS0 matte.console=all quiet"));
     }
 
     fn drain(r: &mut File) -> String {

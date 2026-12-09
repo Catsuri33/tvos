@@ -13,8 +13,8 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use tvos_ipc::{Volume, VolumeState};
-use tvos_policy::StoragePolicy;
+use matte_ipc::{Volume, VolumeState};
+use matte_policy::StoragePolicy;
 
 // ---------------------------------------------------------------- probe ----
 

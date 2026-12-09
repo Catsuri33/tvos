@@ -1,20 +1,20 @@
 # System APIs of sandboxed apps (Varlink)
 
 A sandboxed app reaches the system through Varlink interfaces, one Unix
-socket each in `/run/tvos/` inside its container ([decision
+socket each in `/run/matte/` inside its container ([decision
 0039](../decisions/0039-varlink-system-apis.md)). A permission it doesn't
 have is a socket that isn't there. The system knows which app is calling
 by the socket; an app never sends its id. The IDL files in
 [`api/`](../../api) are the reference; `varlinkctl introspect
-unix:/run/tvos/ui.sock org.tvos.ui.v1` prints one from inside an app.
+unix:/run/matte/ui.sock org.matte.ui.v1` prints one from inside an app.
 
-Use [`tvos-sdk`](sdk-quickstart.md) rather than the protocol by hand.
+Use [`matte-sdk`](sdk-quickstart.md) rather than the protocol by hand.
 
 | Socket | Interface | Who has it |
 |---|---|---|
-| `lifecycle.sock` | `org.tvos.lifecycle.v1` | every app |
-| `ui.sock` | `org.tvos.ui.v1` | every app |
-| `storage.sock` | `org.tvos.storage.v1` | `storage.shared.media:ro` / `:rw` |
+| `lifecycle.sock` | `org.matte.lifecycle.v1` | every app |
+| `ui.sock` | `org.matte.ui.v1` | every app |
+| `storage.sock` | `org.matte.storage.v1` | `storage.shared.media:ro` / `:rw` |
 
 The protocol: JSON objects ended by a NUL byte. File descriptors travel
 with the message they belong to (`SCM_RIGHTS`). Bounds, per connection: a
@@ -22,7 +22,7 @@ message is at most 64 KiB and carries at most 8 fds. Past either, the
 connection is closed. An `Events` call with `"more": true` turns its
 connection into an event stream: make calls on another connection.
 
-## org.tvos.lifecycle.v1
+## org.matte.lifecycle.v1
 
 | Method | |
 |---|---|
@@ -31,7 +31,7 @@ connection into an event stream: make calls on another connection.
 | `RequestQuit()` | Leave, as Back on the first screen. |
 | `OpenUrl(uri)` | Open a link with whichever app handles it. |
 
-## org.tvos.ui.v1
+## org.matte.ui.v1
 
 The app draws into its own buffers: memfds sized for the surface,
 sealed with `F_SEAL_SHRINK | F_SEAL_GROW` (an unsealed one is refused), in
@@ -52,7 +52,7 @@ the refresh rate at most, not at all while the screen is off.
 Errors are typed: `TooLarge`, `BadFormat`, `BadBuffer` (with the reason),
 `NoSuchSurface`, `NoSuchBuffer`, `TooManyBuffers`, `Busy`.
 
-## org.tvos.storage.v1
+## org.matte.storage.v1
 
 The viewer's drives, by opaque handles: never paths.
 
@@ -63,7 +63,7 @@ The viewer's drives, by opaque handles: never paths.
 | `Open(handle, write)` | The file's fd comes with the reply. `write` needs `:rw`. |
 | `Create(directory, name)` | A new file (`:rw`), its fd with the reply. |
 
-## org.tvos.player.v1, org.tvos.content.v1, org.tvos.notify.v1
+## org.matte.player.v1, org.matte.content.v1, org.matte.notify.v1
 
 Each on its own socket when `min_api` names it (`"player": 1`,
 `"content": 1`, `"notify": 1`); [decision 0040](../decisions/0040-player-content-notify-apis.md).

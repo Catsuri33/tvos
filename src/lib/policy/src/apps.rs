@@ -117,10 +117,10 @@ impl AppsPolicy {
         Ok(())
     }
 
-    /// `dirs` with `$TVOS_APPS_DIRS` (colon separated) in their place when
+    /// `dirs` with `$MATTE_APPS_DIRS` (colon separated) in their place when
     /// set: desktop development runs the apps from the source tree.
     pub fn app_dirs(&self) -> Vec<PathBuf> {
-        match std::env::var_os("TVOS_APPS_DIRS") {
+        match std::env::var_os("MATTE_APPS_DIRS") {
             Some(v) => std::env::split_paths(&v)
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect(),
@@ -136,7 +136,7 @@ impl AppsPolicy {
 }
 
 /// store.toml: the repositories the App Store comes with (decision 0028,
-/// docs/apps/repository.md). Each is `owner/repo` (its tvos-repo.toml, on
+/// docs/apps/repository.md). Each is `owner/repo` (its matte-repo.toml, on
 /// its default branch), `owner/repo@ref`, or an https URL; the ones the
 /// viewer adds are the store's own data.
 #[derive(Debug, Clone, PartialEq, Deserialize)]

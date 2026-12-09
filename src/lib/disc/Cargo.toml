@@ -1,5 +1,5 @@
 [package]
-name = "tvos-disc"
+name = "matte-disc"
 description = "DVD-Video and Blu-ray discs: their titles, and a title's bytes for the player (libdvdread, libbluray)"
 version.workspace = true
 publish.workspace = true

@@ -3,24 +3,24 @@
 //! again), watching a channel with the system player (zapping, the banner,
 //! the channel list) and Home's On now row.
 //!
-//! The shell keeps what providers publish in `tvos_live::Store`, and is
+//! The shell keeps what providers publish in `matte_live::Store`, and is
 //! the only one to write there; the TV app reads it.
 
 use super::*;
 use crate::apps::process::Running;
 use crate::LiveRow;
 use std::collections::{HashMap, VecDeque};
-use tvos_ipc::app::{
+use matte_ipc::app::{
     AppRequest, ChannelRef, ChannelSource, LiveChannel, LiveStream, PlayAbout, Programme,
 };
-use tvos_live::time;
+use matte_live::time;
 
 /// A provider has this long to say where a channel plays.
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
 /// And this long to publish again.
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(60);
 /// The TV app: it opens `tv://` links (Home's On now row is its).
-pub(super) const TV_APP: &str = "tvos.tv";
+pub(super) const TV_APP: &str = "matte.tv";
 /// Cards in Home's On now row.
 const ON_NOW_CARDS: usize = 12;
 /// Channel logos, at their largest (the banner's), fitted in their box.
@@ -65,7 +65,7 @@ pub(super) struct Session {
 }
 
 pub(super) struct LiveView {
-    pub(super) store: tvos_live::Store,
+    pub(super) store: matte_live::Store,
     /// Bumped whenever what is kept changes: the TV app reads it again.
     pub(super) revision: u64,
     /// Provider runs started without a screen, for `calls`.
@@ -87,7 +87,7 @@ pub(super) struct LiveView {
 impl Default for LiveView {
     fn default() -> Self {
         Self {
-            store: tvos_live::Store::open_default(),
+            store: matte_live::Store::open_default(),
             revision: 1,
             background: Vec::new(),
             calls: Vec::new(),
@@ -602,7 +602,7 @@ impl Shell {
         }
         self.host.video(None);
         self.player.video = false;
-        self.player.owner = Some((owner, tvos_live::uri(&c)));
+        self.player.owner = Some((owner, matte_live::uri(&c)));
         self.live_screen();
         let Some(ch) = channel else {
             return self.live_failed(tune, "This channel isn't available any more".into());
@@ -764,7 +764,7 @@ impl Shell {
             return false;
         }
         let guide = self.live.store.guide(c);
-        let (on, next) = tvos_live::now_next(&guide, t);
+        let (on, next) = matte_live::now_next(&guide, t);
         let (on, next) = (on.cloned(), next.cloned());
         if (&on, &next) == (&s.on, &s.next) {
             return false;
@@ -912,7 +912,7 @@ impl Shell {
         };
         let now = time::now();
         let (zap, on) = (s.zap.clone(), s.at);
-        let mut lineups: HashMap<String, Option<tvos_live::Lineup>> = HashMap::new();
+        let mut lineups: HashMap<String, Option<matte_live::Lineup>> = HashMap::new();
         let mut rows = Vec::with_capacity(zap.len());
         for (i, c) in zap.iter().enumerate() {
             let ch = lineups
@@ -922,7 +922,7 @@ impl Shell {
                 .and_then(|l| l.channels.iter().find(|x| x.id == c.channel))
                 .cloned();
             let guide = self.live.store.guide(c);
-            let (p, _) = tvos_live::now_next(&guide, now);
+            let (p, _) = matte_live::now_next(&guide, now);
             let logo = self.live_logo(ch.as_ref().and_then(|ch| ch.logo.clone()));
             rows.push(LiveRow {
                 number: ch.as_ref().map_or("", |c| c.number.as_str()).into(),
@@ -957,20 +957,20 @@ impl Shell {
         std::thread::Builder::new()
             .name("logo".into())
             .spawn(move || {
-                let img = tvos_picture::open(std::path::Path::new(&path))
+                let img = matte_picture::open(std::path::Path::new(&path))
                     .map_err(|e| log::warn!("live: {path}: {e}"))
                     .ok()
                     .map(|i| {
                         let i = i.into_rgba8();
-                        let size = tvos_picture::contain_size(
+                        let size = matte_picture::contain_size(
                             (i.width(), i.height()),
-                            tvos_picture::px(LOGO, scale),
+                            matte_picture::px(LOGO, scale),
                             true,
                         );
-                        tvos_picture::rgba_buffer(&tvos_picture::resize_rgba(&i, size))
+                        matte_picture::rgba_buffer(&matte_picture::resize_rgba(&i, size))
                     });
                 on_ui(move |s| {
-                    s.live.logos.insert(path, img.map(tvos_picture::rgba_image));
+                    s.live.logos.insert(path, img.map(matte_picture::rgba_image));
                 });
             })
             .ok();
@@ -985,7 +985,7 @@ impl Shell {
     /// Live TV as if it played (headless renders): channels and a guide in
     /// the store, the second channel on, its banner up. No player.
     pub fn live_demo(&mut self) {
-        use tvos_ipc::app::LiveStream;
+        use matte_ipc::app::LiveStream;
         let now = time::now();
         let base = now - now.rem_euclid(1800);
         let names = [
@@ -1013,7 +1013,7 @@ impl Shell {
                 ..Default::default()
             })
             .collect();
-        let p = "tvos.iptv";
+        let p = "matte.iptv";
         if let Err(e) = self.live.store.publish_lineup(p, channels.clone(), now) {
             log::warn!("live demo: {e}");
         }
@@ -1083,8 +1083,8 @@ impl Shell {
     /// app doesn't run to keep it up to date): what is on the channels
     /// watched last, then the favourites, then the others. None
     /// while the TV app isn't on Home, or nothing is on.
-    pub(super) fn on_now_row(&mut self) -> Option<tvos_ipc::app::Channel> {
-        use tvos_ipc::app::{Channel, ChannelKind, ContentItem};
+    pub(super) fn on_now_row(&mut self) -> Option<matte_ipc::app::Channel> {
+        use matte_ipc::app::{Channel, ChannelKind, ContentItem};
         if !self.home_ids.iter().any(|id| id == TV_APP) {
             return None;
         }
@@ -1124,15 +1124,15 @@ impl Shell {
                 continue; // gone since
             };
             let guide = self.live.store.guide(&c);
-            let (p, _) = tvos_live::now_next(&guide, now);
+            let (p, _) = matte_live::now_next(&guide, now);
             items.push(ContentItem {
-                id: tvos_live::uri(&c),
+                id: matte_live::uri(&c),
                 title: p.map_or(ch.name.clone(), |p| p.title.clone()),
                 subtitle: match p {
                     Some(p) => format!("{} · {}", ch.name, time::left(p.end - now)),
                     None => ch.name.clone(),
                 },
-                uri: tvos_live::uri(&c),
+                uri: matte_live::uri(&c),
                 image: p.and_then(|p| p.image.clone()),
                 progress: p.map(|p| elapsed(p, now)),
                 featured: None,

@@ -1340,7 +1340,7 @@ mod tests {
     /// A clip made by the ffmpeg CLI from FFmpeg's test sources (`inputs`
     /// are lavfi graphs), or None without the CLI.
     pub(super) fn clip(name: &str, inputs: &[&str], codecs: &[&str]) -> Option<std::path::PathBuf> {
-        let dir = std::env::temp_dir().join(format!("tvos-av-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-av-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         let mut cmd = std::process::Command::new("ffmpeg");
@@ -1675,7 +1675,7 @@ mod tests {
 
     /// An SRT file: "HELLO THERE" from 0.5 s to 2.5 s.
     fn srt(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("tvos-av-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-av-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         std::fs::write(&path, "1\n00:00:00,500 --> 00:00:02,500\nHELLO THERE\n\n").unwrap();
@@ -1869,7 +1869,7 @@ mod tests {
     /// boxes of each line would overlap.
     #[test]
     fn a_box_behind_two_lines_is_even() {
-        let dir = std::env::temp_dir().join(format!("tvos-av-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-av-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sub = dir.join("two-lines.srt");
         std::fs::write(
@@ -1904,7 +1904,7 @@ mod tests {
     /// Authored ASS keeps its own colours; only the size is the viewer's.
     #[test]
     fn authored_ass_keeps_its_style_but_not_its_size() {
-        let dir = std::env::temp_dir().join(format!("tvos-av-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-av-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sub = dir.join("authored.ass");
         // Red text (&HBBGGRR), no outline.
@@ -2430,7 +2430,7 @@ mod gpu {
     use super::*;
     /// A frame of a real file with a subtitle track, as an image to look at:
     /// `TAV_CLIP=file TAV_SUB=<track id> TAV_AT=<seconds> TAV_OUT=x.ppm
-    /// cargo test -p tvos-av -- --ignored subtitle_frame`.
+    /// cargo test -p matte-av -- --ignored subtitle_frame`.
     #[test]
     #[ignore]
     fn subtitle_frame() {
@@ -2465,7 +2465,7 @@ mod gpu {
     }
 
     /// Decodes with VA-API on this machine's GPU and prints the details:
-    /// `TAV_CLIP=file cargo test -p tvos-av -- --ignored --nocapture`.
+    /// `TAV_CLIP=file cargo test -p matte-av -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn gpu_details() {

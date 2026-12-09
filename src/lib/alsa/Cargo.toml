@@ -1,5 +1,5 @@
 [package]
-name = "tvos-alsa"
+name = "matte-alsa"
 description = "Audio outputs (HDMI sinks by their ELD, USB audio devices) and the passthrough decision"
 version.workspace = true
 publish.workspace = true
@@ -8,6 +8,6 @@ license.workspace = true
 
 [dependencies]
 log.workspace = true
-tvos-policy.workspace = true
-tvos-settings.workspace = true
+matte-policy.workspace = true
+matte-settings.workspace = true
 libc.workspace = true

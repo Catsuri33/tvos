@@ -6,12 +6,12 @@
 //! the right output, with no UI involved. This module only decides: it
 //! switches nothing, and the shell tells how each switch went.
 
-use tvos_display::modes::{choose_playback_output, PlaybackOutput};
-use tvos_display::Mode;
-use tvos_ipc::app::WireMode;
-use tvos_ipc::{DisplayCaps, DisplayPlan, DynamicRange, HdrPlan, MediaInfo, VrrPlan};
-use tvos_policy::DisplayPolicy;
-use tvos_settings::{FrameRateMatching, HdrMode, ToneMapping};
+use matte_display::modes::{choose_playback_output, PlaybackOutput};
+use matte_display::Mode;
+use matte_ipc::app::WireMode;
+use matte_ipc::{DisplayCaps, DisplayPlan, DynamicRange, HdrPlan, MediaInfo, VrrPlan};
+use matte_policy::DisplayPolicy;
+use matte_settings::{FrameRateMatching, HdrMode, ToneMapping};
 
 /// How long to stay in the playback mode after a video when the policy
 /// can't say.
@@ -25,8 +25,8 @@ pub struct Settings {
     pub tone_mapping: ToneMapping,
 }
 
-impl From<&tvos_settings::Settings> for Settings {
-    fn from(s: &tvos_settings::Settings) -> Self {
+impl From<&matte_settings::Settings> for Settings {
+    fn from(s: &matte_settings::Settings) -> Self {
         Self {
             match_frame_rate: s.match_frame_rate,
             hdr: s.hdr,
@@ -147,7 +147,7 @@ fn hdr(plan: &mut DisplayPlan, info: &MediaInfo, caps: Option<&DisplayCaps>, s: 
 mod tests {
     use super::*;
     use std::path::Path;
-    use tvos_ipc::HdrMastering;
+    use matte_ipc::HdrMastering;
 
     fn policy() -> DisplayPolicy {
         DisplayPolicy::load_from(

@@ -1,7 +1,7 @@
 //! Persistent user settings.
 //!
 //! Stored as TOML on the writable data partition (`/data/settings.toml`, or
-//! `$TVOS_DATA_DIR/settings.toml`). Every field has an explicit default in
+//! `$MATTE_DATA_DIR/settings.toml`). Every field has an explicit default in
 //! `Default for Settings` below: that function is the single place where the
 //! out-of-the-box behaviour of the device is decided.
 //!
@@ -560,7 +560,7 @@ impl Settings {
 }
 
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("TVOS_DATA_DIR")
+    std::env::var_os("MATTE_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/data"))
 }
@@ -821,7 +821,7 @@ impl Reader {
         use std::sync::atomic::{AtomicBool, Ordering};
         let changed = std::sync::Arc::new(AtomicBool::new(true));
         let flag = changed.clone();
-        let r = tvos_watch::on_change(&path, move || {
+        let r = matte_watch::on_change(&path, move || {
             flag.store(true, Ordering::Release);
             on_change();
         });
@@ -937,7 +937,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tvos-settings-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("matte-settings-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d.join("settings.toml")
     }

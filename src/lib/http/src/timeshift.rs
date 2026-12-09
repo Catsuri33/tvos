@@ -728,7 +728,7 @@ mod tests {
 
     #[test]
     fn the_file_store_wraps_and_is_removed() {
-        let dir = std::env::temp_dir().join(format!("tvos-timeshift-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-timeshift-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         std::fs::write(dir.join("timeshift-1.bin"), b"left over").unwrap();
         let b = Buffer::new(Config {

@@ -1,5 +1,5 @@
 [package]
-name = "tvos-gl"
+name = "matte-gl"
 description = "OpenGL ES on EGL and GBM, opened at run time: the GPU drawing of the shell and the apps"
 version.workspace = true
 publish.workspace = true
@@ -14,6 +14,6 @@ log.workspace = true
 
 [dev-dependencies]
 # Real decoder surfaces (VA-API) for the compositor's tests.
-tvos-av.workspace = true
+matte-av.workspace = true
 # The CPU's SDR-in-HDR conversion, which the final pass's must match.
-tvos-display.workspace = true
+matte-display.workspace = true

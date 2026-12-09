@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 IMAGES, OUT = sys.argv[1], sys.argv[2]
 os.makedirs(OUT, exist_ok=True)
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "tvos-qmp-apps.sock")
+QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "matte-qmp-apps.sock")
 SERIAL = os.path.join(OUT, "serial.log")
 failures = []
 
@@ -49,7 +49,7 @@ SAMPLE = os.path.join(ROOT, "output", "oci-sample")
 subprocess.run([os.path.join(ROOT, "tools", "make-oci-sample.sh"), SAMPLE], check=True)
 bundle = os.path.join(OUT, "apps.tar")
 with tarfile.open(bundle, "w") as t:
-    for name in ["oci-hello", "oci-escape", "hello-sandboxed", "tvos-repo.toml"]:
+    for name in ["oci-hello", "oci-escape", "hello-sandboxed", "matte-repo.toml"]:
         t.add(os.path.join(SAMPLE, name), arcname=name)
     t.add(os.path.join(ROOT, "tools", "audit-sockets.sh"), arcname="audit-sockets.sh")
 size = os.path.getsize(bundle)
@@ -85,7 +85,7 @@ try:
     # frame statistics, 120 frames later, say the same.)
     check(wait_re(r"first frame on screen|shell info: frames: ", 40), "shell drew its first frame")
     check("now has verity,quota,project" in serial_text(), "init gave the old data partition verity, quota and project")
-    check(wait_for("appd info: listening on /run/tvos/appd.varlink", 20), "appd started")
+    check(wait_for("appd info: listening on /run/matte/appd.varlink", 20), "appd started")
     check(wait_for("storaged info: listening", 5), "storaged started")
     time.sleep(2)
     log = serial_text()
@@ -100,21 +100,21 @@ try:
                f"mkdir -p /run/apps && dd if=/dev/sda bs=512 count={(size + 511) // 512} 2>/dev/null | tar -x -C /run/apps && echo 'app''s-copied'", "apps-copied", 30)
     check(ok, "sample apps copied into the guest")
 
-    for name, app in [("oci-hello", "dev.tvos.ocihello"), ("oci-escape", "dev.tvos.escape"),
-                      ("hello-sandboxed", "dev.tvos.hello-sandboxed")]:
-        ok, at = sh(f"tvos-appctl install oci:/run/apps/{name}:1.0.0 --repo /run/apps/tvos-repo.toml; echo 'ins''tall-rc-'$?", "install-rc-", 90)
+    for name, app in [("oci-hello", "dev.matte.ocihello"), ("oci-escape", "dev.matte.escape"),
+                      ("hello-sandboxed", "dev.matte.hello-sandboxed")]:
+        ok, at = sh(f"matte-appctl install oci:/run/apps/{name}:1.0.0 --repo /run/apps/matte-repo.toml; echo 'ins''tall-rc-'$?", "install-rc-", 90)
         text = serial_text()[at:]
         check("install-rc-0" in text, f"{app} installed ({text.strip().splitlines()[-2] if ok else 'timeout'})")
-    ok, at = sh("tvos-appctl list; echo 'lis''t-done'", "list-done", 10)
+    ok, at = sh("matte-appctl list; echo 'lis''t-done'", "list-done", 10)
     text = serial_text()[at:]
-    check(re.search(r"dev\.tvos\.ocihello\s+1\.0\.0\s+sandboxed", text) is not None, "appd lists OCI Hello as sandboxed")
-    check(re.search(r"tvos\.files\s+\S+\s+system", text) is not None, "appd lists the system apps as system")
-    ok, at = sh("dd if=/data/appd/apps/dev.tvos.escape/current/payload.erofs of=/dev/null bs=4k count=1 2>&1; "
-                "echo x >> /data/appd/apps/dev.tvos.escape/current/payload.erofs; echo 'ver''ity-write-rc-'$?", "verity-write-rc-", 10)
+    check(re.search(r"dev\.matte\.ocihello\s+1\.0\.0\s+sandboxed", text) is not None, "appd lists OCI Hello as sandboxed")
+    check(re.search(r"matte\.files\s+\S+\s+system", text) is not None, "appd lists the system apps as system")
+    ok, at = sh("dd if=/data/appd/apps/dev.matte.escape/current/payload.erofs of=/dev/null bs=4k count=1 2>&1; "
+                "echo x >> /data/appd/apps/dev.matte.escape/current/payload.erofs; echo 'ver''ity-write-rc-'$?", "verity-write-rc-", 10)
     check("verity-write-rc-1" in serial_text()[at:], "the payload can't be written (fs-verity)")
 
     # 3. The escape probes, in their container.
-    ok, at = sh("tvos-appctl launch dev.tvos.escape; sleep 4; tvos-appctl logs dev.tvos.escape; echo 'log''s-done'", "logs-done", 40)
+    ok, at = sh("matte-appctl launch dev.matte.escape; sleep 4; matte-appctl logs dev.matte.escape; echo 'log''s-done'", "logs-done", 40)
     text = serial_text()[at:]
     for line in text.splitlines():
         if line.startswith(("FAIL", "known", "info")):
@@ -127,7 +127,7 @@ try:
     ok, at = sh("echo 'setup_version = 1' >> /data/settings.toml; echo 'set''up-done'", "setup-done", 10)
     check(ok and wait_for("setup: done", 5, at), "setup marked done from the shell")
     # 4. The shell follows appd's changes: no restart.
-    check("apps: dev.tvos.ocihello changed (appd)" in serial_text(), "the shell saw the install (appd's Changes)")
+    check("apps: dev.matte.ocihello changed (appd)" in serial_text(), "the shell saw the install (appd's Changes)")
     time.sleep(1)
     q.shot("apps-01-home")  # OCI Hello's tile: its banner layer
     launched = mark()
@@ -141,11 +141,11 @@ try:
     check(wait_re(r"oci-hello: drive entry|oci-hello: no storage", 5, launched) or True, "storage listed (see the app log)")
     at = mark()
     q.key("esc")
-    check(wait_re(r"apps: dev\.tvos\.ocihello (exit status 0|exited)", 10, at), "Back closed it, and it exited cleanly")
+    check(wait_re(r"apps: dev\.matte\.ocihello (exit status 0|exited)", 10, at), "Back closed it, and it exited cleanly")
     q.shot("apps-03-back-home")
-    ok, at = sh("tvos-appctl logs dev.tvos.ocihello | grep -E 'toast|frames' | tail -3; echo 'hel''lo-logs'", "hello-logs", 10)
+    ok, at = sh("matte-appctl logs dev.matte.ocihello | grep -E 'toast|frames' | tail -3; echo 'hel''lo-logs'", "hello-logs", 10)
     text = serial_text()[at:]
-    check("oci-hello: toast shown" in text, "its toast went through org.tvos.notify.v1")
+    check("oci-hello: toast shown" in text, "its toast went through org.matte.notify.v1")
     rate = re.findall(r"frames, ([0-9.]+)/s", text)
     check(bool(rate) and float(rate[-1]) < 65, f"its frames follow the 60 Hz display ({rate[-1] if rate else '?'}/s)")
 
@@ -158,17 +158,17 @@ try:
     # the design system, a row on Home.
     at = mark()
     q.key("home", *["left"] * 10, *["right"] * 7, "ret")
-    check(wait_re(r"dev\.tvos\.hello-sandboxed.*in its sandbox", 15, at), "the shell launched Hello (sandboxed)")
-    check(wait_re(r"dev\.tvos\.hello-sandboxed drew its first frame", 20, at), "its Slint UI reached the screen")
+    check(wait_re(r"dev\.matte\.hello-sandboxed.*in its sandbox", 15, at), "the shell launched Hello (sandboxed)")
+    check(wait_re(r"dev\.matte\.hello-sandboxed drew its first frame", 20, at), "its Slint UI reached the screen")
     time.sleep(2)
     q.key("down")
     time.sleep(1)
     q.shot("apps-04-hello-sandboxed")
     at = mark()
     q.key("esc")
-    check(wait_re(r"apps: dev\.tvos\.hello-sandboxed (exit status 0|exited)", 10, at), "Back closed it")
-    ok, at = sh("tvos-appctl logs dev.tvos.hello-sandboxed | tail -5; echo 'hs''-logs'", "hs-logs", 10)
-    check("hello: row published" in serial_text()[at:], "its row went to Home through org.tvos.content.v1")
+    check(wait_re(r"apps: dev\.matte\.hello-sandboxed (exit status 0|exited)", 10, at), "Back closed it")
+    ok, at = sh("matte-appctl logs dev.matte.hello-sandboxed | tail -5; echo 'hs''-logs'", "hs-logs", 10)
+    check("hello: row published" in serial_text()[at:], "its row went to Home through org.matte.content.v1")
     time.sleep(1)
     q.shot("apps-05-home-row")
 

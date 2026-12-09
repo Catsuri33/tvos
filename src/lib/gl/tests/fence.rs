@@ -5,7 +5,7 @@
 
 use glow::HasContext;
 use std::os::fd::{AsFd, AsRawFd};
-use tvos_gl::Gles;
+use matte_gl::Gles;
 
 #[test]
 fn a_frame_ends_with_a_fence_that_signals() {
@@ -16,7 +16,7 @@ fn a_frame_ends_with_a_fence_that_signals() {
     else {
         return eprintln!("skipped: no render node");
     };
-    let mut g = match Gles::new(node.as_fd(), tvos_gl::ARGB8888, true) {
+    let mut g = match Gles::new(node.as_fd(), matte_gl::ARGB8888, true) {
         Ok(g) => g,
         Err(e) => return eprintln!("skipped: {e}"),
     };

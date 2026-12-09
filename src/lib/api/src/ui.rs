@@ -1,22 +1,22 @@
-//! `org.tvos.ui.v1` (api/org.tvos.ui.v1.varlink, plan section 4.5).
+//! `org.matte.ui.v1` (api/org.matte.ui.v1.varlink, plan section 4.5).
 
 use serde::{Deserialize, Serialize};
 
-pub const INTERFACE: &str = "org.tvos.ui.v1";
-pub const CREATE_SURFACE: &str = "org.tvos.ui.v1.CreateSurface";
-pub const ATTACH_BUFFER: &str = "org.tvos.ui.v1.AttachBuffer";
-pub const COMMIT: &str = "org.tvos.ui.v1.Commit";
-pub const REQUEST_TEXT: &str = "org.tvos.ui.v1.RequestText";
-pub const EVENTS: &str = "org.tvos.ui.v1.Events";
+pub const INTERFACE: &str = "org.matte.ui.v1";
+pub const CREATE_SURFACE: &str = "org.matte.ui.v1.CreateSurface";
+pub const ATTACH_BUFFER: &str = "org.matte.ui.v1.AttachBuffer";
+pub const COMMIT: &str = "org.matte.ui.v1.Commit";
+pub const REQUEST_TEXT: &str = "org.matte.ui.v1.RequestText";
+pub const EVENTS: &str = "org.matte.ui.v1.Events";
 
-pub const ERROR_TOO_LARGE: &str = "org.tvos.ui.v1.TooLarge";
-pub const ERROR_BAD_FORMAT: &str = "org.tvos.ui.v1.BadFormat";
-pub const ERROR_NO_SUCH_SURFACE: &str = "org.tvos.ui.v1.NoSuchSurface";
-pub const ERROR_NO_SUCH_BUFFER: &str = "org.tvos.ui.v1.NoSuchBuffer";
-pub const ERROR_TOO_MANY_BUFFERS: &str = "org.tvos.ui.v1.TooManyBuffers";
-pub const ERROR_BAD_BUFFER: &str = "org.tvos.ui.v1.BadBuffer";
-pub const ERROR_BUSY: &str = "org.tvos.ui.v1.Busy";
-pub const ERROR_ALREADY_LISTENING: &str = "org.tvos.ui.v1.AlreadyListening";
+pub const ERROR_TOO_LARGE: &str = "org.matte.ui.v1.TooLarge";
+pub const ERROR_BAD_FORMAT: &str = "org.matte.ui.v1.BadFormat";
+pub const ERROR_NO_SUCH_SURFACE: &str = "org.matte.ui.v1.NoSuchSurface";
+pub const ERROR_NO_SUCH_BUFFER: &str = "org.matte.ui.v1.NoSuchBuffer";
+pub const ERROR_TOO_MANY_BUFFERS: &str = "org.matte.ui.v1.TooManyBuffers";
+pub const ERROR_BAD_BUFFER: &str = "org.matte.ui.v1.BadBuffer";
+pub const ERROR_BUSY: &str = "org.matte.ui.v1.Busy";
+pub const ERROR_ALREADY_LISTENING: &str = "org.matte.ui.v1.AlreadyListening";
 
 /// Bytes R, G, B, A, premultiplied (see the IDL: not the plan's ARGB, so
 /// no conversion per frame).

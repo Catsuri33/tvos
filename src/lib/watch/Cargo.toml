@@ -1,5 +1,5 @@
 [package]
-name = "tvos-watch"
+name = "matte-watch"
 description = "inotify on a directory: wait for a file to appear, or hear when one changes"
 version.workspace = true
 publish.workspace = true

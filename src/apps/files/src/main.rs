@@ -16,8 +16,8 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use tvos_app::{Action, App, Event, PlayRequest, Tone};
-use tvos_ipc::{Connection, DevEvent, DevRequest, Volume, VolumeState};
+use matte_app::{Action, App, Event, PlayRequest, Tone};
+use matte_ipc::{Connection, DevEvent, DevRequest, Volume, VolumeState};
 
 /// List geometry, matching ui/screen.slint: rows are 88px tall with 8px
 /// between them, in a viewport below the folder header.
@@ -76,10 +76,10 @@ fn later(f: impl FnOnce(&mut Files) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with(f));
 }
 
-use tvos_app::update_model;
+use matte_app::update_model;
 
 fn main() {
-    let app = match tvos_app::start() {
+    let app = match matte_app::start() {
         Ok(a) => a,
         Err(e) => {
             log::error!("{e}");
@@ -108,7 +108,7 @@ fn main() {
         generation: 0,
         restore: None,
         scroll: 0.0,
-        supported_formats: tvos_policy::StoragePolicy::load()
+        supported_formats: matte_policy::StoragePolicy::load()
             .map(|p| {
                 p.filesystem
                     .iter()
@@ -130,7 +130,7 @@ fn main() {
         f.app.publish(channel);
     });
     app.on_event(|e| with(|f| f.event(e)));
-    if tvos_app::headless() {
+    if matte_app::headless() {
         // Drives for screenshots: `volume:LABEL=/dir` (mounted there) or
         // `volume:LABEL=!fstype` (a format Matte doesn't read).
         app.on_script_step(|step| {
@@ -230,7 +230,7 @@ impl Files {
             match action {
                 Action::Up | Action::Down => {
                     let d = if action == Action::Up { -1 } else { 1 };
-                    if let Some(i) = tvos_app::step(self.drive, self.volumes.len(), d) {
+                    if let Some(i) = matte_app::step(self.drive, self.volumes.len(), d) {
                         self.drive = i;
                         self.row = 0;
                     }
@@ -248,7 +248,7 @@ impl Files {
             match action {
                 Action::Up | Action::Down => {
                     let d = if action == Action::Up { -1 } else { 1 };
-                    if let Some(i) = tvos_app::step(self.row, self.entries.len(), d) {
+                    if let Some(i) = matte_app::step(self.row, self.entries.len(), d) {
                         self.row = i;
                     }
                 }
@@ -320,7 +320,7 @@ impl Files {
     /// Play `file` (on the focused drive) with the system player, from
     /// where the viewer stopped last time.
     fn play(&mut self, file: &std::path::Path) {
-        let uri = tvos_app::uri::file_uri(file);
+        let uri = matte_app::uri::file_uri(file);
         let name = file
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -358,13 +358,13 @@ impl Files {
     /// Show and play the `file://` URI Home asked for, once the drives are
     /// known: its drive, its folder, focus on it.
     fn open_pending(&mut self) {
-        if !self.volumes_known && !tvos_app::headless() {
+        if !self.volumes_known && !matte_app::headless() {
             return;
         }
         let Some(uri) = self.pending.take() else {
             return;
         };
-        let Some(file) = tvos_app::uri::file_path(&uri) else {
+        let Some(file) = matte_app::uri::file_path(&uri) else {
             self.app.flash("Files can't open this link", Tone::Warning);
             return;
         };
@@ -434,7 +434,7 @@ impl Files {
             }
         };
         self.loading = Some((generation, Instant::now()));
-        if tvos_app::headless() {
+        if matte_app::headless() {
             // Screenshots don't wait for a thread.
             let r = fs::list_dir(&dir).map_err(|e| e.to_string());
             return self.loaded(generation, r);

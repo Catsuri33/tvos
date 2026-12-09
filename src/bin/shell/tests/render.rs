@@ -8,6 +8,7 @@ use std::process::Command;
 const GROUND: [u8; 3] = [0x0E, 0x0D, 0x0C];
 const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
 const SURFACE_1: [u8; 3] = [0x18, 0x17, 0x15];
+const SURFACE_2: [u8; 3] = [0x21, 0x1F, 0x1D];
 
 fn render(name: &str, script: &str) -> PathBuf {
     render_with(name, script, "software")
@@ -22,7 +23,7 @@ fn render_with(name: &str, script: &str, renderer: &str) -> PathBuf {
     // Factory settings every run (what an app published is kept).
     let _ = std::fs::remove_file(dir.join(format!("data-{name}/settings.toml")));
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let status = Command::new(env!("CARGO_BIN_EXE_tvos-shell"))
+    let status = Command::new(env!("CARGO_BIN_EXE_matte-shell"))
         .args([
             "--backend",
             "headless",
@@ -31,18 +32,18 @@ fn render_with(name: &str, script: &str, renderer: &str) -> PathBuf {
             "--renderer",
             renderer,
         ])
-        .env("TVOS_POLICY_DIR", repo.join("policy"))
-        .env("TVOS_DATA_DIR", dir.join(format!("data-{name}")))
-        .env("TVOS_RUN_DIR", dir.join("run"))
+        .env("MATTE_POLICY_DIR", repo.join("policy"))
+        .env("MATTE_DATA_DIR", dir.join(format!("data-{name}")))
+        .env("MATTE_RUN_DIR", dir.join("run"))
         // No featured titles: Home on the plain ground.
-        .env("TVOS_FEATURED_DIR", dir.join("no-featured"))
+        .env("MATTE_FEATURED_DIR", dir.join("no-featured"))
         // The system's apps, from the source tree: Files, Settings, App Store.
         .env(
-            "TVOS_APPS_DIRS",
+            "MATTE_APPS_DIRS",
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps"),
         )
         .status()
-        .expect("run tvos-shell");
+        .expect("run matte-shell");
     assert!(status.success());
     out
 }
@@ -93,7 +94,7 @@ fn home_shows_what_apps_publish_under_the_apps() {
     let content = dir.join("data-rows/content");
     std::fs::create_dir_all(&content).unwrap();
     std::fs::write(
-        content.join("tvos.files.json"),
+        content.join("matte.files.json"),
         r#"[{"id":"continue","kind":"continue-watching","title":"Continue watching","items":[
             {"id":"a","title":"Holidays","subtitle":"MOVIES","uri":"file:///x.mkv","progress":0.5}]}]"#,
     )
@@ -127,12 +128,12 @@ fn the_sleep_timer_tile_opens_its_list() {
     assert_eq!(pixel(&p, 1560, 360), FOCUS, "the Sleep timer tile");
     assert_eq!(
         pixel(&p, 1560, 250),
-        [0x1E, 0x22, 0x28],
+        SURFACE_2,
         "Network, not focused"
     );
     let p = render("timer-list", "boot menu down ok wait:400");
     assert_eq!(pixel(&p, 1700, 270), FOCUS, "Off, focused");
-    assert_eq!(pixel(&p, 1700, 380), [0x1E, 0x22, 0x28], "15 min under it");
+    assert_eq!(pixel(&p, 1700, 380), SURFACE_2, "15 min under it");
 }
 
 #[test]
@@ -198,7 +199,7 @@ fn holding_ok_on_a_tile_takes_it_off_home() {
     let p = render("home-remove", "boot hold down ok");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render");
     let saved = std::fs::read_to_string(dir.join("data-home-remove/settings.toml")).unwrap();
-    assert!(saved.contains("home_hidden = [\"tvos.files\"]"), "{saved}");
+    assert!(saved.contains("home_hidden = [\"matte.files\"]"), "{saved}");
     assert!(
         near(pixel(&p, 150, 813), LIVE_TV),
         "Live TV is first on Home now: {:?}",
@@ -214,7 +215,7 @@ fn a_tile_moved_along_home_stays_there() {
     let saved = std::fs::read_to_string(dir.join("data-home-move/settings.toml")).unwrap();
     assert!(
         saved.contains(
-            "home_order = [\n    \"tvos.tv\",\n    \"tvos.files\",\n    \"tvos.discs\",\n    \"tvos.iptv\",\n    \"tvos.settings\",\n    \"tvos.store\",\n]"
+            "home_order = [\n    \"matte.tv\",\n    \"matte.files\",\n    \"matte.discs\",\n    \"matte.iptv\",\n    \"matte.settings\",\n    \"matte.store\",\n]"
         ),
         "{saved}"
     );

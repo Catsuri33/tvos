@@ -68,7 +68,7 @@ QEMU has no Raspberry Pi 5 machine.
 ## Kernel
 
 `raspberrypi/linux`, branch `rpi-7.3.y`, pinned to a commit in
-[`tvos_rpi5_defconfig`](../../configs/tvos_rpi5_defconfig), the same as the
+[`matte_rpi5_defconfig`](../../configs/matte_rpi5_defconfig), the same as the
 Pi 4's. Configured like the other boards: `tinyconfig`, then
 [`board/common/linux.fragment`](../common/linux.fragment), then
 [`linux.fragment`](linux.fragment), firmware from

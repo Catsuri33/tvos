@@ -1,5 +1,5 @@
 //! The app manifest of an OCI-packaged app (decision 0035): the OCI config
-//! blob, JSON, `application/vnd.tvos.app.config.v1+json`.
+//! blob, JSON, `application/vnd.matte.app.config.v1+json`.
 //!
 //! [`parse`] is the only way in: it refuses unknown keys at every level, a
 //! blob over [`MAX_BYTES`], and any value outside the rules of the decision.
@@ -11,13 +11,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 /// Media types of the artifact (decision 0035).
-pub const ARTIFACT_TYPE: &str = "application/vnd.tvos.app.v1";
-pub const CONFIG_MEDIA_TYPE: &str = "application/vnd.tvos.app.config.v1+json";
-pub const PAYLOAD_MEDIA_TYPE: &str = "application/vnd.tvos.app.payload.v1.tar+zstd";
+pub const ARTIFACT_TYPE: &str = "application/vnd.matte.app.v1";
+pub const CONFIG_MEDIA_TYPE: &str = "application/vnd.matte.app.config.v1+json";
+pub const PAYLOAD_MEDIA_TYPE: &str = "application/vnd.matte.app.payload.v1.tar+zstd";
 /// An optional second layer: the app's tile on Home, a 16:9 PNG. Signed
 /// with the rest (the OCI manifest names its digest), readable without
 /// mounting the payload.
-pub const BANNER_MEDIA_TYPE: &str = "application/vnd.tvos.app.banner.v1+png";
+pub const BANNER_MEDIA_TYPE: &str = "application/vnd.matte.app.banner.v1+png";
 /// The largest banner accepted.
 pub const MAX_BANNER_BYTES: u64 = 1024 * 1024;
 
@@ -309,7 +309,7 @@ fn valid_env_name(n: &str) -> bool {
         && (b[0].is_ascii_uppercase() || b[0] == b'_')
         && b.iter()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
-        && !n.starts_with("TVOS_")
+        && !n.starts_with("MATTE_")
         && !n.starts_with("LD_")
         && n != "PATH"
         && n != "HOME"

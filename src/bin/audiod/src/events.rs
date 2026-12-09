@@ -16,9 +16,9 @@
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
 use std::time::Duration;
-use tvos_alsa::ctl::Ctl;
-use tvos_ipc::Wake;
-use tvos_watch::Uevents;
+use matte_alsa::ctl::Ctl;
+use matte_ipc::Wake;
+use matte_watch::Uevents;
 
 const NO_UEVENTS: Duration = Duration::from_secs(2);
 

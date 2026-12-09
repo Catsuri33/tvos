@@ -1,6 +1,6 @@
 # The app system as it was (phase 0 of the migration)
 
-Phase 0 of `tvos-app-system-migration-plan.md` (the plan): what the app
+Phase 0 of `matte-app-system-migration-plan.md` (the plan): what the app
 system does today, who uses it, and where the plan doesn't match the code.
 No behaviour changes. Written 2026-12-08 from `main` at `a2eb959`. The
 decisions it relies on are 0022 (apps), 0028 (repositories), 0029 (packages)
@@ -11,17 +11,17 @@ and 0031 (storage).
 **Packaging.** An app is a folder with `app.toml` (TOML, unknown keys
 refused, `docs/apps/manifest.md`), its program and its pictures. An
 installed app comes as a `.tar.gz` of that folder, published as a GitHub
-release asset next to a `tvos-package.toml` that gives id, version, and per
+release asset next to a `matte-package.toml` that gives id, version, and per
 architecture the file, size and SHA-256 (`docs/apps/package.md`).
 
-**Repositories.** `tvos-repo.toml` (format 1) is a static TOML catalog:
+**Repositories.** `matte-repo.toml` (format 1) is a static TOML catalog:
 name, summary, colour and pictures for each app, plus `source =
 "github:owner/repo"`. It has no versions, keys or signatures. The official
-one is `tvos-repo.toml` at the root of this repository. `policy/store.toml`
+one is `matte-repo.toml` at the root of this repository. `policy/store.toml`
 lists the ones the system ships with. Viewer-added repositories live in
-`/data/app-data/tvos.store/`.
+`/data/app-data/matte.store/`.
 
-**Install, update, remove.** The App Store (`tvos.store`,
+**Install, update, remove.** The App Store (`matte.store`,
 `src/apps/store`) does all of it from inside the app. It downloads into
 memory (256 MiB cap), checks size and SHA-256, unpacks folders and regular
 files (1 GiB cap) into a hidden folder in `/data/apps`, then renames it into
@@ -34,7 +34,7 @@ folder once the new one is in place.
 **Start and stop.** The shell (`src/bin/shell/src/apps/process.rs`) starts an
 app with:
 - `fork`/`exec` of `exec`;
-- fd 3: one end of a socket pair carrying JSON lines (`tvos_ipc::app`,
+- fd 3: one end of a socket pair carrying JSON lines (`matte_ipc::app`,
   `APP_PROTOCOL = 1`);
 - fd 4: a memfd the shell creates at 3840x2160x4 and seals
   (`F_SEAL_SHRINK|GROW|SEAL`).
@@ -46,13 +46,13 @@ it, and is killed after `stop_timeout_ms`. Nothing runs in the background,
 except a channel provider started screenless (decision 0034).
 
 **Where state lives.**
-- `/usr/share/tvos/apps/<app>/`: system apps' manifests (read-only root). Their programs are in `/usr/bin`.
+- `/usr/share/matte/apps/<app>/`: system apps' manifests (read-only root). Their programs are in `/usr/bin`.
 - `/data/apps/<id>/`: installed apps. `/data` is `noexec`; this folder alone is re-mounted exec, `nosuid,nodev`.
 - `/data/app-data/<id>/`: data dir and LocalStorage.
 - `/data/app-cache/<id>/`: CacheStorage, emptied by the shell (`apps/cache.rs`, `policy/apps.toml [cache]`).
 - `/data/content/<id>.json`: what an app published for Home.
 
-**Privilege.** `tvos-init` starts every service as **root**, with no user,
+**Privilege.** `matte-init` starts every service as **root**, with no user,
 namespace, cgroup or seccomp. The shell is root, so **every app, installed
 or system, runs as root**, in the shell's mount namespace, with the whole
 filesystem, every device node and the network. 0022 and 0029 say so ("not
@@ -64,7 +64,7 @@ sends one is killed. Everything else (player, content, notify, text input,
 URIs, live TV) is open to every app. In practice a root process has no
 permissions to withhold: an installed app can read `settings.toml`, the
 Wi-Fi keys in `/data/iwd`, the WireGuard keys, other apps' tokens, and talk
-to every service socket in `/run/tvos`.
+to every service socket in `/run/matte`.
 
 **Kernel.** The QEMU, Intel and AMD kernels have no `CONFIG_NAMESPACES`,
 `CONFIG_CGROUPS`, `CONFIG_SECCOMP`, `CONFIG_EROFS_FS`, `CONFIG_BLK_DEV_LOOP`,
@@ -76,15 +76,15 @@ None of the sandbox can run on today's image without kernel changes.
 ## 2. The app repository and keys
 
 The plan says "each app's public key is stored in the app repository that
-already exists in the OS". **No key storage exists.** `tvos-repo.toml`
+already exists in the OS". **No key storage exists.** `matte-repo.toml`
 format 1 has no keys, and decision 0028 says "No signatures yet … Keys can
 come with a later `format`". Nothing on the box verifies a signature:
-`tvos-package.toml`'s SHA-256 only proves the download is what the release
+`matte-package.toml`'s SHA-256 only proves the download is what the release
 announced. Whoever controls the GitHub repository (the release or the
-`tvos-repo.toml` file) controls what installs.
+`matte-repo.toml` file) controls what installs.
 
 The user's decision (2026-12-08): apps are published to
-`ghcr.io/<owner>/<app>`, and `tvos-repo.toml` gets a `format = 2` where each
+`ghcr.io/<owner>/<app>`, and `matte-repo.toml` gets a `format = 2` where each
 `[[apps]]` entry carries its OCI reference and a list of cosign public keys
 (PEM, ECDSA P-256). See decision 0036.
 
@@ -94,14 +94,14 @@ The user's decision (2026-12-08): apps are published to
 |---|---|
 | Shell, `src/bin/shell/src/apps/*` | Reads `apps.toml` dirs and `app.toml`, starts and stops apps, the fd 3/fd 4 protocol, frames, actions, the stack, URI routing, content on Home, cache eviction, `SystemRequest` handling |
 | Shell, Home and All apps | `Apps` news, tiles from `banner`/`icon`/`color`/`mono`, `order` |
-| `tvos-app` SDK (`src/lib/app`) | `start()`, `run()`, `Event`, frames, every `AppRequest` |
-| `tvos-app-build` | Slint build with the design system |
+| `matte-app` SDK (`src/lib/app`) | `start()`, `run()`, `Event`, frames, every `AppRequest` |
+| `matte-app-build` | Slint build with the design system |
 | App Store (`src/apps/store`) | Repository and package formats, install, update, remove, `ReloadApps`, `OpenApp` |
 | Settings (`src/apps/settings`, `app_page.rs`) | `Apps` news, per-app pages, clear cache, clear local storage, disk use |
-| `tvos-storage` (`src/lib/storage`) | LocalStorage and CacheStorage under `/data/app-data`, `/data/app-cache` |
-| Live TV (`tvos.tv`, `tvos-live`) | Channel providers (`provides = ["live-tv"]`), `Watch`, `Preview` |
+| `matte-storage` (`src/lib/storage`) | LocalStorage and CacheStorage under `/data/app-data`, `/data/app-cache` |
+| Live TV (`matte.tv`, `matte-live`) | Channel providers (`provides = ["live-tv"]`), `Watch`, `Preview` |
 | init, `services.toml` | Bind mount of `/data/apps` without `noexec` |
-| Buildroot `tvos.mk` | Installs system apps' `app.toml` and pictures |
+| Buildroot `matte.mk` | Installs system apps' `app.toml` and pictures |
 | `examples/hello`, `docs/apps/*` | SDK docs and sample |
 
 Nothing else (update service, launcher) exists separately: the shell is
@@ -111,12 +111,12 @@ the launcher, and there's no OS update service yet.
 
 | App | Kind | Needs |
 |---|---|---|
-| `tvos.files` | system | User drives under `/run/media` (read), player, `file` URIs |
-| `tvos.settings` | system | System API, every service socket, `settings.toml` |
-| `tvos.store` | system | Network (GitHub), writes `/data/apps`, `ReloadApps`, `OpenApp` |
-| `tvos.discs` | system | Optical drive device nodes (libdvdread/libbluray), player |
-| `tvos.tv` | system | Live TV store, `Watch`, `Preview`, `tv` URIs |
-| `tvos.iptv` | system | Network (M3U/XMLTV), live-tv provider |
+| `matte.files` | system | User drives under `/run/media` (read), player, `file` URIs |
+| `matte.settings` | system | System API, every service socket, `settings.toml` |
+| `matte.store` | system | Network (GitHub), writes `/data/apps`, `ReloadApps`, `OpenApp` |
+| `matte.discs` | system | Optical drive device nodes (libdvdread/libbluray), player |
+| `matte.tv` | system | Live TV store, `Watch`, `Preview`, `tv` URIs |
+| `matte.iptv` | system | Network (M3U/XMLTV), live-tv provider |
 | `dev.dimmarr.jellyfin` | installed, from the official repository | Network, player (with headers), content for Home, text input, notifications, LocalStorage and CacheStorage |
 | `examples/hello` | sample | UI only |
 
@@ -174,13 +174,13 @@ Weak points, which the new system must not reproduce:
 
 | # | The plan says | The code / repository says | Settled |
 |---|---|---|---|
-| C1 | crun supervised by systemd transient units; system apps as hardened systemd units | Decision 0006: no systemd, `tvos-init` supervises | **Keep tvos-init** (user, 2026-12-08). appd runs crun itself and does the cgroup setup. Decision 0037 |
+| C1 | crun supervised by systemd transient units; system apps as hardened systemd units | Decision 0006: no systemd, `matte-init` supervises | **Keep matte-init** (user, 2026-12-08). appd runs crun itself and does the cgroup setup. Decision 0037 |
 | C2 | No external app developers | Jellyfin has its own developer | Jellyfin stays, as a non-system app; breaking changes are fine (user) |
-| C3 | Public keys in the existing app repository | No keys anywhere | `tvos-repo.toml` format 2 carries keys (user). Decision 0036 |
+| C3 | Public keys in the existing app repository | No keys anywhere | `matte-repo.toml` format 2 carries keys (user). Decision 0036 |
 | C4 | Pull from an OCI registry | GitHub releases | ghcr.io (user). Decision 0035 |
-| C5 | `/var/lib/tvos/apps` | Root is read-only; state lives on `/data` | `/data/appd`. Decision 0038 |
+| C5 | `/var/lib/matte/apps` | Root is read-only; state lives on `/data` | `/data/appd`. Decision 0038 |
 | C6 | ADRs in `docs/adr/` | Decisions in `docs/decisions/NNNN-*.md` | Follow the repository's convention |
-| C7 | Separate `ui` and `lifecycle` services | The shell owns display, input, stack and lifecycle (0002, 0022) | The shell serves `org.tvos.ui.v1` and `org.tvos.lifecycle.v1`. Decision 0039 |
+| C7 | Separate `ui` and `lifecycle` services | The shell owns display, input, stack and lifecycle (0002, 0022) | The shell serves `org.matte.ui.v1` and `org.matte.lifecycle.v1`. Decision 0039 |
 | C8 | APIs v1: `lifecycle`, `ui`, `storage` | Jellyfin (the one sandboxed app) also needs player, content, text input, notifications | Phases 1 to 4 deliver the plan's three; Jellyfin needs player/content/notify APIs before it can move (risk R2) |
 | C9 | App sends memfd (`AttachBuffer`), ARGB8888 | Shell creates and seals the surface; frames are RGBA bytes | `ui.v1` follows the plan (app-sent, seals required). Format is `rgba8888-premultiplied`, not ARGB: what Slint draws and the shell composes, so frames are copied, never converted |
 | C10 | SQLite metadata | JSON state files everywhere, no SQLite in the image | One JSON database written atomically. Decision 0038 |
@@ -195,14 +195,14 @@ Weak points, which the new system must not reproduce:
 
 | | Old system | New system v1 |
 |---|---|---|
-| Package | tar.gz + `tvos-package.toml` on GitHub releases | OCI artifact on ghcr.io, cosign-signed |
-| Manifest | `app.toml` (TOML) | Config blob (JSON, `application/vnd.tvos.app.config.v1+json`) |
-| Trust | HTTPS + SHA-256 | cosign ECDSA P-256 against keys in `tvos-repo.toml` format 2 |
+| Package | tar.gz + `matte-package.toml` on GitHub releases | OCI artifact on ghcr.io, cosign-signed |
+| Manifest | `app.toml` (TOML) | Config blob (JSON, `application/vnd.matte.app.config.v1+json`) |
+| Trust | HTTPS + SHA-256 | cosign ECDSA P-256 against keys in `matte-repo.toml` format 2 |
 | On disk | Unpacked folder in `/data/apps` | `payload.erofs` + dm-verity root hash, `/data/appd/apps/<id>` |
 | Runs as | root, no isolation | Per-app UID, user/mount/pid/ipc/uts/cgroup namespaces, seccomp, no caps |
-| API | JSON lines on fd 3, memfd on fd 4 | Varlink, one socket per API in `/run/tvos/` |
+| API | JSON lines on fd 3, memfd on fd 4 | Varlink, one socket per API in `/run/matte/` |
 | System apps | Same as installed apps, plus the system API | Unchanged process model (unsandboxed); `class: system` in appd's registry |
-| Install | App Store process (root) | appd (root daemon), App Store and `tvos-appctl` are clients |
+| Install | App Store process (root) | appd (root daemon), App Store and `matte-appctl` are clients |
 
 ## 9. Risks
 

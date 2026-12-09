@@ -1,10 +1,10 @@
 //! The engine behind the Video Playback API (see `control`): decoding, the
 //! clock and A/V sync, sound, subtitles.
 //!
-//! Decoding is FFmpeg behind `tvos-av` (VA-API on the GPU when it can).
+//! Decoding is FFmpeg behind `matte-av` (VA-API on the GPU when it can).
 //! The playback owns the clock and the A/V sync:
 //!
-//! - the decode thread fills the video frame ring (`tvos_media::video`,
+//! - the decode thread fills the video frame ring (`matte_media::video`,
 //!   frames scaled to the screen, each with its time) and an audio queue;
 //! - the audio thread writes to the active output's ALSA device and is the
 //!   master clock: the media time heard now is what was written minus what
@@ -43,11 +43,11 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, O
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use tvos_av::{Frame, Media, Pcm, Transfer};
-use tvos_http::stream::{Cancel, Stream};
-use tvos_http::timeshift::{self, Buffer as Timeshift};
-use tvos_ipc::*;
-use tvos_media::video::{
+use matte_av::{Frame, Media, Pcm, Transfer};
+use matte_http::stream::{Cancel, Stream};
+use matte_http::timeshift::{self, Buffer as Timeshift};
+use matte_ipc::*;
+use matte_media::video::{
     mono_ns, ClockPoint, Encoding, Kind, PlaneFrame as RingPlaneFrame, Ring, SubtitleLayer,
     Surface as RingSurface, YuvPixels,
 };
@@ -121,7 +121,7 @@ struct AudioFormat {
 
 impl AudioFormat {
     fn frame_bytes(&self) -> usize {
-        self.channels as usize * tvos_av::sample_bytes(self.bits)
+        self.channels as usize * matte_av::sample_bytes(self.bits)
     }
 
     /// How long `bytes` of samples play, in µs.
@@ -179,7 +179,7 @@ struct Shared {
     /// audio-formats.toml's PCM rates.
     pcm_rates: Option<Vec<u32>>,
     /// audio-formats.toml's volume scale.
-    volume_policy: Option<tvos_policy::VolumePolicy>,
+    volume_policy: Option<matte_policy::VolumePolicy>,
     /// The factor PCM samples are scaled by (an f32's bits): the output's
     /// volume, 1.0 when the receiver or TV has the volume.
     gain: AtomicU32,
@@ -201,13 +201,13 @@ struct Shared {
     at_live: AtomicBool,
     /// The decoder's latest description (refreshed as it decodes: GPU or
     /// not is only known once frames come out).
-    details: Mutex<Option<tvos_av::Info>>,
+    details: Mutex<Option<matte_av::Info>>,
     /// Sound buffered in the device at the last write.
     pcm_delay_us: AtomicI64,
     /// A sound device is open: after a seek, it starts the clock.
     pcm_open: AtomicBool,
     /// How HDR frames are tone-mapped (Settings > Display), as a
-    /// `tvos_av::ToneMapping`: followed while playing.
+    /// `matte_av::ToneMapping`: followed while playing.
     tone_mapping: AtomicU8,
     /// Video frames skipped before conversion because they were late.
     frames_skipped: AtomicU64,

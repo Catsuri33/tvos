@@ -1,8 +1,8 @@
 # 0033: DVDs and Blu-rays
 
-**Decision.** A system app, DVD/Blu-ray (`tvos.discs`, `src/apps/discs`),
+**Decision.** A system app, DVD/Blu-ray (`matte.discs`, `src/apps/discs`),
 plays DVD-Video and Blu-ray discs with the system's player. It reads discs
-through `tvos-disc` (`src/lib/disc`), a small C layer over libdvdread and
+through `matte-disc` (`src/lib/disc`), a small C layer over libdvdread and
 libbluray. Discs without copy protection play. Menus aren't supported: a
 title is played as it is.
 
@@ -47,7 +47,7 @@ title is played as it is.
 - **What the player reads.** The app asks the player to play
   `dvd:///run/media/sr0?title=1` or `bluray:///run/media/sr0?title=800`.
   The player opens the title as one stream of bytes through
-  `tvos_av::Source`, as it does with a server's files. On a DVD those are
+  `matte_av::Source`, as it does with a server's files. On a DVD those are
   the program chain's cells (MPEG-PS); in an angle block, only the first
   angle's cells are read. On a Blu-ray they are the playlist's clips one
   after the other (M2TS), each read through libbluray's

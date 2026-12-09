@@ -1,12 +1,12 @@
-//! The commands that go through appd (`org.tvos.appd.v1`).
+//! The commands that go through appd (`org.matte.appd.v1`).
 
 use std::path::Path;
-use tvos_api::appd::*;
-use tvos_api::rpc::{self, CallError, Reply};
-use tvos_api::{Connection, Empty};
+use matte_api::appd::*;
+use matte_api::rpc::{self, CallError, Reply};
+use matte_api::{Connection, Empty};
 
 fn connect() -> Result<Connection, String> {
-    let path = std::env::var("TVOS_APPD_SOCKET").unwrap_or_else(|_| tvos_api::APPD_SOCKET.into());
+    let path = std::env::var("MATTE_APPD_SOCKET").unwrap_or_else(|_| matte_api::APPD_SOCKET.into());
     Connection::connect(Path::new(&path)).map_err(|e| format!("appd ({path}): {e}"))
 }
 

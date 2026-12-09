@@ -1,9 +1,9 @@
 # IPTV: a system app (decision 0022) and a channel provider (decision
 # 0034): Live TV channels from M3U playlists, with their XMLTV guide.
-id = "tvos.iptv"
+id = "matte.iptv"
 name = "IPTV"
 version = "0.2.0"
-exec = "tvos-iptv"
+exec = "matte-iptv"
 color = "#2C7484"
 mono = "IP"
 banner = "banner.png"

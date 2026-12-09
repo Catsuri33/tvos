@@ -90,7 +90,7 @@ fn too_large_is_refused_before_parsing() {
 fn ids() {
     for ok in [
         "com.example.player",
-        "tvos.files",
+        "matte.files",
         "dev.dimmarr.jellyfin",
         "a.b-c.d1",
     ] {
@@ -133,7 +133,7 @@ fn entrypoint_must_be_absolute_and_inside() {
 
 #[test]
 fn env_cannot_touch_what_the_system_sets() {
-    for name in ["LD_PRELOAD", "PATH", "TVOS_APP_ID", "lower", "1X", "HOME"] {
+    for name in ["LD_PRELOAD", "PATH", "MATTE_APP_ID", "lower", "1X", "HOME"] {
         let b = with("env", serde_json::json!({ name: "x" }));
         assert!(parse(&b).is_err(), "{name}");
     }

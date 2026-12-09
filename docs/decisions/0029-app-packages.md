@@ -1,15 +1,15 @@
 # 0029: App packages, and installing them
 
 **Decision.** This is the package half of [decision 0028](0028-app-store-repositories.md):
-what an app's release publishes, and how the App Store (`tvos.store`,
+what an app's release publishes, and how the App Store (`matte.store`,
 `src/apps/store`) installs, updates and removes it. The system comes with
 Files, Settings and the App Store; every other app lives in its own
 repository with its own releases. Jellyfin is the first: it moved out of
 this repository to [DimMarr/tvos-jellyfin](https://github.com/DimMarr/tvos-jellyfin),
-and the official repository (`tvos-repo.toml`) lists it.
+and the official repository (`matte-repo.toml`) lists it.
 
-**A release publishes `tvos-package.toml`.** A fixed name, so the latest
-release is found through `https://github.com/<owner>/<repo>/releases/latest/download/tvos-package.toml`
+**A release publishes `matte-package.toml`.** A fixed name, so the latest
+release is found through `https://github.com/<owner>/<repo>/releases/latest/download/matte-package.toml`
 without the API (decision 0028). It says the app's id and version, and for
 each architecture the package's file (an asset of the same release, by
 name), its size and its SHA-256 ([docs/apps/package.md](../apps/package.md)).
@@ -20,7 +20,7 @@ match and the App Store says so; trying again picks the new one up. The
 `prerelease` channel reads the release list through the API instead: one
 call, and the files are that release's assets.
 
-**What is checked.** The index's id, `tvos-package.toml`'s and the
+**What is checked.** The index's id, `matte-package.toml`'s and the
 package's `app.toml` must be the same; the release's version and
 `app.toml`'s too. The hash proves the download is the file its release
 announced, not that the app is safe: as decision 0028 says, trust is the
@@ -75,7 +75,7 @@ the ones the viewer added (OK twice).
 
 **Building one.** An app's own repository builds its package for the box
 (x86-64, glibc, nothing linked but glibc and `libgcc_s`), and publishes it
-with its `tvos-package.toml` as a release. `tvos-app` loads fontconfig at
+with its `matte-package.toml` as a release. `matte-app` loads fontconfig at
 run time for this: within this workspace the shell had turned that on for
 every app, an app built elsewhere linked it, and the box has none.
 

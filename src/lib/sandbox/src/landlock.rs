@@ -80,7 +80,7 @@ mod tests {
             return;
         }
         use std::os::linux::net::SocketAddrExt;
-        let name = format!("tvos-landlock-test-{}", std::process::id());
+        let name = format!("matte-landlock-test-{}", std::process::id());
         let addr = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
         let _outside = UnixListener::bind_addr(&addr).unwrap();
         let pid = unsafe { libc::fork() };

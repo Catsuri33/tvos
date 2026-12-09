@@ -558,11 +558,11 @@ mod tests {
     fn parses_the_qemu_boards_simulated_tv() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../external/board/qemu/firmware/edid/tvos-tv.bin"
+            "/../../../external/board/qemu/firmware/edid/matte-tv.bin"
         );
         let e = parse(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(e.manufacturer, "TVS");
-        assert_eq!(e.name.as_deref(), Some("TVOS Test TV"));
+        assert_eq!(e.name.as_deref(), Some("Matte Test TV"));
         assert!(e.hdr.pq && e.hdr.hlg);
         assert_eq!(
             e.vrr,

@@ -4,7 +4,7 @@
 
 use crate::Update;
 use std::time::Duration;
-use tvos_ipc::*;
+use matte_ipc::*;
 
 pub fn start() {
     follow(
@@ -63,9 +63,9 @@ pub fn start() {
         || Update::DevLost,
     );
     // The shell writes settings too (volume, audio output, the menus' mode).
-    let path = tvos_settings::data_dir().join("settings.toml");
+    let path = matte_settings::data_dir().join("settings.toml");
     if let Err(e) =
-        tvos_watch::on_change(&path, || crate::later(|s| s.update(Update::SettingsFile)))
+        matte_watch::on_change(&path, || crate::later(|s| s.update(Update::SettingsFile)))
     {
         log::warn!("{}: can't watch ({e})", path.display());
     }

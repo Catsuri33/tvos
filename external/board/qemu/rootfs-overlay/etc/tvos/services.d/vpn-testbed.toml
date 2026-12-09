@@ -1,6 +1,0 @@
-# QEMU board only: a WireGuard server on 127.0.0.1:51820 (interface wgtest),
-# for the configuration on tools/make-test-drive.sh's stick. Its keys are in
-# this repository: for this test and nothing else.
-[[service]]
-name = "vpn-testbed"
-exec = ["/usr/bin/tvos-netd", "--testbed-vpn"]

@@ -4,7 +4,7 @@
 //!
 //! ```no_run
 //! fn main() {
-//!     tvos_app_build::compile("ui/main.slint");
+//!     matte_app_build::compile("ui/main.slint");
 //! }
 //! ```
 //!
@@ -12,8 +12,8 @@
 //! shell draws with:
 //!
 //! ```slint,ignore
-//! import { Theme, Icons } from "@tvos/theme.slint";
-//! import { ListRow, NavItem } from "@tvos/components.slint";
+//! import { Theme, Icons } from "@matte/theme.slint";
+//! import { ListRow, NavItem } from "@matte/components.slint";
 //! ```
 
 use std::collections::HashMap;
@@ -25,9 +25,9 @@ pub fn design_system_dir() -> PathBuf {
 }
 
 /// The configuration apps (and the shell) compile their UI with: the
-/// design system as `@tvos`, the style its components expect.
+/// design system as `@matte`, the style its components expect.
 pub fn config() -> slint_build::CompilerConfiguration {
-    let libs = HashMap::from([("tvos".to_string(), design_system_dir())]);
+    let libs = HashMap::from([("matte".to_string(), design_system_dir())]);
     slint_build::CompilerConfiguration::new()
         .with_style("fluent".into())
         .with_library_paths(libs)

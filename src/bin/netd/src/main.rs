@@ -1,4 +1,4 @@
-//! tvos-netd: network links.
+//! matte-netd: network links.
 //!
 //! Policy (all of it is here):
 //! - Ethernet interfaces are brought up and configured with DHCPv4 when a
@@ -44,7 +44,7 @@ use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tvos_ipc::*;
+use matte_ipc::*;
 
 pub type Shared = Arc<Mutex<State>>;
 
@@ -407,7 +407,7 @@ fn ipv4_addrs() -> Vec<(String, Ipv4Addr, u8)> {
 }
 
 fn main() {
-    tvos_ipc::logger::init("netd");
+    matte_ipc::logger::init("netd");
     // QEMU smoke test only: run a WPA2 access point with a DHCP server.
     if let Some(i) = std::env::args().position(|a| a == "--testbed-ap") {
         let iface = std::env::args()

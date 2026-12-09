@@ -1,0 +1,97 @@
+# The system player, for sandboxed apps (decision 0040): the shell plays a
+# URL full screen with its own player and controls; the app never decodes
+# video. On the app's own socket, /run/matte/player.sock, when its
+# manifest's min_api names "player".
+#
+# Pictures (poster, trickplay) are paths inside the app's container, under
+# /data or /cache: the shell copies each when it is called (a regular file,
+# no symlink on the way, 4 MiB at most), so later changes to the file
+# don't matter.
+interface org.matte.player.v1
+
+type Header (name: string, value: string)
+
+type Credit (role: string, name: string)
+
+type About (
+  title: ?string,
+  year: ?int,
+  runtime_min: ?int,
+  # out of 10
+  score: ?float,
+  # age rating: "12", "PG-13"
+  rating: ?string,
+  genres: ?[]string,
+  overview: ?string,
+  credits: ?[]Credit,
+  # 2:3
+  poster: ?string
+)
+
+type Chapter (title: ?string, start_ms: int)
+
+# What the title shows from start_ms until the next one's start. crop:
+# [x, y, width, height] in the picture's pixels, for sheets of tiles.
+type Trickplay (start_ms: int, picture: string, crop: ?[]int)
+
+# A sound track at a URL of its own, for a title whose url is the video
+# alone (adaptive streaming, decision 0052). language: ISO 639 ("en",
+# "fra"); name: what the viewer sees in Audio ("English, original"). The
+# first marked default, else the first, plays first.
+type Audio (url: string, language: ?string, name: ?string, default: ?bool)
+
+# Text subtitles at a URL of their own: WebVTT, SRT or ASS, read whole
+# (16 MiB at most) in the background. Off unless default or forced.
+type Subtitle (
+  url: string,
+  language: ?string,
+  name: ?string,
+  default: ?bool,
+  forced: ?bool
+)
+
+# A part of the title the player passes over by itself as playback reaches
+# it (a sponsor, an intro): it goes on from end_ms and shows label ("Sponsor
+# skipped"). Seeking into it plays it.
+type Skip (start_ms: int, end_ms: int, label: ?string)
+
+# Play url, http or https only, taking the screen; ignored while the app
+# isn't on screen. headers are sent with each request for url, and for
+# the audio and subtitle URLs (credentials): never logged nor shown.
+# With audio, url is the video alone and its own sound, if any, isn't
+# played. Events then says where it is and how it ended.
+#
+# audio, subtitles and skip are newer than the rest: a system older than
+# them answers InvalidParameter (decision 0052).
+method Play(
+  url: string,
+  title: string,
+  subtitle: ?string,
+  start_ms: ?int,
+  headers: ?[]Header,
+  about: ?About,
+  chapters: ?[]Chapter,
+  trickplay: ?[]Trickplay,
+  audio: ?[]Audio,
+  subtitles: ?[]Subtitle,
+  skip: ?[]Skip
+) -> ()
+
+# With "more": progress (when it opens, starts, pauses, and every 10 s
+# while it plays), then ended.
+method Events() -> (
+  kind: (progress, ended),
+  url: string,
+  position_ms: int,
+  # 0 when unknown (a stream)
+  duration_ms: int,
+  paused: ?bool,
+  finished: ?bool,
+  # why it couldn't be played, for the viewer
+  error: ?string
+)
+
+error BadUrl (reason: string)
+error BadPicture (path: string, reason: string)
+error TooMuch (what: string, max: int)
+error AlreadyListening ()

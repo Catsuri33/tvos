@@ -1,4 +1,4 @@
-//! tvos-btd: Bluetooth, through BlueZ over the D-Bus system bus.
+//! matte-btd: Bluetooth, through BlueZ over the D-Bus system bus.
 //!
 //! bluetoothd does the radio work: discovery, pairing and bonding (keys in
 //! /data/bluetooth), and the profiles: game controllers, keyboards and
@@ -44,15 +44,15 @@ use testbed::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tvos_dbus::{
+use matte_dbus::{
     bus_owner, get_prop, managed_objects, prop, prop_strings, Follower, Objects, Props, SystemBus,
 };
-use tvos_ipc::*;
+use matte_ipc::*;
 use zbus::blocking::Connection as Bus;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
 
 const BLUEZ: &str = "org.bluez";
-const AGENT_PATH: &str = "/tvos/btd/agent";
+const AGENT_PATH: &str = "/matte/btd/agent";
 /// A scan stops this long after the shell last asked for it.
 const SCAN_LEASE: Duration = Duration::from_secs(120);
 /// How often btd tries to connect paired headphones and speakers with
@@ -298,7 +298,7 @@ fn run(shared: Shared) {
     let mut next_try: HashMap<String, Instant> = HashMap::new();
     let mut known: HashMap<String, bool> = HashMap::new();
     let mut profiles_applied: HashMap<String, Vec<BtProfile>> = HashMap::new();
-    let mut settings = tvos_settings::Reader::watched(wake);
+    let mut settings = matte_settings::Reader::watched(wake);
     let follower = BLUEZ_OBJECTS.get_or_init(|| Follower::start(system, BLUEZ, "/", wake));
     loop {
         let bus = system.wait();
@@ -467,7 +467,7 @@ fn run(shared: Shared) {
 /// they are; with a `-p` among them, the policy's profiles are left out.
 fn exec_bluealsa(extra: &[String]) -> ! {
     use std::os::unix::process::CommandExt;
-    let policy = match tvos_policy::BluetoothPolicy::load() {
+    let policy = match matte_policy::BluetoothPolicy::load() {
         Ok(p) => p,
         Err(e) => {
             log::error!("{e}");
@@ -530,7 +530,7 @@ fn built_codecs(help: &str) -> Vec<String> {
 }
 
 fn main() {
-    tvos_ipc::logger::init("btd");
+    matte_ipc::logger::init("btd");
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|a| a == "--exec-bluealsa") {
         exec_bluealsa(&args[i + 1..]);

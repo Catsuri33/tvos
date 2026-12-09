@@ -1,6 +1,0 @@
-# Development builds only: a root shell on the first serial port (ttyS0,
-# 115200 8N1), no password. The kernel log goes to the same port. Typing
-# `exit` ends the shell; init starts a new one.
-[[service]]
-name = "serial-shell"
-exec = ["/sbin/getty", "-L", "-n", "-l", "/usr/libexec/tvos/root-shell", "115200", "ttyS0", "vt100"]

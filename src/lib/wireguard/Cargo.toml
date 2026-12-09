@@ -1,5 +1,5 @@
 [package]
-name = "tvos-wireguard"
+name = "matte-wireguard"
 description = "WireGuard configuration files: read, checked, and written from typed fields"
 version.workspace = true
 publish.workspace = true

@@ -1,12 +1,12 @@
 # 0034: Live TV
 
-**Decision.** Live TV is a system app, Live TV (`tvos.tv`, `src/apps/tv`).
+**Decision.** Live TV is a system app, Live TV (`matte.tv`, `src/apps/tv`).
 It doesn't know where channels come from: *channel providers* do. Any app
 can be one, the system's or an installed one, by declaring it in its
 manifest (`provides = ["live-tv"]`). A provider publishes its channels
 and their guide to the shell, which keeps them. Live TV reads them all
 and asks the shell to play a channel. The system's first provider is
-IPTV (`tvos.iptv`, `src/apps/iptv`), which reads M3U playlists and their
+IPTV (`matte.iptv`, `src/apps/iptv`), which reads M3U playlists and their
 XMLTV guide. The API is documented in [docs/apps/live-tv.md](../apps/live-tv.md).
 
 Live TV was built in phases: channel providers, the app and MPEG-TS
@@ -20,7 +20,7 @@ provider).
   show channels whose app isn't open. So providers publish, as apps
   publish Home's rows: `PublishLineup` (every channel, in place of the
   last lineup) and `PublishGuide` (one channel's programmes). The shell
-  keeps them in `<data>/live` (`tvos-live`, `src/lib/live`): a lineup per
+  keeps them in `<data>/live` (`matte-live`, `src/lib/live`): a lineup per
   provider, and a file per channel's guide, written whole and renamed
   into place.
 - **One writer.** Only the shell writes there. Live TV is a system app and
@@ -111,7 +111,7 @@ viewer did something: tuned to a channel, or opened Live TV.
 ## HLS
 
 Most IPTV channels are HLS: their address answers a playlist of short
-segments, not the stream. `tvos_http::hls` reads it; FFmpeg still gets one
+segments, not the stream. `matte_http::hls` reads it; FFmpeg still gets one
 stream of bytes and no network (decision 0024), so a playlist can't make
 it open files or other hosts.
 
@@ -151,7 +151,7 @@ is kept from the viewer's first pause (or first rewind) on, in memory by
 default, on disk when the policy says so (`policy/live.toml`). It goes
 with the channel: zapping, Back and Home let it go.
 
-- **A time-shift buffer** (`tvos_http::timeshift`) sits between the
+- **A time-shift buffer** (`matte_http::timeshift`) sits between the
   network and FFmpeg, for both live readers (MPEG-TS and HLS). Its
   fetching side never waits: a live source is drained at its pace (a
   reader that stops no longer stops the connection, which the server
@@ -215,7 +215,7 @@ with the channel: zapping, Back and Home let it go.
   would tie the buffer to MPEG-TS.
 - **Memory by default, disk by policy**: a USB stick wears, and boxes
   differ in what they have. Boards set it in their rootfs overlay
-  (`/etc/tvos/policy/live.toml`).
+  (`/etc/matte/policy/live.toml`).
 
 ## The preview
 

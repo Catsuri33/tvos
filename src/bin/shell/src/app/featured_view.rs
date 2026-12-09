@@ -111,7 +111,7 @@ impl Shell {
         let row = FeaturedItem {
             title: f.item.title.as_str().into(),
             has_logo: f.logo.is_some(),
-            logo: f.logo.map(tvos_picture::rgba_image).unwrap_or_default(),
+            logo: f.logo.map(matte_picture::rgba_image).unwrap_or_default(),
             details: featured::details(&f.item).into(),
             overview: f.item.overview.as_str().into(),
             backdrop: slint::Image::from_rgb8(f.backdrop),

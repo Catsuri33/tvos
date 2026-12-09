@@ -1,7 +1,7 @@
 //! Inter-process messages for Matte.
 //!
 //! Every process exposes one Unix stream socket under the run directory
-//! (`/run/tvos/<service>.sock` on the box, `$TVOS_RUN_DIR` in desktop mode).
+//! (`/run/matte/<service>.sock` on the box, `$MATTE_RUN_DIR` in desktop mode).
 //! The wire format is one JSON document per line. It is deliberately boring:
 //! easy to inspect with `socat`, easy to log, and versioned by the enums below.
 //!

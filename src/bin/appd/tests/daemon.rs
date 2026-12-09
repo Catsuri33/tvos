@@ -5,11 +5,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::Duration;
-use tvos_api::appd::*;
-use tvos_api::rpc::{self, CallError, Reply};
-use tvos_api::{Connection, Empty};
-use tvos_app_trust::sign::KeyPair;
-use tvos_appstore::pack::{self, Signature};
+use matte_api::appd::*;
+use matte_api::rpc::{self, CallError, Reply};
+use matte_api::{Connection, Empty};
+use matte_app_trust::sign::KeyPair;
+use matte_appstore::pack::{self, Signature};
 
 const ID: &str = "com.example.player";
 
@@ -77,17 +77,17 @@ fn install_update_rollback_remove() {
         eprintln!("no mkfs.erofs (make host-erofs-utils): skipped");
         return;
     };
-    let dir = std::env::temp_dir().join(format!("tvos-appd-it-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("matte-appd-it-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("sys/files")).unwrap();
     std::fs::write(
         dir.join("sys/files/app.toml"),
-        "id = \"tvos.files\"\nname = \"Files\"\nversion = \"1.0.0\"\n",
+        "id = \"matte.files\"\nname = \"Files\"\nversion = \"1.0.0\"\n",
     )
     .unwrap();
     let sock = dir.join("appd.varlink");
     let _d = Daemon(
-        Command::new(env!("CARGO_BIN_EXE_tvos-appd"))
+        Command::new(env!("CARGO_BIN_EXE_matte-appd"))
             .args(["--unprivileged", "--root"])
             .arg(dir.join("root"))
             .arg("--run")
@@ -191,7 +191,7 @@ fn install_update_rollback_remove() {
     let ids: Vec<(&str, Class)> = l.apps.iter().map(|a| (a.id.as_str(), a.class)).collect();
     assert_eq!(
         ids,
-        vec![("tvos.files", Class::System), (ID, Class::Sandboxed)]
+        vec![("matte.files", Class::System), (ID, Class::Sandboxed)]
     );
 
     // Update, roll back.

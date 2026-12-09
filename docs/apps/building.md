@@ -13,34 +13,34 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-tvos-app = { git = "https://github.com/RichardDorian/tvos" }
+matte-app = { git = "https://github.com/RichardDorian/tvos" }
 # Your UI's generated code uses slint directly: the same version as the SDK.
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
 
 [build-dependencies]
-tvos-app-build = { git = "https://github.com/RichardDorian/tvos" }
+matte-app-build = { git = "https://github.com/RichardDorian/tvos" }
 ```
 
-`tvos-app` brings Slint's software renderer and the platform that draws
+`matte-app` brings Slint's software renderer and the platform that draws
 for the shell; the app adds nothing else to show its UI.
 
 ## build.rs
 
 ```rust
 fn main() {
-    tvos_app_build::compile("ui/main.slint");
+    matte_app_build::compile("ui/main.slint");
 }
 ```
 
 It compiles the `.slint` files with the design system importable as
-`@tvos` (the Inter and Space Grotesk fonts come with it, built into the
+`@matte` (the Inter and Space Grotesk fonts come with it, built into the
 program):
 
 ```slint
-import { Theme, Icons } from "@tvos/theme.slint";
-import { SettingRow, NavEntry, ChoiceRow } from "@tvos/types.slint";
-import { ListRow, NavItem, OptionRow, AppTile, FocusRing, Switch } from "@tvos/components.slint";
-import { ChoiceScreen } from "@tvos/choice.slint";
+import { Theme, Icons } from "@matte/theme.slint";
+import { SettingRow, NavEntry, ChoiceRow } from "@matte/types.slint";
+import { ListRow, NavItem, OptionRow, AppTile, FocusRing, Switch } from "@matte/components.slint";
+import { ChoiceScreen } from "@matte/choice.slint";
 ```
 
 ## main.rs
@@ -50,11 +50,11 @@ slint::include_modules!();
 
 fn main() {
     // First, before any Slint component: connects to the shell.
-    let app = tvos_app::start().expect("started by the Matte shell");
+    let app = matte_app::start().expect("started by the Matte shell");
     let ui = HelloWindow::new().unwrap();
     let handle = app.clone();
     app.on_event(move |event| match event {
-        tvos_app::Event::Action { action: tvos_app::Action::Back, .. } => handle.close(),
+        matte_app::Event::Action { action: matte_app::Action::Back, .. } => handle.close(),
         _ => {}
     });
     ui.show().unwrap();
@@ -83,11 +83,11 @@ folder onto the data partition: the shell reads the folders when it
 starts, and Home shows the app from then on.
 
 On a PC, `just run-desktop` installs apps into `target-data/apps`: copy
-yours there, or run with your own folder in `TVOS_APPS_DIRS` (colon
+yours there, or run with your own folder in `MATTE_APPS_DIRS` (colon
 separated; the first folder is the system's, the second where the
-App Store installs), e.g. `TVOS_APPS_DIRS=$PWD/src/apps:$HOME/my-apps`.
+App Store installs), e.g. `MATTE_APPS_DIRS=$PWD/src/apps:$HOME/my-apps`.
 
-`tvos-app` loads fontconfig at run time: the box has none, and the
+`matte-app` loads fontconfig at run time: the box has none, and the
 program must need no shared library but glibc's and `libgcc_s`
 (`objdump -p` lists them under `NEEDED`).
 

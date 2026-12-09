@@ -1,5 +1,5 @@
 [package]
-name = "tvos-dbus"
+name = "matte-dbus"
 description = "D-Bus helpers shared by the services that talk to iwd, BlueZ and bluez-alsa"
 version.workspace = true
 publish.workspace = true
@@ -9,4 +9,4 @@ license.workspace = true
 [dependencies]
 log.workspace = true
 zbus.workspace = true
-tvos-watch.workspace = true
+matte-watch.workspace = true

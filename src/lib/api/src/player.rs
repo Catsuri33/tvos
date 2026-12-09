@@ -1,15 +1,15 @@
-//! `org.tvos.player.v1` (api/org.tvos.player.v1.varlink, decision 0040).
+//! `org.matte.player.v1` (api/org.matte.player.v1.varlink, decision 0040).
 
 use serde::{Deserialize, Serialize};
 
-pub const INTERFACE: &str = "org.tvos.player.v1";
-pub const PLAY: &str = "org.tvos.player.v1.Play";
-pub const EVENTS: &str = "org.tvos.player.v1.Events";
+pub const INTERFACE: &str = "org.matte.player.v1";
+pub const PLAY: &str = "org.matte.player.v1.Play";
+pub const EVENTS: &str = "org.matte.player.v1.Events";
 
-pub const ERROR_BAD_URL: &str = "org.tvos.player.v1.BadUrl";
-pub const ERROR_BAD_PICTURE: &str = "org.tvos.player.v1.BadPicture";
-pub const ERROR_TOO_MUCH: &str = "org.tvos.player.v1.TooMuch";
-pub const ERROR_ALREADY_LISTENING: &str = "org.tvos.player.v1.AlreadyListening";
+pub const ERROR_BAD_URL: &str = "org.matte.player.v1.BadUrl";
+pub const ERROR_BAD_PICTURE: &str = "org.matte.player.v1.BadPicture";
+pub const ERROR_TOO_MUCH: &str = "org.matte.player.v1.TooMuch";
+pub const ERROR_ALREADY_LISTENING: &str = "org.matte.player.v1.AlreadyListening";
 
 /// Bounds on one Play: more is refused with `TooMuch`.
 pub const MAX_HEADERS: usize = 16;

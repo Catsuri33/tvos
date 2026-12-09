@@ -24,4 +24,4 @@ elif [ "$(stat -c %s "$DATA")" -lt "$(numfmt --from=iec "$DATA_SIZE")" ]; then
     fi
 fi
 
-install -m 0755 "$BR2_EXTERNAL_TVOS_PATH/board/qemu/run-qemu.sh" "$BINARIES_DIR/run-qemu.sh"
+install -m 0755 "$BR2_EXTERNAL_MATTE_PATH/board/qemu/run-qemu.sh" "$BINARIES_DIR/run-qemu.sh"

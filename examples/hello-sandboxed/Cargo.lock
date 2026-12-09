@@ -1318,8 +1318,8 @@ version = "1.0.0"
 dependencies = [
  "fontique",
  "slint",
- "tvos-app-build",
- "tvos-sdk",
+ "matte-app-build",
+ "matte-sdk",
 ]
 
 [[package]]
@@ -3946,7 +3946,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tvos-api"
+name = "matte-api"
 version = "0.1.0"
 dependencies = [
  "libc",
@@ -3956,21 +3956,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "tvos-app-build"
+name = "matte-app-build"
 version = "0.1.0"
 dependencies = [
  "slint-build",
 ]
 
 [[package]]
-name = "tvos-sdk"
+name = "matte-sdk"
 version = "0.1.0"
 dependencies = [
  "libc",
  "log",
  "serde",
  "serde_json",
- "tvos-api",
+ "matte-api",
 ]
 
 [[package]]

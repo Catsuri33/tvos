@@ -1,7 +1,7 @@
 //! Names the UI gives audio devices and formats: Settings, its
 //! Diagnostics, Quick settings and the player's information panel.
 
-use tvos_ipc::OutputKind;
+use matte_ipc::OutputKind;
 
 /// What kind of output a device is.
 pub fn output_kind(k: OutputKind) -> &'static str {

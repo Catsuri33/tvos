@@ -10,7 +10,7 @@
 
 use super::*;
 use std::path::PathBuf;
-use tvos_ipc::app::{AudioEvent, AudioRequest};
+use matte_ipc::app::{AudioEvent, AudioRequest};
 
 /// The stream that plays, if any.
 #[derive(Debug)]
@@ -115,7 +115,7 @@ impl Shell {
         }
         self.player.title = self.player.title.wrapping_add(1).max(1);
         let title = self.player.title;
-        let path = tvos_ipc::run_dir().join(format!("audio-{generation}-{title}.wav"));
+        let path = matte_ipc::run_dir().join(format!("audio-{generation}-{title}.wav"));
         if let Err(e) = make_pipe(&path) {
             log::warn!("audio: can't make {}: {e}", path.display());
             return self.audio_refused(generation, "The sound couldn't start");
@@ -201,19 +201,19 @@ mod tests {
 
     #[test]
     fn the_stream_is_a_sound_only_wav_input() {
-        let PlayerInput::Custom(c) = stream_input(std::path::Path::new("/run/tvos/a.wav")) else {
+        let PlayerInput::Custom(c) = stream_input(std::path::Path::new("/run/matte/a.wav")) else {
             panic!("custom");
         };
         assert!(c.video.is_none());
         assert!(c.live);
         assert_eq!(c.audio.len(), 1);
-        assert_eq!(c.audio[0].source.uri, "/run/tvos/a.wav");
+        assert_eq!(c.audio[0].source.uri, "/run/matte/a.wav");
         assert_eq!(c.audio[0].source.format.as_deref(), Some("wav"));
     }
 
     #[test]
     fn a_pipe_is_made_in_place_of_what_was_there() {
-        let dir = std::env::temp_dir().join(format!("tvos-shell-audio-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-shell-audio-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s.wav");
         std::fs::write(&path, b"old").unwrap();

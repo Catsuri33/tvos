@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-use tvos_ipc::LinkKind;
+use matte_ipc::LinkKind;
 
 pub const IFF_UP: u32 = libc::IFF_UP as u32;
 pub const IFF_LOWER_UP: u32 = 0x10000;

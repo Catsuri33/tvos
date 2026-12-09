@@ -1,12 +1,12 @@
-//! Phase 1's acceptance: `tvos-appctl inspect` against a registry fetches
+//! Phase 1's acceptance: `matte-appctl inspect` against a registry fetches
 //! the manifest, the signature and the config blob only, and says whether
 //! the signature verifies with the repository's key.
 
 use std::process::Command;
-use tvos_oci::testing::TestRegistry;
+use matte_oci::testing::TestRegistry;
 
 fn appctl(args: &[&str]) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_tvos-appctl"))
+    let out = Command::new(env!("CARGO_BIN_EXE_matte-appctl"))
         .args(args)
         .output()
         .unwrap();
@@ -18,7 +18,7 @@ fn appctl(args: &[&str]) -> (bool, String) {
 
 #[test]
 fn keygen_pack_inspect() {
-    let dir = std::env::temp_dir().join(format!("tvos-appctl-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("matte-appctl-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("payload/app/bin")).unwrap();
     std::fs::write(dir.join("payload/app/bin/player"), "#!/bin/sh\n").unwrap();

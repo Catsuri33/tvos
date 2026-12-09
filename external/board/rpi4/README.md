@@ -60,7 +60,7 @@ show the kernel starting.
 ## Kernel
 
 `raspberrypi/linux`, branch `rpi-7.3.y`, pinned to a commit in
-[`tvos_rpi4_defconfig`](../../configs/tvos_rpi4_defconfig). Configured
+[`matte_rpi4_defconfig`](../../configs/matte_rpi4_defconfig). Configured
 like the other boards: `tinyconfig`, then
 [`board/common/linux.fragment`](../common/linux.fragment), then
 [`linux.fragment`](linux.fragment), firmware from

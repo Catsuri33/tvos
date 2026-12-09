@@ -3,7 +3,7 @@
 //!
 //! Discs come from devd, which mounts them like any drive: a disc in an
 //! optical drive, or a copy of one (a `BDMV` or `VIDEO_TS` folder at the
-//! root) on a USB drive. What is on a disc is read with `tvos_disc`
+//! root) on a USB drive. What is on a disc is read with `matte_disc`
 //! (libbluray, libdvdread). No menus: Play plays the main title (the
 //! film), the other titles are listed below it, and the player's Chapters
 //! button has the disc's chapters. Where the viewer stopped in a title is
@@ -16,9 +16,9 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use tvos_app::{Action, App, Chapter, Event, PlayRequest, Tone};
-use tvos_disc::{Disc, Kind, Location, Title};
-use tvos_ipc::{Connection, DevEvent, DevRequest, Volume, VolumeState};
+use matte_app::{Action, App, Chapter, Event, PlayRequest, Tone};
+use matte_disc::{Disc, Kind, Location, Title};
+use matte_ipc::{Connection, DevEvent, DevRequest, Volume, VolumeState};
 
 /// Titles shorter than this aren't listed (warnings, logos, menus' loops),
 /// the main one aside.
@@ -90,10 +90,10 @@ fn later(f: impl FnOnce(&mut Discs) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with(f));
 }
 
-use tvos_app::update_model;
+use matte_app::update_model;
 
 fn main() {
-    let app = match tvos_app::start() {
+    let app = match matte_app::start() {
         Ok(a) => a,
         Err(e) => {
             log::error!("{e}");
@@ -122,7 +122,7 @@ fn main() {
     DISCS.with(|s| *s.borrow_mut() = Some(discs));
     with(|_| {});
     app.on_event(|e| with(|d| d.event(e)));
-    if tvos_app::headless() {
+    if matte_app::headless() {
         // For screenshots and tests: `volume:LABEL=/dir`, a disc mounted
         // there (read as on the box); `disc-demo`, a Blu-ray without
         // reading one.
@@ -185,7 +185,7 @@ fn follow_devd() {
 /// What the volume at `root` holds: whether it is a video disc, and what
 /// is on it. Slow on a real drive: off the UI thread.
 fn read(root: &std::path::Path) -> Content {
-    let Some(kind) = tvos_disc::detect(root) else {
+    let Some(kind) = matte_disc::detect(root) else {
         return Content::NotVideo;
     };
     match Disc::open(root, kind) {
@@ -307,7 +307,7 @@ impl Discs {
             match action {
                 Action::Up | Action::Down => {
                     let d = if action == Action::Up { -1 } else { 1 };
-                    if let Some(i) = tvos_app::step(self.disc, self.entries.len(), d) {
+                    if let Some(i) = matte_app::step(self.disc, self.entries.len(), d) {
                         self.disc = i;
                         self.row = 0;
                     }
@@ -320,7 +320,7 @@ impl Discs {
             match action {
                 Action::Up | Action::Down => {
                     let d = if action == Action::Up { -1 } else { 1 };
-                    if let Some(i) = tvos_app::step(self.row, self.actions.len(), d) {
+                    if let Some(i) = matte_app::step(self.row, self.actions.len(), d) {
                         self.row = i;
                     }
                 }
@@ -445,7 +445,7 @@ impl Discs {
                 });
                 continue;
             }
-            if tvos_app::headless() {
+            if matte_app::headless() {
                 // Screenshots don't wait for a thread.
                 let content = read(&root);
                 if v.optical || !matches!(content, Content::NotVideo) {
@@ -649,7 +649,7 @@ impl Discs {
         ui.set_row_index(self.row as i32);
 
         let (heading, info, empty) = match self.entry() {
-            None if !self.volumes_known && !tvos_app::headless() => {
+            None if !self.volumes_known && !matte_app::headless() => {
                 (String::new(), String::new(), String::new())
             }
             None => (
@@ -675,7 +675,7 @@ impl Discs {
                                 .iter()
                                 .filter(|s| s.audio)
                                 .filter_map(|s| s.language.as_deref())
-                                .map(|l| tvos_media::lang::name(l).unwrap_or_else(|| l.to_string()))
+                                .map(|l| matte_media::lang::name(l).unwrap_or_else(|| l.to_string()))
                                 .fold(Vec::new(), |mut v, l| {
                                     if !v.contains(&l) {
                                         v.push(l);
@@ -709,7 +709,7 @@ impl Discs {
 /// Ask devd to eject the disc in volume `id`. The volume list follows; the
 /// shell says if it can't.
 fn eject(id: String) {
-    if tvos_app::headless() {
+    if matte_app::headless() {
         return;
     }
     std::thread::Builder::new()
@@ -740,7 +740,7 @@ mod tests {
     fn labels_read_as_names() {
         assert_eq!(pretty_label("COPPER_COAST"), "Copper Coast");
         assert_eq!(pretty_label("Holidays 2024"), "Holidays 2024");
-        assert_eq!(pretty_label("TVOS_TEST_FILM"), "Tvos Test Film");
+        assert_eq!(pretty_label("MATTE_TEST_FILM"), "Matte Test Film");
     }
 
     #[test]

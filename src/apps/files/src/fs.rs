@@ -6,7 +6,7 @@
 
 use std::cmp::Ordering;
 use std::path::Path;
-use tvos_ipc::{Volume, VolumeState};
+use matte_ipc::{Volume, VolumeState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn listing_hides_system_clutter_and_never_follows_links() {
-        let d = std::env::temp_dir().join(format!("tvos-files-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("matte-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("Movies")).unwrap();
         std::fs::create_dir_all(d.join("System Volume Information")).unwrap();

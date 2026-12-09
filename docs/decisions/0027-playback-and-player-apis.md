@@ -2,20 +2,20 @@
 
 **Decision.** What was "the player" is two layers.
 
-## The Video Playback API (`tvos-playback`, `src/lib/playback`)
+## The Video Playback API (`matte-playback`, `src/lib/playback`)
 
 An internal Rust library, with no user interface. `Playback` plays whatever
 it is told: commands in (`PlayerCommand::Open`, `Play`, `Pause`, `Seek`,
 `SelectAudio`, `SelectSubtitle`, `SetSubtitles`, `Output`, `DisplayCaps`,
 `Volume`, `Stop`),
-events out (`PlayerEvent`). The `tvos-player` service (`src/bin/player`) is
+events out (`PlayerEvent`). The `matte-player` service (`src/bin/player`) is
 only the socket around it (and the ptrace permission the shell's video
 plane needs).
 
 It owns:
 
 - **The protocol and the pipeline**: files and `http(s)` servers with
-  headers (`tvos-http`), FFmpeg, GPU or software decoding, passthrough or
+  headers (`matte-http`), FFmpeg, GPU or software decoding, passthrough or
   PCM, the clock and A/V sync (decision 0003).
 - **Tracks**: listing them, switching them, the default choice (forced
   subtitles in the sound's language), and drawing subtitles into the

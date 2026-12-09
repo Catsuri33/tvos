@@ -7,9 +7,9 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tvos_ipc::PlayerEvent;
-use tvos_ipc::{CustomInput, DynamicRange, PlaybackStats, PlayerInput, VideoStats};
-use tvos_media::video::{mono_ns, Pick};
+use matte_ipc::PlayerEvent;
+use matte_ipc::{CustomInput, DynamicRange, PlaybackStats, PlayerInput, VideoStats};
+use matte_media::video::{mono_ns, Pick};
 
 #[test]
 fn live_audio_has_a_short_decode_queue() {
@@ -23,15 +23,15 @@ fn live_audio_has_a_short_decode_queue() {
 }
 
 /// A Blu-ray's folder made by tools/make-test-disc.py, in
-/// TVOS_TEST_BLURAY (skipped without): its film opens with the
+/// MATTE_TEST_BLURAY (skipped without): its film opens with the
 /// playlist's languages and length, plays, and seeks.
 #[test]
 fn plays_a_blu_ray_title() {
-    let Ok(root) = std::env::var("TVOS_TEST_BLURAY") else {
+    let Ok(root) = std::env::var("MATTE_TEST_BLURAY") else {
         return;
     };
-    let at = tvos_disc::Location {
-        kind: tvos_disc::Kind::Bluray,
+    let at = matte_disc::Location {
+        kind: matte_disc::Kind::Bluray,
         root: root.into(),
         title: 800,
     };
@@ -48,13 +48,13 @@ fn plays_a_blu_ray_title() {
     assert_eq!(langs, [Some("eng".to_string()), Some("fra".to_string())]);
     let mut video = 0;
     while video < 24 {
-        if let tvos_av::Frame::Video(_) = m.next_frame().unwrap() {
+        if let matte_av::Frame::Video(_) = m.next_frame().unwrap() {
             video += 1;
         }
     }
     m.seek(40_000_000).unwrap();
     let pts = loop {
-        if let tvos_av::Frame::Video(Some(p)) = m.next_frame().unwrap() {
+        if let matte_av::Frame::Video(Some(p)) = m.next_frame().unwrap() {
             break p;
         }
     };
@@ -309,7 +309,7 @@ const OUT: OutSize = (320, 240, DynamicRange::Sdr, false, false);
 
 /// As [`play_clip`], for the screen `out`.
 fn play_clip_on(name: &str, args: &[&str], out: OutSize) -> Option<(Session, Showing)> {
-    let dir = std::env::temp_dir().join(format!("tvos-player-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("matte-player-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
     let mut cmd = std::process::Command::new("ffmpeg");
@@ -324,7 +324,7 @@ fn play_clip_on(name: &str, args: &[&str], out: OutSize) -> Option<(Session, Sho
         return None;
     }
     let s = Session::open(
-        &tvos_ipc::PlayerInput::container(path.to_string_lossy(), vec![]),
+        &matte_ipc::PlayerInput::container(path.to_string_lossy(), vec![]),
         Arc::new(|| false),
         Arc::new(|_| {}),
     )
@@ -572,7 +572,7 @@ fn serve_live(ts: Vec<u8>, secs: f64, drop_after: usize) -> String {
 
 #[test]
 fn a_live_stream_plays_as_it_comes_and_over_a_dropped_connection() {
-    let dir = std::env::temp_dir().join(format!("tvos-player-live-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("matte-player-live-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("live.ts");
     // Timestamps far from 0, as a channel's are. Video only: ALSA's
@@ -599,7 +599,7 @@ fn a_live_stream_plays_as_it_comes_and_over_a_dropped_connection() {
     // Dropped about 2.5 s in.
     let url = serve_live(ts.clone(), 8.0, ts.len() * 25 / 80);
     let s = Session::open(
-        &tvos_ipc::PlayerInput::live(url, vec![]),
+        &matte_ipc::PlayerInput::live(url, vec![]),
         Arc::new(|| false),
         Arc::new(|_| {}),
     )
@@ -622,7 +622,7 @@ fn a_live_stream_plays_as_it_comes_and_over_a_dropped_connection() {
 /// An endless-looking MPEG-TS of `secs` (video only, see below), its
 /// timestamps far from 0 as a channel's are.
 fn live_ts(name: &str, secs: u32) -> Option<Vec<u8>> {
-    let dir = std::env::temp_dir().join(format!("tvos-player-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("matte-player-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("live.ts");
     let ok = std::process::Command::new("ffmpeg")
@@ -649,7 +649,7 @@ fn open_kept(url: String, keep: timeshift::Config) -> (Session, Arc<Mutex<Vec<St
     let notices = Arc::new(Mutex::new(Vec::new()));
     let n = notices.clone();
     let s = Session::open_kept(
-        &tvos_ipc::PlayerInput::live(url, vec![]),
+        &matte_ipc::PlayerInput::live(url, vec![]),
         Arc::new(|| false),
         Arc::new(move |ev| {
             if let PlayerEvent::Notice { message } = ev {
@@ -762,7 +762,7 @@ fn live_tv_paused_on_disk() {
     let Some(ts) = live_ts("disk", 20) else {
         return;
     };
-    let dir = std::env::temp_dir().join(format!("tvos-player-ts-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("matte-player-ts-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let url = serve_live(ts, 20.0, 0);
     let (s, _) = open_kept(
@@ -791,7 +791,7 @@ fn live_tv_paused_on_disk() {
 
 #[test]
 fn a_muted_title_plays_its_picture_without_a_sound_device() {
-    let dir = std::env::temp_dir().join(format!("tvos-player-muted-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("matte-player-muted-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("muted.mkv");
     let ok = std::process::Command::new("ffmpeg")
@@ -806,7 +806,7 @@ fn a_muted_title_plays_its_picture_without_a_sound_device() {
         return;
     }
     let s = Session::open_muted(
-        &tvos_ipc::PlayerInput::container(path.to_string_lossy(), vec![]),
+        &matte_ipc::PlayerInput::container(path.to_string_lossy(), vec![]),
         Arc::new(|| false),
         Arc::new(|_| {}),
         true,
@@ -895,7 +895,7 @@ fn serve_hls(dir: &std::path::Path) -> String {
 
 #[test]
 fn a_live_hls_channel_plays_from_its_segments() {
-    let dir = std::env::temp_dir().join(format!("tvos-player-hls-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("matte-player-hls-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("key.bin"), [9u8; 16]).unwrap();
@@ -927,7 +927,7 @@ fn a_live_hls_channel_plays_from_its_segments() {
     }
     let url = serve_hls(&dir);
     let s = Session::open(
-        &tvos_ipc::PlayerInput::live(url, vec![]),
+        &matte_ipc::PlayerInput::live(url, vec![]),
         Arc::new(|| false),
         Arc::new(|_| {}),
     )
@@ -963,8 +963,8 @@ fn a_live_hls_channel_plays_from_its_segments() {
 
 #[test]
 fn a_custom_input_plays_and_changes_its_subtitles_without_a_seek() {
-    use tvos_ipc::{AudioSpec, CustomInput, SourceSpec, SubtitleSpec};
-    let dir = std::env::temp_dir().join(format!("tvos-player-custom-{}", std::process::id()));
+    use matte_ipc::{AudioSpec, CustomInput, SourceSpec, SubtitleSpec};
+    let dir = std::env::temp_dir().join(format!("matte-player-custom-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let make = |name: &str, args: &[&str]| -> Option<String> {
         let path = dir.join(name);
@@ -1048,10 +1048,10 @@ fn a_custom_input_plays_and_changes_its_subtitles_without_a_seek() {
         audio: vec![aud(a1, "eng"), aud(a2, "fra")],
         subtitles: vec![sub(srt("en.srt"), "eng", vec![0])],
     };
-    let events = Arc::new(std::sync::Mutex::new(Vec::<tvos_ipc::PlayerEvent>::new()));
+    let events = Arc::new(std::sync::Mutex::new(Vec::<matte_ipc::PlayerEvent>::new()));
     let log = events.clone();
     let s = Session::open(
-        &tvos_ipc::PlayerInput::Custom(input),
+        &matte_ipc::PlayerInput::Custom(input),
         Arc::new(|| false),
         Arc::new(move |e| log.lock().unwrap().push(e)),
     )
@@ -1077,7 +1077,7 @@ fn a_custom_input_plays_and_changes_its_subtitles_without_a_seek() {
             .unwrap()
             .iter()
             .filter_map(|e| match e {
-                tvos_ipc::PlayerEvent::Subtitles { tracks } => {
+                matte_ipc::PlayerEvent::Subtitles { tracks } => {
                     Some(tracks.iter().map(|t| t.language.clone().unwrap()).collect())
                 }
                 _ => None,

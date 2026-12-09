@@ -1,0 +1,50 @@
+# Matte for the Raspberry Pi 4 (Model B, Pi 400, Compute Module 4), booted
+# by the Pi's own firmware from the SD card or a USB drive. On top of
+# common.fragment and aarch64.fragment (tools/configure.sh). See
+# board/rpi4/README.md and docs/decisions/0042-raspberry-pi-4.md.
+
+BR2_aarch64=y
+BR2_cortex_a72=y
+
+# No shell in release images (development builds add busybox).
+BR2_SYSTEM_BIN_SH_NONE=y
+# BR2_PACKAGE_BUSYBOX is not set
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_MATTE_PATH)/board/common/rootfs-overlay"
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_MATTE_PATH)/board/rpi4/post-image.sh"
+BR2_PACKAGE_HOST_GENIMAGE=y
+BR2_PACKAGE_HOST_DOSFSTOOLS=y
+BR2_PACKAGE_HOST_MTOOLS=y
+
+# Raspberry Pi's kernel (decision 0042): raspberrypi/linux, branch
+# rpi-7.3.y, pinned. It has the Pi 4's video decoders (HEVC, H.264) that
+# mainline lacks. Built from board/rpi4/linux.config like the other
+# boards' kernels, with the Pi 4's device trees and the KMS overlay.
+BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="$(call github,raspberrypi,linux,d4dfeecf3609b52faf631d8390be8f5fe0411763)/linux-d4dfeecf3609b52faf631d8390be8f5fe0411763.tar.gz"
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_MATTE_PATH)/board/rpi4/linux.config"
+BR2_LINUX_KERNEL_DTS_SUPPORT=y
+BR2_LINUX_KERNEL_INTREE_DTS_NAME="broadcom/bcm2711-rpi-4-b broadcom/bcm2711-rpi-400 broadcom/bcm2711-rpi-cm4"
+BR2_LINUX_KERNEL_DTB_OVERLAY_SUPPORT=y
+BR2_LINUX_KERNEL_INTREE_DTSO_NAMES="overlays/vc4-kms-v3d-pi4"
+
+# The VideoCore firmware (start4.elf, fixup4.dat) and config.txt on the boot
+# partition. The device trees and the overlay come from the kernel above,
+# not the firmware repository's copies; no cmdline.txt (the kernel's own,
+# board/rpi4/linux.fragment).
+BR2_PACKAGE_RPI_FIRMWARE=y
+BR2_PACKAGE_RPI_FIRMWARE_VARIANT_PI4=y
+BR2_PACKAGE_RPI_FIRMWARE_CONFIG_FILE="$(BR2_EXTERNAL_MATTE_PATH)/board/rpi4/config.txt"
+BR2_PACKAGE_RPI_FIRMWARE_CMDLINE_FILE=""
+# BR2_PACKAGE_RPI_FIRMWARE_INSTALL_DTB_OVERLAYS is not set
+
+# Wi-Fi and Bluetooth firmware for the CYW43455, built into the kernel
+# (board/rpi4/firmware.list), with the regulatory database.
+BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI=y
+BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI_BT=y
+BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI_WIFI=y
+BR2_PACKAGE_WIRELESS_REGDB=y
+
+# The UI drawn by the GPU (decision 0044): Mesa's v3d, which draws, and
+# vc4, through which the display's buffers reach it.
+BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_V3D=y
+BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_VC4=y

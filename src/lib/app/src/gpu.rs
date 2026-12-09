@@ -13,8 +13,8 @@ use std::ffi::CStr;
 use std::num::NonZeroU32;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::rc::{Rc, Weak};
-use tvos_gl::Gles;
-use tvos_ipc::app::AppRequest;
+use matte_gl::Gles;
+use matte_ipc::app::AppRequest;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -96,7 +96,7 @@ impl GpuWindow {
             .open(node)
             .map_err(|e| format!("{node}: {e}"))?;
         use std::os::fd::AsFd;
-        let mut gl = Gles::new(f.as_fd(), tvos_gl::ARGB8888, false)?;
+        let mut gl = Gles::new(f.as_fd(), matte_gl::ARGB8888, false)?;
         gl.create_surface(size, &[], false)?;
         let gl = Rc::new(RefCell::new(gl));
         let renderer =

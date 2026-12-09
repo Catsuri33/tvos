@@ -1,4 +1,4 @@
-//! tvos-cecd: HDMI-CEC through the kernel's /dev/cec* interface.
+//! matte-cecd: HDMI-CEC through the kernel's /dev/cec* interface.
 //!
 //! We claim one Playback logical address and run in follower mode. The kernel
 //! answers the core housekeeping messages (physical address, CEC version,
@@ -30,9 +30,9 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tvos_ipc::*;
-use tvos_policy::Keymap;
-use tvos_watch::Uevents;
+use matte_ipc::*;
+use matte_policy::Keymap;
+use matte_watch::Uevents;
 
 const CEC_ADAP_G_CAPS: libc::c_ulong = 0xc04c6100;
 const CEC_ADAP_G_PHYS_ADDR: libc::c_ulong = 0x80026101;
@@ -225,7 +225,7 @@ fn changed_address(current: Option<u16>, mut displays: impl Iterator<Item = u16>
 }
 
 fn address_from_edid(bytes: &[u8]) -> Option<u16> {
-    let edid = tvos_display::edid::parse(bytes).ok()?;
+    let edid = matte_display::edid::parse(bytes).ok()?;
     let digits = edid.cta?.hdmi?.physical_address;
     let address = digits
         .into_iter()
@@ -454,7 +454,7 @@ fn handle_message(
 }
 
 fn main() {
-    tvos_ipc::logger::init("cecd");
+    matte_ipc::logger::init("cecd");
     let keymap = match Keymap::load("cec") {
         Ok(k) => k,
         Err(e) => {
@@ -794,7 +794,7 @@ mod tests {
 
     #[test]
     fn reads_physical_address_from_hdmi_edid() {
-        let edid = include_bytes!("../../../../external/board/qemu/firmware/edid/tvos-tv.bin");
+        let edid = include_bytes!("../../../../external/board/qemu/firmware/edid/matte-tv.bin");
         assert_eq!(address_from_edid(edid), Some(0x1000));
         assert_eq!(address_from_edid(&edid[..128]), None);
         assert_eq!(address_from_edid(&[]), None);

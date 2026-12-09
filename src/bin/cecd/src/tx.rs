@@ -13,7 +13,7 @@ use crate::msg::*;
 use std::collections::VecDeque;
 use std::sync::mpsc::Sender;
 use std::sync::{Condvar, Mutex};
-use tvos_ipc::CecResponse;
+use matte_ipc::CecResponse;
 
 /// What to send.
 #[derive(Debug, Clone, PartialEq)]

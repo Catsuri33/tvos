@@ -35,7 +35,7 @@ const RESOLV_TARGET: &str = "/run/dns/resolv.conf";
 
 /// Top-level folders the sandbox mounts over (decision 0037): the system
 /// adds them empty; a payload can't bring its own.
-pub const RESERVED: &[&str] = &["data", "cache", "tmp", "proc", "dev", "run", "sys", ".tvos"];
+pub const RESERVED: &[&str] = &["data", "cache", "tmp", "proc", "dev", "run", "sys", ".matte"];
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Stats {
@@ -341,7 +341,7 @@ mod tests {
             "app/../../x",
             "data/x",
             "proc/self",
-            ".tvos/init",
+            ".matte/init",
             "dev/null",
         ] {
             let blob = tar_of(|b| file(b, path, 0o644, b"x"));

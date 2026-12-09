@@ -1,5 +1,5 @@
 //! App Store, run headless (no shell, no network): the repository's
-//! policy/store.toml, the official tvos-repo.toml read from disk, and what
+//! policy/store.toml, the official matte-repo.toml read from disk, and what
 //! it does on OK. Headless, it says what it would do and never downloads.
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ fn repo_root() -> PathBuf {
 /// Run `script` after reading the official repository file, and shoot
 /// the screen: the picture and what the app logged.
 fn render(name: &str, script: &str) -> (PathBuf, String) {
-    render_index(name, &repo_root().join("tvos-repo.toml"), script)
+    render_index(name, &repo_root().join("matte-repo.toml"), script)
 }
 
 fn render_index(name: &str, index: &Path, script: &str) -> (PathBuf, String) {
@@ -23,15 +23,15 @@ fn render_index(name: &str, index: &Path, script: &str) -> (PathBuf, String) {
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("shot.png");
     let repo = repo_root();
-    let run = Command::new(env!("CARGO_BIN_EXE_tvos-store"))
+    let run = Command::new(env!("CARGO_BIN_EXE_matte-store"))
         .args(["--headless", "--data", &dir.join("data").to_string_lossy()])
         .args([
             "--script",
             &format!("index:{} {script} shot:{}", index.display(), out.display()),
         ])
-        .env("TVOS_POLICY_DIR", repo.join("policy"))
+        .env("MATTE_POLICY_DIR", repo.join("policy"))
         .env(
-            "TVOS_APPS_DIRS",
+            "MATTE_APPS_DIRS",
             format!(
                 "{}:{}",
                 repo.join("src/apps").display(),
@@ -39,7 +39,7 @@ fn render_index(name: &str, index: &Path, script: &str) -> (PathBuf, String) {
             ),
         )
         .output()
-        .expect("run tvos-store");
+        .expect("run matte-store");
     let log = String::from_utf8_lossy(&run.stderr).into_owned();
     assert!(run.status.success(), "{log}");
     (out, log)

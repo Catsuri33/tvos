@@ -62,13 +62,13 @@ impl Platform for Headless {
     }
 }
 
-/// The screen headless runs draw: 1920x1080 unless `TVOS_HEADLESS_SIZE`
+/// The screen headless runs draw: 1920x1080 unless `MATTE_HEADLESS_SIZE`
 /// says otherwise ("3840x2160": the UI at 2x, as on a 4K TV), scaled to
 /// fit as on a real screen (kms.rs).
 fn screen() -> (u32, u32) {
     static SIZE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
     *SIZE.get_or_init(|| {
-        std::env::var("TVOS_HEADLESS_SIZE")
+        std::env::var("MATTE_HEADLESS_SIZE")
             .ok()
             .and_then(|v| {
                 let (w, h) = v.split_once('x')?;
@@ -137,13 +137,13 @@ fn shoot(ui: &Ui, buf: &mut [Xrgb], path: &str) {
 /// A simulated TV running the UI at 1080p, for rendering display settings
 /// without a GPU.
 struct FakeTv {
-    mode: std::cell::Cell<tvos_display::Mode>,
-    ui_mode: std::cell::Cell<tvos_display::Mode>,
+    mode: std::cell::Cell<matte_display::Mode>,
+    ui_mode: std::cell::Cell<matte_display::Mode>,
     /// The simulated GPU can drive the TV's VRR range.
     gpu_vrr: bool,
     tv_vrr: Option<(f64, f64)>,
     hdr: bool,
-    offered: Vec<tvos_display::Mode>,
+    offered: Vec<matte_display::Mode>,
 }
 
 impl FakeTv {
@@ -152,7 +152,7 @@ impl FakeTv {
     /// `tv-novrr`: the same TV, GPU without VRR.
     /// `tv-basic`: 1080p SDR, 50 and 60 Hz only, no VRR.
     fn new(kind: &str) -> Self {
-        use tvos_display::Mode;
+        use matte_display::Mode;
         let m = Mode::new(1920, 1080, 60.0);
         let film = [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0];
         let mut tv: Vec<Mode> = film.iter().map(|&r| Mode::new(3840, 2160, r)).collect();
@@ -194,7 +194,7 @@ impl app::Host for FakeTv {
             tv_name: Some("Simulated TV".into()),
             mode: self.mode.get(),
             ui_mode: self.ui_mode.get(),
-            auto_mode: tvos_display::Mode::new(1920, 1080, 60.0),
+            auto_mode: matte_display::Mode::new(1920, 1080, 60.0),
             offered: self.offered.clone(),
             native: Some(self.offered[0].size()),
             hdr_pq: self.hdr,
@@ -207,9 +207,9 @@ impl app::Host for FakeTv {
                 .hdr
                 .then(|| {
                     let bin = include_bytes!(
-                        "../../../../../external/board/qemu/firmware/edid/tvos-tv.bin"
+                        "../../../../../external/board/qemu/firmware/edid/matte-tv.bin"
                     );
-                    tvos_display::edid::parse(bin).ok()
+                    matte_display::edid::parse(bin).ok()
                 })
                 .flatten(),
             driver: if self.gpu_vrr { "amdgpu" } else { "i915" }.into(),
@@ -221,7 +221,7 @@ impl app::Host for FakeTv {
         })
     }
     fn set_blank(&self, _: bool) {}
-    fn switch_mode(&self, mode: Option<tvos_display::Mode>) -> Result<(), String> {
+    fn switch_mode(&self, mode: Option<matte_display::Mode>) -> Result<(), String> {
         self.mode.set(mode.unwrap_or(self.ui_mode.get()));
         Ok(())
     }
@@ -231,7 +231,7 @@ impl app::Host for FakeTv {
     }
     fn set_hdr(
         &self,
-        signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+        signal: Option<(matte_display::hdr::Eotf, matte_display::hdr::Mastering)>,
     ) -> Result<(), String> {
         match signal {
             Some((eotf, m)) => log::info!(
@@ -242,7 +242,7 @@ impl app::Host for FakeTv {
         }
         Ok(())
     }
-    fn set_ui_mode(&self, mode: tvos_display::Mode) -> Result<(), String> {
+    fn set_ui_mode(&self, mode: matte_display::Mode) -> Result<(), String> {
         self.mode.set(mode);
         self.ui_mode.set(mode);
         log::info!("display: (simulated) now {}", mode.label());
@@ -392,7 +392,7 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
     if let Some(t) = with_shell(|s| s.featured_loading()).flatten() {
         let _ = t.join();
     }
-    let mut volumes: Vec<tvos_ipc::Volume> = Vec::new();
+    let mut volumes: Vec<matte_ipc::Volume> = Vec::new();
     let mut buf = vec![Xrgb(0); (w * h) as usize];
     advance(50);
 
@@ -407,11 +407,11 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
             // tapping it the app; holding Home opens quick settings,
             // tapping it goes Home.
             let action = if step.starts_with("home") {
-                tvos_ipc::Action::Home
+                matte_ipc::Action::Home
             } else {
-                tvos_ipc::Action::Ok
+                matte_ipc::Action::Ok
             };
-            let key = |release| tvos_input::InputEvent {
+            let key = |release| matte_input::InputEvent {
                 action: Some(action),
                 release,
                 ..Default::default()
@@ -431,7 +431,7 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
             // Info panel too.
             demo_player(true);
             if step == "info-demo" {
-                with_shell(|s| s.action(tvos_ipc::Action::Info));
+                with_shell(|s| s.action(matte_ipc::Action::Info));
             }
             // The poster is decoded on a thread, on the real clock.
             let until = std::time::Instant::now() + Duration::from_secs(20);
@@ -468,11 +468,11 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
             advance(400);
         } else if step == "tracks" {
             // The remote's Subtitle key.
-            with_shell(|s| s.action(tvos_ipc::Action::Tracks));
+            with_shell(|s| s.action(matte_ipc::Action::Tracks));
             advance(400);
         } else if step == "audio-demo" {
             // An AV receiver on HDMI and a USB headset, the headset in use.
-            use tvos_ipc::*;
+            use matte_ipc::*;
             let fmts = |v: &[&str]| v.iter().map(|f| f.to_string()).collect::<Vec<_>>();
             let out = |id: &str, name: &str, kind, pass: &[&str], ch, pcm: &str| AudioOutput {
                 id: id.into(),
@@ -587,12 +587,12 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
             with_shell(|s| s.update(services::Update::Audio(Some(status))));
         } else if let Some(n) = step.strip_prefix("battery-demo:") {
             // The first N of these devices.
-            let batteries: Vec<_> = tvos_settings::batteries::demo()
+            let batteries: Vec<_> = matte_settings::batteries::demo()
                 .into_iter()
                 .take(n.parse().unwrap_or(0))
                 .collect();
             with_shell(|s| {
-                s.update(services::Update::Dev(tvos_ipc::DevEvent::Batteries {
+                s.update(services::Update::Dev(matte_ipc::DevEvent::Batteries {
                     batteries,
                 }))
             });
@@ -600,7 +600,7 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
         } else if step == "bt-demo" {
             // A paired Xbox controller (connected) and headphones (off),
             // and what a scan found, a keyboard waiting for its code.
-            use tvos_ipc::*;
+            use matte_ipc::*;
             let dev = |address: &str, name: &str, kind, paired, connected, rssi, battery, audio| {
                 BtDevice {
                     address: address.into(),
@@ -690,7 +690,7 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
         } else if matches!(step, "net-demo" | "vpn-demo" | "vpn-blocked") {
             // Ethernet and Wi-Fi both connected; `vpn-demo`: and a VPN;
             // `vpn-blocked`: one whose kill switch blocks the internet.
-            use tvos_ipc::*;
+            use matte_ipc::*;
             let iface = |name: &str, kind, mac: &str, address: &str| Interface {
                 name: name.into(),
                 kind,
@@ -778,7 +778,7 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
         } else if let Some(path) = step.strip_prefix("shot:") {
             shoot(&drawer, &mut buf, path);
         } else if let Some(rest) = step.strip_prefix("app-toast:") {
-            // "app-toast:tvos.store:Hello_there": as if that app sent it.
+            // "app-toast:matte.store:Hello_there": as if that app sent it.
             let (id, text) = rest.split_once(':').unwrap_or((rest, ""));
             with_shell(|s| {
                 s.app_toast(id, text.replace('_', " "), 0, true);
@@ -796,14 +796,14 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
             // (an unsupported format). Underscores in LABEL become spaces.
             let (label, src) = spec.split_once('=').unwrap_or((spec, ""));
             let state = match src.strip_prefix('!') {
-                Some(_) => tvos_ipc::VolumeState::Unsupported,
-                None => tvos_ipc::VolumeState::Mounted {
+                Some(_) => matte_ipc::VolumeState::Unsupported,
+                None => matte_ipc::VolumeState::Mounted {
                     path: src.into(),
                     read_only: true,
                     free_bytes: 9_300_000_000,
                 },
             };
-            volumes.push(tvos_ipc::Volume {
+            volumes.push(matte_ipc::Volume {
                 id: format!("sd{}1", (b'a' + volumes.len() as u8) as char),
                 label: Some(label.replace('_', " ")),
                 fstype: src.strip_prefix('!').unwrap_or("vfat").into(),
@@ -814,7 +814,7 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
             });
             let v = volumes.clone();
             with_shell(|s| {
-                s.update(services::Update::Dev(tvos_ipc::DevEvent::Volumes {
+                s.update(services::Update::Dev(matte_ipc::DevEvent::Volumes {
                     volumes: v,
                 }))
             });
@@ -834,7 +834,7 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
 /// The player screen with its information panel, as for a 4K HDR10 film
 /// with DTS-HD on a receiver, decoded on the GPU.
 fn demo_player(app_details: bool) {
-    use tvos_ipc::*;
+    use matte_ipc::*;
     fn track(
         index: usize,
         codec: &str,
@@ -981,7 +981,7 @@ fn demo_player(app_details: bool) {
         (Some(path), true) => {
             let n = info.duration_ms / 10_000;
             (0..n)
-                .map(|i| tvos_ipc::app::TrickplayImage {
+                .map(|i| matte_ipc::app::TrickplayImage {
                     start_ms: i * 10_000,
                     path: path.clone(),
                     crop: Some([0, (i * (624 - 234) / n) as u32, 416, 234]),
@@ -990,7 +990,7 @@ fn demo_player(app_details: bool) {
         }
         _ => vec![],
     };
-    let about = app_details.then(|| tvos_ipc::app::PlayAbout {
+    let about = app_details.then(|| matte_ipc::app::PlayAbout {
         year: Some(2026),
         runtime_min: Some(172),
         rating: Some("12".into()),
@@ -1002,7 +1002,7 @@ fn demo_player(app_details: bool) {
         poster,
         ..Default::default()
     });
-    let ch = |title: &str, min: u64| tvos_ipc::app::Chapter {
+    let ch = |title: &str, min: u64| matte_ipc::app::Chapter {
         title: title.into(),
         start_ms: min * 60_000,
     };

@@ -1,13 +1,13 @@
 //! Making a signed app artifact into an OCI layout, the way CI does with
 //! `oras push` and `cosign sign --key` (docs/apps/oci-publishing.md): for
-//! tests, and `tvos-appctl pack` during development. A box never packs.
+//! tests, and `matte-appctl pack` during development. A box never packs.
 
 use crate::Error;
 use std::io::Read;
 use std::path::Path;
-use tvos_app_manifest as am;
-use tvos_app_trust::sign::KeyPair;
-use tvos_oci::Layout;
+use matte_app_manifest as am;
+use matte_app_trust::sign::KeyPair;
+use matte_oci::Layout;
 
 /// A tar of a folder, deterministic: sorted, owner root, mtime 0, modes
 /// 0644 / 0755, symlinks kept as links.
@@ -119,7 +119,7 @@ pub fn artifact_with_banner(
     }
     let manifest = serde_json::to_vec(&serde_json::json!({
         "schemaVersion": 2,
-        "mediaType": tvos_oci::OCI_MANIFEST,
+        "mediaType": matte_oci::OCI_MANIFEST,
         "artifactType": am::ARTIFACT_TYPE,
         "config": {"mediaType": am::CONFIG_MEDIA_TYPE, "digest": cd, "size": config.len()},
         "layers": layers,
@@ -135,7 +135,7 @@ pub fn artifact_with_banner(
             let mut m: serde_json::Value =
                 serde_json::from_str(&sig.manifest).map_err(|e| Error::Io(e.to_string()))?;
             m["subject"] = serde_json::json!({
-                "mediaType": tvos_oci::OCI_MANIFEST,
+                "mediaType": matte_oci::OCI_MANIFEST,
                 "digest": md,
                 "size": manifest.len(),
             });
@@ -146,7 +146,7 @@ pub fn artifact_with_banner(
             let sig = k.sign(&manifest, reference);
             l.put_blob(sig.payload.as_bytes()).map_err(Error::Oci)?;
             l.put_blob(b"{}").map_err(Error::Oci)?;
-            l.put_manifest(sig.manifest.as_bytes(), Some(&tvos_oci::signature_tag(&md)))
+            l.put_manifest(sig.manifest.as_bytes(), Some(&matte_oci::signature_tag(&md)))
                 .map_err(Error::Oci)?;
         }
     }

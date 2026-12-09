@@ -9,7 +9,7 @@ pub(super) fn spawn(svc: &mut Service, log_dir: &Path, console: &Arc<Console>) {
     cmd.args(&s.exec[1..])
         // Where logs go (on a development build, this boot's directory on
         // the data partition): appd puts the apps' logs there too.
-        .env("TVOS_LOG_DIR", log_dir)
+        .env("MATTE_LOG_DIR", log_dir)
         .envs(&s.env)
         .stdin(Stdio::null())
         .stdout(stdout)

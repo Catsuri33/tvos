@@ -1,5 +1,5 @@
 [package]
-name = "tvos-storage"
+name = "matte-storage"
 description = "Where apps keep data: LocalStorage (kept) and CacheStorage (the system may empty it when the disk runs short)"
 version.workspace = true
 publish.workspace = true

@@ -117,7 +117,7 @@ mod tests {
 
     impl FakeSys {
         fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!("tvos-gpu-{name}-{}", std::process::id()));
+            let root = std::env::temp_dir().join(format!("matte-gpu-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(root.join("class")).unwrap();
             Self(root)

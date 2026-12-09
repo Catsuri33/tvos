@@ -14,8 +14,8 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tvos_ipc::app::{ChannelRef, ChannelSource, LiveStream, Rect};
-use tvos_media::video::{mono_ns, Pick, Ring};
+use matte_ipc::app::{ChannelRef, ChannelSource, LiveStream, Rect};
+use matte_media::video::{mono_ns, Pick, Ring};
 
 /// What the app on screen asked to preview.
 #[derive(Debug, Clone, PartialEq)]

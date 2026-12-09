@@ -1,5 +1,5 @@
 [package]
-name = "tvos-app-trust"
+name = "matte-app-trust"
 description = "cosign signatures of OCI apps, checked with the keys of the app repository (decision 0036)"
 version.workspace = true
 publish.workspace = true
@@ -7,7 +7,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# Making signatures: tests, tvos-appctl's test fixtures. A box never signs.
+# Making signatures: tests, matte-appctl's test fixtures. A box never signs.
 signing = ["p256/arithmetic", "p256/getrandom"]
 
 [dependencies]

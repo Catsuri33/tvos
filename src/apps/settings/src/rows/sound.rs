@@ -49,7 +49,7 @@ impl Settings {
 
     /// Every audio device the box knows (`outputs::device_list`).
     pub(crate) fn audio_device_list(&self) -> Vec<(String, String, Option<&AudioOutput>)> {
-        tvos_settings::outputs::device_list(self.store.get(), self.audio.as_ref())
+        matte_settings::outputs::device_list(self.store.get(), self.audio.as_ref())
     }
 
     /// Make device `index` of `audio_device_list()` the audio output
@@ -66,7 +66,7 @@ impl Settings {
         if let Some((id, name, false)) = &dev {
             if let (Some(Ok(())), Some(address)) = (
                 self.bt_audio_connectable(id),
-                tvos_settings::outputs::bt_address(id),
+                matte_settings::outputs::bt_address(id),
             ) {
                 self.bt_request(BtRequest::Connect {
                     address: address.to_string(),
@@ -94,7 +94,7 @@ impl Settings {
     /// Change the open device's settings.
     pub(crate) fn update_audio_device(
         &mut self,
-        f: impl Fn(&mut tvos_settings::AudioDevice) + Send + 'static,
+        f: impl Fn(&mut matte_settings::AudioDevice) + Send + 'static,
     ) -> std::io::Result<()> {
         let Some(id) = self.audio_page.clone() else {
             return Ok(());
@@ -109,7 +109,7 @@ impl Settings {
     pub(crate) fn sound_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         let s = self.store.get();
         let list = self.audio_device_list();
-        let disabled = tvos_settings::outputs::disabled_list(s, self.audio.as_ref());
+        let disabled = matte_settings::outputs::disabled_list(s, self.audio.as_ref());
         let active = self.audio.as_ref().and_then(|a| a.active.clone());
         let mut rows = Rows::default();
         if list.is_empty() {
@@ -162,7 +162,7 @@ impl Settings {
 
     /// Sound > Disabled devices.
     pub(crate) fn disabled_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
-        let disabled = tvos_settings::outputs::disabled_list(self.store.get(), self.audio.as_ref());
+        let disabled = matte_settings::outputs::disabled_list(self.store.get(), self.audio.as_ref());
         let mut rows = Rows::default();
         if disabled.is_empty() {
             rows.info("No disabled device", "").description =
@@ -188,7 +188,7 @@ impl Settings {
     pub(super) fn sound_device_row<'r>(
         &self,
         rows: &'r mut Rows,
-        d: &tvos_settings::outputs::Device,
+        d: &matte_settings::outputs::Device,
         status: &str,
         ui: &SettingsWindow,
     ) -> &'r mut SettingRow {
@@ -202,14 +202,14 @@ impl Settings {
                 .supported_passthrough
                 .iter()
                 .filter(|f| !dev.passthrough_off.contains(f))
-                .map(|f| tvos_settings::labels::passthrough_short(f))
+                .map(|f| matte_settings::labels::passthrough_short(f))
                 .collect();
             if !on.is_empty() {
                 summary.push(format!("passes through {}", on.join(", ")));
             }
         }
         if dev.pcm_rate != 0 {
-            summary.push(tvos_settings::labels::rate(dev.pcm_rate));
+            summary.push(matte_settings::labels::rate(dev.pcm_rate));
         }
         if dev.pcm_bits != 0 {
             summary.push(pcm_bits_label(dev.pcm_bits));
@@ -217,7 +217,7 @@ impl Settings {
         if dev.pcm_channels != 0 && dev.surround != SurroundMode::Stereo {
             summary.push(format!(
                 "up to {}",
-                tvos_settings::labels::channels(dev.pcm_channels)
+                matte_settings::labels::channels(dev.pcm_channels)
             ));
         }
         if dev.delay_ms != 0 {
@@ -238,7 +238,7 @@ impl Settings {
 
     /// The codec Auto picks among `codecs` (bluetooth.toml's order).
     pub(crate) fn bt_auto_codec(&self, codecs: &[String]) -> Option<String> {
-        let policy = tvos_policy::BluetoothPolicy::load().ok()?;
+        let policy = matte_policy::BluetoothPolicy::load().ok()?;
         policy.auto_codec(codecs).cloned()
     }
 
@@ -333,7 +333,7 @@ impl Settings {
                 for (i, f) in o.supported_passthrough.iter().enumerate() {
                     let r = rows.push(
                         RowId::DevicePassthrough(f.clone()),
-                        tvos_settings::labels::passthrough_full(f),
+                        matte_settings::labels::passthrough_full(f),
                         "",
                     );
                     if i == 0 {
@@ -387,14 +387,14 @@ impl Settings {
 
     /// Sample rate, bit depth and channels of a device's PCM. A setting the
     /// device offers one value for is shown, not offered.
-    pub(super) fn pcm_rows(rows: &mut Rows, dev: &tvos_settings::AudioDevice, o: &AudioOutput) {
+    pub(super) fn pcm_rows(rows: &mut Rows, dev: &matte_settings::AudioDevice, o: &AudioOutput) {
         let only = |v: &[u32]| (v.len() <= 1).then(|| v.first().copied()).flatten();
         let only_one = "The only one this device takes.";
 
         let rate = pcm_effective(dev.pcm_rate, &o.pcm_rates);
         let r = match only(&o.pcm_rates) {
             Some(r) => {
-                let row = rows.info("Sample rate", tvos_settings::labels::rate(r));
+                let row = rows.info("Sample rate", matte_settings::labels::rate(r));
                 row.description = only_one.into();
                 row
             }
@@ -428,7 +428,7 @@ impl Settings {
         if dev.surround == SurroundMode::Stereo {
             rows.info("Channels", "Stereo").description = "Set by Surround sound.".into();
         } else if o.pcm_channels.len() <= 1 {
-            rows.info("Channels", tvos_settings::labels::channels(max))
+            rows.info("Channels", matte_settings::labels::channels(max))
                 .description = only_one.into();
         } else {
             rows.push(
@@ -439,11 +439,11 @@ impl Settings {
             .description = match channels {
                 0 => format!(
                     "As many as the content has, up to {}.",
-                    tvos_settings::labels::channels(max)
+                    matte_settings::labels::channels(max)
                 ),
                 c => format!(
                     "Up to {}: content with more channels is mixed down.",
-                    tvos_settings::labels::channels(c)
+                    matte_settings::labels::channels(c)
                 ),
             }
             .into();

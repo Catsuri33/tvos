@@ -199,7 +199,7 @@ fn builder(connect: Duration) -> ureq::AgentBuilder {
     ureq::AgentBuilder::new()
         .timeout_connect(connect)
         .redirect_auth_headers(ureq::RedirectAuthHeaders::SameHost)
-        .user_agent(concat!("tvos/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("matte/", env!("CARGO_PKG_VERSION")))
 }
 
 fn with(mut r: ureq::Request, headers: &Headers) -> ureq::Request {

@@ -6,7 +6,7 @@ use std::ffi::{CStr, CString};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
-use tvos_api::storage::{Entry, Kind, LIST_PAGE};
+use matte_api::storage::{Entry, Kind, LIST_PAGE};
 
 /// Handles one connection may hold.
 const MAX_HANDLES: usize = 100_000;
@@ -221,7 +221,7 @@ mod tests {
     use std::io::Read;
 
     fn tree(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("tvos-storaged-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("matte-storaged-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("media/usb1/films")).unwrap();
         std::fs::write(d.join("media/usb1/films/a.mkv"), "film").unwrap();

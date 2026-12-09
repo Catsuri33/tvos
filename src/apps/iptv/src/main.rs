@@ -22,9 +22,9 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use tvos_app::{Action, App, Event, TextLayout, TextRequest, Tone};
-use tvos_ipc::{Connection, DevEvent, DevRequest, Volume, VolumeState};
-use tvos_live::time;
+use matte_app::{Action, App, Event, TextLayout, TextRequest, Tone};
+use matte_ipc::{Connection, DevEvent, DevRequest, Volume, VolumeState};
+use matte_live::time;
 
 /// Where the playlists are kept (local storage).
 const KEY: &str = "playlists";
@@ -87,10 +87,10 @@ fn later(f: impl FnOnce(&mut Iptv) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with(f));
 }
 
-use tvos_app::update_model;
+use matte_app::update_model;
 
 fn main() {
-    let app = match tvos_app::start() {
+    let app = match matte_app::start() {
         Ok(a) => a,
         Err(e) => {
             log::error!("{e}");
@@ -128,7 +128,7 @@ fn main() {
     IPTV.with(|s| *s.borrow_mut() = Some(iptv));
     with(|_| {});
     app.on_event(|e| with(|s| s.event(e)));
-    if tvos_app::headless() {
+    if matte_app::headless() {
         // For screenshots and tests: `volume:LABEL=/dir`, a drive mounted
         // there; `add:<address>`, a playlist added as if typed.
         app.on_script_step(|step| {
@@ -194,7 +194,7 @@ impl Iptv {
                 if self
                     .sources
                     .iter()
-                    .any(|s| now - s.updated_at >= tvos_live::STALE_SECS)
+                    .any(|s| now - s.updated_at >= matte_live::STALE_SECS)
                 {
                     self.refresh();
                 }
@@ -242,7 +242,7 @@ impl Iptv {
         let sources = self.sources.clone();
         let dir = self.app.data_dir().to_path_buf();
         let work = move || sources::refresh(&sources, &dir, time::now());
-        if tvos_app::headless() {
+        if matte_app::headless() {
             let r = work();
             self.refreshed(r);
             return;
@@ -307,7 +307,7 @@ impl Iptv {
                 })
                 .collect::<Vec<_>>()
         };
-        if tvos_app::headless() {
+        if matte_app::headless() {
             self.found = scan();
             return;
         }
@@ -475,7 +475,7 @@ impl Iptv {
             match action {
                 Action::Up | Action::Down => {
                     let d = if action == Action::Up { -1 } else { 1 };
-                    if let Some(i) = tvos_app::step(self.sel, entries, d) {
+                    if let Some(i) = matte_app::step(self.sel, entries, d) {
                         self.sel = i;
                         self.row = 0;
                         self.confirm_remove = false;
@@ -490,7 +490,7 @@ impl Iptv {
         match action {
             Action::Up | Action::Down => {
                 let d = if action == Action::Up { -1 } else { 1 };
-                if let Some(i) = tvos_app::step(self.row, self.actions.len(), d) {
+                if let Some(i) = matte_app::step(self.row, self.actions.len(), d) {
                     self.row = i;
                     self.confirm_remove = false;
                 }

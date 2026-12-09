@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "dev.tvos.escape",
+  "id": "dev.matte.escape",
   "version": "1.0.0",
   "name": "Escape probes",
   "entrypoint": ["/app/bin/oci-escape"],

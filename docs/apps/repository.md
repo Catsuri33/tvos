@@ -1,4 +1,4 @@
-# The repository: tvos-repo.toml
+# The repository: matte-repo.toml
 
 An app repository is one TOML file that lists apps for the
 [App Store](../decisions/0028-app-store-repositories.md). It describes a
@@ -64,13 +64,13 @@ its index.
 
 | Typed | Means |
 |---|---|
-| `owner/repo` | `tvos-repo.toml` at the root of that repository's default branch |
+| `owner/repo` | `matte-repo.toml` at the root of that repository's default branch |
 | `owner/repo@ref` | the same, at a branch or tag |
 | `https://…` | that file, on any host |
 
 The system's own list is [`policy/store.toml`](../../policy/store.toml); the
 viewer's additions are kept in the store's data folder. The official
-repository is [`tvos-repo.toml`](../../tvos-repo.toml) in this repository.
+repository is [`matte-repo.toml`](../../matte-repo.toml) in this repository.
 
 ## What is checked
 
@@ -96,6 +96,6 @@ store.
 
 Browsing makes no GitHub API call: the file and its pictures are plain
 fetches, kept with their `ETag`. The release is found through
-`https://github.com/<owner>/<repo>/releases/latest/download/tvos-package.toml`;
+`https://github.com/<owner>/<repo>/releases/latest/download/matte-package.toml`;
 only `channel = "prerelease"` uses the API (60 requests an hour without a
 token). The package itself is described in [Releasing an app](package.md).

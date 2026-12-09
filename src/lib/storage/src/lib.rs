@@ -357,7 +357,7 @@ pub struct LocalStorage(Store);
 
 impl LocalStorage {
     /// The store in `dir` (made at the first write). An app gets its own
-    /// from `tvos_app::App::local_storage`.
+    /// from `matte_app::App::local_storage`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self(Store {
             dir: dir.into(),
@@ -375,7 +375,7 @@ pub struct CacheStorage(Store);
 
 impl CacheStorage {
     /// The store in `dir` (made at the first write). An app gets its own
-    /// from `tvos_app::App::cache_storage`.
+    /// from `matte_app::App::cache_storage`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self(Store {
             dir: dir.into(),
@@ -539,7 +539,7 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tvos-storage-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("matte-storage-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
     }

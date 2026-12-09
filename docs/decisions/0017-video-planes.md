@@ -21,7 +21,7 @@ frames, 0.4 s on planes.
   modifier), listed in the frame ring's surface table. The table holds a
   reference to the pool it is for, so a new pool made at the old one's
   address can't be mistaken for it. A slot of a plane
-  ring (`tvos_media::video::Kind::Planes`) holds no pixels: the surface's
+  ring (`matte_media::video::Kind::Planes`) holds no pixels: the surface's
   index, the picture's rectangle in it, where it goes on the screen
   (letterboxed), its YCbCr matrix and range. The player keeps the frame
   referenced until the slot is free again, so the decoder never writes

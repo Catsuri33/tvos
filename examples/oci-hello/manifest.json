@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "dev.tvos.ocihello",
+  "id": "dev.matte.ocihello",
   "version": "1.0.0",
   "name": "OCI Hello",
   "entrypoint": ["/app/bin/oci-hello"],

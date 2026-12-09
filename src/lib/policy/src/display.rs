@@ -53,12 +53,12 @@ pub enum Renderer {
 }
 
 impl Renderer {
-    /// `tvos.renderer=gpu|software` on the kernel command line, which
+    /// `matte.renderer=gpu|software` on the kernel command line, which
     /// overrides the policy (to try a box with the other one).
     pub fn from_cmdline(cmdline: &str) -> Option<Self> {
         cmdline
             .split_whitespace()
-            .filter_map(|w| w.strip_prefix("tvos.renderer="))
+            .filter_map(|w| w.strip_prefix("matte.renderer="))
             .last()
             .and_then(|v| match v {
                 "gpu" => Some(Self::Gpu),

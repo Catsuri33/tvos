@@ -43,9 +43,9 @@ archive and its `.sha256` from the
 [latest release](https://github.com/RichardDorian/tvos/releases/latest), then:
 
 ```sh
-sha256sum -c tvos-*-qemu.tar.zst.sha256
-tar --zstd -xf tvos-*-qemu.tar.zst
-cd tvos-*-qemu/
+sha256sum -c matte-*-qemu.tar.zst.sha256
+tar --zstd -xf matte-*-qemu.tar.zst
+cd matte-*-qemu/
 ./run-qemu.sh
 ```
 
@@ -70,7 +70,7 @@ don't include the artwork shown above: Home has a plain background.
 The UI is drawn by the GPU with OpenGL ES wherever it can, and by the CPU
 when it can't (no driver, EGL failing): `renderer` in
 [`policy/display-modes.toml`](policy/display-modes.toml) or
-`tvos.renderer=software` on the kernel command line choose the CPU, and
+`matte.renderer=software` on the kernel command line choose the CPU, and
 Settings > Diagnostics says which draws
 ([0044](docs/decisions/0044-rendering.md)). The GPU paths have run in QEMU
 and on an Intel Meteor Lake PC; the AMD and Raspberry Pi ones haven't run
@@ -99,7 +99,7 @@ write it to a stick:
 ```sh
 lsblk                                # find the stick; check its size and name
 sudo umount /dev/sdX*                # if any of its partitions are mounted
-xz -dc tvos-*-intel.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+xz -dc matte-*-intel.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
 > [!CAUTION]
@@ -124,7 +124,7 @@ PC's boot menu, often F12, F10 or Esc.
 | **Interface** | Drawn by the GPU (Slint's FemtoVG on OpenGL ES), by the CPU where the GPU can't ([0044](docs/decisions/0044-rendering.md)); made for a D-pad at three metres; Home, Quick settings with notifications and a sleep timer ([0049](docs/decisions/0049-sleep-timer.md)), and Diagnostics showing what the TV and audio devices report |
 | **Live TV** | A guide of every channel channel providers publish, as Google TV's Live tab: what is on now, filters, favourites, channels down and time across; the focused channel playing muted in a corner; zapping, a now/next banner and a channel list over the picture; pausing live TV, rewinding and going back to live (kept in memory, or on disk by policy); On now on Home. IPTV, the first provider, reads M3U playlists (an address or a USB drive) and their XMLTV guide; MPEG-TS over HTTP and HLS (AES-128 too) play ([0034](docs/decisions/0034-live-tv.md), [docs/apps/live-tv.md](docs/apps/live-tv.md)) |
 | **Apps** | Each app its own process drawing its own UI, on the GPU when the shell does (its buffers shown as they are, no copy), with the system's player, rows on Home and links between apps; Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store come with the system, the others live in their own repositories; data kept in LocalStorage and CacheStorage, emptied when the disk runs short ([0022](docs/decisions/0022-apps.md), [0031](docs/decisions/0031-app-storage.md), [docs/apps](docs/apps/)) |
-| **App Store** | Installs, updates and removes apps from repositories: [tvos-repo.toml](tvos-repo.toml), the official one, and those the viewer adds; each app from its latest GitHub release, checked with its SHA-256 ([0028](docs/decisions/0028-app-store-repositories.md), [0029](docs/decisions/0029-app-packages.md)) |
+| **App Store** | Installs, updates and removes apps from repositories: [matte-repo.toml](matte-repo.toml), the official one, and those the viewer adds; each app from its latest GitHub release, checked with its SHA-256 ([0028](docs/decisions/0028-app-store-repositories.md), [0029](docs/decisions/0029-app-packages.md)) |
 | **Jellyfin** | From the App Store: films and shows from a Jellyfin server, played directly by the system's player and resumed where they were left ([0024](docs/decisions/0024-jellyfin.md), [DimMarr/tvos-jellyfin](https://github.com/DimMarr/tvos-jellyfin)) |
 | **Encore** | From the App Store: Spotify on the TV, made for the remote (Home, search, your library, albums, artists, playlists, podcasts, Now Playing and Up Next), or the TV as a Spotify Connect speaker, with Spotify's own Soloist player; apps can play sound they make themselves while they stay on screen ([0041](docs/decisions/0041-encore.md), [GhadiSaab/tvos-encore](https://github.com/GhadiSaab/tvos-encore)) |
 
@@ -170,7 +170,7 @@ Settings > Remotes & devices.
 
 ```mermaid
 flowchart TD
-    init["tvos-init (PID 1): starts and supervises every service"]
+    init["matte-init (PID 1): starts and supervises every service"]
     init --> shell["shell: display, input, UI"]
     init --> player["player: FFmpeg, clock, A/V sync"]
     init --> audiod["audiod: audio outputs"]
@@ -203,7 +203,7 @@ Clone with the pinned Buildroot submodule and install
 
 ```sh
 git clone --recurse-submodules https://github.com/RichardDorian/tvos.git
-cd tvos
+cd matte
 just            # list every task
 ```
 

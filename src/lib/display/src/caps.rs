@@ -3,8 +3,8 @@
 //! Settings ask the same questions.
 
 use crate::modes::{self, Mode};
-use tvos_policy::DisplayPolicy;
-use tvos_settings::{FrameRateMatching, HdrMode};
+use matte_policy::DisplayPolicy;
+use matte_settings::{FrameRateMatching, HdrMode};
 
 /// The output, as far as these questions go.
 #[derive(Debug, Clone, Copy)]

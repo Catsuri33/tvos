@@ -15,11 +15,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
-use tvos_display::kms::KmsDisplay;
-use tvos_display::Mode;
-use tvos_input::{EvdevReader, InputDevice, InputEvent};
-use tvos_policy::{DisplayPolicy, Keymap, TextMap};
-use tvos_settings::KeyboardLayout;
+use matte_display::kms::KmsDisplay;
+use matte_display::Mode;
+use matte_input::{EvdevReader, InputDevice, InputEvent};
+use matte_policy::{DisplayPolicy, Keymap, TextMap};
+use matte_settings::KeyboardLayout;
 
 enum Event {
     Input(InputEvent),
@@ -431,8 +431,8 @@ impl Kms {
         let width = self.size.get().0;
         let signal = match self.display.borrow().hdr() {
             None => 0,
-            Some(tvos_display::hdr::Eotf::Pq) => 1,
-            Some(tvos_display::hdr::Eotf::Hlg) => 2,
+            Some(matte_display::hdr::Eotf::Pq) => 1,
+            Some(matte_display::hdr::Eotf::Hlg) => 2,
         };
         let post = g.can_post();
         // Video composed by the GPU: in SDR shown as drawn, in HDR through
@@ -583,7 +583,7 @@ impl Kms {
         }
         let t = Instant::now();
         let ui = if redraw {
-            let mut subtitles = |c: &mut tvos_gl::compose::Compositor, size| {
+            let mut subtitles = |c: &mut matte_gl::compose::Compositor, size| {
                 if let Err(e) = v.gl_draw_subtitles(c, size) {
                     log::warn!("video: the GPU can't draw the subtitles: {e}");
                 }
@@ -673,7 +673,7 @@ struct KmsHost {
     /// What draws the UI, said in Settings > Diagnostics.
     renderer: String,
     /// Apps' GPU buffers imported, by run and buffer (decision 0044).
-    app_images: RefCell<Vec<(u64, u32, tvos_gl::compose::RgbaImage)>>,
+    app_images: RefCell<Vec<(u64, u32, matte_gl::compose::RgbaImage)>>,
     /// The last title's video buffers, for the next one.
     spare: RefCell<Option<crate::platform::video::Spare>>,
 }
@@ -755,7 +755,7 @@ impl Host for KmsHost {
 
     fn set_hdr(
         &self,
-        signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+        signal: Option<(matte_display::hdr::Eotf, matte_display::hdr::Mastering)>,
     ) -> Result<(), String> {
         let r = self
             .display
@@ -775,7 +775,7 @@ impl Host for KmsHost {
     fn switch_output(
         &self,
         mode: Option<Mode>,
-        hdr: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+        hdr: Option<(matte_display::hdr::Eotf, matte_display::hdr::Mastering)>,
     ) -> (Result<(), String>, Result<(), String>) {
         let (m, h) = self.display.borrow_mut().switch_output(mode, hdr);
         self.trim_post();
@@ -813,11 +813,11 @@ impl Host for KmsHost {
         let mut images = self.app_images.borrow_mut();
         if let Some(b) = import {
             use std::os::fd::AsFd;
-            let planes: Vec<tvos_gl::compose::DmabufPlane> = b
+            let planes: Vec<matte_gl::compose::DmabufPlane> = b
                 .fds
                 .iter()
                 .enumerate()
-                .map(|(i, fd)| tvos_gl::compose::DmabufPlane {
+                .map(|(i, fd)| matte_gl::compose::DmabufPlane {
                     fd: fd.as_fd(),
                     offset: b.offsets[i],
                     pitch: b.pitches[i],
@@ -939,11 +939,11 @@ fn fit_window(window: &slint::Window, (w, h): (u32, u32)) {
 }
 
 /// The GPU (FemtoVG on OpenGL ES) unless the policy, or the kernel command
-/// line (`tvos.renderer=`), says the CPU, or the GPU can't: then Slint's
+/// line (`matte.renderer=`), says the CPU, or the GPU can't: then Slint's
 /// software renderer, which draws into one RAM frame (the shadow) that
 /// keeps last frame's pixels, so only what changed is redrawn.
 fn choose_renderer(policy: &DisplayPolicy, display: &KmsDisplay) -> (Ui, String) {
-    use tvos_policy::Renderer;
+    use matte_policy::Renderer;
     let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
     let wanted = Renderer::from_cmdline(&cmdline).unwrap_or(policy.renderer);
     let software = || Ui::Software(MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer));
@@ -966,11 +966,11 @@ fn choose_renderer(policy: &DisplayPolicy, display: &KmsDisplay) -> (Ui, String)
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let policy = DisplayPolicy::load()?;
-    let card = tvos_display::kms::find_card(&policy)
+    let card = matte_display::kms::find_card(&policy)
         .ok_or("no DRM device with a connected output that display-modes.toml allows")?;
     // The user's resolution and refresh rate, saved only once they confirmed
     // the TV shows them.
-    let settings = tvos_settings::Store::open().get().clone();
+    let settings = matte_settings::Store::open().get().clone();
     let display = KmsDisplay::open(
         &card,
         &policy,

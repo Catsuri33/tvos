@@ -1,4 +1,4 @@
-# Quickstart: a sandboxed app with tvos-sdk
+# Quickstart: a sandboxed app with matte-sdk
 
 [`examples/oci-hello`](../../examples/oci-hello) is the complete app:
 an animation drawn in software, the viewer's drives listed through the
@@ -6,17 +6,17 @@ storage API, Back to leave.
 
 ```toml
 [dependencies]
-tvos-sdk = { git = "https://github.com/RichardDorian/tvos" }
+matte-sdk = { git = "https://github.com/RichardDorian/tvos" }
 ```
 
 ```rust
-use tvos_sdk::{App, Event};
+use matte_sdk::{App, Event};
 
 fn main() {
     let app = App::connect().expect("the system");
     let mut surface = app.create_surface(1280, 720).unwrap();
     let mut free = vec![true; surface.buffer_count()];
-    let mut draw = |s: &mut tvos_sdk::Surface, free: &mut Vec<bool>| {
+    let mut draw = |s: &mut matte_sdk::Surface, free: &mut Vec<bool>| {
         if let Some(i) = free.iter().position(|f| *f) {
             s.buffer_mut(i).fill(0x40); // R, G, B, A bytes, premultiplied
             free[i] = false;

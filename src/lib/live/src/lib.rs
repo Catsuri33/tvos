@@ -21,7 +21,7 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-pub use tvos_ipc::app::{ChannelRef, ChannelSource, LiveChannel, LiveStream, Programme};
+pub use matte_ipc::app::{ChannelRef, ChannelSource, LiveChannel, LiveStream, Programme};
 
 /// One provider's channels: more is refused, not cut, so it finds out.
 pub const MAX_CHANNELS: usize = 3000;
@@ -284,7 +284,7 @@ fn safe_provider(p: &str) -> Result<&str, String> {
 impl Store {
     /// `<data>/live`.
     pub fn default_dir() -> PathBuf {
-        tvos_settings::data_dir().join("live")
+        matte_settings::data_dir().join("live")
     }
 
     pub fn new(dir: impl Into<PathBuf>) -> Self {
@@ -487,7 +487,7 @@ mod tests {
     use super::*;
 
     fn store(name: &str) -> Store {
-        let dir = std::env::temp_dir().join(format!("tvos-live-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-live-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         Store::new(dir)
     }
@@ -654,9 +654,9 @@ mod tests {
 
     #[test]
     fn channel_uris() {
-        let c = r("tvos.iptv", "BBC One/HD é");
+        let c = r("matte.iptv", "BBC One/HD é");
         let u = uri(&c);
-        assert_eq!(u, "tv://channel/tvos.iptv/BBC%20One%2FHD%20%C3%A9");
+        assert_eq!(u, "tv://channel/matte.iptv/BBC%20One%2FHD%20%C3%A9");
         assert_eq!(parse_uri(&u), Some(c));
         assert_eq!(parse_uri("TV://Channel/p/x"), Some(r("p", "x")));
         assert_eq!(parse_uri("tv://channel/p"), None);

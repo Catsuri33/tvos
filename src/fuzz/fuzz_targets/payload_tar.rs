@@ -4,8 +4,8 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let limits = tvos_appstore::unpack::Limits { total_bytes: 4 << 20, entries: 256 };
+    let limits = matte_appstore::unpack::Limits { total_bytes: 4 << 20, entries: 256 };
     let mut out = Vec::new();
-    let _ = tvos_appstore::unpack::convert(data, &mut out, limits);
+    let _ = matte_appstore::unpack::convert(data, &mut out, limits);
     assert!(out.len() < 64 << 20);
 });

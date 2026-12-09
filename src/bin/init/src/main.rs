@@ -1,10 +1,10 @@
-//! tvos-init: PID 1.
+//! matte-init: PID 1.
 //!
 //! Does exactly this, in this order:
 //! 1. mounts the API filesystems and the data partition listed in the config,
 //! 2. sets the hostname, loads the board's kernel modules and makes the
 //!    device files their drivers don't (`[[module]]`, `[[node]]`),
-//! 3. starts the services listed in /etc/tvos/services.toml in file order,
+//! 3. starts the services listed in /etc/matte/services.toml in file order,
 //!    the shell first, so the UI is on screen before anything else,
 //! 4. supervises them: restarts with backoff, captures their logs,
 //! 5. answers requests on init.sock (status, restart, poweroff, reboot),
@@ -44,7 +44,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tvos_ipc::*;
+use matte_ipc::*;
 
 struct Service {
     spec: ServiceSpec,
@@ -93,11 +93,11 @@ fn signal_mask() -> libc::sigset_t {
 }
 
 fn main() {
-    tvos_ipc::logger::init("init");
+    matte_ipc::logger::init("init");
     let config_path = std::env::args()
         .skip_while(|a| a != "--config")
         .nth(1)
-        .unwrap_or_else(|| "/etc/tvos/services.toml".into());
+        .unwrap_or_else(|| "/etc/matte/services.toml".into());
 
     // Block the signals we handle synchronously, before any thread exists.
     let mask = signal_mask();
@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn shipped_config_parses() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../external/board/common/rootfs-overlay/etc/tvos/services.toml");
+            .join("../../../external/board/common/rootfs-overlay/etc/matte/services.toml");
         let text = std::fs::read_to_string(&path).unwrap();
         let cfg: Config = toml::from_str(&text).unwrap();
         assert_eq!(cfg.service[0].name, "shell", "the shell must start first");
@@ -341,7 +341,7 @@ mod tests {
     }
 
     fn temp_dir(what: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("tvos-init-{what}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-init-{what}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -381,7 +381,7 @@ mod tests {
     #[test]
     fn shipped_config_starts_the_shell_alone() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../external/board/common/rootfs-overlay/etc/tvos/services.toml");
+            .join("../../../external/board/common/rootfs-overlay/etc/matte/services.toml");
         let cfg: Config = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let plan = boot_plan(&cfg.service);
         let pos = |n: &str| cfg.service.iter().position(|s| s.name == n).unwrap();
@@ -540,17 +540,17 @@ mod tests {
     #[test]
     fn board_services_are_appended() {
         // The QEMU board's services.d adds the Wi-Fi test access point.
-        let dir = std::env::temp_dir().join(format!("tvos-init-cfg-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-init-cfg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("services.d")).unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../external/board");
         std::fs::copy(
-            root.join("common/rootfs-overlay/etc/tvos/services.toml"),
+            root.join("common/rootfs-overlay/etc/matte/services.toml"),
             dir.join("services.toml"),
         )
         .unwrap();
         std::fs::copy(
-            root.join("qemu/rootfs-overlay/etc/tvos/services.d/wifi-testbed.toml"),
+            root.join("qemu/rootfs-overlay/etc/matte/services.d/wifi-testbed.toml"),
             dir.join("services.d/wifi-testbed.toml"),
         )
         .unwrap();

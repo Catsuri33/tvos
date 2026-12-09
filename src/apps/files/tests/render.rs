@@ -11,7 +11,7 @@ fn render(name: &str, script: &str) -> PathBuf {
     std::fs::write(drive.join("Holidays.mkv"), b"x").unwrap();
     let out = dir.join(format!("{name}.png"));
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let status = Command::new(env!("CARGO_BIN_EXE_tvos-files"))
+    let status = Command::new(env!("CARGO_BIN_EXE_matte-files"))
         .args(["--headless", "--data", &dir.join("data").to_string_lossy()])
         .args([
             "--script",
@@ -21,9 +21,9 @@ fn render(name: &str, script: &str) -> PathBuf {
                 out.display()
             ),
         ])
-        .env("TVOS_POLICY_DIR", repo.join("policy"))
+        .env("MATTE_POLICY_DIR", repo.join("policy"))
         .status()
-        .expect("run tvos-files");
+        .expect("run matte-files");
     assert!(status.success());
     out
 }

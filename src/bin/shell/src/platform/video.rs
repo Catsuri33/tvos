@@ -1,7 +1,7 @@
 //! Video under the UI.
 //!
 //! While something plays, the player's frames (the ring of
-//! `tvos_media::video`) are the bottom layer and the UI is drawn over them:
+//! `matte_media::video`) are the bottom layer and the UI is drawn over them:
 //! Slint renders into a transparent overlay (it still only redraws what
 //! changed), and at each refresh the frame that is due by the media clock
 //! is written into the scanout buffer in one pass, the overlay blended over
@@ -12,7 +12,7 @@
 //!
 //! While the TV is in HDR the frames are 10-bit (XRGB2101010) in its
 //! signal, and the UI, which is SDR, is converted into it
-//! (`tvos_display::hdr::SdrInHdr`) when Slint redraws it, not for every
+//! (`matte_display::hdr::SdrInHdr`) when Slint redraws it, not for every
 //! frame: blending is then integer arithmetic.
 //!
 //! Where the GPU draws the UI, the frame is drawn under it by the GPU
@@ -39,9 +39,9 @@ use slint::platform::software_renderer::PremultipliedRgbaColor;
 use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tvos_display::hdr::{Eotf, SdrInHdr};
-use tvos_display::kms::{Dmabuf, GpuBuffer, KmsDisplay, Placement, UiPlane, VideoFb};
-use tvos_media::video::{mono_ns, Encoding, Kind, Pick, Ring, SubtitleLayer};
+use matte_display::hdr::{Eotf, SdrInHdr};
+use matte_display::kms::{Dmabuf, GpuBuffer, KmsDisplay, Placement, UiPlane, VideoFb};
+use matte_media::video::{mono_ns, Encoding, Kind, Pick, Ring, SubtitleLayer};
 
 const CLEAR: PremultipliedRgbaColor = PremultipliedRgbaColor {
     red: 0,
@@ -94,7 +94,7 @@ pub struct VideoLayer {
     /// (for table generation `gl_gen`), what the textures hold (the slot
     /// and time of the pixels, the subtitles).
     gl: bool,
-    gl_surfaces: Vec<Option<tvos_gl::compose::Surface>>,
+    gl_surfaces: Vec<Option<matte_gl::compose::Surface>>,
     gl_gen: u64,
     gl_pixels: Option<(usize, i64)>,
     gl_subs: Option<SubtitleLayer>,
@@ -267,10 +267,10 @@ impl VideoLayer {
     /// the UI): `screen` is the frame's size.
     pub fn gl_draw(
         &mut self,
-        c: &mut tvos_gl::compose::Compositor,
+        c: &mut matte_gl::compose::Compositor,
         screen: (u32, u32),
     ) -> Result<(), String> {
-        use tvos_gl::compose::{Frame, Subtitles, YuvDraw};
+        use matte_gl::compose::{Frame, Subtitles, YuvDraw};
         let Some(slot) = self.shown else {
             return Ok(());
         };
@@ -367,7 +367,7 @@ impl VideoLayer {
     /// compares with from now on.
     pub fn gl_draw_subtitles(
         &mut self,
-        c: &mut tvos_gl::compose::Compositor,
+        c: &mut matte_gl::compose::Compositor,
         screen: (u32, u32),
     ) -> Result<(), String> {
         let Some(slot) = self.shown.filter(|_| self.pidfd.is_some()) else {
@@ -380,7 +380,7 @@ impl VideoLayer {
         };
         let new = self.gl_subs != Some(l);
         self.gl_subs = Some(l);
-        let subs = tvos_gl::compose::Subtitles {
+        let subs = matte_gl::compose::Subtitles {
             pixels: self.ring.subtitle_buffer(l.buffer as usize),
             stride: self.ring.stride(),
             rows: l.rows,
@@ -398,8 +398,8 @@ impl VideoLayer {
 
     /// Surface `i` of the player's table imported for the compositor, the
     /// first time it is drawn. A new table lets go of the older ones.
-    fn gl_surface(&mut self, c: &mut tvos_gl::compose::Compositor, i: usize) -> Result<(), String> {
-        use tvos_gl::compose::DmabufPlane;
+    fn gl_surface(&mut self, c: &mut matte_gl::compose::Compositor, i: usize) -> Result<(), String> {
+        use matte_gl::compose::DmabufPlane;
         let (gen, table) = self.ring.surfaces();
         if gen != self.gl_gen {
             for s in self.gl_surfaces.drain(..).flatten() {
@@ -459,7 +459,7 @@ impl VideoLayer {
 
     /// Let go of the surfaces imported for the compositor (before the
     /// layer goes).
-    pub fn gl_release(&mut self, c: &mut tvos_gl::compose::Compositor) {
+    pub fn gl_release(&mut self, c: &mut matte_gl::compose::Compositor) {
         for s in self.gl_surfaces.drain(..).flatten() {
             c.release(s);
         }
@@ -477,7 +477,7 @@ impl VideoLayer {
         &mut self,
         disp: &mut KmsDisplay,
         i: usize,
-    ) -> Result<tvos_display::kms::Placement, String> {
+    ) -> Result<matte_display::kms::Placement, String> {
         let (gen, table) = self.ring.surfaces();
         if gen != self.table_gen {
             for f in self.imported.drain(..).flatten() {
@@ -920,7 +920,7 @@ impl ColourCache {
         }
         let pre = |c: u16| (c as u32 * a + 127) / 255;
         let [r, g, b] = self.values[i];
-        tvos_display::hdr::pack10(pre(r) as u16, pre(g) as u16, pre(b) as u16)
+        matte_display::hdr::pack10(pre(r) as u16, pre(g) as u16, pre(b) as u16)
     }
 }
 
@@ -1038,7 +1038,7 @@ mod tests {
         let w10 = cache.premultiplied10(&conv, &white);
         assert_eq!(
             w10,
-            tvos_display::hdr::pack10(
+            matte_display::hdr::pack10(
                 conv.components(255, 255, 255)[0],
                 conv.components(255, 255, 255)[1],
                 conv.components(255, 255, 255)[2]
@@ -1056,7 +1056,7 @@ mod tests {
         assert!(((h10 >> 20) as i32 - (w10 >> 20) as i32 / 2).abs() <= 2);
     }
 
-    /// `cargo test --release -p tvos-shell -- --ignored compose_4k_hdr --nocapture`
+    /// `cargo test --release -p matte-shell -- --ignored compose_4k_hdr --nocapture`
     #[test]
     #[ignore]
     fn compose_4k_hdr_with_a_panel() {
@@ -1159,7 +1159,7 @@ mod tests {
         let i = ring.acquire().unwrap();
         ring.publish_plane(
             i,
-            &tvos_media::video::PlaneFrame {
+            &matte_media::video::PlaneFrame {
                 surface: 0,
                 src: [0, 0, 4, 2],
                 dst: (0, 0, 4, 2),

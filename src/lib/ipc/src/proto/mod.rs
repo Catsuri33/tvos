@@ -1,7 +1,7 @@
 //! The message types every Matte process agrees on.
 //!
 //! One module per service; all of them are re-exported here, so every
-//! type is `tvos_ipc::<Type>` whichever service it belongs to.
+//! type is `matte_ipc::<Type>` whichever service it belongs to.
 
 mod audio;
 mod bluetooth;

@@ -1,34 +1,34 @@
 # Desktop development: the same services, observe-only, from the cargo build.
-# Run with `just run-desktop` (sets TVOS_RUN_DIR, TVOS_DATA_DIR, TVOS_POLICY_DIR,
-# TVOS_FEATURED_DIR).
+# Run with `just run-desktop` (sets MATTE_RUN_DIR, MATTE_DATA_DIR, MATTE_POLICY_DIR,
+# MATTE_FEATURED_DIR).
 
 [[service]]
 name = "shell"
-exec = ["src/target/debug/tvos-shell", "--backend", "desktop"]
+exec = ["src/target/debug/matte-shell", "--backend", "desktop"]
 ready_socket = "shell"
 
 [[service]]
 name = "netd"
-exec = ["src/target/debug/tvos-netd"]
+exec = ["src/target/debug/matte-netd"]
 
 [[service]]
 name = "devd"
-exec = ["src/target/debug/tvos-devd"]
+exec = ["src/target/debug/matte-devd"]
 
 # Observe-only: reports the PC's Bluetooth, never pairs or registers an agent.
 [[service]]
 name = "btd"
-exec = ["src/target/debug/tvos-btd"]
+exec = ["src/target/debug/matte-btd"]
 
 [[service]]
 name = "player"
-exec = ["src/target/debug/tvos-player"]
-env = { TVOS_FONT_DIR = "assets/fonts" }
+exec = ["src/target/debug/matte-player"]
+env = { MATTE_FONT_DIR = "assets/fonts" }
 
 [[service]]
 name = "audiod"
-exec = ["src/target/debug/tvos-audiod"]
+exec = ["src/target/debug/matte-audiod"]
 
 [[service]]
 name = "cecd"
-exec = ["src/target/debug/tvos-cecd"]
+exec = ["src/target/debug/matte-cecd"]

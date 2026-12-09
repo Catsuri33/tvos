@@ -1,5 +1,5 @@
 [package]
-name = "tvos-player"
+name = "matte-player"
 description = "The player service: the Video Playback API over a socket"
 version.workspace = true
 publish.workspace = true
@@ -9,5 +9,5 @@ license.workspace = true
 [dependencies]
 log.workspace = true
 libc.workspace = true
-tvos-ipc.workspace = true
-tvos-playback.workspace = true
+matte-ipc.workspace = true
+matte-playback.workspace = true

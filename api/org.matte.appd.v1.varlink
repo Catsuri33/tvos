@@ -1,0 +1,66 @@
+# appd (decision 0038): for the shell, the App Store and matte-appctl, on
+# /run/matte/appd.varlink (root and the shell's group only).
+interface org.matte.appd.v1
+
+type App (
+  id: string,
+  version: string,
+  name: string,
+  class: (sandboxed, system),
+  permissions: []string,
+  # where it came from: an OCI reference
+  source: ?string,
+  # installed versions, newest first; current is the one launched
+  versions: []string,
+  current: ?string,
+  running: bool,
+  frozen: bool
+)
+
+type Inspected (
+  manifest: string,
+  digest: string,
+  payload_size: int,
+  key_id: string
+)
+
+# What the artifact is and whether its signature verifies, without its
+# payload.
+method Inspect(reference: string) -> (app: Inspected)
+
+# Install or update from an OCI reference. With "more", progress replies
+# (downloaded bytes) come first.
+method Install(reference: string) -> (app: ?App, downloaded: ?int, total: ?int)
+
+method Uninstall(id: string) -> ()
+method ClearData(id: string) -> ()
+method Rollback(id: string) -> (version: string)
+method List() -> (apps: []App)
+
+# Start the app. The reply's fds are the listening sockets of the APIs the
+# caller (the shell) serves, in the order of apis.
+method Launch(id: string) -> (pid: int, apis: []string)
+# The app said Ready on its lifecycle socket (the shell tells appd): an
+# update's first launch passed, the version before it can go.
+method Ready(id: string) -> ()
+method Stop(id: string) -> ()
+method Suspend(id: string) -> ()
+method Resume(id: string) -> ()
+
+# Exits, with "more": id and how it ended.
+method Exits() -> (id: string, code: ?int, signal: ?int, oom: bool)
+
+# With "more": the id of each app installed, updated, rolled back or
+# uninstalled (the shell reads its apps again).
+method Changes() -> (id: string)
+
+# The keys of a repository changed (the App Store refreshed it).
+method SetRepositoryKeys(repository: string, text: string) -> ()
+
+error NoSuchApp (id: string)
+error NotVerified (reason: string)
+error InstallFailed (reason: string)
+error Running (id: string)
+error NotRunning (id: string)
+error NothingToRollBack (id: string)
+error Unsupported (reason: string)

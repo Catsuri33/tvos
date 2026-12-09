@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tvos_app::{ChannelSource, LiveChannel, LiveStream, Programme};
+use matte_app::{ChannelSource, LiveChannel, LiveStream, Programme};
 
 /// A playlist answer larger than this is refused.
 const PLAYLIST_LIMIT: u64 = 16 << 20;
@@ -18,7 +18,7 @@ const LOGO_LIMIT: u64 = 2 << 20;
 /// Logos fetched in one refresh at most (the rest come next time).
 const LOGOS_PER_REFRESH: usize = 400;
 /// The guide is kept this far ahead (what the shell keeps).
-const GUIDE_AHEAD: i64 = tvos_live::GUIDE_DAYS * 86400;
+const GUIDE_AHEAD: i64 = matte_live::GUIDE_DAYS * 86400;
 
 /// A playlist the viewer added.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -63,8 +63,8 @@ pub struct Refreshed {
     pub sources: Vec<Source>,
 }
 
-fn client() -> tvos_http::Client {
-    tvos_http::Client::new(Duration::from_secs(10), Duration::from_secs(120))
+fn client() -> matte_http::Client {
+    matte_http::Client::new(Duration::from_secs(10), Duration::from_secs(120))
 }
 
 /// A short, stable name for a URL (a logo's file).
@@ -153,7 +153,7 @@ fn logo(url: &str, dir: &Path, budget: &mut usize) -> Option<String> {
         }
     };
     // Only pictures the system reads (not SVG).
-    if tvos_picture::from_bytes(&bytes).is_err() {
+    if matte_picture::from_bytes(&bytes).is_err() {
         log::info!("logo {url}: not a picture this box reads");
         return None;
     }
@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn a_playlist_file_and_its_guide_are_published() {
-        let dir = std::env::temp_dir().join(format!("tvos-iptv-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-iptv-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("playlists")).unwrap();
         std::fs::write(

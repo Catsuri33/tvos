@@ -678,7 +678,7 @@ fn calls_replies_and_errors() {
     let (mut client, mut server) = pair();
     let t = std::thread::spawn(move || {
         let r = recv_request(&mut server).unwrap();
-        assert_eq!(r.method, "org.tvos.lifecycle.v1.OpenUrl");
+        assert_eq!(r.method, "org.matte.lifecycle.v1.OpenUrl");
         let p: lifecycle::OpenUrl = r.params().unwrap();
         assert_eq!(p.uri, "x://y");
         reply_error(
@@ -763,7 +763,7 @@ fn varlinkctl_interop() {
         eprintln!("varlinkctl isn't installed: skipped");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("tvos-api-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("matte-api-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("s.varlink");
     let _ = std::fs::remove_file(&path);

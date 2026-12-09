@@ -9,13 +9,13 @@
 //! slint::slint! { export component Main inherits Window { in property <int> n; } }
 //!
 //! fn main() {
-//!     let app = tvos_app::start().expect("started by the shell");
+//!     let app = matte_app::start().expect("started by the shell");
 //!     let ui = Main::new().unwrap();
 //!     let weak = ui.as_weak();
 //!     let handle = app.clone();
 //!     app.on_event(move |event| match event {
-//!         tvos_app::Event::Action { action: tvos_app::Action::Back, .. } => handle.close(),
-//!         tvos_app::Event::Action { action: tvos_app::Action::Ok, .. } => {
+//!         matte_app::Event::Action { action: matte_app::Action::Back, .. } => handle.close(),
+//!         matte_app::Event::Action { action: matte_app::Action::Ok, .. } => {
 //!             let ui = weak.unwrap();
 //!             ui.set_n(ui.get_n() + 1);
 //!         }
@@ -40,17 +40,17 @@ pub use platform::{headless, STAGE};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use tvos_ipc::app::*;
+use matte_ipc::app::*;
 
-pub use tvos_ipc::app::{
+pub use matte_ipc::app::{
     AppInfo, AppSource, AudioEvent, Channel, ChannelKind, ChannelRef, ChannelSource, Chapter,
     ContentItem, DisplayInfo, FeaturedDetails, InputDeviceInfo, LiveChannel, LiveStream, PlayAbout,
     PlayAudio, PlayRequest, PlaySubtitle, PlaybackProgress, PlaybackResult, PowerAction,
     Preferences, Programme, Rect, SkipRange, SystemEvent, SystemRequest, TextLayout, Tone,
     TrickplayImage, WireMode,
 };
-pub use tvos_ipc::Action;
-pub use tvos_storage::{CacheStorage, LocalStorage};
+pub use matte_ipc::Action;
+pub use matte_storage::{CacheStorage, LocalStorage};
 
 /// What happens to the app.
 #[derive(Debug, Clone, PartialEq)]
@@ -133,8 +133,8 @@ struct Inner {
     link: platform::Link,
     app_id: String,
     data_dir: PathBuf,
-    local: tvos_storage::LocalStorage,
-    cache: tvos_storage::CacheStorage,
+    local: matte_storage::LocalStorage,
+    cache: matte_storage::CacheStorage,
     preferences: RefCell<Preferences>,
     handler: RefCell<Option<Box<dyn FnMut(Event)>>>,
     script_steps: RefCell<Option<Box<dyn FnMut(&str) -> bool>>>,
@@ -162,7 +162,7 @@ pub fn start() -> Result<App, Error> {
                 .map(|n| n.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "app".into());
-    tvos_ipc::logger::init(Box::leak(exe.clone().into_boxed_str()));
+    matte_ipc::logger::init(Box::leak(exe.clone().into_boxed_str()));
     let (link, welcome) = platform::install(&exe)?;
     let data_dir = PathBuf::from(&welcome.data_dir);
     let cache_dir = cache_dir(&welcome);
@@ -170,8 +170,8 @@ pub fn start() -> Result<App, Error> {
         inner: Rc::new(Inner {
             link,
             app_id: welcome.app_id.clone(),
-            local: tvos_storage::LocalStorage::new(tvos_storage::local_dir(&data_dir)),
-            cache: tvos_storage::CacheStorage::new(cache_dir),
+            local: matte_storage::LocalStorage::new(matte_storage::local_dir(&data_dir)),
+            cache: matte_storage::CacheStorage::new(cache_dir),
             data_dir,
             preferences: RefCell::new(welcome.preferences.clone()),
             handler: RefCell::new(None),
@@ -195,7 +195,7 @@ fn cache_dir(welcome: &Welcome) -> PathBuf {
     data_dir
         .parent()
         .and_then(Path::parent)
-        .map(|data| tvos_storage::cache_dir(data, &welcome.app_id))
+        .map(|data| matte_storage::cache_dir(data, &welcome.app_id))
         .unwrap_or_else(|| data_dir.join("cache"))
 }
 
@@ -411,7 +411,7 @@ impl App {
     }
 }
 
-pub use tvos_ipc::app::TextRequest;
+pub use matte_ipc::app::TextRequest;
 
 /// Move `index` by `delta` within `0..len`: `None` at either end. The
 /// usual focus step in a list.
@@ -451,8 +451,8 @@ mod tests {
 
     #[test]
     fn the_cache_is_where_the_shell_says_else_next_to_the_data() {
-        let w = |data_dir: &str, cache_dir: &str| tvos_ipc::app::Welcome {
-            protocol: tvos_ipc::app::APP_PROTOCOL,
+        let w = |data_dir: &str, cache_dir: &str| matte_ipc::app::Welcome {
+            protocol: matte_ipc::app::APP_PROTOCOL,
             app_id: "org.example.a".into(),
             width: 1920,
             height: 1080,

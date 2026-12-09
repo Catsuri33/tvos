@@ -6,7 +6,7 @@ use super::*;
 pub(super) struct KeyboardView {
     /// The app that asked (its run), to give the text to.
     pub(super) app: Option<u64>,
-    pub(super) request: tvos_ipc::app::TextRequest,
+    pub(super) request: matte_ipc::app::TextRequest,
     pub(super) text: String,
     pub(super) symbols: bool,
     pub(super) shift: bool,
@@ -33,8 +33,8 @@ impl KeyboardView {
     /// The keys, as the app asked for them.
     pub(super) fn rows(&self) -> Vec<Vec<keyboard::Cap>> {
         match self.request.layout {
-            tvos_ipc::app::TextLayout::Text => keyboard::rows(self.page(), self.shift),
-            tvos_ipc::app::TextLayout::Address => keyboard::address_rows(self.page(), self.shift),
+            matte_ipc::app::TextLayout::Text => keyboard::rows(self.page(), self.shift),
+            matte_ipc::app::TextLayout::Address => keyboard::address_rows(self.page(), self.shift),
         }
     }
 
@@ -129,7 +129,7 @@ impl Shell {
     /// type characters type them; everything else is a remote action. Enter
     /// submits text typed on a real keyboard, but after the arrows have moved
     /// across the on-screen keys it is OK and presses the focused key.
-    pub fn input(&mut self, ev: tvos_input::InputEvent) {
+    pub fn input(&mut self, ev: matte_input::InputEvent) {
         let typing = self.nav.screen == Screen::Keyboard
             && self.nav.dialog.is_none()
             && !self.nav.quick_open

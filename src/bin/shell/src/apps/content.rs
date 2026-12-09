@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use tvos_ipc::app::{Channel, ChannelKind, ContentItem};
+use matte_ipc::app::{Channel, ChannelKind, ContentItem};
 
 /// What one app may publish: more is refused, not truncated, so the app
 /// finds out.
@@ -59,7 +59,7 @@ fn check(c: &Channel) -> Result<(), String> {
 
 impl Content {
     pub fn dir() -> PathBuf {
-        tvos_settings::data_dir().join("content")
+        matte_settings::data_dir().join("content")
     }
 
     /// Everything kept in `dir`.
@@ -185,7 +185,7 @@ impl Content {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tvos_ipc::app::FeaturedDetails;
+    use matte_ipc::app::FeaturedDetails;
 
     fn channel(id: &str, kind: ChannelKind, n: usize) -> Channel {
         Channel {
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn kept_replaced_ordered_and_removed() {
-        let dir = std::env::temp_dir().join(format!("tvos-content-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-content-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut c = Content::load(&dir);
         assert!(c
@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn refuses_what_home_cant_show() {
         let mut c = Content::default();
-        c.dir = std::env::temp_dir().join(format!("tvos-content-bad-{}", std::process::id()));
+        c.dir = std::env::temp_dir().join(format!("matte-content-bad-{}", std::process::id()));
         assert!(c
             .publish("a", channel("big", ChannelKind::Other, MAX_ITEMS + 1))
             .is_err());

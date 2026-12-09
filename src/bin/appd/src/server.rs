@@ -1,5 +1,5 @@
-//! `org.tvos.appd.v1` (decision 0039): one thread per connection, root
-//! peers only (the shell, the App Store, `tvos-appctl`).
+//! `org.matte.appd.v1` (decision 0039): one thread per connection, root
+//! peers only (the shell, the App Store, `matte-appctl`).
 
 use crate::keys::Keys;
 use crate::runner::{self, Runner};
@@ -7,11 +7,11 @@ use crate::worker::Worker;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
-use tvos_api::appd::*;
-use tvos_api::rpc::{self, Fault, Request};
-use tvos_api::{idl, service, Connection, Empty};
-use tvos_app_manifest::Api;
-use tvos_appstore::store::{Installed, Store};
+use matte_api::appd::*;
+use matte_api::rpc::{self, Fault, Request};
+use matte_api::{idl, service, Connection, Empty};
+use matte_app_manifest::Api;
+use matte_appstore::store::{Installed, Store};
 
 pub struct Appd {
     pub store: Mutex<Store>,
@@ -26,7 +26,7 @@ pub struct Appd {
     pub change_watchers: Mutex<Vec<Connection>>,
     /// Ids of system apps (decision 0037: listed, not containerized).
     pub system_apps: Vec<(String, String, String)>,
-    /// Where services listen for `org.tvos.service.v1`.
+    /// Where services listen for `org.matte.service.v1`.
     pub service_dir: std::path::PathBuf,
     pub as_root: bool,
 }
@@ -35,8 +35,8 @@ fn fault(name: &str, key: &str, value: &str) -> Fault {
     Fault::new(name, serde_json::json!({ key: value }))
 }
 
-fn store_fault(e: tvos_appstore::Error) -> Fault {
-    use tvos_appstore::Error as E;
+fn store_fault(e: matte_appstore::Error) -> Fault {
+    use matte_appstore::Error as E;
     match e {
         E::Trust(t) => fault(ERROR_NOT_VERIFIED, "reason", &t.to_string()),
         e => fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()),
@@ -47,13 +47,13 @@ impl Appd {
     fn keys_for_install(
         &self,
         reference: &str,
-    ) -> impl Fn(&str) -> Result<Vec<tvos_app_trust::PublicKey>, tvos_app_trust::Error> + '_ {
+    ) -> impl Fn(&str) -> Result<Vec<matte_app_trust::PublicKey>, matte_app_trust::Error> + '_ {
         let reference = reference.to_string();
         move |id: &str| {
             let keys = self
                 .keys
                 .lock()
-                .map_err(|_| tvos_app_trust::Error::NoKey(id.into()))?;
+                .map_err(|_| matte_app_trust::Error::NoKey(id.into()))?;
             let repo = if reference.starts_with("oci:") {
                 keys.any_listing(id)
             } else {
@@ -66,11 +66,11 @@ impl Appd {
     fn app_info(&self, store: &Store, id: &str) -> Option<App> {
         let rec = store.db.apps.get(id)?;
         let dir = store.app_dir(id).join("versions").join(&rec.current);
-        let m = std::fs::read(dir.join(tvos_appstore::store::MANIFEST))
+        let m = std::fs::read(dir.join(matte_appstore::store::MANIFEST))
             .ok()
-            .and_then(|b| tvos_app_manifest::parse(&b).ok())?;
+            .and_then(|b| matte_app_manifest::parse(&b).ok())?;
         let mut versions: Vec<String> = rec.versions.keys().cloned().collect();
-        versions.sort_by_key(|v| std::cmp::Reverse(tvos_app_manifest::parse_version(v)));
+        versions.sort_by_key(|v| std::cmp::Reverse(matte_app_manifest::parse_version(v)));
         let frozen = self.runner.is_running(id);
         Some(App {
             id: id.to_string(),
@@ -118,10 +118,10 @@ impl Appd {
     }
 
     fn inspect(&self, reference: &str) -> Result<InspectReply, Fault> {
-        let mut src = tvos_oci::open(reference, &[])
+        let mut src = matte_oci::open(reference, &[])
             .map_err(|e| fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()))?;
         let keys = self.keys_for_install(reference);
-        let h = tvos_appstore::head::fetch(src.as_mut(), &keys).map_err(store_fault)?;
+        let h = matte_appstore::head::fetch(src.as_mut(), &keys).map_err(store_fault)?;
         Ok(InspectReply {
             app: Inspected {
                 manifest: h.manifest.to_json(),
@@ -138,7 +138,7 @@ impl Appd {
         req: &Request,
         reference: &str,
     ) -> Result<InstallReply, Fault> {
-        let mut src = tvos_oci::open(reference, &[])
+        let mut src = matte_oci::open(reference, &[])
             .map_err(|e| fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()))?;
         let keys = self.keys_for_install(reference);
         let more = req.more;
@@ -228,14 +228,14 @@ impl Appd {
             store
                 .prepare_launch(id, &|i| keys.usable(repo.as_deref(), i))
                 .map_err(|e| match e {
-                    tvos_appstore::Error::State(_) => fault(ERROR_NO_SUCH_APP, "id", id),
+                    matte_appstore::Error::State(_) => fault(ERROR_NO_SUCH_APP, "id", id),
                     e => fault(ERROR_NOT_VERIFIED, "reason", &e.to_string()),
                 })?
         };
         let media = match launchable.manifest.media_access() {
-            tvos_app_manifest::Access::None => service::Media::None,
-            tvos_app_manifest::Access::Read => service::Media::Read,
-            tvos_app_manifest::Access::ReadWrite => service::Media::Readwrite,
+            matte_app_manifest::Access::None => service::Media::None,
+            matte_app_manifest::Access::Read => service::Media::Read,
+            matte_app_manifest::Access::ReadWrite => service::Media::Readwrite,
         };
         let oom_before = runner::oom_kills();
         let (launched, mut child) = self
@@ -382,7 +382,7 @@ pub fn service_of(api: Api) -> &'static str {
 
 fn id_param(req: &Request) -> Result<String, Fault> {
     let p: Id = req.params()?;
-    if !tvos_app_manifest::valid_id(&p.id) {
+    if !matte_app_manifest::valid_id(&p.id) {
         return Err(fault(ERROR_NO_SUCH_APP, "id", &p.id));
     }
     Ok(p.id)
@@ -401,7 +401,7 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
     loop {
         let req = match rpc::recv_request(&mut c) {
             Ok(r) => r,
-            Err(tvos_api::Error::Closed) => return,
+            Err(matte_api::Error::Closed) => return,
             Err(e) => {
                 log::warn!("appd client: {e}");
                 return;
@@ -428,11 +428,11 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                         return Err(fault(ERROR_RUNNING, "id", &id));
                     }
                     let mut store = appd.store.lock().map_err(|_| Fault::permission_denied())?;
-                    let err = |e: tvos_appstore::Error| match e {
-                        tvos_appstore::Error::State(_) if req.method == ROLLBACK => {
+                    let err = |e: matte_appstore::Error| match e {
+                        matte_appstore::Error::State(_) if req.method == ROLLBACK => {
                             fault(ERROR_NOTHING_TO_ROLL_BACK, "id", &id)
                         }
-                        tvos_appstore::Error::State(_) => fault(ERROR_NO_SUCH_APP, "id", &id),
+                        matte_appstore::Error::State(_) => fault(ERROR_NO_SUCH_APP, "id", &id),
                         e => fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()),
                     };
                     match req.method.as_str() {
@@ -504,7 +504,7 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                 m => return Err(Fault::method_not_found(m)),
             }
             .map_err(|e| match e {
-                tvos_api::Error::Io(e) => fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()),
+                matte_api::Error::Io(e) => fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()),
                 e => fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()),
             })
         })();

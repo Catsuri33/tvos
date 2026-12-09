@@ -251,7 +251,7 @@ mod tests {
     use std::sync::Arc;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tvos-watch-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("matte-watch-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

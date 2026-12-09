@@ -1,13 +1,13 @@
 //! Keyboard input in the desktop window and scripted actions in headless mode.
 
-use tvos_ipc::Action;
+use matte_ipc::Action;
 
 #[cfg(feature = "desktop")]
 pub fn desktop_key(
     text: &str,
     repeat: bool,
-    shortcuts: &tvos_policy::Keymap,
-) -> tvos_input::InputEvent {
+    shortcuts: &matte_policy::Keymap,
+) -> matte_input::InputEvent {
     use slint::platform::Key;
 
     let is = |k: Key| text == slint::SharedString::from(k).as_str();
@@ -43,10 +43,10 @@ pub fn desktop_key(
             ' ' => Some(Action::PlayPause),
             '+' | '=' => Some(Action::VolumeUp),
             '-' => Some(Action::VolumeDown),
-            _ => tvos_input::keyboard_shortcut(ch, shortcuts),
+            _ => matte_input::keyboard_shortcut(ch, shortcuts),
         })
     };
-    tvos_input::InputEvent {
+    matte_input::InputEvent {
         action: action.filter(|a| !repeat || a.repeats()),
         text: glyph,
         erase,
@@ -62,10 +62,10 @@ pub fn script_action(name: &str) -> Option<Action> {
 }
 
 /// Secondary maps can be edited without taking down the shell.
-pub fn load_optional_keymap(name: &str) -> tvos_policy::Keymap {
-    tvos_policy::Keymap::load(name).unwrap_or_else(|e| {
+pub fn load_optional_keymap(name: &str) -> matte_policy::Keymap {
+    matte_policy::Keymap::load(name).unwrap_or_else(|e| {
         log::warn!("input: {e}; using an empty keymap");
-        tvos_policy::Keymap::default()
+        matte_policy::Keymap::default()
     })
 }
 
@@ -75,7 +75,7 @@ mod tests {
     fn unreadable_optional_map_leaves_an_empty_map() {
         assert_eq!(
             super::load_optional_keymap("\0"),
-            tvos_policy::Keymap::default()
+            matte_policy::Keymap::default()
         );
     }
 }

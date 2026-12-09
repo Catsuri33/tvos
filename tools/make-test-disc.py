@@ -224,7 +224,7 @@ def main():
         if keep and os.path.exists(keep):
             shutil.rmtree(keep)
         build_bdmv(root)
-        build_iso(root, out, "TVOS_TEST_FILM")
+        build_iso(root, out, "MATTE_TEST_FILM")
 
 
 if __name__ == "__main__":

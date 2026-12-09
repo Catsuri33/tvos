@@ -15,8 +15,8 @@ use std::os::unix::process::CommandExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tvos_ipc::app::*;
-use tvos_ipc::Connection;
+use matte_ipc::app::*;
+use matte_ipc::Connection;
 
 /// The surface holds a 2160p frame (the stage at scale 2): its pages are
 /// only allocated as the app draws, so a 1080p app uses a quarter.
@@ -213,7 +213,7 @@ impl Running {
                 start.generation,
                 (start.width, start.height, start.scale),
                 sink,
-                std::path::Path::new(tvos_api::APPD_SOCKET),
+                std::path::Path::new(matte_api::APPD_SOCKET),
             )?;
             log::info!(
                 "apps: started {} in its sandbox (pid {pid})",
@@ -235,10 +235,10 @@ impl Running {
         let m = &app.manifest;
         let data = super::data_dir(&m.id);
         std::fs::create_dir_all(&data)?;
-        let cache = tvos_storage::cache_dir(&tvos_settings::data_dir(), &m.id);
+        let cache = matte_storage::cache_dir(&matte_settings::data_dir(), &m.id);
         std::fs::create_dir_all(&cache)?;
         let (ours, theirs) = UnixStream::pair()?;
-        let surface = memfd(&format!("tvos-app-{}", m.id), SURFACE_BYTES)?;
+        let surface = memfd(&format!("matte-app-{}", m.id), SURFACE_BYTES)?;
         let child_sock = above_four(&theirs)?;
         drop(theirs);
         let child_surface = above_four(&surface)?;
@@ -246,7 +246,7 @@ impl Running {
         let mut cmd = std::process::Command::new(super::find_exec(&m.exec));
         cmd.args(&m.args)
             .current_dir(&m.dir)
-            .env("TVOS_APP_ID", &m.id);
+            .env("MATTE_APP_ID", &m.id);
         unsafe {
             cmd.pre_exec(move || {
                 // dup2 leaves the copies without close-on-exec: the app
@@ -309,12 +309,12 @@ impl Running {
             data_dir: data.to_string_lossy().into_owned(),
             cache_dir: cache.to_string_lossy().into_owned(),
             preferences: start.preferences,
-            features: std::iter::once(tvos_ipc::app::FEATURE_AUDIO_STREAM)
+            features: std::iter::once(matte_ipc::app::FEATURE_AUDIO_STREAM)
                 .chain(
                     start
                         .render_node
                         .is_some()
-                        .then_some(tvos_ipc::app::FEATURE_GPU_SURFACE),
+                        .then_some(matte_ipc::app::FEATURE_GPU_SURFACE),
                 )
                 .map(String::from)
                 .collect(),

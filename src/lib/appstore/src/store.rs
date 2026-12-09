@@ -19,9 +19,9 @@ use crate::db::{self, AppRecord, Db, VersionRecord};
 use crate::head::{self, Head};
 use crate::{fsx, unpack, Error};
 use std::path::{Path, PathBuf};
-use tvos_app_manifest as am;
-use tvos_app_trust::{self as trust, PublicKey, SignatureArtifact};
-use tvos_oci::Source;
+use matte_app_manifest as am;
+use matte_app_trust::{self as trust, PublicKey, SignatureArtifact};
+use matte_oci::Source;
 
 pub const OCI_MANIFEST: &str = "oci-manifest.json";
 pub const SIGNATURE: &str = "cosign-signature.json";

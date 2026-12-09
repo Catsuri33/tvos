@@ -1,5 +1,5 @@
 [package]
-name = "tvos-store"
+name = "matte-store"
 description = "App Store: the system app that installs, updates and removes apps from repositories"
 version.workspace = true
 publish.workspace = true
@@ -12,21 +12,21 @@ log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-tvos-app.workspace = true
-tvos-api.workspace = true
-tvos-app-manifest.workspace = true
-tvos-picture.workspace = true
-tvos-http.workspace = true
-tvos-policy.workspace = true
-tvos-settings.workspace = true
-tvos-storage.workspace = true
+matte-app.workspace = true
+matte-api.workspace = true
+matte-app-manifest.workspace = true
+matte-picture.workspace = true
+matte-http.workspace = true
+matte-policy.workspace = true
+matte-settings.workspace = true
+matte-storage.workspace = true
 # Packages: tar.gz, checked with SHA-256 (ring is already there for TLS).
 tar.workspace = true
 flate2.workspace = true
 ring = { version = "0.17", default-features = false }
 
 [build-dependencies]
-tvos-app-build.workspace = true
+matte-app-build.workspace = true
 
 [dev-dependencies]
 png.workspace = true

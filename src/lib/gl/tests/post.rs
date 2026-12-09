@@ -1,15 +1,15 @@
 //! The final pass (decision 0044): the UI FemtoVG drew, copied and drawn
 //! into a buffer the display shows as it is. For the UI plane above video,
 //! as drawn, its transparency kept; for the TV in HDR, converted into the
-//! signal as the CPU does (`tvos_display::hdr::SdrInHdr`), over what is
+//! signal as the CPU does (`matte_display::hdr::SdrInHdr`), over what is
 //! under it. Skipped without a render node with OpenGL ES 3 and DMA-BUF
 //! import.
 
 use glow::HasContext;
 use std::os::fd::AsFd;
-use tvos_display::hdr::{Eotf, SdrInHdr};
-use tvos_gl::compose::Compositor;
-use tvos_gl::Gles;
+use matte_display::hdr::{Eotf, SdrInHdr};
+use matte_gl::compose::Compositor;
+use matte_gl::Gles;
 
 const W: u32 = 64;
 const H: u32 = 32;
@@ -39,7 +39,7 @@ fn the_final_pass_keeps_the_ui_and_converts_it_into_the_hdr_signal() {
     else {
         return eprintln!("skipped: no render node");
     };
-    let mut g = match Gles::new(node.as_fd(), tvos_gl::ARGB8888, true) {
+    let mut g = match Gles::new(node.as_fd(), matte_gl::ARGB8888, true) {
         Ok(g) => g,
         Err(e) => return eprintln!("skipped: {e}"),
     };
@@ -53,7 +53,7 @@ fn the_final_pass_keeps_the_ui_and_converts_it_into_the_hdr_signal() {
     c.grab_ui((W, H)).unwrap();
 
     // The UI plane: as drawn, rows top-down in the buffer.
-    if let Err(e) = c.begin_target((W, H), tvos_gl::ARGB8888, Vec::new, [0.0; 4]) {
+    if let Err(e) = c.begin_target((W, H), matte_gl::ARGB8888, Vec::new, [0.0; 4]) {
         return eprintln!("skipped: {e}");
     }
     c.draw_ui((W, H), 0).unwrap();
@@ -71,13 +71,13 @@ fn the_final_pass_keeps_the_ui_and_converts_it_into_the_hdr_signal() {
         );
     }
     let b = c.end_target().unwrap();
-    assert_eq!((b.width, b.height, b.fourcc), (W, H, tvos_gl::ARGB8888));
+    assert_eq!((b.width, b.height, b.fourcc), (W, H, matte_gl::ARGB8888));
     let at = |x: u32, y: u32| &px[((y * W + x) * 4) as usize..((y * W + x) * 4 + 4) as usize];
     assert_eq!(at(5, 2), &[255, 128, 64, 255], "top: the orange");
     assert_eq!(at(5, H - 2), &[128, 128, 128, 128], "bottom: half white");
     // The display has it until it gives it back; the other one is next.
     c.target_done(b.key, true);
-    c.begin_target((W, H), tvos_gl::ARGB8888, Vec::new, [0.0; 4])
+    c.begin_target((W, H), matte_gl::ARGB8888, Vec::new, [0.0; 4])
         .unwrap();
     let b2 = c.end_target().unwrap();
     assert_ne!(b2.key, b.key);
@@ -85,7 +85,7 @@ fn the_final_pass_keeps_the_ui_and_converts_it_into_the_hdr_signal() {
     assert!(c.released(b.key));
 
     // The screen in HDR (PQ, 10-bit): the UI converted over black.
-    if let Err(e) = c.begin_target((W, H), tvos_gl::ARGB2101010, Vec::new, [0.0, 0.0, 0.0, 1.0]) {
+    if let Err(e) = c.begin_target((W, H), matte_gl::ARGB2101010, Vec::new, [0.0, 0.0, 0.0, 1.0]) {
         return eprintln!("skipped: {e}");
     }
     c.draw_ui((W, H), 1).unwrap();
@@ -103,7 +103,7 @@ fn the_final_pass_keeps_the_ui_and_converts_it_into_the_hdr_signal() {
         );
     }
     let b = c.end_target().unwrap();
-    assert_eq!(b.fourcc, tvos_gl::ARGB2101010);
+    assert_eq!(b.fourcc, matte_gl::ARGB2101010);
     let rgb = |p: u32| [p & 0x3ff, (p >> 10) & 0x3ff, (p >> 20) & 0x3ff];
     let pq = SdrInHdr::new(Eotf::Pq);
     let close = |got: [u32; 3], want: [u16; 3], what: &str| {
@@ -133,9 +133,9 @@ fn the_final_pass_keeps_the_ui_and_converts_it_into_the_hdr_signal() {
         .flat_map(|y| std::iter::repeat_n(if y < H / 2 { top } else { bottom }, W as usize))
         .collect();
     let bytes = unsafe { std::slice::from_raw_parts(frame.as_ptr() as *const u8, frame.len() * 4) };
-    c.begin_target((W, H), tvos_gl::ARGB2101010, Vec::new, [0.0, 0.0, 0.0, 1.0])
+    c.begin_target((W, H), matte_gl::ARGB2101010, Vec::new, [0.0, 0.0, 0.0, 1.0])
         .unwrap();
-    let picture = tvos_gl::compose::Frame::Bgrx {
+    let picture = matte_gl::compose::Frame::Bgrx {
         size: (W, H),
         stride: W as usize * 4,
         pixels: bytes,

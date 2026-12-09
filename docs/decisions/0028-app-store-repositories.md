@@ -1,8 +1,8 @@
 # 0028: The app store and its repositories
 
-**Decision.** Matte gets a system app, the App Store (`tvos.store`), that
+**Decision.** Matte gets a system app, the App Store (`matte.store`), that
 installs apps from *repositories*. A repository is one static TOML file,
-`tvos-repo.toml`, that lists apps; each app points to a GitHub repository
+`matte-repo.toml`, that lists apps; each app points to a GitHub repository
 and is installed from that repository's latest release. This decision is
 the repository file. The package inside a release (format, checksums,
 architectures, installing, updating, removing) is the next one.
@@ -23,7 +23,7 @@ a higher one refuses the repository and says why, the way an app of
 another protocol version is refused (decision 0022).
 
 **Adding one is typing little.** On a TV, typing costs. `owner/repo` is
-the main path and means `tvos-repo.toml` at the root of that repository's
+the main path and means `matte-repo.toml` at the root of that repository's
 default branch (`owner/repo@ref` for a branch or tag); a full `https` URL
 works for any host. Only `github:` app sources exist for now; the
 `source` syntax leaves room for other forges.
@@ -37,15 +37,15 @@ spend quickly. So:
   (offline browsing, conditional refreshes).
 - The latest release is found without the API, through GitHub's redirect
   `https://github.com/<owner>/<repo>/releases/latest/download/<asset>`,
-  for a fixed-name package manifest asset (`tvos-package.toml`, the
+  for a fixed-name package manifest asset (`matte-package.toml`, the
   package decision's to settle).
 - Only the `prerelease` channel needs the API, because `releases/latest`
   skips prereleases: one call for each app that asks for it.
 
 **Where they are kept.** `policy/store.toml` lists the repositories the
 system ships with (read-only root). The ones the viewer adds are stored in
-`/data/app-data/tvos.store/`, as the store is an app like another and they
-change at run time. The official repository is `tvos-repo.toml` at the root
+`/data/app-data/matte.store/`, as the store is an app like another and they
+change at run time. The official repository is `matte-repo.toml` at the root
 of this repository.
 
 **Rules.**

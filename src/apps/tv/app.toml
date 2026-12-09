@@ -1,9 +1,9 @@
 # Live TV: a system app (decision 0022) that shows what is on the channels
 # channel providers publish, and plays them (decision 0034).
-id = "tvos.tv"
+id = "matte.tv"
 name = "Live TV"
 version = "0.2.0"
-exec = "tvos-tv"
+exec = "matte-tv"
 color = "#B8432F"
 mono = "TV"
 banner = "banner.png"

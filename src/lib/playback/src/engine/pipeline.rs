@@ -2,7 +2,7 @@
 //! or several sources put together by the consumer
 //! (`PlayerInput::Custom`), on one timeline.
 //!
-//! A `Pipeline` has the methods of a `tvos_av::Media` that the decode loop
+//! A `Pipeline` has the methods of a `matte_av::Media` that the decode loop
 //! uses, so the loop doesn't know which it has. A container is one `Media`
 //! and everything goes to it. A custom input is up to two: the video source
 //! (which also draws the subtitles) and the source of the audio track in
@@ -18,7 +18,7 @@
 //! by the caller beforehand (`select_audio`).
 
 use super::*;
-use tvos_av::{Info, OpenOptions, SubtitleOptions, Track as AvTrack};
+use matte_av::{Info, OpenOptions, SubtitleOptions, Track as AvTrack};
 
 /// Raw video can only seek by starting over from its first frame. A target
 /// at most this far behind where it was read to (a track switch: the
@@ -501,7 +501,7 @@ impl Pipeline {
         };
         let shown = self.parts[v].media.selected().1;
         let gone = shown.is_some_and(|id| {
-            id >= tvos_av::EXTERNAL
+            id >= matte_av::EXTERNAL
                 && !c
                     .subs
                     .iter()
@@ -707,7 +707,7 @@ impl Pipeline {
         }
     }
 
-    pub(super) fn set_tone_mapping(&mut self, t: tvos_av::ToneMapping) {
+    pub(super) fn set_tone_mapping(&mut self, t: matte_av::ToneMapping) {
         if let Some(m) = self.v() {
             m.set_tone_mapping(t);
         }
@@ -719,30 +719,30 @@ impl Pipeline {
         }
     }
 
-    pub(super) fn set_subtitle_style(&mut self, s: &tvos_av::SubtitleStyle) {
+    pub(super) fn set_subtitle_style(&mut self, s: &matte_av::SubtitleStyle) {
         if let Some(m) = self.v() {
             m.set_subtitle_style(s);
         }
     }
 
     /// The frame converted into `dst`; Some: left in Y'CbCr for the shell
-    /// to tone-map (see [`tvos_av::Media::video_for_shell`]).
+    /// to tone-map (see [`matte_av::Media::video_for_shell`]).
     pub(super) fn video(
         &mut self,
         dst: &mut [u8],
         stride: usize,
-    ) -> Result<Option<tvos_av::ShellPixels>, String> {
+    ) -> Result<Option<matte_av::ShellPixels>, String> {
         self.v().ok_or("no video")?.video_for_shell(dst, stride)
     }
 
     pub(super) fn video_plane(
         &mut self,
         hold: usize,
-    ) -> Result<Result<tvos_av::PlaneFrame, String>, String> {
+    ) -> Result<Result<matte_av::PlaneFrame, String>, String> {
         self.v().ok_or("no video")?.video_plane(hold)
     }
 
-    pub(super) fn plane_surfaces(&mut self) -> (Vec<tvos_av::Surface>, u64) {
+    pub(super) fn plane_surfaces(&mut self) -> (Vec<matte_av::Surface>, u64) {
         self.v().map_or((vec![], 0), |m| m.plane_surfaces())
     }
 
@@ -897,7 +897,7 @@ fn fetch(source: &SourceSpec, closed: &Cancel) -> Result<Vec<u8>, String> {
 /// Bytes in memory, read as a source.
 struct Bytes(std::io::Cursor<Vec<u8>>);
 
-impl tvos_av::Source for Bytes {
+impl matte_av::Source for Bytes {
     fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
         std::io::Read::read(&mut self.0, buf).map_err(|e| e.to_string())
     }
@@ -923,7 +923,7 @@ mod tests {
     /// A file made by the ffmpeg CLI (`args` between the inputs and the
     /// output). None without it.
     fn make(name: &str, args: &[&str]) -> Option<String> {
-        let dir = std::env::temp_dir().join(format!("tvos-pipeline-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-pipeline-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path: PathBuf = dir.join(name);
         let ok = std::process::Command::new("ffmpeg")
@@ -939,7 +939,7 @@ mod tests {
     }
 
     fn srt(name: &str, text: &str) -> String {
-        let dir = std::env::temp_dir().join(format!("tvos-pipeline-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-pipeline-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         std::fs::write(
@@ -1249,7 +1249,7 @@ mod tests {
     /// sound, plays what comes, and ends when the app closes the pipe.
     #[test]
     fn an_apps_audio_stream_plays_from_a_pipe() {
-        let dir = std::env::temp_dir().join(format!("tvos-pipeline-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-pipeline-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("stream.wav");
         let _ = std::fs::remove_file(&path);
@@ -1485,7 +1485,7 @@ mod tests {
     fn subtitle_sources_are_capped() {
         let Some((v, a1, a2)) = clips() else { return };
         let big =
-            std::env::temp_dir().join(format!("tvos-pipeline-big-{}.srt", std::process::id()));
+            std::env::temp_dir().join(format!("matte-pipeline-big-{}.srt", std::process::id()));
         let f = std::fs::File::create(&big).unwrap();
         f.set_len(SUBTITLE_MAX_BYTES + 1).unwrap();
         let p = Pipeline::custom(

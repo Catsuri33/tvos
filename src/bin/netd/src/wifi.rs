@@ -27,13 +27,13 @@
 use crate::{links, Shared};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
-use tvos_dbus::{bus_owner, prop, Follower, Objects, Props, SystemBus};
-use tvos_ipc::*;
+use matte_dbus::{bus_owner, prop, Follower, Objects, Props, SystemBus};
+use matte_ipc::*;
 use zbus::blocking::Connection;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 
 const IWD: &str = "net.connman.iwd";
-const AGENT_PATH: &str = "/tvos/netd/agent";
+const AGENT_PATH: &str = "/matte/netd/agent";
 
 /// Passwords for connection attempts in progress, by network object path.
 type Pending = Arc<Mutex<HashMap<String, String>>>;
@@ -282,7 +282,7 @@ pub fn run(shared: Shared) {
     let mut joined: Option<(String, String)> = None;
     let mut announced = false;
     let mut in_range: Vec<String> = Vec::new();
-    let mut settings = tvos_settings::Reader::watched(wake);
+    let mut settings = matte_settings::Reader::watched(wake);
     IWD_OBJECTS.get_or_init(|| Follower::start(&ctl.bus, IWD, "/", wake));
     loop {
         let conn = ctl.bus.wait();

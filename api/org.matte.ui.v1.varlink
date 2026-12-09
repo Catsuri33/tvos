@@ -1,0 +1,73 @@
+# Drawing and input for a sandboxed app (decision 0039, plan section 4.5):
+# served by the shell on /run/matte/ui.sock.
+#
+# Buffers are memfds the app creates, sizes and seals with F_SEAL_SHRINK
+# and F_SEAL_GROW, then sends once with AttachBuffer (the fd travels with
+# the call, SCM_RIGHTS; buffer_fd is its index among the call's fds,
+# always 0). Each frame is a Commit naming the buffer and what changed.
+interface org.matte.ui.v1
+
+type Rect (x: int, y: int, w: int, h: int)
+
+type Event (
+  # frame: draw the next frame now (paced to the display);
+  # released: the shell no longer reads buffer_index;
+  # action: the viewer pressed something (up, down, left, right, ok,
+  #   back, play_pause, ...);
+  # text: what the viewer typed in the system keyboard;
+  # visible: covered or uncovered by the system (player, keyboard);
+  # resize: the stage's size in pixels changed.
+  kind: (frame, released, action, text, visible, resize),
+  surface: ?int,
+  buffer_index: ?int,
+  action: ?string,
+  text: ?string,
+  visible: ?bool,
+  width: ?int,
+  height: ?int
+)
+
+# A surface. width x height at most 3840x2160; smaller ones are scaled to
+# the screen. format: "rgba8888-premultiplied" only: bytes R, G, B, A in
+# memory, alpha premultiplied (what Slint's software renderer draws and the
+# shell composes, so frames are copied, never converted).
+method CreateSurface(width: int, height: int, format: string, scale_hint: float) -> (surface: int)
+
+# Give the shell one buffer of the surface (at most 3). The memfd is the
+# call's fd at buffer_fd. stride is in bytes, a multiple of 4, at least
+# width * 4; offset + stride * height must fit in it.
+method AttachBuffer(surface: int, buffer_index: int, buffer_fd: int, offset: int, stride: int, width: int, height: int) -> ()
+
+# Show buffer_index; damage lists what changed (empty: everything).
+# The app doesn't touch the buffer until a released event for it.
+method Commit(surface: int, buffer_index: int, damage: []Rect) -> ()
+
+# Ask the system keyboard for text; the answer is a text event. secret:
+# hidden and never logged. subtitle: under the title (what it is for).
+# initial: the field's text when it opens. min_length: fewer can't be
+# submitted. done_label: the key that submits ("Done" without). layout:
+# address puts . : / _ next to the letters (a server's address).
+method RequestText(
+  title: string,
+  max_length: int,
+  secret: bool,
+  subtitle: ?string,
+  initial: ?string,
+  min_length: ?int,
+  done_label: ?string,
+  layout: ?(text, address)
+) -> ()
+
+# Events: call with "more", once.
+method Events() -> (event: Event)
+
+error TooLarge (max_width: int, max_height: int)
+error BadFormat (format: string)
+error NoSuchSurface (surface: int)
+error NoSuchBuffer (buffer_index: int)
+error TooManyBuffers (max: int)
+# The fd is not a memfd, isn't sealed against shrinking and growing, or is
+# too small for offset + stride * height.
+error BadBuffer (reason: string)
+error Busy ()
+error AlreadyListening ()

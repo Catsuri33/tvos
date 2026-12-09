@@ -5,8 +5,8 @@
 
 use glow::HasContext;
 use std::os::fd::AsFd;
-use tvos_gl::compose::{Compositor, DmabufPlane};
-use tvos_gl::Gles;
+use matte_gl::compose::{Compositor, DmabufPlane};
+use matte_gl::Gles;
 
 fn node() -> Option<std::fs::File> {
     std::fs::OpenOptions::new()
@@ -24,7 +24,7 @@ fn a_buffer_drawn_by_one_context_is_read_by_another() {
     };
     let (w, h) = (96u32, 54u32);
     // The app: a frame cleared to a colour, swapped, its buffer exported.
-    let mut app = match Gles::new(a.as_fd(), tvos_gl::ARGB8888, true) {
+    let mut app = match Gles::new(a.as_fd(), matte_gl::ARGB8888, true) {
         Ok(g) => g,
         Err(e) => return eprintln!("skipped: {e}"),
     };
@@ -41,7 +41,7 @@ fn a_buffer_drawn_by_one_context_is_read_by_another() {
 
     // The shell: the buffer imported as a texture, read through a
     // framebuffer.
-    let mut shell = Gles::new(b.as_fd(), tvos_gl::ARGB8888, true).unwrap();
+    let mut shell = Gles::new(b.as_fd(), matte_gl::ARGB8888, true).unwrap();
     shell.create_surface((16, 16), &[], false).unwrap();
     let mut c = match Compositor::new(&shell) {
         Ok(c) => c,

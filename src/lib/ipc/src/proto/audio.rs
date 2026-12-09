@@ -37,7 +37,7 @@ pub enum VolumeMethod {
 pub struct AudioOutput {
     /// Who the device is, stable across ports and reboots ("hdmi:<EDID
     /// maker+product>:<name>", "usb:<vid:pid>:<name>"): the key of its
-    /// settings (`tvos_settings::Settings::audio_devices`).
+    /// settings (`matte_settings::Settings::audio_devices`).
     pub id: String,
     pub name: String,
     pub kind: OutputKind,

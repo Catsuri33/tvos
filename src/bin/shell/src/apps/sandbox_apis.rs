@@ -1,4 +1,4 @@
-//! `org.tvos.player.v1`, `org.tvos.content.v1` and `org.tvos.notify.v1`
+//! `org.matte.player.v1`, `org.matte.content.v1` and `org.matte.notify.v1`
 //! for sandboxed apps (decision 0040): what an app of the old protocol
 //! asks with `Play`, `Publish`, `Unpublish` and `Notify`, checked and
 //! turned into the same requests, so the rest of the shell doesn't know
@@ -13,17 +13,17 @@
 //! are http or https: a `file://` would have the player read the box's
 //! files for the app.
 
+use matte_api::rpc::Fault;
+use matte_api::{content, player};
+use matte_ipc::app::{
+    Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, PlayAbout, PlayAudio, PlayRequest,
+    PlaySubtitle, SkipRange, TrickplayImage,
+};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::io::Read;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use tvos_api::rpc::Fault;
-use tvos_api::{content, player};
-use tvos_ipc::app::{
-    Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, PlayAbout, PlayAudio, PlayRequest,
-    PlaySubtitle, SkipRange, TrickplayImage,
-};
 
 /// The largest picture copied.
 pub const MAX_PICTURE_BYTES: u64 = 4 * 1024 * 1024;
@@ -31,7 +31,7 @@ const MAX_TEXT: usize = 500;
 
 /// Where the shell keeps the pictures it copied for app `id`.
 pub fn pictures_dir(id: &str) -> PathBuf {
-    tvos_settings::data_dir().join("app-pictures").join(id)
+    matte_settings::data_dir().join("app-pictures").join(id)
 }
 
 /// Copies an app's pictures out of its folders, once per path per call.
@@ -451,7 +451,7 @@ mod tests {
 
     fn setup(name: &str) -> (PathBuf, PathBuf) {
         let base =
-            std::env::temp_dir().join(format!("tvos-shell-pics-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("matte-shell-pics-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let app = base.join("app");
         for d in ["data/posters", "cache"] {

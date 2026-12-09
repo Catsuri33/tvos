@@ -8,8 +8,8 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tvos_policy::CachePolicy;
-use tvos_storage::Limits;
+use matte_policy::CachePolicy;
+use matte_storage::Limits;
 
 const MIB: u64 = 1 << 20;
 
@@ -34,7 +34,7 @@ pub fn start(policy: CachePolicy) {
     let spawned = std::thread::Builder::new()
         .name("app-cache".into())
         .spawn(move || {
-            let data = tvos_settings::data_dir();
+            let data = matte_settings::data_dir();
             loop {
                 trim_once(&data, &limits);
                 std::thread::sleep(every);
@@ -47,14 +47,14 @@ pub fn start(policy: CachePolicy) {
 
 /// Look once: trim if needed. What was taken away, in entries.
 pub fn trim_once(data: &Path, limits: &Limits) -> usize {
-    let free = match tvos_storage::free_bytes(data) {
+    let free = match matte_storage::free_bytes(data) {
         Ok(f) => f,
         Err(e) => {
             log::warn!("apps: caches: {}: {e}", data.display());
             return 0;
         }
     };
-    let t = tvos_storage::trim(&tvos_storage::cache_root(data), free, limits);
+    let t = matte_storage::trim(&matte_storage::cache_root(data), free, limits);
     if t.entries > 0 {
         log::info!(
             "apps: caches: {} values taken away ({} MiB) with {} MiB free",
@@ -72,12 +72,12 @@ mod tests {
 
     #[test]
     fn an_app_past_its_share_loses_its_oldest() {
-        let data = std::env::temp_dir().join(format!("tvos-shell-cache-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("matte-shell-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let cache =
-            tvos_storage::CacheStorage::new(tvos_storage::cache_dir(&data, "org.example.a"));
+            matte_storage::CacheStorage::new(matte_storage::cache_dir(&data, "org.example.a"));
         let local =
-            tvos_storage::LocalStorage::new(data.join("app-data/org.example.a/local-storage"));
+            matte_storage::LocalStorage::new(data.join("app-data/org.example.a/local-storage"));
         cache.set("old", vec![0u8; 2 * MIB as usize]).unwrap();
         cache.set("new", vec![0u8; MIB as usize]).unwrap();
         local.set("token", vec![0u8; 4 * MIB as usize]).unwrap();

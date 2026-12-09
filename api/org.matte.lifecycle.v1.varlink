@@ -1,0 +1,32 @@
+# The life of a sandboxed app (decision 0039): served by the shell on
+# /run/matte/lifecycle.sock inside the app's container.
+#
+# The app calls Ready once it can draw, and keeps one Events call open
+# (with "more") to learn when it is suspended, resumed or asked to stop.
+interface org.matte.lifecycle.v1
+
+type Event (
+  # suspend: the app is about to be frozen (it has 500 ms);
+  # resume: it was thawed; stop: it must save and exit (it has
+  # stop_timeout_ms); open: the viewer opened a link it handles.
+  kind: (suspend, resume, stop, open),
+  uri: ?string
+)
+
+# The app is ready: its first frame is coming. An update's first launch
+# must call it within 15 s or the update is rolled back (decision 0038).
+method Ready() -> ()
+
+# Events, as they happen. Call with "more"; one such call per app.
+method Events() -> (event: Event)
+
+# Leave: same as Back on the app's first screen.
+method RequestQuit() -> ()
+
+# Open a link with whichever app handles it (the system decides, as for
+# Home's cards). The app never learns which app that is.
+method OpenUrl(uri: string) -> ()
+
+error NoHandler (uri: string)
+error AlreadyListening ()
+error InvalidUri (uri: string)

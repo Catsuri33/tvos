@@ -29,7 +29,7 @@ every launch.
 
 Unknown keys and unknown permissions are refused. Permissions in v1:
 `network`, `storage.shared.media:ro`, `storage.shared.media:rw`. Check a
-manifest before publishing with `tvos-appctl pack` (it refuses what a box
+manifest before publishing with `matte-appctl pack` (it refuses what a box
 would).
 
 ## 2. The payload
@@ -50,10 +50,10 @@ tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C payload -cf - 
 
 ```sh
 oras push ghcr.io/example/player:1.4.2 \
-  --artifact-type application/vnd.tvos.app.v1 \
-  --config manifest.json:application/vnd.tvos.app.config.v1+json \
-  payload.tar.zst:application/vnd.tvos.app.payload.v1.tar+zstd \
-  banner.png:application/vnd.tvos.app.banner.v1+png
+  --artifact-type application/vnd.matte.app.v1 \
+  --config manifest.json:application/vnd.matte.app.config.v1+json \
+  payload.tar.zst:application/vnd.matte.app.payload.v1.tar+zstd \
+  banner.png:application/vnd.matte.app.banner.v1+png
 ```
 
 `banner.png` is optional: Home's tile, a 16:9 PNG (1 MiB at most; 640x360
@@ -86,7 +86,7 @@ oras tag ghcr.io/example/player:1.4.2 latest
 
 ## 5. List it with its key
 
-The repository file (`tvos-repo.toml`, format 2), with the store's
+The repository file (`matte-repo.toml`, format 2), with the store's
 fields ([The repository](repository.md)):
 
 ```toml
@@ -113,7 +113,7 @@ released again).
 ## Checking
 
 ```sh
-tvos-appctl inspect ghcr.io/example/player:1.4.2 --repo tvos-repo.toml
+matte-appctl inspect ghcr.io/example/player:1.4.2 --repo matte-repo.toml
 ```
 
 fetches the manifest, the signature and the config blob (never the
@@ -123,7 +123,7 @@ and `cosign` against a local registry.
 
 ## During development
 
-`tvos-appctl keygen <dir>` and `tvos-appctl pack ... --key <dir>/key.pem`
+`matte-appctl keygen <dir>` and `matte-appctl pack ... --key <dir>/key.pem`
 make the same artifact (cosign's simple signing, a P-256 key) into an OCI
-layout, installable with `tvos-appctl install oci:<dir>:<tag> --repo
+layout, installable with `matte-appctl install oci:<dir>:<tag> --repo
 <file>`. `tools/make-oci-sample.sh` does it for `examples/oci-hello`.

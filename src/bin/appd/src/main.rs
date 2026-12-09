@@ -1,11 +1,11 @@
-//! `tvos-appd`: installs, checks and runs sandboxed OCI apps (decisions
+//! `matte-appd`: installs, checks and runs sandboxed OCI apps (decisions
 //! 0035 to 0039). A service of `services.toml`, root.
 //!
 //! ```text
-//! tvos-appd [--root /data/appd] [--run /run/appd] [--socket /run/tvos/appd.varlink]
-//!           [--service-dir /run/tvos] [--crun /usr/bin/crun] [--mkfs /usr/bin/mkfs.erofs]
-//!           [--system-apps /usr/share/tvos/apps] [--unprivileged]
-//! tvos-appd --unpack <mkfs.erofs>        (the unpack worker, started by appd)
+//! matte-appd [--root /data/appd] [--run /run/appd] [--socket /run/matte/appd.varlink]
+//!           [--service-dir /run/matte] [--crun /usr/bin/crun] [--mkfs /usr/bin/mkfs.erofs]
+//!           [--system-apps /usr/share/matte/apps] [--unprivileged]
+//! matte-appd --unpack <mkfs.erofs>        (the unpack worker, started by appd)
 //! ```
 
 mod keys;
@@ -32,11 +32,11 @@ fn args() -> Args {
     let mut a = Args {
         root: "/data/appd".into(),
         run: "/run/appd".into(),
-        socket: tvos_api::APPD_SOCKET.into(),
-        service_dir: "/run/tvos".into(),
+        socket: matte_api::APPD_SOCKET.into(),
+        service_dir: "/run/matte".into(),
         crun: "/usr/bin/crun".into(),
         mkfs: "/usr/bin/mkfs.erofs".into(),
-        system_apps: "/usr/share/tvos/apps".into(),
+        system_apps: "/usr/share/matte/apps".into(),
         unprivileged: false,
     };
     let v: Vec<String> = std::env::args().skip(1).collect();
@@ -53,7 +53,7 @@ fn args() -> Args {
             "--system-apps" => a.system_apps = val(),
             "--unprivileged" => a.unprivileged = true,
             other => {
-                eprintln!("tvos-appd: unknown argument {other}");
+                eprintln!("matte-appd: unknown argument {other}");
                 std::process::exit(2);
             }
         }
@@ -84,7 +84,7 @@ fn system_apps(dir: &std::path::Path) -> Vec<(String, String, String)> {
     out
 }
 
-/// cgroup v2 for the apps (decision 0037): `/tvos/apps`, its controllers
+/// cgroup v2 for the apps (decision 0037): `/matte/apps`, its controllers
 /// enabled down to it.
 fn prepare_cgroups() {
     let root = PathBuf::from("/sys/fs/cgroup");
@@ -92,8 +92,8 @@ fn prepare_cgroups() {
         log::error!("no cgroup v2 at /sys/fs/cgroup: sandboxed apps can't run");
         return;
     }
-    let _ = std::fs::create_dir_all(root.join("tvos/apps"));
-    for dir in [root.clone(), root.join("tvos"), root.join("tvos/apps")] {
+    let _ = std::fs::create_dir_all(root.join("matte/apps"));
+    for dir in [root.clone(), root.join("matte"), root.join("matte/apps")] {
         for c in ["+memory", "+pids", "+cpu"] {
             if let Err(e) = std::fs::write(dir.join("cgroup.subtree_control"), c) {
                 log::warn!("{}: {c}: {e}", dir.display());
@@ -107,24 +107,24 @@ fn main() {
     if raw.get(1).map(String::as_str) == Some("--unpack") {
         worker::main(raw.get(2).map(String::as_str).unwrap_or("mkfs.erofs"));
     }
-    tvos_ipc::logger::init("appd");
+    matte_ipc::logger::init("appd");
     let a = args();
     let as_root = !a.unprivileged;
     if as_root {
         prepare_cgroups();
-        let abi = tvos_sandbox::landlock::abi();
-        if abi < tvos_sandbox::landlock::SCOPE_ABI {
+        let abi = matte_sandbox::landlock::abi();
+        if abi < matte_sandbox::landlock::SCOPE_ABI {
             log::warn!("Landlock ABI {abi}: abstract sockets and signals are not scoped per app");
         }
     }
     let system = system_apps(&a.system_apps);
-    let policy = tvos_appstore::store::Policy {
+    let policy = matte_appstore::store::Policy {
         require_verity: as_root,
         as_root,
         reserved_ids: system.iter().map(|s| s.0.clone()).collect(),
         ..Default::default()
     };
-    let store = match tvos_appstore::store::Store::open(&a.root, policy) {
+    let store = match matte_appstore::store::Store::open(&a.root, policy) {
         Ok(s) => s,
         Err(e) => {
             log::error!("{}: {e}", a.root.display());
@@ -141,13 +141,13 @@ fn main() {
             run_root: a.run.clone(),
             // init's choice: this boot's /data/log directory on a
             // development build, so a failed app can be read off the stick.
-            log_dir: std::env::var_os("TVOS_LOG_DIR")
+            log_dir: std::env::var_os("MATTE_LOG_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/run/log")),
             running: Mutex::new(Default::default()),
         }),
         worker: worker::Worker {
-            exe: std::env::current_exe().unwrap_or_else(|_| "/usr/bin/tvos-appd".into()),
+            exe: std::env::current_exe().unwrap_or_else(|_| "/usr/bin/matte-appd".into()),
             mkfs: a.mkfs.clone(),
             as_root,
         },

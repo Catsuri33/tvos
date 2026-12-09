@@ -2,10 +2,10 @@
 //! (docs/apps/manifest.md).
 //!
 //! ```toml
-//! id = "tvos.files"
+//! id = "matte.files"
 //! name = "Files"
 //! version = "0.1.0"
-//! exec = "tvos-files"
+//! exec = "matte-files"
 //! color = "#1E7A50"
 //! banner = "banner.png"
 //! icon = "icon.png"
@@ -209,10 +209,10 @@ mod tests {
     use super::*;
 
     const FILES: &str = r##"
-id = "tvos.files"
+id = "matte.files"
 name = "Files"
 version = "0.1.0"
-exec = "tvos-files"
+exec = "matte-files"
 color = "#1E7A50"
 mono = "Fi"
 banner = "banner.png"
@@ -222,12 +222,12 @@ handles = ["file"]
 
     #[test]
     fn a_system_app() {
-        let m = parse(Path::new("/usr/share/tvos/apps/files"), FILES).unwrap();
-        assert_eq!(m.id, "tvos.files");
-        assert_eq!(m.exec, Path::new("tvos-files"), "looked up in PATH");
+        let m = parse(Path::new("/usr/share/matte/apps/files"), FILES).unwrap();
+        assert_eq!(m.id, "matte.files");
+        assert_eq!(m.exec, Path::new("matte-files"), "looked up in PATH");
         assert_eq!(m.color, 0x1E7A50);
         assert_eq!(m.handles, vec![Pattern::parse("file").unwrap()]);
-        let dir = Path::new("/usr/share/tvos/apps/files");
+        let dir = Path::new("/usr/share/matte/apps/files");
         assert_eq!(m.banner, dir.join("banner.png"));
         assert_eq!(m.icon, dir.join("icon.png"));
     }
@@ -271,12 +271,12 @@ icon_file = "tile.png"
     #[test]
     fn an_installed_app_runs_from_its_folder() {
         let text = FILES
-            .replace("exec = \"tvos-files\"", "exec = \"bin/player\"")
-            .replace("tvos.files", "org.example.player");
+            .replace("exec = \"matte-files\"", "exec = \"bin/player\"")
+            .replace("matte.files", "org.example.player");
         let m = parse(Path::new("/data/apps/player"), &text).unwrap();
         assert_eq!(m.exec, Path::new("/data/apps/player/bin/player"));
         for bad in ["/usr/bin/sh", "../other/bin", "bin/../../x"] {
-            let text = FILES.replace("tvos-files", bad);
+            let text = FILES.replace("matte-files", bad);
             assert!(
                 parse(Path::new("/data/apps/player"), &text).is_err(),
                 "{bad}"
@@ -288,7 +288,7 @@ icon_file = "tile.png"
     fn refuses_what_it_cant_use() {
         let dir = Path::new("/a");
         assert!(
-            parse(dir, &FILES.replace("tvos.files", "Tvos Files")).is_err(),
+            parse(dir, &FILES.replace("matte.files", "Matte Files")).is_err(),
             "id"
         );
         assert!(

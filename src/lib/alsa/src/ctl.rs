@@ -166,7 +166,7 @@ impl Ctl {
 #[cfg(test)]
 mod tests {
     /// Reads (never writes) the controls of this machine's card 0:
-    /// `cargo test -p tvos-alsa -- --ignored --nocapture`.
+    /// `cargo test -p matte-alsa -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn dump_card0() {

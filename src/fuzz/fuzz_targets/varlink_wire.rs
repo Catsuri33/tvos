@@ -11,13 +11,13 @@ fuzz_target!(|data: &[u8]| {
     let mut w = a;
     let _ = w.write_all(data);
     drop(w);
-    let mut c = tvos_api::Connection::new(b);
+    let mut c = matte_api::Connection::new(b);
     for _ in 0..64 {
-        match tvos_api::rpc::recv_request(&mut c) {
+        match matte_api::rpc::recv_request(&mut c) {
             Ok(req) => {
-                let _ = req.params::<tvos_api::ui::Commit>();
-                let _ = req.params::<tvos_api::ui::AttachBuffer>();
-                let _ = req.params::<tvos_api::storage::List>();
+                let _ = req.params::<matte_api::ui::Commit>();
+                let _ = req.params::<matte_api::ui::AttachBuffer>();
+                let _ = req.params::<matte_api::storage::List>();
             }
             Err(_) => break,
         }

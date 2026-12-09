@@ -2,7 +2,7 @@
 //! system's APIs as blocking calls, and one channel of events.
 //!
 //! ```no_run
-//! let app = tvos_sdk::App::connect().unwrap();
+//! let app = matte_sdk::App::connect().unwrap();
 //! let mut surface = app.create_surface(1280, 720).unwrap();
 //! let px = surface.buffer_mut(0);
 //! px.fill(255);
@@ -10,26 +10,26 @@
 //! app.ready().unwrap();
 //! for e in app.events() {
 //!     match e {
-//!         tvos_sdk::Event::Stop => break,
+//!         matte_sdk::Event::Stop => break,
 //!         _ => {}
 //!     }
 //! }
 //! ```
 //!
-//! The APIs are Unix sockets in `$TVOS_API_DIR` (`/run/tvos`): `ui` and
+//! The APIs are Unix sockets in `$MATTE_API_DIR` (`/run/matte`): `ui` and
 //! `lifecycle` always, `storage` with a `storage.shared.*` permission.
 
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
-pub use tvos_api::notify::Tone;
-use tvos_api::rpc::{self, CallError, Reply};
-pub use tvos_api::{content, player};
-use tvos_api::{lifecycle, storage, ui, Connection, Empty};
+pub use matte_api::notify::Tone;
+use matte_api::rpc::{self, CallError, Reply};
+pub use matte_api::{content, player};
+use matte_api::{lifecycle, storage, ui, Connection, Empty};
 
-pub use tvos_api::storage::{Entry, Kind};
-pub use tvos_api::ui::{Rect, RequestText, TextLayout};
+pub use matte_api::storage::{Entry, Kind};
+pub use matte_api::ui::{Rect, RequestText, TextLayout};
 
 /// What happens to the app.
 #[derive(Debug, Clone, PartialEq)]
@@ -75,9 +75,9 @@ impl Waker {
 pub type Error = CallError;
 
 fn dir() -> PathBuf {
-    std::env::var_os("TVOS_API_DIR")
+    std::env::var_os("MATTE_API_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| tvos_api::APP_SOCKET_DIR.into())
+        .unwrap_or_else(|| matte_api::APP_SOCKET_DIR.into())
 }
 
 fn connect(api: &str) -> Result<Connection, Error> {
@@ -293,34 +293,34 @@ impl App {
 
     /// The system player (`min_api` names `player`): it plays an http(s)
     /// URL full screen; pictures are paths under `/data` or `/cache`.
-    pub fn play(&self, request: &tvos_api::player::Play) -> Result<(), Error> {
+    pub fn play(&self, request: &matte_api::player::Play) -> Result<(), Error> {
         let mut c = connect("player")?;
-        rpc::call::<_, Empty>(&mut c, tvos_api::player::PLAY, request, &[]).map(|_| ())
+        rpc::call::<_, Empty>(&mut c, matte_api::player::PLAY, request, &[]).map(|_| ())
     }
 
     /// Where playback is and how it ended, one event at a time (`player`).
-    pub fn player_events(&self) -> Result<impl Iterator<Item = tvos_api::player::Event>, Error> {
+    pub fn player_events(&self) -> Result<impl Iterator<Item = matte_api::player::Event>, Error> {
         let mut c = connect("player")?;
-        rpc::send_call(&mut c, tvos_api::player::EVENTS, &Empty {}, true, &[])?;
+        rpc::send_call(&mut c, matte_api::player::EVENTS, &Empty {}, true, &[])?;
         Ok(std::iter::from_fn(move || {
-            rpc::recv_reply::<tvos_api::player::Event>(&mut c)
+            rpc::recv_reply::<matte_api::player::Event>(&mut c)
                 .ok()
                 .map(|r| r.parameters)
         }))
     }
 
     /// A row on Home (`min_api` names `content`), kept until replaced.
-    pub fn publish(&self, channel: &tvos_api::content::Publish) -> Result<(), Error> {
+    pub fn publish(&self, channel: &matte_api::content::Publish) -> Result<(), Error> {
         let mut c = connect("content")?;
-        rpc::call::<_, Empty>(&mut c, tvos_api::content::PUBLISH, channel, &[]).map(|_| ())
+        rpc::call::<_, Empty>(&mut c, matte_api::content::PUBLISH, channel, &[]).map(|_| ())
     }
 
     pub fn unpublish(&self, id: &str) -> Result<(), Error> {
         let mut c = connect("content")?;
         rpc::call::<_, Empty>(
             &mut c,
-            tvos_api::content::UNPUBLISH,
-            &tvos_api::content::Unpublish { id: id.into() },
+            matte_api::content::UNPUBLISH,
+            &matte_api::content::Unpublish { id: id.into() },
             &[],
         )
         .map(|_| ())
@@ -330,14 +330,14 @@ impl App {
     pub fn notify(
         &self,
         text: &str,
-        tone: tvos_api::notify::Tone,
+        tone: matte_api::notify::Tone,
         history: bool,
     ) -> Result<(), Error> {
         let mut c = connect("notify")?;
         rpc::call::<_, Empty>(
             &mut c,
-            tvos_api::notify::NOTIFY,
-            &tvos_api::notify::Notify {
+            matte_api::notify::NOTIFY,
+            &matte_api::notify::Notify {
                 text: text.into(),
                 tone,
                 history,
@@ -357,11 +357,11 @@ struct Buffer {
 unsafe impl Send for Buffer {}
 
 impl Buffer {
-    fn new(len: usize) -> Result<Buffer, tvos_api::Error> {
-        let os = |_| tvos_api::Error::Io(std::io::Error::last_os_error());
+    fn new(len: usize) -> Result<Buffer, matte_api::Error> {
+        let os = |_| matte_api::Error::Io(std::io::Error::last_os_error());
         let fd = unsafe {
             libc::memfd_create(
-                c"tvos-surface".as_ptr(),
+                c"matte-surface".as_ptr(),
                 libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
             )
         };

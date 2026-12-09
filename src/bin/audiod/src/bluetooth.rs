@@ -13,10 +13,10 @@
 //! one isn't asked again until its setting changes or it reconnects.
 
 use std::collections::HashMap;
-use tvos_alsa::{FormatCaps, SinkCaps};
-use tvos_dbus::{get_prop, prop, Objects};
-use tvos_policy::BluetoothPolicy;
-use tvos_settings::Settings;
+use matte_alsa::{FormatCaps, SinkCaps};
+use matte_dbus::{get_prop, prop, Objects};
+use matte_policy::BluetoothPolicy;
+use matte_settings::Settings;
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
@@ -239,7 +239,7 @@ mod tests {
     fn codecs_in_the_policy_order() {
         let p = BluetoothPolicy {
             codecs: vec!["LDAC".into(), "aptX".into(), "AAC".into(), "SBC".into()],
-            ldac_quality: tvos_policy::LdacQuality::Adaptive,
+            ldac_quality: matte_policy::LdacQuality::Adaptive,
             profiles: vec!["a2dp-source".into()],
         };
         assert_eq!(

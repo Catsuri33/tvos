@@ -9,7 +9,7 @@
   fragment). netd makes the interface (`wg0`), gives it its keys and peers
   and adds its routes over netlink (`src/bin/netd/src/wg.rs`): the box has
   no `wg`, `wg-quick` or `ip`.
-- **Configurations** are `wg-quick`'s files, read by `tvos-wireguard`
+- **Configurations** are `wg-quick`'s files, read by `matte-wireguard`
   (`src/lib/wireguard`), which netd and Settings share. netd saves each in
   `/data/wireguard`, private to root, under an id of its own. Keys go in
   with `VpnImport` and never come out: the status has the server's public

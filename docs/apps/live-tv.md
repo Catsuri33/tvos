@@ -1,6 +1,6 @@
 # Live TV: channel providers
 
-Live TV (`tvos.tv`) shows and plays the channels *channel providers*
+Live TV (`matte.tv`) shows and plays the channels *channel providers*
 publish: IPTV's playlists, and any app that says it is one
 ([decision 0034](../decisions/0034-live-tv.md)). The viewer sees them all
 in one guide, with one player, favourites and Home's On now row.
@@ -19,7 +19,7 @@ so).
 ## Publishing
 
 ```rust
-use tvos_app::{ChannelSource, LiveChannel, LiveStream, Programme};
+use matte_app::{ChannelSource, LiveChannel, LiveStream, Programme};
 
 app.publish_lineup(vec![LiveChannel {
     id: "news24".into(),                     // stable: favourites keep it
@@ -131,7 +131,7 @@ If the viewer opens the app meanwhile, that run comes on screen and gets
   Right rewind and fast-forward in it; Right past the end, or Go to live,
   goes back to live. Providers have nothing to do for it.
 - Home's On now row, with what is on the channels watched last.
-- `tv://channel/<provider>/<channel>` links (`tvos_live::uri`) open the
+- `tv://channel/<provider>/<channel>` links (`matte_live::uri`) open the
   channel in Live TV: from Home, or from the app itself with
   `app.open_uri`.
 
@@ -140,4 +140,4 @@ If the viewer opens the app meanwhile, that run comes on screen and gets
 Live TV itself uses the [system API](system.md): `Watch`, `SetFavourite`,
 `Preview`
 and `RefreshLive`, and the `LiveTv` news. It reads what was published
-with `tvos_live::Store`.
+with `matte_live::Store`.

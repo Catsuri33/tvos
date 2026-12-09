@@ -1,7 +1,0 @@
-# QEMU board only: a WPA2 access point on the second simulated radio
-# (mac80211_hwsim's wlan1), SSID "TVOS-Test", password "tvostest1234", with
-# a DHCP server (192.168.77.0/24). The box's own Wi-Fi (wlan0) sees it like
-# any network, so the smoke test can join it through the UI.
-[[service]]
-name = "wifi-testbed"
-exec = ["/usr/bin/tvos-netd", "--testbed-ap", "wlan1"]

@@ -1,4 +1,4 @@
-//! Development builds (`tvos.dev` on the kernel command line): every boot's
+//! Development builds (`matte.dev` on the kernel command line): every boot's
 //! logs are kept on the data partition, so a box that fails without a
 //! screen or serial port can be diagnosed afterwards by reading the stick
 //! on another computer.
@@ -7,7 +7,7 @@
 //!   /data/log/boot-<n>/init.log     init's own messages
 //!   /data/log/boot-<n>/<service>.log
 //!   /data/log/boot-<n>/app-<id>.log   a sandboxed app's output (appd,
-//!                                   from `TVOS_LOG_DIR`)
+//!                                   from `MATTE_LOG_DIR`)
 //!
 //!   /data/log/boot-<n>/drm-trace-<k>.log   what the GPU driver logged around
 //!                                   a failed or busy commit (below)
@@ -30,7 +30,7 @@ const KEEP: usize = 5;
 
 /// What the DRM core is asked to log in development builds: 0x10 is the
 /// atomic commits (`drm.debug`), the ones that say which object a commit was
-/// busy with. Override with `tvos.drmdebug=<mask>` on the command line, 0
+/// busy with. Override with `matte.drmdebug=<mask>` on the command line, 0
 /// for none.
 const DRM_DEBUG: u32 = 0x10;
 /// Debug lines kept in memory to show what came before a trigger, and how
@@ -45,7 +45,7 @@ pub fn enabled() -> bool {
 }
 
 pub fn is_dev_cmdline(cmdline: &str) -> bool {
-    cmdline.split_whitespace().any(|w| w == "tvos.dev")
+    cmdline.split_whitespace().any(|w| w == "matte.dev")
 }
 
 /// Lines written to log files carry the time since boot (development
@@ -91,12 +91,12 @@ fn uptime_stamp() -> String {
     format!("[{:5}.{:06}]", ts.tv_sec, ts.tv_nsec / 1000)
 }
 
-/// The `drm.debug` mask to set: `tvos.drmdebug=<n>` (decimal or 0x…), else
+/// The `drm.debug` mask to set: `matte.drmdebug=<n>` (decimal or 0x…), else
 /// `DRM_DEBUG`.
 pub fn drm_debug_mask(cmdline: &str) -> u32 {
     cmdline
         .split_whitespace()
-        .find_map(|w| w.strip_prefix("tvos.drmdebug="))
+        .find_map(|w| w.strip_prefix("matte.drmdebug="))
         .and_then(|v| match v.strip_prefix("0x") {
             Some(h) => u32::from_str_radix(h, 16).ok(),
             None => v.parse().ok(),
@@ -363,8 +363,8 @@ mod tests {
 
     #[test]
     fn dev_flag_is_a_whole_word() {
-        assert!(is_dev_cmdline("root=PARTLABEL=rootfs ro tvos.dev quiet"));
-        assert!(!is_dev_cmdline("root=PARTLABEL=rootfs ro tvos.devices=1"));
+        assert!(is_dev_cmdline("root=PARTLABEL=rootfs ro matte.dev quiet"));
+        assert!(!is_dev_cmdline("root=PARTLABEL=rootfs ro matte.devices=1"));
     }
 
     #[test]
@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn keeps_the_last_boots() {
-        let root = std::env::temp_dir().join(format!("tvos-devlog-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("matte-devlog-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for i in 1..=7 {
             std::fs::create_dir_all(root.join(format!("boot-{i}"))).unwrap();
@@ -397,10 +397,10 @@ mod tests {
 
     #[test]
     fn drm_debug_mask_defaults_and_overrides() {
-        assert_eq!(drm_debug_mask("root=x ro tvos.dev"), 0x10);
-        assert_eq!(drm_debug_mask("tvos.dev tvos.drmdebug=0x1e"), 0x1e);
-        assert_eq!(drm_debug_mask("tvos.drmdebug=0"), 0);
-        assert_eq!(drm_debug_mask("tvos.drmdebug=junk"), 0x10);
+        assert_eq!(drm_debug_mask("root=x ro matte.dev"), 0x10);
+        assert_eq!(drm_debug_mask("matte.dev matte.drmdebug=0x1e"), 0x1e);
+        assert_eq!(drm_debug_mask("matte.drmdebug=0"), 0);
+        assert_eq!(drm_debug_mask("matte.drmdebug=junk"), 0x10);
     }
 
     fn rec(level: u32, seq: u32, msg: &str) -> String {

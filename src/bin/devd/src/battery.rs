@@ -7,7 +7,7 @@
 
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tvos_ipc::{Battery, BatteryLevel, BtDeviceKind, Wake};
+use matte_ipc::{Battery, BatteryLevel, BtDeviceKind, Wake};
 
 const CLASS: &str = "/sys/class/power_supply";
 
@@ -249,7 +249,7 @@ mod tests {
     impl Sysfs {
         fn new(name: &str) -> Self {
             let d =
-                std::env::temp_dir().join(format!("tvos-battery-{}-{name}", std::process::id()));
+                std::env::temp_dir().join(format!("matte-battery-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
             Self(d)

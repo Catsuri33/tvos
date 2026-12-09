@@ -55,33 +55,33 @@ rust-version = "1.85"
 publish = false
 
 [workspace.dependencies]
-tvos-ipc = { path = "lib/ipc" }
-tvos-policy = { path = "lib/policy" }
-tvos-settings = { path = "lib/settings" }
-tvos-input = { path = "lib/input" }
-tvos-display = { path = "lib/display" }
-tvos-gl = { path = "lib/gl" }
-tvos-media = { path = "lib/media" }
-tvos-alsa = { path = "lib/alsa" }
-tvos-av = { path = "lib/av" }
-tvos-playback = { path = "lib/playback" }
-tvos-dbus = { path = "lib/dbus" }
-tvos-watch = { path = "lib/watch" }
-tvos-wireguard = { path = "lib/wireguard" }
-tvos-http = { path = "lib/http" }
-tvos-storage = { path = "lib/storage" }
-tvos-picture = { path = "lib/picture" }
-tvos-disc = { path = "lib/disc" }
-tvos-live = { path = "lib/live" }
-tvos-app = { path = "lib/app" }
-tvos-app-build = { path = "lib/app-build" }
-tvos-app-manifest = { path = "lib/app-manifest" }
-tvos-app-trust = { path = "lib/app-trust" }
-tvos-oci = { path = "lib/oci" }
-tvos-appstore = { path = "lib/appstore" }
-tvos-api = { path = "lib/api" }
-tvos-sandbox = { path = "lib/sandbox" }
-tvos-sdk = { path = "lib/sdk" }
+matte-ipc = { path = "lib/ipc" }
+matte-policy = { path = "lib/policy" }
+matte-settings = { path = "lib/settings" }
+matte-input = { path = "lib/input" }
+matte-display = { path = "lib/display" }
+matte-gl = { path = "lib/gl" }
+matte-media = { path = "lib/media" }
+matte-alsa = { path = "lib/alsa" }
+matte-av = { path = "lib/av" }
+matte-playback = { path = "lib/playback" }
+matte-dbus = { path = "lib/dbus" }
+matte-watch = { path = "lib/watch" }
+matte-wireguard = { path = "lib/wireguard" }
+matte-http = { path = "lib/http" }
+matte-storage = { path = "lib/storage" }
+matte-picture = { path = "lib/picture" }
+matte-disc = { path = "lib/disc" }
+matte-live = { path = "lib/live" }
+matte-app = { path = "lib/app" }
+matte-app-build = { path = "lib/app-build" }
+matte-app-manifest = { path = "lib/app-manifest" }
+matte-app-trust = { path = "lib/app-trust" }
+matte-oci = { path = "lib/oci" }
+matte-appstore = { path = "lib/appstore" }
+matte-api = { path = "lib/api" }
+matte-sandbox = { path = "lib/sandbox" }
+matte-sdk = { path = "lib/sdk" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -119,21 +119,21 @@ strip = "symbols"
 # Daemons that wait on events most of the time: optimized for size. With
 # fat LTO the binary crate's level is the one the whole program is
 # optimized at. The shell and the player (and the libraries they spend
-# their time in: tvos-av, tvos-media, tvos-display, slint) stay at 3.
-[profile.release.package.tvos-netd]
+# their time in: matte-av, matte-media, matte-display, slint) stay at 3.
+[profile.release.package.matte-netd]
 opt-level = "s"
 
-[profile.release.package.tvos-btd]
+[profile.release.package.matte-btd]
 opt-level = "s"
 
-[profile.release.package.tvos-devd]
+[profile.release.package.matte-devd]
 opt-level = "s"
 
-[profile.release.package.tvos-cecd]
+[profile.release.package.matte-cecd]
 opt-level = "s"
 
-[profile.release.package.tvos-audiod]
+[profile.release.package.matte-audiod]
 opt-level = "s"
 
-[profile.release.package.tvos-init]
+[profile.release.package.matte-init]
 opt-level = "s"

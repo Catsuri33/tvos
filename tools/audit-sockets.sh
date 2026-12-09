@@ -3,7 +3,7 @@
 # sockets an app sharing the host network could reach (decision 0037).
 # Fails on an abstract Unix socket or a TCP/UDP listener not listed here.
 #
-#   sh /usr/share/tvos/audit-sockets.sh [--allow-udp PORT]...
+#   sh /usr/share/matte/audit-sockets.sh [--allow-udp PORT]...
 #   (or pipe this file to sh)
 set -eu
 # -h, --help: print the header above and exit.

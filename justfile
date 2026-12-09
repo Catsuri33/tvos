@@ -2,25 +2,25 @@
 
 export BR2_DL_DIR := justfile_directory() / "dl"
 br := "make -C buildroot BR2_EXTERNAL=" + justfile_directory() / "external"
-run_dir := env_var_or_default("XDG_RUNTIME_DIR", "/tmp") / "tvos"
+run_dir := env_var_or_default("XDG_RUNTIME_DIR", "/tmp") / "matte"
 
-# Compact output for coding agents: with TVOS_AGENT=true in the environment,
+# Compact output for coding agents: with MATTE_AGENT=true in the environment,
 # builds, tests, images and boot tests print a summary (errors, failing tests,
 # warnings) and keep their full output in a log: see tools/agent-run.sh.
-q := if env_var_or_default("TVOS_AGENT", "") =~ '^(0?|false)$' { "" } else { justfile_directory() / "tools/agent-run.sh " }
+q := if env_var_or_default("MATTE_AGENT", "") =~ '^(0?|false)$' { "" } else { justfile_directory() / "tools/agent-run.sh " }
 
 default:
     @just --list
 
 # Unit tests for the whole Rust workspace, and the committed EDID of the
 # QEMU board's simulated TV still matches tools/make-edid.py.
-# Arguments go to cargo test instead of --workspace: `just test -p tvos-ipc`.
+# Arguments go to cargo test instead of --workspace: `just test -p matte-ipc`.
 # They reach cargo as "$@", never through the shell.
 [positional-arguments]
 test *args:
     [ $# -gt 0 ] || set -- --workspace; cd src && {{q}}cargo test "$@"
     mkdir -p {{run_dir}}
-    tools/make-edid.py {{run_dir}}/tvos-tv.bin && cmp {{run_dir}}/tvos-tv.bin external/board/qemu/firmware/edid/tvos-tv.bin
+    tools/make-edid.py {{run_dir}}/matte-tv.bin && cmp {{run_dir}}/matte-tv.bin external/board/qemu/firmware/edid/matte-tv.bin
 
 # Build the userspace for this PC (desktop backend included).
 [positional-arguments]
@@ -31,26 +31,26 @@ build *args:
 # Apps installed from the App Store go to target-data/apps.
 run-desktop: build
     mkdir -p {{run_dir}} target-data
-    TVOS_RUN_DIR={{run_dir}} TVOS_DATA_DIR={{justfile_directory()}}/target-data \
-    TVOS_POLICY_DIR={{justfile_directory()}}/policy \
-    TVOS_FEATURED_DIR={{justfile_directory()}}/assets/featured \
-    TVOS_APPS_DIRS={{justfile_directory()}}/src/apps:{{justfile_directory()}}/target-data/apps \
-        src/target/debug/tvos-init --config tools/dev-services.toml
+    MATTE_RUN_DIR={{run_dir}} MATTE_DATA_DIR={{justfile_directory()}}/target-data \
+    MATTE_POLICY_DIR={{justfile_directory()}}/policy \
+    MATTE_FEATURED_DIR={{justfile_directory()}}/assets/featured \
+    MATTE_APPS_DIRS={{justfile_directory()}}/src/apps:{{justfile_directory()}}/target-data/apps \
+        src/target/debug/matte-init --config tools/dev-services.toml
 
 # Render UI screenshots headlessly (no services) into shots/: the shell's
 # screens, then the apps on their own (they run without the shell too).
 screenshots: build
     mkdir -p shots
-    TVOS_POLICY_DIR={{justfile_directory()}}/policy TVOS_DATA_DIR={{justfile_directory()}}/target-data TVOS_RUN_DIR={{run_dir}} \
-    TVOS_FEATURED_DIR=assets/featured TVOS_APPS_DIRS={{justfile_directory()}}/src/apps \
-    {{q}}src/target/debug/tvos-shell --backend headless --script \
+    MATTE_POLICY_DIR={{justfile_directory()}}/policy MATTE_DATA_DIR={{justfile_directory()}}/target-data MATTE_RUN_DIR={{run_dir}} \
+    MATTE_FEATURED_DIR=assets/featured MATTE_APPS_DIRS={{justfile_directory()}}/src/apps \
+    {{q}}src/target/debug/matte-shell --backend headless --script \
       "shot:shots/splash.png boot shot:shots/home.png menu shot:shots/quick.png back \
        up right ok wait:1500 shot:shots/settings.png"
-    TVOS_POLICY_DIR=policy TVOS_DATA_DIR=target-data \
-    {{q}}src/target/debug/tvos-settings --headless --script \
+    MATTE_POLICY_DIR=policy MATTE_DATA_DIR=target-data \
+    {{q}}src/target/debug/matte-settings --headless --script \
       "tv net-demo audio-demo apps-demo shot:shots/settings-display.png left down down down down right shot:shots/settings-apps.png"
-    TVOS_POLICY_DIR=policy TVOS_DATA_DIR=target-data \
-    {{q}}src/target/debug/tvos-settings --headless --script \
+    MATTE_POLICY_DIR=policy MATTE_DATA_DIR=target-data \
+    {{q}}src/target/debug/matte-settings --headless --script \
       "tv net-demo input-demo audio-demo open:settings:setup shot:shots/setup-welcome.png ok ok ok shot:shots/setup-time-zone.png"
 
 # Configure a board's Buildroot output directory: qemu, amd, intel, nvidia,
@@ -69,11 +69,11 @@ image board="qemu":
     #!/bin/sh
     set -eu
     base="{{board}}"; base="${base%-dev}"
-    cfg=output/{{board}}/tvos.defconfig
+    cfg=output/{{board}}/matte.defconfig
     if [ ! -f output/{{board}}/.config ] || [ ! -f "$cfg" ] || \
        [ -n "$(find external/configs/common.fragment external/configs/x86.fragment external/configs/aarch64.fragment \
-               external/configs/dev.fragment "external/configs/tvos_${base}_defconfig" \
-               $(ls "external/configs/tvos_${base}_dev.fragment" 2>/dev/null) \
+               external/configs/dev.fragment "external/configs/matte_${base}_defconfig" \
+               $(ls "external/configs/matte_${base}_dev.fragment" 2>/dev/null) \
                external/package/*/Config.in buildroot/Makefile -newer "$cfg" 2>/dev/null)" ]; then
         just configure {{board}}
     fi
@@ -81,7 +81,7 @@ image board="qemu":
 
 # Rebuild only the Matte userspace into an existing image.
 image-userspace board="qemu":
-    {{q}}make -C output/{{board}} tvos-rebuild all
+    {{q}}make -C output/{{board}} matte-rebuild all
 
 # Regenerate a board's full kernel config from its fragments, with a clean
 # copy of the kernel Buildroot downloaded (its build trees aren't clean):
@@ -90,7 +90,7 @@ image-userspace board="qemu":
 kernel-config board="qemu":
     #!/bin/sh
     set -eu
-    pinned=$(sed -n 's|^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=".*/\(linux-[^/"]*\)"$|\1|p' "external/configs/tvos_{{board}}_defconfig")
+    pinned=$(sed -n 's|^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=".*/\(linux-[^/"]*\)"$|\1|p' "external/configs/matte_{{board}}_defconfig")
     if [ -n "$pinned" ]; then
         tarball=$(ls "dl/linux/$pinned" "buildroot/dl/linux/$pinned" 2>/dev/null | head -1)
     else
@@ -134,7 +134,7 @@ key +qcodes:
             | socat -t1 - UNIX-CONNECT:output/qemu/images/qmp.sock | grep -q error && echo "$k: not sent" >&2; \
     done; true
 
-# Copy the QEMU image to libvirt and define the 'tvos' VM for virt-manager.
+# Copy the QEMU image to libvirt and define the 'matte' VM for virt-manager.
 libvirt:
     tools/libvirt-install.sh
 
@@ -151,7 +151,7 @@ hw-logs:
         mounted_here=yes
         mnt=$(findmnt -n -o TARGET --source "$dev" | head -n1)
     fi
-    [ -d "$mnt/log" ] || { echo "$mnt has no log/: not a development stick (tvos.dev)?"; [ $mounted_here = no ] || udisksctl unmount -b "$dev" >/dev/null; exit 1; }
+    [ -d "$mnt/log" ] || { echo "$mnt has no log/: not a development stick (matte.dev)?"; [ $mounted_here = no ] || udisksctl unmount -b "$dev" >/dev/null; exit 1; }
     out=shots/hw-logs/$(date +%Y%m%d-%H%M%S)
     mkdir -p "$out"
     cp -r "$mnt/log/." "$out/"

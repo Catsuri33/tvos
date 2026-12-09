@@ -6,7 +6,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
 use std::collections::HashMap;
 use std::io::BufRead;
-use tvos_live::Programme;
+use matte_live::Programme;
 
 #[derive(Debug, Default)]
 pub struct Guide {

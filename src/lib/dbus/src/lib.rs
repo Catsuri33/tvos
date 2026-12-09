@@ -163,7 +163,7 @@ impl SystemBus {
             if socket.exists() {
                 std::thread::sleep(std::time::Duration::from_secs(1));
             } else {
-                tvos_watch::wait_for(&socket, None);
+                matte_watch::wait_for(&socket, None);
             }
         }
     }

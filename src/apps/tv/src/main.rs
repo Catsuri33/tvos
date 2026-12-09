@@ -2,7 +2,7 @@
 //! channel provider publishes, and plays them (decision 0034).
 //!
 //! Providers (an IPTV playlist, a tuner, a service's app) publish their
-//! channels and guide to the shell, which keeps them (`tvos_live::Store`);
+//! channels and guide to the shell, which keeps them (`matte_live::Store`);
 //! this app reads them, and asks the shell to play a channel
 //! (`SystemRequest::Watch`): the shell asks the provider where it plays if
 //! it must, and zaps through the list the viewer tuned from.
@@ -21,10 +21,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
-use tvos_app::{
+use matte_app::{
     Action, App, ChannelRef, Event, LiveChannel, Programme, SystemEvent, SystemRequest, Tone,
 };
-use tvos_live::time;
+use matte_live::time;
 
 /// Guide rows built at a time: what fits under the time line.
 const ROWS: usize = 7;
@@ -35,10 +35,10 @@ const LOGO: (f32, f32) = (128.0, 72.0);
 /// On now cards' pictures, 16:9.
 const CARD: (f32, f32) = (360.0, 203.0);
 /// The IPTV app: where to go when there are no channels yet.
-const IPTV: &str = "tvos.iptv";
+const IPTV: &str = "matte.iptv";
 /// The preview: where on the stage (screen.slint's), and how long focus
 /// rests on a channel before it plays (scrolling past opens no stream).
-const PREVIEW: tvos_app::Rect = tvos_app::Rect {
+const PREVIEW: matte_app::Rect = matte_app::Rect {
     x: 1344,
     y: 96,
     w: 480,
@@ -70,7 +70,7 @@ struct Chan {
 struct Tv {
     app: App,
     ui: slint::Weak<TvWindow>,
-    store: tvos_live::Store,
+    store: matte_live::Store,
     /// Channel providers, by id, with their names (the shell's Apps news).
     providers: Vec<(String, String)>,
     /// The shell's news has come (else the providers are those on disk).
@@ -131,10 +131,10 @@ fn later(f: impl FnOnce(&mut Tv) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with(f));
 }
 
-use tvos_app::update_model;
+use matte_app::update_model;
 
 fn main() {
-    let app = match tvos_app::start() {
+    let app = match matte_app::start() {
         Ok(a) => a,
         Err(e) => {
             log::error!("{e}");
@@ -146,7 +146,7 @@ fn main() {
     let tv = Tv {
         app: app.clone(),
         ui: ui.as_weak(),
-        store: tvos_live::Store::open_default(),
+        store: matte_live::Store::open_default(),
         providers: Vec::new(),
         apps_known: false,
         revision: 0,
@@ -183,7 +183,7 @@ fn main() {
     TV.with(|s| *s.borrow_mut() = Some(tv));
     with(|t| t.reload());
     app.on_event(|e| with(|t| t.event(e)));
-    if tvos_app::headless() {
+    if matte_app::headless() {
         // For screenshots and tests: `live-demo`, channels and a guide in
         // the run's data folder; `now:<unix time>`, the time it is.
         app.on_script_step(|step| {
@@ -228,28 +228,28 @@ fn decode(
     done: impl FnOnce(&mut Tv, String, Option<slint::Image>) + Send + 'static,
 ) {
     let load = move || {
-        let img = tvos_picture::open(std::path::Path::new(&path))
+        let img = matte_picture::open(std::path::Path::new(&path))
             .map_err(|e| log::warn!("{path}: {e}"))
             .ok()
             .map(|i| {
                 let i = i.into_rgba8();
-                let px = tvos_picture::px(size, 1.0);
+                let px = matte_picture::px(size, 1.0);
                 let i = if cover {
-                    tvos_picture::cover_rgba(&i, px)
+                    matte_picture::cover_rgba(&i, px)
                 } else {
-                    let s = tvos_picture::contain_size((i.width(), i.height()), px, true);
-                    tvos_picture::resize_rgba(&i, s)
+                    let s = matte_picture::contain_size((i.width(), i.height()), px, true);
+                    matte_picture::resize_rgba(&i, s)
                 };
-                tvos_picture::rgba_buffer(&i)
+                matte_picture::rgba_buffer(&i)
             });
         (path, img)
     };
-    if tvos_app::headless() {
+    if matte_app::headless() {
         // Screenshots don't wait for a thread.
         let (path, img) = load();
         TV.with(|s| {
             if let Some(tv) = s.borrow_mut().as_mut() {
-                done(tv, path, img.map(tvos_picture::rgba_image));
+                done(tv, path, img.map(matte_picture::rgba_image));
             }
         });
         return;
@@ -258,7 +258,7 @@ fn decode(
         .name("picture".into())
         .spawn(move || {
             let (path, img) = load();
-            later(move |tv| done(tv, path, img.map(tvos_picture::rgba_image)));
+            later(move |tv| done(tv, path, img.map(matte_picture::rgba_image)));
         })
         .ok();
 }
@@ -275,7 +275,7 @@ impl Tv {
                     self.refresh_asked = true;
                     self.app.system(SystemRequest::RefreshLive);
                 }
-                if let Some(c) = uri.as_deref().and_then(tvos_live::parse_uri) {
+                if let Some(c) = uri.as_deref().and_then(matte_live::parse_uri) {
                     // A channel (Home's On now row): it plays, the guide
                     // behind it on that channel.
                     self.set_filter(0);
@@ -313,7 +313,7 @@ impl Tv {
             }
             // Back from watching: on the channel watched last.
             Event::PlaybackEnded(r) => {
-                if let Some(c) = tvos_live::parse_uri(&r.url) {
+                if let Some(c) = matte_live::parse_uri(&r.url) {
                     self.reload();
                     self.focus_channel(&c);
                 }
@@ -523,7 +523,7 @@ impl Tv {
             (Zone::Chips, Action::Back) => self.app.close(),
             (Zone::Chips, Action::Left | Action::Right) => {
                 let d = if action == Action::Left { -1 } else { 1 };
-                if let Some(i) = tvos_app::step(self.filter, self.filters.len(), d) {
+                if let Some(i) = matte_app::step(self.filter, self.filters.len(), d) {
                     self.set_filter(i);
                 }
             }
@@ -536,7 +536,7 @@ impl Tv {
             }
             (Zone::OnNow, Action::Left | Action::Right) => {
                 let d = if action == Action::Left { -1 } else { 1 };
-                if let Some(i) = tvos_app::step(self.card, self.on_now.len(), d) {
+                if let Some(i) = matte_app::step(self.card, self.on_now.len(), d) {
                     self.card = i;
                 }
             }
@@ -555,7 +555,7 @@ impl Tv {
             (Zone::Guide, Action::Up | Action::Down) => {
                 let d = if action == Action::Up { -1 } else { 1 };
                 let blocks = self.row_blocks(self.row);
-                match tvos_app::step(self.row, self.list.len(), d) {
+                match matte_app::step(self.row, self.list.len(), d) {
                     Some(i) => {
                         self.focus = guide::anchor(&blocks, self.focus, self.window, now);
                         self.row = i;
@@ -749,7 +749,7 @@ impl Tv {
             let i = self.on_now[k];
             let (r, ch) = (self.channels[i].r.clone(), self.channels[i].ch.clone());
             let g = self.guide(&r);
-            let (p, _) = tvos_live::now_next(&g, now);
+            let (p, _) = matte_live::now_next(&g, now);
             let p = p.cloned();
             let logo = self.logo(&ch.logo);
             let picture = self.picture(&p.as_ref().and_then(|p| p.image.clone()));
@@ -887,7 +887,7 @@ impl Tv {
         let p = match (self.zone, block) {
             (Zone::Guide, Some(b)) => b.programme.map(|k| g[k].clone()),
             (Zone::Guide, None) => None,
-            _ => tvos_live::now_next(&g, now).0.cloned(),
+            _ => matte_live::now_next(&g, now).0.cloned(),
         };
         let on_channel = self.zone == Zone::Guide && self.focus == Focus::Channel;
         let favourite = self.favourites.contains(&r);
@@ -984,10 +984,10 @@ impl Tv {
     /// Channels and a guide for screenshots and tests: written to this
     /// run's data folder, read from there as from the shell's.
     fn demo(&mut self) {
-        use tvos_app::{ChannelSource, LiveStream};
+        use matte_app::{ChannelSource, LiveStream};
         let dir = self.app.data_dir().join("live-demo");
         let _ = std::fs::remove_dir_all(&dir);
-        let store = tvos_live::Store::new(&dir);
+        let store = matte_live::Store::new(&dir);
         let now = self.now();
         let base = guide::floor_slot(now) - guide::SLOT;
         let names = [
@@ -1089,7 +1089,7 @@ impl Tv {
                 }),
             })
             .collect();
-        let _ = store.publish_lineup("tvos.iptv", channels.clone(), now);
+        let _ = store.publish_lineup("matte.iptv", channels.clone(), now);
         for (c, (ch, titles)) in channels.iter().zip(shows.iter()).enumerate() {
             let mut t = base + (c as i64 % 3) * 600;
             let mut programmes = Vec::new();
@@ -1108,22 +1108,22 @@ impl Tv {
                 t += len;
                 k += 1;
             }
-            let _ = store.publish_guide("tvos.iptv", &ch.id, programmes, now);
+            let _ = store.publish_guide("matte.iptv", &ch.id, programmes, now);
         }
         let fav = ChannelRef {
-            provider: "tvos.iptv".into(),
+            provider: "matte.iptv".into(),
             channel: "harbour-news".into(),
         };
         let _ = store.set_favourite(&fav, true);
         let _ = store.watched(
             &ChannelRef {
-                provider: "tvos.iptv".into(),
+                provider: "matte.iptv".into(),
                 channel: "copper-sport".into(),
             },
             now,
         );
         self.store = store;
-        self.providers = vec![("tvos.iptv".into(), "IPTV".into())];
+        self.providers = vec![("matte.iptv".into(), "IPTV".into())];
         self.apps_known = true;
         self.reload();
     }

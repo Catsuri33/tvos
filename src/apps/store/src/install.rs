@@ -1,7 +1,7 @@
 //! Installing and removing an app (decision 0029).
 //!
 //! The package is downloaded whole, checked against the size and SHA-256
-//! its release's tvos-package.toml gives, unpacked into a hidden
+//! its release's matte-package.toml gives, unpacked into a hidden
 //! folder next to where it goes, checked again (its manifest, its program
 //! inside the folder), then moved into place with one rename. Anything
 //! that fails leaves the apps' folder as it was.
@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
-use tvos_app::manifest::Manifest;
+use matte_app::manifest::Manifest;
 
 /// The most a package may unpack to: a bound on what a small, valid
 /// archive can claim to hold.
@@ -67,11 +67,11 @@ pub struct Installed {
 /// Download `p`: exactly its size, at most, telling `progress` the bytes
 /// received as they come.
 pub fn download(p: &Package, progress: impl FnMut(u64)) -> Result<Vec<u8>, Error> {
-    let client = tvos_http::Client::new(Duration::from_secs(10), Duration::from_secs(600));
+    let client = matte_http::Client::new(Duration::from_secs(10), Duration::from_secs(600));
     let bytes = client
         .get_progress(&p.url, &Vec::new(), p.size, progress)
         .map_err(|e| match e {
-            tvos_http::Error::TooLarge => Error::Mismatch(format!("larger than {} bytes", p.size)),
+            matte_http::Error::TooLarge => Error::Mismatch(format!("larger than {} bytes", p.size)),
             e => Error::Network(e.to_string()),
         })?;
     verify(p, &bytes)?;
@@ -177,7 +177,7 @@ pub fn remove(id: &str, dir: &Path, apps_dir: &Path, data: &Path) -> Result<(), 
     if app_data.exists() {
         fs::remove_dir_all(&app_data).map_err(disk)?;
     }
-    let cache = tvos_storage::cache_dir(data, id);
+    let cache = matte_storage::cache_dir(data, id);
     if cache.exists() {
         fs::remove_dir_all(&cache).map_err(disk)?;
     }
@@ -264,7 +264,7 @@ fn unpack(package: &[u8], dir: &Path) -> Result<(), Error> {
 /// What was unpacked is an app: a manifest (the announced id and version,
 /// when there are), a program inside the folder.
 fn check(p: &Package, dir: &Path) -> Result<Manifest, Error> {
-    let m = tvos_app::manifest::load(dir)
+    let m = matte_app::manifest::load(dir)
         .map_err(|e| Error::Package(format!("it isn't a Matte app ({e})")))?;
     if let Some(id) = p.id.as_deref().filter(|id| *id != m.id) {
         return Err(Error::Package(format!("it is {}, not {id}", m.id)));
@@ -289,7 +289,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tvos-catalog-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("matte-catalog-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -469,7 +469,7 @@ mod tests {
     fn touches_only_installed_apps_folders() {
         let apps = Path::new("/data/apps");
         assert!(inside(Path::new("/data/apps/dev.dimmarr.jellyfin"), apps).is_ok());
-        assert!(inside(Path::new("/usr/share/tvos/apps/files"), apps).is_err());
+        assert!(inside(Path::new("/usr/share/matte/apps/files"), apps).is_err());
         assert!(inside(Path::new("/data/apps"), apps).is_err());
         assert!(inside(Path::new("/data/apps/.x.new"), apps).is_err());
         assert!(inside(Path::new("/data/apps/a/b"), apps).is_err());

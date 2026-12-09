@@ -1,8 +1,8 @@
 # Settings: a system app (decision 0022, docs/apps/manifest.md).
-id = "tvos.settings"
+id = "matte.settings"
 name = "Settings"
 version = "0.2.0"
-exec = "tvos-settings"
+exec = "matte-settings"
 color = "#3A404A"
 mono = "Se"
 banner = "banner.png"

@@ -8,7 +8,7 @@
 #   tools/make-oci-sample.sh [out]        (default: output/oci-sample)
 #
 # Then, on a box or in QEMU with <out> on it (tools/qemu-apps.py):
-#   tvos-appctl install oci:<out>/oci-hello:1.0.0 --repo <out>/tvos-repo.toml
+#   matte-appctl install oci:<out>/oci-hello:1.0.0 --repo <out>/matte-repo.toml
 # The key is a development key made here (key.pem stays in <out>); real
 # releases are signed by CI with cosign (docs/apps/oci-publishing.md).
 set -eu
@@ -18,13 +18,13 @@ case "${1:-}" in -h|--help) help ;; esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/output/oci-sample}"
 mkdir -p "$OUT"
-APPCTL="cargo run -q --manifest-path $ROOT/src/Cargo.toml -p tvos-appctl --"
+APPCTL="cargo run -q --manifest-path $ROOT/src/Cargo.toml -p matte-appctl --"
 [ -f "$OUT/key/key.pem" ] || $APPCTL keygen "$OUT/key" >/dev/null
 
 {
     echo "format = 2"
     echo 'name = "Sample apps (development key)"'
-} > "$OUT/tvos-repo.toml"
+} > "$OUT/matte-repo.toml"
 
 for name in oci-hello oci-escape hello-sandboxed; do
     EX="$ROOT/examples/$name"
@@ -50,8 +50,8 @@ for name in oci-hello oci-escape hello-sandboxed; do
         sed -n 's/.*"\(name\|color\)": \("[^"]*"\).*/\1 = \2/p' "$EX/manifest.json"
         echo "summary = \"A sample sandboxed app\""
         printf 'keys = [{ id = "dev", pem = """\n%s\n""" }]\n' "$(cat "$OUT/key/key.pub")"
-    } >> "$OUT/tvos-repo.toml"
+    } >> "$OUT/matte-repo.toml"
 done
 for name in oci-hello oci-escape hello-sandboxed; do
-    $APPCTL inspect "oci:$OUT/$name:1.0.0" --repo "$OUT/tvos-repo.toml" | grep -E "^(artifact|signature)"
+    $APPCTL inspect "oci:$OUT/$name:1.0.0" --repo "$OUT/matte-repo.toml" | grep -E "^(artifact|signature)"
 done

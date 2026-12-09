@@ -1,5 +1,5 @@
 /*
- * tav: the narrow C layer between tvos-player and FFmpeg / alsa-lib.
+ * tav: the narrow C layer between matte-player and FFmpeg / alsa-lib.
  *
  * Rust only sees the functions in tav.h: plain integers, pointers and
  * buffers, no FFmpeg struct layouts. That keeps the player independent of

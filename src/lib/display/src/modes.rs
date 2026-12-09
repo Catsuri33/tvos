@@ -1,8 +1,8 @@
 //! Mode policy: which display mode to use, decided from the policy file, the
 //! user's settings and what the TV offers. Pure functions, no KMS here.
 
-use tvos_policy::DisplayPolicy;
-use tvos_settings::FrameRateMatching;
+use matte_policy::DisplayPolicy;
+use matte_settings::FrameRateMatching;
 
 /// A display mode as the policy sees it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -74,7 +74,7 @@ pub fn choose_auto_ui_mode(
             }
         }
     }
-    let tol = tvos_policy::UI_REFRESH_TOLERANCE_HZ;
+    let tol = matte_policy::UI_REFRESH_TOLERANCE_HZ;
     policy.ui.iter().find_map(|want| {
         let candidates = offered
             .iter()
@@ -180,7 +180,7 @@ pub fn find_refresh(choices: &[Mode], hz: f64) -> Option<Mode> {
             // Generated timings (59.963 for "60") match within the UI tolerance.
             choices
                 .iter()
-                .filter(|m| (m.refresh - hz).abs() < tvos_policy::UI_REFRESH_TOLERANCE_HZ)
+                .filter(|m| (m.refresh - hz).abs() < matte_policy::UI_REFRESH_TOLERANCE_HZ)
                 .min_by(|a, b| (a.refresh - hz).abs().total_cmp(&(b.refresh - hz).abs()))
                 .copied()
         })

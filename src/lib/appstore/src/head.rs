@@ -1,13 +1,13 @@
 //! Steps 1 to 4 of decision 0036: the OCI manifest, the app manifest (the
 //! config blob) and the signature, fetched and checked, without a byte of
-//! the payload. What `tvos-appctl inspect` shows and what an install
+//! the payload. What `matte-appctl inspect` shows and what an install
 //! starts from.
 
 use crate::Error;
 use serde::Deserialize;
-use tvos_app_manifest as am;
-use tvos_app_trust::{self as trust, PublicKey, SignatureArtifact, Verified};
-use tvos_oci::{Fetched, Source};
+use matte_app_manifest as am;
+use matte_app_trust::{self as trust, PublicKey, SignatureArtifact, Verified};
+use matte_oci::{Fetched, Source};
 
 /// The largest payload accepted, compressed (decision 0029's figure).
 pub const MAX_PAYLOAD_BYTES: u64 = 256 * 1024 * 1024;
@@ -53,7 +53,7 @@ pub struct Head {
 fn artifact(bytes: &[u8]) -> Result<(Descriptor, Descriptor, Option<Descriptor>), Error> {
     let m: OciManifest = serde_json::from_slice(bytes)
         .map_err(|e| Error::Artifact(format!("its manifest can't be read: {e}")))?;
-    if m.schema_version != 2 || m.media_type.as_deref() != Some(tvos_oci::OCI_MANIFEST) {
+    if m.schema_version != 2 || m.media_type.as_deref() != Some(matte_oci::OCI_MANIFEST) {
         return Err(Error::Artifact("it isn't an OCI image manifest".into()));
     }
     if m.artifact_type.as_deref() != Some(am::ARTIFACT_TYPE) {
@@ -89,7 +89,7 @@ fn artifact(bytes: &[u8]) -> Result<(Descriptor, Descriptor, Option<Descriptor>)
         )));
     }
     if let Some(b) = banner {
-        if b.size > am::MAX_BANNER_BYTES || !tvos_oci::valid_digest(&b.digest) {
+        if b.size > am::MAX_BANNER_BYTES || !matte_oci::valid_digest(&b.digest) {
             return Err(Error::Artifact(format!("its banner is {} bytes", b.size)));
         }
     }
@@ -99,7 +99,7 @@ fn artifact(bytes: &[u8]) -> Result<(Descriptor, Descriptor, Option<Descriptor>)
             payload.size
         )));
     }
-    if !tvos_oci::valid_digest(&m.config.digest) || !tvos_oci::valid_digest(&payload.digest) {
+    if !matte_oci::valid_digest(&m.config.digest) || !matte_oci::valid_digest(&payload.digest) {
         return Err(Error::Artifact("a digest isn't sha256".into()));
     }
     Ok((m.config, payload.clone(), banner.cloned()))
@@ -120,7 +120,7 @@ fn signature_candidates(src: &mut dyn Source, digest: &str) -> Result<Vec<Fetche
         }
     }
     if let Some(f) = src
-        .manifest_by_tag(&tvos_oci::signature_tag(digest))
+        .manifest_by_tag(&matte_oci::signature_tag(digest))
         .map_err(Error::Oci)?
     {
         if !out.iter().any(|o| o.digest == f.digest) {

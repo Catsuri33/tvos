@@ -1,5 +1,5 @@
 [package]
-name = "tvos-oci"
+name = "matte-oci"
 description = "Fetching OCI artifacts, from a registry or an OCI image layout, with every digest checked (decision 0035)"
 version.workspace = true
 publish.workspace = true

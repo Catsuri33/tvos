@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use tvos_app::{Channel, ChannelKind, ContentItem};
+use matte_app::{Channel, ChannelKind, ContentItem};
 
 /// Stopped before this, nothing is kept: the viewer only had a look.
 const MIN_KEPT_MS: u64 = 30_000;
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn keeps_what_was_left_midway_newest_first() {
-        let dir = std::env::temp_dir().join(format!("tvos-files-progress-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-files-progress-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut p = Progress::open(&dir);

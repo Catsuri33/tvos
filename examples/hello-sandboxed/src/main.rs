@@ -1,5 +1,5 @@
 //! examples/hello on the sandboxed app system: the same UI and the same
-//! behaviour, through tvos-sdk. Compare the two
+//! behaviour, through matte-sdk. Compare the two
 //! main.rs: what changed is how the system is reached, not the app.
 
 mod platform;
@@ -7,7 +7,7 @@ mod platform;
 slint::include_modules!();
 
 use slint::{ComponentHandle, ModelRc, VecModel};
-use tvos_sdk::{content, player, Event, Tone};
+use matte_sdk::{content, player, Event, Tone};
 
 const TITLES: [(&str, &str); 3] = [
     ("Big Buck Bunny", "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4"),
@@ -31,7 +31,7 @@ fn play(i: usize) {
 fn main() {
     // First: the system's APIs, and the platform Slint draws with.
     let app = Box::leak(Box::new(
-        tvos_sdk::App::connect().expect("started by Matte in its sandbox"),
+        matte_sdk::App::connect().expect("started by Matte in its sandbox"),
     ));
     platform::install(app);
 

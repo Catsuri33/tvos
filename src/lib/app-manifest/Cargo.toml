@@ -1,5 +1,5 @@
 [package]
-name = "tvos-app-manifest"
+name = "matte-app-manifest"
 description = "The manifest of an app published as an OCI artifact (decision 0035): types and strict validation"
 version.workspace = true
 publish.workspace = true

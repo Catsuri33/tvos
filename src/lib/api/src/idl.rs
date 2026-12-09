@@ -2,14 +2,14 @@
 //! answer `GetInterfaceDescription`, and a small reader of it for the tests
 //! that hold the Rust types to it (decision 0039).
 
-pub const LIFECYCLE: &str = include_str!("../../../../api/org.tvos.lifecycle.v1.varlink");
-pub const UI: &str = include_str!("../../../../api/org.tvos.ui.v1.varlink");
-pub const STORAGE: &str = include_str!("../../../../api/org.tvos.storage.v1.varlink");
-pub const APPD: &str = include_str!("../../../../api/org.tvos.appd.v1.varlink");
-pub const SERVICE: &str = include_str!("../../../../api/org.tvos.service.v1.varlink");
-pub const PLAYER: &str = include_str!("../../../../api/org.tvos.player.v1.varlink");
-pub const CONTENT: &str = include_str!("../../../../api/org.tvos.content.v1.varlink");
-pub const NOTIFY: &str = include_str!("../../../../api/org.tvos.notify.v1.varlink");
+pub const LIFECYCLE: &str = include_str!("../../../../api/org.matte.lifecycle.v1.varlink");
+pub const UI: &str = include_str!("../../../../api/org.matte.ui.v1.varlink");
+pub const STORAGE: &str = include_str!("../../../../api/org.matte.storage.v1.varlink");
+pub const APPD: &str = include_str!("../../../../api/org.matte.appd.v1.varlink");
+pub const SERVICE: &str = include_str!("../../../../api/org.matte.service.v1.varlink");
+pub const PLAYER: &str = include_str!("../../../../api/org.matte.player.v1.varlink");
+pub const CONTENT: &str = include_str!("../../../../api/org.matte.content.v1.varlink");
+pub const NOTIFY: &str = include_str!("../../../../api/org.matte.notify.v1.varlink");
 
 pub const VARLINK_SERVICE: &str = "interface org.varlink.service
 method GetInfo() -> (vendor: string, product: string, version: string, url: string, interfaces: []string)

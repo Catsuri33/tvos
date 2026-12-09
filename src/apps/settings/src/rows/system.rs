@@ -151,7 +151,7 @@ impl Settings {
     /// Settings > Apps: every app, where it comes from and what it opens;
     /// then the folders that hold no app the system could load.
     pub(crate) fn app_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
-        use tvos_app::AppSource;
+        use matte_app::AppSource;
         let mut rows = Rows::default();
         if self.apps.is_empty() {
             let r = rows.info("No apps", "");
@@ -163,7 +163,7 @@ impl Settings {
             (AppSource::Sandboxed, "SANDBOXED APPS", "Signed, sandboxed"),
             (AppSource::Installed, "INSTALLED APPS", "Installed"),
         ] {
-            let list: Vec<&tvos_app::AppInfo> =
+            let list: Vec<&matte_app::AppInfo> =
                 self.apps.iter().filter(|a| a.source == source).collect();
             if list.is_empty() && source == AppSource::Sandboxed {
                 continue;
@@ -246,7 +246,7 @@ impl Settings {
 
     /// Every remote, keyboard and controller read, and the TV's remote.
     pub(super) fn input_device_rows(&self, rows: &mut Rows) {
-        use tvos_input::{Bus, DeviceKind};
+        use matte_input::{Bus, DeviceKind};
         let layout = self.keyboard_layout().label();
 
         let cec = self.cec.as_ref().and_then(|c| c.adapter.as_ref());

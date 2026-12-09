@@ -7,8 +7,8 @@
 use super::*;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use tvos_app::TextLayout;
-use tvos_wireguard::{Config, Endpoint, Key, Typed};
+use matte_app::TextLayout;
+use matte_wireguard::{Config, Endpoint, Key, Typed};
 
 /// A page open over Network & internet, innermost last in `VpnUi::pages`.
 #[derive(Debug, Clone, PartialEq)]
@@ -111,7 +111,7 @@ impl Field {
         if text.is_empty() {
             return Ok(());
         }
-        let networks = |t: &str| match tvos_wireguard::parse_cidrs(t)? {
+        let networks = |t: &str| match matte_wireguard::parse_cidrs(t)? {
             (v4, _) if v4.is_empty() => Err("Needs an IPv4 address".to_string()),
             _ => Ok(()),
         };
@@ -125,14 +125,14 @@ impl Field {
         };
         match self {
             Field::Name => Ok(()),
-            Field::Mtu => number(tvos_wireguard::MTU_RANGE),
+            Field::Mtu => number(matte_wireguard::MTU_RANGE),
             Field::Keepalive | Field::ListenPort => number(1..=u16::MAX),
             Field::PrivateKey | Field::PublicKey | Field::PresharedKey => {
                 Key::parse(text).map(drop)
             }
             Field::Address | Field::AllowedIps => networks(text),
             Field::Endpoint => Endpoint::parse(text).map(drop),
-            Field::Dns => match tvos_wireguard::parse_dns(text) {
+            Field::Dns => match matte_wireguard::parse_dns(text) {
                 (_, 0) => Ok(()),
                 _ => Err("DNS servers are IPv4 addresses, like 10.8.0.1".into()),
             },
@@ -397,7 +397,7 @@ fn read_file(path: &Path) -> Result<String, String> {
     let mut b = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| {
-            f.take(tvos_wireguard::MAX_BYTES as u64 + 1)
+            f.take(matte_wireguard::MAX_BYTES as u64 + 1)
                 .read_to_end(&mut b)
         })
         .map_err(|e| {
@@ -806,7 +806,7 @@ impl Settings {
 
     /// Read the statistics while they are on screen, and only then.
     pub(super) fn vpn_stats_check(&mut self) {
-        let want = matches!(self.vpn_page(), Some(VpnPage::Stats(_))) && !tvos_app::headless();
+        let want = matches!(self.vpn_page(), Some(VpnPage::Stats(_))) && !matte_app::headless();
         if want == self.vpn.readings.timer.is_some() {
             return;
         }
@@ -1005,7 +1005,7 @@ impl Settings {
 
     /// Show what a configuration does, or why it can't be used.
     pub(super) fn vpn_review(&mut self, name: String, text: String) {
-        match tvos_wireguard::parse(&text) {
+        match matte_wireguard::parse(&text) {
             Ok(config) => {
                 self.vpn.draft = Some(Draft { name, text, config });
                 self.open_vpn_page(VpnPage::Review);
@@ -1259,7 +1259,7 @@ mod tests {
 
     #[test]
     fn finds_configurations_on_drives() {
-        let d = std::env::temp_dir().join(format!("tvos-vpn-usb-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("matte-vpn-usb-{}", std::process::id()));
         std::fs::create_dir_all(d.join("wireguard")).unwrap();
         for f in [
             "home.conf",
@@ -1291,11 +1291,11 @@ mod tests {
         assert_eq!(names, ["Work", "home"]);
         std::fs::write(
             d.join("big.conf"),
-            vec![b'#'; tvos_wireguard::MAX_BYTES * 2],
+            vec![b'#'; matte_wireguard::MAX_BYTES * 2],
         )
         .unwrap();
         let big = read_file(&d.join("big.conf")).unwrap();
-        assert!(tvos_wireguard::parse(&big).is_err());
+        assert!(matte_wireguard::parse(&big).is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

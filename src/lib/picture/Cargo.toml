@@ -1,5 +1,5 @@
 [package]
-name = "tvos-picture"
+name = "matte-picture"
 description = "Pictures as the system draws them: decoded and resized, smoothly, to the exact pixels they take on screen"
 version.workspace = true
 publish.workspace = true

@@ -33,7 +33,7 @@ pub fn city(id: &str) -> String {
 }
 
 fn dir() -> PathBuf {
-    std::env::var_os("TVOS_ZONEINFO").map_or("/usr/share/zoneinfo".into(), PathBuf::from)
+    std::env::var_os("MATTE_ZONEINFO").map_or("/usr/share/zoneinfo".into(), PathBuf::from)
 }
 
 /// Every zone, by region, then city; none without time zone data.
@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn the_link_follows_the_choice() {
-        let d = std::env::temp_dir().join(format!("tvos-zones-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("matte-zones-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("Europe")).unwrap();
         std::fs::write(d.join("Europe/Paris"), "TZif").unwrap();

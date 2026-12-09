@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
-use tvos_ipc::LinkKind;
+use matte_ipc::LinkKind;
 
 /// glibc reads this many `nameserver` lines (MAXNS).
 pub const MAXNS: usize = 3;

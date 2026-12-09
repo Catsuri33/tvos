@@ -6,12 +6,12 @@
 //! outputs (headphone jack, speakers, line out) through the card's jack
 //! controls, see [`analog_outputs`]. We read them,
 //! intersect with `policy/audio-formats.toml` and the device's own settings
-//! (`tvos_settings::AudioDevice`), and decide per stream whether to pass the
+//! (`matte_settings::AudioDevice`), and decide per stream whether to pass the
 //! bitstream through or decode to PCM.
 
 use std::path::{Path, PathBuf};
-use tvos_policy::AudioPolicy;
-use tvos_settings::{AudioDevice, SurroundMode};
+use matte_policy::AudioPolicy;
+use matte_settings::{AudioDevice, SurroundMode};
 
 pub mod ctl;
 
@@ -1092,7 +1092,7 @@ sad3_rates\t\t[0x1480] 48000 96000 192000
 
     #[test]
     fn reads_usb_audio_cards() {
-        let dir = std::env::temp_dir().join(format!("tvos-alsa-usb-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-alsa-usb-{}", std::process::id()));
         let card = dir.join("card1");
         std::fs::create_dir_all(&card).unwrap();
         std::fs::write(dir.join("cards"), " 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n                      HDA Intel PCH at 0xfe\n 1 [Dock           ]: USB-Audio - WD15 Dock\n                      Dell-WD15-Dock\n").unwrap();

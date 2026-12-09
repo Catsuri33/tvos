@@ -1,13 +1,13 @@
-//! tvos-player: the Video Playback API as a service.
+//! matte-player: the Video Playback API as a service.
 //!
 //! Everything that plays goes through this process and the shell's player
 //! screen (the Video Player API). It runs apart from the shell so a bad file
-//! can never take the launcher down. The engine is `tvos-playback`; this
+//! can never take the launcher down. The engine is `matte-playback`; this
 //! only carries its commands and events over the socket.
 
 use std::sync::{Arc, Mutex};
-use tvos_ipc::{Connection, PlayerCommand, PlayerEvent, Server};
-use tvos_playback::Playback;
+use matte_ipc::{Connection, PlayerCommand, PlayerEvent, Server};
+use matte_playback::Playback;
 
 fn handle(conn: Connection) {
     // The shell takes the decoder's surfaces (DMA-BUFs) from this process
@@ -39,7 +39,7 @@ fn handle(conn: Connection) {
 }
 
 fn main() {
-    tvos_ipc::logger::init("player");
+    matte_ipc::logger::init("player");
     let server = match Server::bind("player") {
         Ok(s) => s,
         Err(e) => {

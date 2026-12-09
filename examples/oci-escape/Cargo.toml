@@ -1,6 +1,6 @@
 # Escape probes as a sandboxed app (decision 0037, plan section 6): run on
-# a box with `tvos-appctl launch dev.tvos.escape`, read with
-# `tvos-appctl logs dev.tvos.escape`. Every line must say PASS.
+# a box with `matte-appctl launch dev.matte.escape`, read with
+# `matte-appctl logs dev.matte.escape`. Every line must say PASS.
 [package]
 name = "oci-escape"
 version = "0.1.0"

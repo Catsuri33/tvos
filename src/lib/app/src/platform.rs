@@ -14,8 +14,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
-use tvos_ipc::app::*;
-use tvos_ipc::Connection;
+use matte_ipc::app::*;
+use matte_ipc::Connection;
 
 /// The stage every app is designed for; frames are this times the scale.
 pub const STAGE: (u32, u32) = (1920, 1080);
@@ -339,7 +339,7 @@ impl AppPlatform {
                         std::process::exit(1);
                     }
                 }
-            } else if let Some(action) = tvos_ipc::Action::from_name(step) {
+            } else if let Some(action) = matte_ipc::Action::from_name(step) {
                 deliver(Event::Action {
                     action,
                     repeat: false,
@@ -421,7 +421,7 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
             let app_id = id.unwrap_or_else(|| exe.to_string());
             let data_dir = data
                 .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| std::env::temp_dir().join(format!("tvos-app-{app_id}")));
+                .unwrap_or_else(|| std::env::temp_dir().join(format!("matte-app-{app_id}")));
             std::fs::create_dir_all(&data_dir)?;
             // The cache next to it: what a scripted run cached is its own.
             let cache_dir = std::path::PathBuf::from(format!("{}-cache", data_dir.display()));

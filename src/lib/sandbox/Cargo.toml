@@ -1,5 +1,5 @@
 [package]
-name = "tvos-sandbox"
+name = "matte-sandbox"
 description = "The app sandbox (decision 0037): an OCI runtime spec from an app manifest, its seccomp profile, Landlock scoping, crun"
 version.workspace = true
 publish.workspace = true
@@ -11,4 +11,4 @@ serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true
 log.workspace = true
-tvos-app-manifest.workspace = true
+matte-app-manifest.workspace = true

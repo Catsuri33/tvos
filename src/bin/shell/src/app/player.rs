@@ -6,14 +6,14 @@ pub(super) struct NowPlaying {
     pub(super) title: String,
     pub(super) subtitle: String,
     /// The app's About for it: the About button and panel.
-    pub(super) about: Option<tvos_ipc::app::PlayAbout>,
+    pub(super) about: Option<matte_ipc::app::PlayAbout>,
     /// Its chapters: the Chapters button and panel, the progress bar in
     /// pieces.
-    pub(super) chapters: Vec<tvos_ipc::app::Chapter>,
+    pub(super) chapters: Vec<matte_ipc::app::Chapter>,
     /// Its trickplay pictures, in time order: shown while seeking.
-    pub(super) trickplay: Vec<tvos_ipc::app::TrickplayImage>,
+    pub(super) trickplay: Vec<matte_ipc::app::TrickplayImage>,
     /// What playback passes over by itself, in time order (decision 0052).
-    pub(super) skip: Vec<tvos_ipc::app::SkipRange>,
+    pub(super) skip: Vec<matte_ipc::app::SkipRange>,
 }
 
 /// How far into a skip range playback may be heard first and still pass
@@ -26,10 +26,10 @@ const SKIP_MIN_LEFT_MS: u64 = 1000;
 /// positions it was heard at (decision 0052). Gone into by playing, not by
 /// a jump; never one about to end anyway.
 fn skip_reached(
-    ranges: &[tvos_ipc::app::SkipRange],
+    ranges: &[matte_ipc::app::SkipRange],
     last: Option<u64>,
     at: u64,
-) -> Option<&tvos_ipc::app::SkipRange> {
+) -> Option<&matte_ipc::app::SkipRange> {
     ranges.iter().find(|r| {
         let entered = match last {
             Some(l) => l < r.start_ms && at >= r.start_ms,
@@ -394,7 +394,7 @@ impl Shell {
 
     /// The player connection is lazy; treat "never tried" as available.
     pub(super) fn try_player(&self) -> bool {
-        tvos_ipc::socket_path("player").exists()
+        matte_ipc::socket_path("player").exists()
     }
 
     pub(super) fn stop_playback(&mut self) {
@@ -553,11 +553,11 @@ impl Shell {
 
     /// Do what the playback decided the display should do for this video
     /// (decision 0004 for the rate, 0013 for HDR; the decision itself is
-    /// `tvos-playback`'s): the notes say what happened. The rate and the
+    /// `matte-playback`'s): the notes say what happened. The rate and the
     /// signal change together, so the TV resyncs once; frames are made for
     /// the signal it gets.
     fn apply_display_plan(&mut self, plan: DisplayPlan) {
-        use tvos_display::hdr::{Eotf, Mastering};
+        use matte_display::hdr::{Eotf, Mastering};
         self.player.linger_secs = Some(plan.linger_secs);
         let Some(info) = self.player.info.clone() else {
             return;
@@ -587,7 +587,7 @@ impl Shell {
             });
             let mode = plan
                 .mode
-                .map(|m| tvos_display::Mode::new(m.width, m.height, m.refresh));
+                .map(|m| matte_display::Mode::new(m.width, m.height, m.refresh));
             self.display_changed();
             let (m, h) = self
                 .host
@@ -653,7 +653,12 @@ impl Shell {
     }
 
     /// How switching to `mode` for this video went.
-    fn mode_switched(&mut self, info: &MediaInfo, mode: tvos_display::Mode, r: Result<(), String>) {
+    fn mode_switched(
+        &mut self,
+        info: &MediaInfo,
+        mode: matte_display::Mode,
+        r: Result<(), String>,
+    ) {
         let fps = info.frame_rate();
         match r {
             Ok(()) => {
@@ -675,9 +680,9 @@ impl Shell {
         &mut self,
         title: &str,
         subtitle: &str,
-        about: Option<tvos_ipc::app::PlayAbout>,
-        chapters: Vec<tvos_ipc::app::Chapter>,
-        trickplay: Vec<tvos_ipc::app::TrickplayImage>,
+        about: Option<matte_ipc::app::PlayAbout>,
+        chapters: Vec<matte_ipc::app::Chapter>,
+        trickplay: Vec<matte_ipc::app::TrickplayImage>,
         info: MediaInfo,
         stats: PlaybackStats,
         display_note: &str,
@@ -889,7 +894,7 @@ impl Shell {
                 } else {
                     a.layout.clone()
                 });
-                t.push(tvos_settings::labels::rate(a.sample_rate));
+                t.push(matte_settings::labels::rate(a.sample_rate));
                 if let Some(k) = a.bitrate_kbps {
                     t.push(kbps_text(k));
                 }
@@ -910,7 +915,7 @@ impl Shell {
                             "Device",
                             format!(
                                 "{name} · {} · {dev}",
-                                tvos_settings::labels::output_kind(o.kind)
+                                matte_settings::labels::output_kind(o.kind)
                             ),
                             false,
                         )
@@ -927,7 +932,7 @@ impl Shell {
                             "None: sent as is, {} · {} ch · {}",
                             a.output_format,
                             a.output_channels,
-                            tvos_settings::labels::rate(a.output_rate)
+                            matte_settings::labels::rate(a.output_rate)
                         ),
                         false,
                     );
@@ -936,7 +941,7 @@ impl Shell {
                         "Software → PCM {} · {} ch · {}",
                         a.output_format,
                         a.output_channels,
-                        tvos_settings::labels::rate(a.output_rate)
+                        matte_settings::labels::rate(a.output_rate)
                     );
                     if a.output_channels < a.channels {
                         dec.push_str(&format!(" · downmix from {} ch", a.channels));
@@ -1217,7 +1222,7 @@ impl Shell {
 #[cfg(test)]
 mod skip_tests {
     use super::*;
-    use tvos_ipc::app::SkipRange;
+    use matte_ipc::app::SkipRange;
 
     fn ranges() -> Vec<SkipRange> {
         vec![

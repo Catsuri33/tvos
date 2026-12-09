@@ -1,5 +1,5 @@
 [package]
-name = "tvos-http"
+name = "matte-http"
 description = "HTTP(S) for Matte: small requests, and media read by range with read-ahead"
 version.workspace = true
 publish.workspace = true

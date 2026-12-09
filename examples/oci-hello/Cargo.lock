@@ -30,7 +30,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 name = "oci-hello"
 version = "0.1.0"
 dependencies = [
- "tvos-sdk",
+ "matte-sdk",
 ]
 
 [[package]]
@@ -106,7 +106,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tvos-api"
+name = "matte-api"
 version = "0.1.0"
 dependencies = [
  "libc",
@@ -116,14 +116,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "tvos-sdk"
+name = "matte-sdk"
 version = "0.1.0"
 dependencies = [
  "libc",
  "log",
  "serde",
  "serde_json",
- "tvos-api",
+ "matte-api",
 ]
 
 [[package]]

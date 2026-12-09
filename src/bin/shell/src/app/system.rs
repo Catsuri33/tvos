@@ -4,10 +4,10 @@
 //! system apps use (decision 0022).
 
 use super::*;
-use tvos_ipc::app::{
+use matte_ipc::app::{
     DisplayInfo, InputDeviceInfo, PowerAction, SystemEvent, SystemRequest, WireMode,
 };
-use tvos_settings::{batteries, outputs};
+use matte_settings::{batteries, outputs};
 
 /// One output in Quick settings' list.
 #[derive(Debug, Clone)]
@@ -433,7 +433,7 @@ impl Shell {
         if size == d.auto_mode.size() {
             Some(d.auto_mode)
         } else {
-            tvos_display::modes::closest_rate(&d.offered, size, d.auto_mode.refresh)
+            matte_display::modes::closest_rate(&d.offered, size, d.auto_mode.refresh)
         }
     }
 
@@ -442,8 +442,8 @@ impl Shell {
     fn mode_for(&self, size: Option<(u32, u32)>, hz: Option<f64>) -> Option<Mode> {
         let d = self.display()?;
         let size = size.unwrap_or_else(|| d.auto_mode.size());
-        let rates = tvos_display::modes::rates_at(&d.offered, size);
-        match hz.and_then(|hz| tvos_display::modes::find_refresh(&rates, hz)) {
+        let rates = matte_display::modes::rates_at(&d.offered, size);
+        match hz.and_then(|hz| matte_display::modes::find_refresh(&rates, hz)) {
             Some(m) => Some(m),
             None => Self::auto_at(&d, size),
         }
@@ -576,7 +576,7 @@ impl Shell {
     /// Why HDR can't work on this output, if it can't.
     pub(super) fn hdr_unavailable(&self) -> Option<String> {
         let d = self.display()?;
-        let caps = tvos_display::caps::Caps {
+        let caps = matte_display::caps::Caps {
             offered: &d.offered,
             ui_mode: d.ui_mode,
             hdr_pq: d.hdr_pq,
@@ -587,7 +587,7 @@ impl Shell {
             tv_vrr: d.tv_vrr,
             vrr_capable: d.vrr_capable,
         };
-        tvos_display::caps::hdr_unavailable(&caps)
+        matte_display::caps::hdr_unavailable(&caps)
     }
 
     // ------------------------------------------------------ system API ----
@@ -616,7 +616,7 @@ impl Shell {
     }
 
     pub(super) fn input_devices_info(&self) -> Option<Vec<InputDeviceInfo>> {
-        use tvos_input::{Bus, DeviceKind};
+        use matte_input::{Bus, DeviceKind};
         self.input_devices.as_ref().map(|list| {
             list.iter()
                 .map(|d| InputDeviceInfo {

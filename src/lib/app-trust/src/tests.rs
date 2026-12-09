@@ -1,7 +1,7 @@
 use super::sign::*;
 use super::*;
 
-const MANIFEST: &[u8] = br#"{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","artifactType":"application/vnd.tvos.app.v1"}"#;
+const MANIFEST: &[u8] = br#"{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","artifactType":"application/vnd.matte.app.v1"}"#;
 const REF: &str = "ghcr.io/example/player";
 
 fn keys(k: &KeyPair) -> Vec<PublicKey> {

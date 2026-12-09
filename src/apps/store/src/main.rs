@@ -1,7 +1,7 @@
 //! App Store: installs, updates and removes apps from repositories. A
 //! system app (decisions 0022, 0028 and 0029).
 //!
-//! A repository is a `tvos-repo.toml` that lists apps (repo.rs); the
+//! A repository is a `matte-repo.toml` that lists apps (repo.rs); the
 //! system's are in policy/store.toml, the viewer's in the store's data
 //! folder (`repositories.json`). Each app's latest GitHub release says its
 //! version and its package (package.rs), which is downloaded, checked and
@@ -29,11 +29,11 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use tvos_app::{
+use matte_app::{
     Action, App, AppInfo, AppSource, Event, SystemEvent, SystemRequest, TextLayout, TextRequest,
     Tone,
 };
-use tvos_policy::{AppsPolicy, StorePolicy};
+use matte_policy::{AppsPolicy, StorePolicy};
 
 /// This system's version, for an app's `min_os`.
 const OS_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -42,7 +42,7 @@ const OS_VERSION: &str = env!("CARGO_PKG_VERSION");
 const COLS: usize = 4;
 
 /// Pictures are made at the size they're drawn at, in logical pixels (as
-/// screen.slint), times the window's scale (`tvos_picture`): an app's tile
+/// screen.slint), times the window's scale (`matte_picture`): an app's tile
 /// in the grid, focused (a quarter of the row less the gaps, 16:9, grown
 /// 6%; it shows less of it unfocused), on its page, and a screenshot.
 const GRID_TILE: (f32, f32) = (
@@ -154,11 +154,11 @@ impl From<package::Release> for Found {
 /// to, signature checked with its repository's keys, payload not
 /// downloaded. It must be app `id`'s, for this box.
 fn oci_latest(oci: &str, id: &str) -> Result<Found, String> {
-    use tvos_api::appd;
+    use matte_api::appd;
     let reference = format!("{oci}:{}", repo::OCI_TAG);
     let r: appd::InspectReply =
         appd::call(appd::INSPECT, &appd::Reference { reference }).map_err(|e| appd::reason(&e))?;
-    let m = tvos_app_manifest::parse(r.app.manifest.as_bytes()).map_err(|e| e.to_string())?;
+    let m = matte_app_manifest::parse(r.app.manifest.as_bytes()).map_err(|e| e.to_string())?;
     if m.id != id {
         return Err(format!("it is {}, not {id}", m.id));
     }
@@ -261,7 +261,7 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
         .expect("spawn");
 }
 
-use tvos_app::update_model;
+use matte_app::update_model;
 
 fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
     match std::fs::read(path) {
@@ -292,13 +292,13 @@ fn system_ids(policy: Option<&AppsPolicy>) -> HashSet<String> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| tvos_app::manifest::load(&e.path()).ok())
+        .filter_map(|e| matte_app::manifest::load(&e.path()).ok())
         .map(|m| m.id)
         .collect()
 }
 
 fn main() {
-    let app = match tvos_app::start() {
+    let app = match matte_app::start() {
         Ok(a) => a,
         Err(e) => {
             log::error!("{e}");
@@ -365,7 +365,7 @@ fn main() {
     }
     STORE.with(|s| *s.borrow_mut() = Some(store));
     app.on_event(|e| with(|s| s.event(e)));
-    if tvos_app::headless() {
+    if matte_app::headless() {
         app.on_script_step(|step| {
             let mut known = true;
             with(|s| known = s.script_step(step));
@@ -419,8 +419,8 @@ fn permission(p: &str) -> &str {
 /// its sandboxed apps are in it (decision 0036). appd keeps them, so apps
 /// installed from a repository later removed here still launch.
 fn hand_keys(location: &str, text: &str) {
-    use tvos_api::appd;
-    let r = appd::call::<_, tvos_api::Empty>(
+    use matte_api::appd;
+    let r = appd::call::<_, matte_api::Empty>(
         appd::SET_REPOSITORY_KEYS,
         &appd::SetRepositoryKeys {
             repository: location.into(),
@@ -441,10 +441,10 @@ fn appd_install(
     reference: &str,
     progress: impl Fn(u64, u64),
 ) -> Result<install::Installed, install::Error> {
-    use tvos_api::{appd, rpc, Connection};
-    let fail = |e: tvos_api::CallError| install::Error::Package(appd::reason(&e));
+    use matte_api::{appd, rpc, Connection};
+    let fail = |e: matte_api::CallError| install::Error::Package(appd::reason(&e));
     let mut c =
-        Connection::connect(Path::new(tvos_api::APPD_SOCKET)).map_err(|e| fail(e.into()))?;
+        Connection::connect(Path::new(matte_api::APPD_SOCKET)).map_err(|e| fail(e.into()))?;
     rpc::send_call(
         &mut c,
         appd::INSTALL,
@@ -472,7 +472,7 @@ fn appd_install(
                 .app
                 .ok_or_else(|| install::Error::Package("appd said nothing of it".into()))?;
             return Ok(install::Installed {
-                dir: PathBuf::from(tvos_api::appd::APPS_DIR).join(&a.id),
+                dir: PathBuf::from(matte_api::appd::APPS_DIR).join(&a.id),
                 id: a.id,
                 name: a.name,
                 version: a.version,
@@ -482,8 +482,8 @@ fn appd_install(
 }
 
 fn appd_remove(id: &str) -> Result<(), install::Error> {
-    use tvos_api::appd;
-    appd::call::<_, tvos_api::Empty>(appd::UNINSTALL, &appd::Id { id: id.into() })
+    use matte_api::appd;
+    appd::call::<_, matte_api::Empty>(appd::UNINSTALL, &appd::Id { id: id.into() })
         .map(|_| ())
         .map_err(|e| install::Error::Package(appd::reason(&e)))
 }
@@ -644,9 +644,9 @@ impl Store {
 
     /// Fetch a picture for `size` (logical pixels), once.
     fn want_picture(&mut self, url: &str, size: (f32, f32)) {
-        let px = tvos_picture::px(size, self.scale());
+        let px = matte_picture::px(size, self.scale());
         let key = (url.to_string(), px);
-        if self.pictures.contains_key(&key) || tvos_app::headless() {
+        if self.pictures.contains_key(&key) || matte_app::headless() {
             return;
         }
         self.pictures.insert(key.clone(), None);
@@ -660,7 +660,7 @@ impl Store {
             }
             if let Ok(buf) = r {
                 later(move |s| {
-                    s.pictures.insert(key, Some(tvos_picture::rgba_image(buf)));
+                    s.pictures.insert(key, Some(matte_picture::rgba_image(buf)));
                 });
             }
         });
@@ -668,7 +668,7 @@ impl Store {
 
     /// The picture at `url` made for `size` (logical pixels), once there.
     fn picture(&self, url: Option<&str>, size: (f32, f32)) -> Option<slint::Image> {
-        let key = (url?.to_string(), tvos_picture::px(size, self.scale()));
+        let key = (url?.to_string(), matte_picture::px(size, self.scale()));
         self.pictures.get(&key).cloned().flatten()
     }
 
@@ -680,7 +680,7 @@ impl Store {
         }
         self.releases.insert(key.clone(), Lookup::Looking);
         log::info!("store: looking up {} from {}", a.id, a.source.place());
-        if tvos_app::headless() {
+        if matte_app::headless() {
             return; // never the network without a shell
         }
         let a = a.clone();
@@ -1055,7 +1055,7 @@ impl Store {
         self.screen = Screen::Repositories;
         self.row = self.repos.len() - 1;
         let i = self.repos.len() - 1;
-        if !tvos_app::headless() {
+        if !matte_app::headless() {
             self.refresh(i);
         }
     }
@@ -1135,7 +1135,7 @@ impl Store {
             total: package.as_ref().map_or(0, |p| p.size),
         });
         log::info!("store: {what:?} {id}");
-        if tvos_app::headless() {
+        if matte_app::headless() {
             return; // never a download without a shell
         }
         let sandboxed = installed
@@ -1148,7 +1148,7 @@ impl Store {
                 None if sandboxed => appd_remove(&id).map(|()| None),
                 None => match (&current, &apps_dir) {
                     (Some(dir), Some(apps_dir)) => {
-                        install::remove(&id, dir, apps_dir, &tvos_settings::data_dir())
+                        install::remove(&id, dir, apps_dir, &matte_settings::data_dir())
                             .map(|()| None)
                     }
                     (Some(_), None) => Err(no_dir()),
@@ -1240,17 +1240,17 @@ impl Store {
     /// The tile an installed app draws on Home: its manifest's, its
     /// banner made for `size` (logical pixels).
     fn installed_tile(&self, a: &AppInfo, size: (f32, f32)) -> Option<CardData> {
-        let px = tvos_picture::px(size, self.scale());
+        let px = matte_picture::px(size, self.scale());
         self.tiles
             .borrow_mut()
             .entry((a.dir.clone(), px))
             .or_insert_with(|| {
-                let m = tvos_app::manifest::load(Path::new(&a.dir)).ok()?;
+                let m = matte_app::manifest::load(Path::new(&a.dir)).ok()?;
                 // Its banner.
                 let picture = std::fs::read(&m.banner)
                     .ok()
                     .and_then(|b| fetch::picture(&b, px).ok())
-                    .map(tvos_picture::rgba_image);
+                    .map(matte_picture::rgba_image);
                 Some(CardData {
                     color: slint::Color::from_argb_encoded(0xFF00_0000 | m.color),
                     // Its banner, else its colour and two letters.
@@ -1486,7 +1486,7 @@ impl Store {
             })
             .chain(std::iter::once(RepoRow {
                 title: "Add a repository".into(),
-                detail: "owner/repository on GitHub, or an https link to a tvos-repo.toml".into(),
+                detail: "owner/repository on GitHub, or an https link to a matte-repo.toml".into(),
                 tone: 0,
                 add: true,
                 busy: false,

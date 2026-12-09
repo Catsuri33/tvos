@@ -305,7 +305,7 @@ mod tests {
             MAC,
             Ipv4Addr::new(10, 0, 2, 15),
             Ipv4Addr::new(10, 0, 2, 2),
-            "tvos",
+            "matte",
         );
         assert_eq!(&p[236..240], &MAGIC);
         assert_eq!(p[10], 0x80, "broadcast flag");
@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn renew_request_uses_ciaddr() {
-        let p = request_renew(11, MAC, Ipv4Addr::new(10, 0, 2, 15), "tvos");
+        let p = request_renew(11, MAC, Ipv4Addr::new(10, 0, 2, 15), "matte");
         assert_eq!(&p[12..16], &[10, 0, 2, 15], "ciaddr");
         assert_eq!(&p[10..12], &[0, 0], "no broadcast flag");
         let opts = &p[240..];

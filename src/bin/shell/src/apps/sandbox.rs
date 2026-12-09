@@ -1,5 +1,5 @@
 //! Sandboxed apps (decisions 0037, 0039): launched by appd, reached through
-//! `org.tvos.ui.v1` and `org.tvos.lifecycle.v1` on the listening sockets
+//! `org.matte.ui.v1` and `org.matte.lifecycle.v1` on the listening sockets
 //! appd hands back, instead of fd 3 and fd 4.
 //!
 //! The rest of the shell doesn't know the difference: what the app asks
@@ -24,9 +24,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
-use tvos_api::rpc::{self, Fault, Request};
-use tvos_api::{appd, content, idl, lifecycle, notify, player, ui, Connection, Empty};
-use tvos_ipc::app::{AppEvent, AppRequest, Rect};
+use matte_api::rpc::{self, Fault, Request};
+use matte_api::{appd, content, idl, lifecycle, notify, player, ui, Connection, Empty};
+use matte_ipc::app::{AppEvent, AppRequest, Rect};
 
 /// Writes to an app that stops reading may not hold the shell up.
 const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
@@ -162,7 +162,7 @@ pub fn check_buffer(fd: BorrowedFd, a: &ui::AttachBuffer) -> Result<Mapped, Stri
 struct Streams {
     lifecycle: Option<Connection>,
     ui: Option<Connection>,
-    /// `org.tvos.player.v1.Events`, if it listens: playback news is
+    /// `org.matte.player.v1.Events`, if it listens: playback news is
     /// dropped otherwise (it can't be missed: it asked to play).
     player: Option<Connection>,
     queued: Vec<AppEvent>,
@@ -319,7 +319,7 @@ pub fn spawn(
     sink: Sink,
     appd_socket: &Path,
 ) -> std::io::Result<(i32, Arc<Link>)> {
-    let io = |e: tvos_api::CallError| std::io::Error::other(format!("appd: {e}"));
+    let io = |e: matte_api::CallError| std::io::Error::other(format!("appd: {e}"));
     // Exits first: an app that dies at once must still be seen.
     let mut exits =
         Connection::connect(appd_socket).map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -462,7 +462,7 @@ fn take_stream(
     Ok(())
 }
 
-/// `org.tvos.player.v1`, `org.tvos.content.v1`, `org.tvos.notify.v1`
+/// `org.matte.player.v1`, `org.matte.content.v1`, `org.matte.notify.v1`
 /// (decision 0040, `sandbox_apis`): one per socket.
 fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Sink) {
     use super::sandbox_apis::{channel, pictures_dir, play_request, Pictures};
@@ -557,9 +557,9 @@ fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Si
                 to_shell(AppRequest::Notify {
                     text: p.text.chars().filter(|c| !c.is_control()).collect(),
                     tone: match p.tone {
-                        notify::Tone::Success => tvos_ipc::app::Tone::Success,
-                        notify::Tone::Info => tvos_ipc::app::Tone::Info,
-                        notify::Tone::Warning => tvos_ipc::app::Tone::Warning,
+                        notify::Tone::Success => matte_ipc::app::Tone::Success,
+                        notify::Tone::Info => matte_ipc::app::Tone::Info,
+                        notify::Tone::Warning => matte_ipc::app::Tone::Warning,
                     },
                     history: p.history,
                 });
@@ -827,7 +827,7 @@ fn serve_ui(s: UnixStream, link: &Arc<Link>, generation: u64, size: (u32, u32, f
                 Ok(p) => {
                     sink(Update::App {
                         generation,
-                        req: Box::new(AppRequest::TextInput(tvos_ipc::app::TextRequest {
+                        req: Box::new(AppRequest::TextInput(matte_ipc::app::TextRequest {
                             id: 1,
                             title: p.title.chars().take(64).collect(),
                             secret: p.secret,
@@ -837,8 +837,8 @@ fn serve_ui(s: UnixStream, link: &Arc<Link>, generation: u64, size: (u32, u32, f
                             min_len: p.min_length.unwrap_or(0).clamp(0, 1024) as u32,
                             done_label: short(p.done_label.as_deref(), 24),
                             layout: match p.layout {
-                                Some(ui::TextLayout::Address) => tvos_ipc::app::TextLayout::Address,
-                                _ => tvos_ipc::app::TextLayout::Text,
+                                Some(ui::TextLayout::Address) => matte_ipc::app::TextLayout::Address,
+                                _ => matte_ipc::app::TextLayout::Text,
                             },
                             ..Default::default()
                         })),
@@ -1093,7 +1093,7 @@ mod tests {
     /// buffers, a commit that becomes a frame, events both ways.
     #[test]
     fn sdk_end_to_end() {
-        let dir = std::env::temp_dir().join(format!("tvos-shell-sdk-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-shell-sdk-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let link = Arc::new(Link::new("com.example.player", &dir.join("no-appd")));
@@ -1119,17 +1119,17 @@ mod tests {
         }
         // The shell's first event, before the app listens: queued.
         link.send(&AppEvent::Open { uri: None });
-        std::env::set_var("TVOS_API_DIR", &dir);
-        let app = tvos_sdk::App::connect().unwrap();
+        std::env::set_var("MATTE_API_DIR", &dir);
+        let app = matte_sdk::App::connect().unwrap();
         let mut events = Vec::new();
         let next = || app.next_event().unwrap();
         // Both streams start: the open (queued) and the stage size.
         for _ in 0..2 {
             events.push(next());
         }
-        assert!(events.contains(&tvos_sdk::Event::Open(None)), "{events:?}");
+        assert!(events.contains(&matte_sdk::Event::Open(None)), "{events:?}");
         assert!(
-            events.contains(&tvos_sdk::Event::Resize(1920, 1080)),
+            events.contains(&matte_sdk::Event::Resize(1920, 1080)),
             "{events:?}"
         );
         let mut s = app.create_surface(320, 180).unwrap();
@@ -1138,26 +1138,26 @@ mod tests {
             .for_each(|p| p.copy_from_slice(&[10, 20, 30, 255]));
         s.commit(0, &[]).unwrap();
         assert_eq!(rx.recv().unwrap(), "frame 320x180 [10, 20, 30, 255]");
-        assert_eq!(next(), tvos_sdk::Event::Released(0));
+        assert_eq!(next(), matte_sdk::Event::Released(0));
         // The next frame is asked for once one reached the screen.
         presented();
-        assert_eq!(next(), tvos_sdk::Event::Frame);
+        assert_eq!(next(), matte_sdk::Event::Frame);
         presented();
         app.ready().unwrap();
         link.send(&AppEvent::Action {
-            action: tvos_ipc::proto::Action::Back,
+            action: matte_ipc::proto::Action::Back,
             repeat: false,
         });
-        assert_eq!(next(), tvos_sdk::Event::Action("back".into()));
+        assert_eq!(next(), matte_sdk::Event::Action("back".into()));
         app.request_quit().unwrap();
         assert_eq!(rx.recv().unwrap(), "Close");
         link.send(&AppEvent::Stop);
-        assert_eq!(next(), tvos_sdk::Event::Stop);
+        assert_eq!(next(), matte_sdk::Event::Stop);
         // A second surface is refused; the first keeps working.
         assert!(app.create_surface(10, 10).is_err());
         s.commit(
             1,
-            &[tvos_sdk::Rect {
+            &[matte_sdk::Rect {
                 x: 0,
                 y: 0,
                 w: 10,
@@ -1171,7 +1171,7 @@ mod tests {
     /// toasts past the rate, playback news on the player's stream.
     #[test]
     fn media_apis_end_to_end() {
-        let dir = std::env::temp_dir().join(format!("tvos-shell-media-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("matte-shell-media-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let link = Arc::new(Link::new("com.example.player", &dir.join("no-appd")));
@@ -1199,7 +1199,7 @@ mod tests {
             &[],
         )
         .unwrap_err();
-        assert!(matches!(e, tvos_api::CallError::Remote(f) if f.error == player::ERROR_BAD_URL));
+        assert!(matches!(e, matte_api::CallError::Remote(f) if f.error == player::ERROR_BAD_URL));
         rpc::call::<_, Empty>(
             &mut p,
             player::PLAY,
@@ -1225,7 +1225,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        link.send(&AppEvent::PlaybackEnded(tvos_ipc::app::PlaybackResult {
+        link.send(&AppEvent::PlaybackEnded(matte_ipc::app::PlaybackResult {
             url: "https://example.org/v.mkv".into(),
             position_ms: 5000,
             duration_ms: 6000,
@@ -1258,10 +1258,10 @@ mod tests {
             toast(&mut n, "Signed in").unwrap();
         }
         let e = toast(&mut n, "again").unwrap_err();
-        assert!(matches!(e, tvos_api::CallError::Remote(f) if f.error == notify::ERROR_TOO_OFTEN));
+        assert!(matches!(e, matte_api::CallError::Remote(f) if f.error == notify::ERROR_TOO_OFTEN));
         // Another interface on this socket isn't served.
         let e =
             rpc::call::<_, Empty>(&mut n, player::PLAY, &player::Play::default(), &[]).unwrap_err();
-        assert!(matches!(e, tvos_api::CallError::Remote(_)));
+        assert!(matches!(e, matte_api::CallError::Remote(_)));
     }
 }

@@ -5,14 +5,14 @@ use crate::store::*;
 use crate::tests::{manifest_json, payload, tempdir, ID};
 use crate::{unpack, Error};
 use std::path::{Path, PathBuf};
-use tvos_app_trust::sign::KeyPair;
-use tvos_app_trust::{self as trust, RepoKey};
+use matte_app_trust::sign::KeyPair;
+use matte_app_trust::{self as trust, RepoKey};
 
 /// mkfs.erofs if there is one (Buildroot's host build or the host's), else
 /// a converter that keeps the checked tar: the store logic is the same.
 fn converter() -> Box<dyn Converter> {
     let candidates = [
-        std::env::var("TVOS_MKFS_EROFS").unwrap_or_default(),
+        std::env::var("MATTE_MKFS_EROFS").unwrap_or_default(),
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../output/qemu/host/bin/mkfs.erofs"
@@ -44,7 +44,7 @@ fn policy() -> Policy {
     Policy {
         require_verity: false,
         as_root: false,
-        reserved_ids: vec!["tvos.files".into()],
+        reserved_ids: vec!["matte.files".into()],
         ..Default::default()
     }
 }
@@ -91,7 +91,7 @@ impl Fixture {
     fn install(&mut self, reference: &str) -> Result<Installed, Error> {
         let repo = self.repo();
         let keys = move |id: &str| trust::usable_keys(id, if id == ID { &repo } else { &[] });
-        let mut src = tvos_oci::open(reference, &[]).unwrap();
+        let mut src = matte_oci::open(reference, &[]).unwrap();
         let mut seen = Vec::new();
         let r = self
             .store
@@ -200,7 +200,7 @@ fn the_image_is_a_real_erofs_with_the_skeleton() {
         String::from_utf8_lossy(&out.stdout).to_string()
     };
     let root = ls("/");
-    for d in ["app", "data", "cache", "tmp", "proc", "dev", "run", ".tvos"] {
+    for d in ["app", "data", "cache", "tmp", "proc", "dev", "run", ".matte"] {
         assert!(root.contains(d), "{d} in {root}");
     }
     assert!(ls("/app/bin").contains("player"));
@@ -281,7 +281,7 @@ fn a_tampered_payload_leaves_nothing() {
     std::fs::write(&path, bytes).unwrap();
     assert!(matches!(
         f.install(&r),
-        Err(Error::Oci(tvos_oci::Error::Digest(_)))
+        Err(Error::Oci(matte_oci::Error::Digest(_)))
     ));
     assert!(!f.store.app_dir(ID).exists());
     assert_eq!(
@@ -299,7 +299,7 @@ fn reserved_ids_are_refused() {
     pack::artifact(
         &layout,
         "1.0.0",
-        &manifest_json("tvos.files", "1.0.0"),
+        &manifest_json("matte.files", "1.0.0"),
         &payload(&f.dir, "x"),
         "r",
         Signature::Referrer(&f.key),
@@ -307,7 +307,7 @@ fn reserved_ids_are_refused() {
     .unwrap();
     let repo = vec![f.key.repo_key("k")];
     let keys = move |id: &str| trust::usable_keys(id, &repo);
-    let mut src = tvos_oci::open(&format!("oci:{}:1.0.0", layout.display()), &[]).unwrap();
+    let mut src = matte_oci::open(&format!("oci:{}:1.0.0", layout.display()), &[]).unwrap();
     let e = f
         .store
         .install(src.as_mut(), &keys, f.conv.as_ref(), &mut |_, _| {})

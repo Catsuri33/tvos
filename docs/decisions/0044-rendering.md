@@ -43,7 +43,7 @@ the player and the services.
    software. Software when EGL, GBM or a context can't be made, when the
    only OpenGL is a CPU one (llvmpipe, softpipe: Slint's renderer, which
    redraws only what changed, is better), or when policy or the kernel
-   command line (`tvos.renderer=software`) says so.
+   command line (`matte.renderer=software`) says so.
 4. **GBM buffers replace dumb buffers for scanout on the GPU path**, in a
    format and modifier the plane's `IN_FORMATS` lists. The GPU's fence goes
    to KMS (`sync_file`, `IN_FENCE_FD`) where EGL can make one.
@@ -88,13 +88,13 @@ In order, each step leaving every board building and working:
 - **New platforms.** AMD's VA-API; the Pi's V4L2 decoders through FFmpeg
   (`DRM_FORMAT_MOD_BROADCOM_SAND128` frames: fine for planes and EGL, the
   CPU path needs untiling); an NVIDIA board (open kernel modules, loaded by
-  tvos-init without udev; NVDEC).
+  matte-init without udev; NVDEC).
 
 ## Where it stands
 
 Done:
 
-- **One GPU** (`tvos_display::gpu`): the render node from sysfs, sent to
+- **One GPU** (`matte_display::gpu`): the render node from sysfs, sent to
   the player in `DisplayCaps` (VA-API opens it) and to apps in `Welcome`.
 - **Decoder surfaces in up to four DMA-BUFs**, one fd per plane, through
   the player, the frame ring and the display's import.
@@ -111,12 +111,12 @@ Done:
 - **Video on any plane** whose formats take YCbCr, under one for the UI
   (`zpos` set when both can move); the primary plane is turned off when
   neither is it.
-- **The shell on GLES** (`tvos-gl`: libEGL and libgbm opened at run time;
+- **The shell on GLES** (`matte-gl`: libEGL and libgbm opened at run time;
   `platform/gpu.rs`): FemtoVG draws into a GBM surface on the display's
   card, whose buffers are flipped to as they are (`KmsDisplay::present_gpu`;
   without framebuffer modifiers where the driver has none, virtio-gpu).
   `display-modes.toml` `renderer` (`gpu`, `software`) and
-  `tvos.renderer=` choose; the CPU draws when EGL, GBM, a context or a
+  `matte.renderer=` choose; the CPU draws when EGL, GBM, a context or a
   surface fails, or the only OpenGL runs on the CPU. Settings >
   Diagnostics says which draws. Sync is explicit: each GPU frame (the
   surface's, or the final pass's) ends with a `sync_file` fence
@@ -126,7 +126,7 @@ Done:
   the legacy flip. Without the EGL extension, the kernel's implicit fences
   on the buffer do it, as every Mesa driver allows. A driver that refuses
   the fenced commit gets the CPU's wait from then on.
-- **Video composed by the GPU** (`tvos_gl::compose`): frames no plane
+- **Video composed by the GPU** (`matte_gl::compose`): frames no plane
   takes, under the UI, in the same frame (Slint's `BeforeRendering`):
   CPU frames uploaded, decoder surfaces imported plane by plane (R8/GR88,
   R16/GR1616) and converted by a shader; HDR to SDR with the curves of
@@ -140,7 +140,7 @@ Done:
   uploaded as an RGB10_A2 texture and converted by the same shader
   (`tav_video_ex`). If the GPU can't draw the player's frames, the shell
   stops offering GPU composition for the title and the player sends RGB.
-- **Apps on the GPU**: `tvos-app` draws with FemtoVG on the render node
+- **Apps on the GPU**: `matte-app` draws with FemtoVG on the render node
   into GBM buffers, sent as DMA-BUFs (`gpu-frame`, `release`; the shell
   takes them with `pidfd_getfd`) and shown by the shell as textures, no
   copy. The memfd surface stays; `policy/apps.toml` `software_renderer`
@@ -162,7 +162,7 @@ Done:
     as ARGB2101010 (GLES can draw into `RGB10_A2`, not into `RGB10`) and
     shown as XRGB2101010; video in the signal as it is (decoder surfaces,
     or the player's 10-bit pixels), the UI converted into the signal by a
-    shader with the maths of `tvos_display::hdr::SdrInHdr` (BT.709 to
+    shader with the maths of `matte_display::hdr::SdrInHdr` (BT.709 to
     BT.2020, SDR white at 203 nits in PQ, 75% in HLG), blended in the
     signal's code values as the CPU did.
 

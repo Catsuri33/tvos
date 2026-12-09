@@ -1,7 +1,7 @@
 //! What a disc holds, as the DVD/Blu-ray app sees it, and whether its main
 //! title reads to the end:
 //!
-//!     cargo run -p tvos-disc --example disc-info -- /run/media/sr0
+//!     cargo run -p matte-disc --example disc-info -- /run/media/sr0
 
 use std::path::Path;
 
@@ -11,11 +11,11 @@ fn main() {
         std::process::exit(2);
     };
     let root = Path::new(&root);
-    let Some(kind) = tvos_disc::detect(root) else {
+    let Some(kind) = matte_disc::detect(root) else {
         eprintln!("{}: not a DVD-Video or Blu-ray", root.display());
         std::process::exit(1);
     };
-    let disc = match tvos_disc::Disc::open(root, kind) {
+    let disc = match matte_disc::Disc::open(root, kind) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("{e}");
@@ -48,12 +48,12 @@ fn main() {
     let Some(main) = disc.main_title() else {
         return;
     };
-    let at = tvos_disc::Location {
+    let at = matte_disc::Location {
         kind,
         root: root.into(),
         title: main.id,
     };
-    let mut r = match tvos_disc::Reader::open(&at) {
+    let mut r = match matte_disc::Reader::open(&at) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{}: {e}", at.uri());

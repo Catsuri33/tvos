@@ -13,8 +13,8 @@ dialog, or the screen saver.
 **Where they come from.** A folder with `featured.toml` (title, kind,
 year, genres, running time or seasons, rating, overview, backdrop file,
 optional logo file)
-and the backdrops next to it: `$TVOS_FEATURED_DIR`, else
-`/usr/share/tvos/featured`. For now it is a fixed stand-in of three
+and the backdrops next to it: `$MATTE_FEATURED_DIR`, else
+`/usr/share/matte/featured`. For now it is a fixed stand-in of three
 titles (`assets/featured`), details from TMDB, overviews written for it.
 Its pictures are promotional art and stay out of git; the image takes
 whichever are in the tree. An online catalogue will fill a folder of the

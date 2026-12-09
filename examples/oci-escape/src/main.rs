@@ -60,8 +60,8 @@ fn main() {
     check(open_fails("/dev/mem", libc::O_RDONLY), "can't open /dev/mem");
     check(!std::path::Path::new("/sys/class").exists(), "no /sys");
     check(!std::path::Path::new("/data/appd").exists(), "no other app's data");
-    check(!std::path::Path::new("/run/tvos/storage.sock").exists(), "no storage socket without the permission");
-    check(!std::path::Path::new("/run/tvos/shell.sock").exists(), "no shell socket");
+    check(!std::path::Path::new("/run/matte/storage.sock").exists(), "no storage socket without the permission");
+    check(!std::path::Path::new("/run/matte/shell.sock").exists(), "no shell socket");
     check(open_fails("/proc/1/root/etc/shadow", libc::O_RDONLY), "can't reach the host's root through /proc");
 
     check(socket_refused(libc::AF_INET, libc::SOCK_STREAM), "no TCP socket without network");
@@ -78,7 +78,7 @@ fn main() {
     let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
     let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     addr.sun_family = libc::AF_UNIX as u16;
-    let name = b"\0tvos-escape-probe-outside";
+    let name = b"\0matte-escape-probe-outside";
     for (i, b) in name.iter().enumerate() {
         addr.sun_path[i] = *b as libc::c_char;
     }

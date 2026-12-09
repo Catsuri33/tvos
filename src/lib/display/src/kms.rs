@@ -20,7 +20,7 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tvos_policy::DisplayPolicy;
+use matte_policy::DisplayPolicy;
 
 mod planes;
 pub use planes::{Dmabuf, Placement, VideoFb};
@@ -359,7 +359,7 @@ impl KmsDisplay {
             );
         }
         if let Some(hz) = preferred_hz
-            .filter(|&hz| (wanted.refresh - hz).abs() >= tvos_policy::UI_REFRESH_TOLERANCE_HZ)
+            .filter(|&hz| (wanted.refresh - hz).abs() >= matte_policy::UI_REFRESH_TOLERANCE_HZ)
         {
             log::warn!(
                 "display: preferred {hz} Hz isn't offered at {}; using {}",

@@ -1,4 +1,4 @@
-//! tvos-audiod: audio outputs.
+//! matte-audiod: audio outputs.
 //!
 //! Finds HDMI sinks through their ELD, USB audio devices (headsets, DACs)
 //! and analog outputs (the headphone jack, built-in speakers, line out:
@@ -26,14 +26,14 @@ mod receiver;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use tvos_alsa::{
+use matte_alsa::{
     analog_outputs, enabled_passthrough, fixed_bits, fixed_rate, hdmi_pins, max_channels,
     passthrough_formats, pcm_bit_choices, pcm_channel_choices, pcm_rate_choices, unmute_analog,
     usb_outputs, AnalogOutput, SinkCaps,
 };
-use tvos_ipc::*;
-use tvos_policy::AudioPolicy;
-use tvos_settings::Settings;
+use matte_ipc::*;
+use matte_policy::AudioPolicy;
+use matte_settings::Settings;
 
 /// Order in which outputs appeared: higher = plugged in later.
 #[derive(Default)]
@@ -157,7 +157,7 @@ fn scan(
     unmuted.retain(|id| analog.iter().any(|a| &a.card_id == id));
     let analog_caps: HashMap<u32, SinkCaps> = analog
         .iter()
-        .map(|a| (a.card, tvos_alsa::analog_caps(proc_asound, a.card)))
+        .map(|a| (a.card, matte_alsa::analog_caps(proc_asound, a.card)))
         .collect();
     let headphone = |a: &AnalogOutput| a.jack.starts_with("Headphone");
     for a in analog.iter().filter(|a| a.connected && !headphone(a)) {
@@ -184,7 +184,7 @@ fn scan(
         let k = hdmi_used.entry(pin.card).or_default();
         let pcms = hdmi_pcms
             .entry(pin.card)
-            .or_insert_with(|| tvos_alsa::connected_hdmi_pcms(pin.card));
+            .or_insert_with(|| matte_alsa::connected_hdmi_pcms(pin.card));
         let pcm = pcms.get(*k).map(|d| format!("hw:{},{d}", pin.card));
         *k += 1;
         outputs.push(output(
@@ -273,7 +273,7 @@ fn scan(
 }
 
 fn main() {
-    tvos_ipc::logger::init("audiod");
+    matte_ipc::logger::init("audiod");
     let policy = match AudioPolicy::load() {
         Ok(p) => p,
         Err(e) => {
@@ -292,17 +292,17 @@ fn main() {
             events::spawn(wake.clone());
             // The system bus, for Bluetooth outputs (none without it); a
             // new connection after a D-Bus restart.
-            static BUS: OnceLock<tvos_dbus::SystemBus> = OnceLock::new();
-            let bus = BUS.get_or_init(|| tvos_dbus::SystemBus::new(|_| Ok(())));
+            static BUS: OnceLock<matte_dbus::SystemBus> = OnceLock::new();
+            let bus = BUS.get_or_init(|| matte_dbus::SystemBus::new(|_| Ok(())));
             let w = wake.clone();
             let bluealsa =
-                tvos_dbus::Follower::start(bus, "org.bluealsa", "/org/bluealsa", move || w.wake());
+                matte_dbus::Follower::start(bus, "org.bluealsa", "/org/bluealsa", move || w.wake());
             // The shell writes the settings.
             let w = wake.clone();
-            let mut settings = tvos_settings::Reader::watched(move || w.wake());
+            let mut settings = matte_settings::Reader::watched(move || w.wake());
             // Codecs and their order (decision 0021); without it, each
             // device keeps the codec bluez-alsa agreed.
-            let bt_policy = tvos_policy::BluetoothPolicy::load()
+            let bt_policy = matte_policy::BluetoothPolicy::load()
                 .map_err(|e| log::error!("{e}"))
                 .ok();
             let mut asked = HashMap::new();

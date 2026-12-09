@@ -547,7 +547,7 @@ mod tests {
 
     /// On a machine with a GPU and Mesa: a context on its render node, a
     /// surface, a frame cleared and read back.
-    /// `cargo test -p tvos-gl -- --ignored --nocapture`
+    /// `cargo test -p matte-gl -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn draws_on_this_machines_gpu() {

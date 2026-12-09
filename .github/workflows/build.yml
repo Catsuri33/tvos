@@ -95,7 +95,7 @@ jobs:
             patch perl python3 rsync sed tar unzip wget xz-utils zstd
 
       # `make source` fetches every package's sources but not the crates:
-      # the tvos package is a local tree, and cargo fetches them when it
+      # the matte package is a local tree, and cargo fetches them when it
       # builds. Buildroot's own cargo fetches them here, into the cargo home
       # its builds use (dl/br-cargo-home), so they find them.
       - name: Download
@@ -229,19 +229,19 @@ jobs:
           if [ "$board" = qemu ]; then
             # The simulated TV's EDID and the firmware are built into the
             # kernel: these four files are the whole box.
-            name="tvos-$tag-qemu.tar.zst"
+            name="matte-$tag-qemu.tar.zst"
             tar -C "$images" --zstd -cf "dist/$name" \
-              --transform "s|^|tvos-$tag-qemu/|" \
+              --transform "s|^|matte-$tag-qemu/|" \
               bzImage rootfs.squashfs data.ext4 run-qemu.sh
           else
-            name="tvos-$tag-$board.img.xz"
+            name="matte-$tag-$board.img.xz"
             xz -T0 -9 -c "$images/disk.img" > "dist/$name"
           fi
           if [ "$board" = nvidia ]; then
             # NVIDIA's licence goes to everyone who gets its libraries
             # (decision 0046): next to the image, as in it.
             cp output/nvidia/target/usr/share/licenses/nvidia-gpu/LICENSE \
-              "dist/tvos-$tag-nvidia-NVIDIA-LICENSE.txt"
+              "dist/matte-$tag-nvidia-NVIDIA-LICENSE.txt"
           fi
           (cd dist && sha256sum "$name" > "$name.sha256")
           ls -lh dist

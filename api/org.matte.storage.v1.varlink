@@ -1,0 +1,31 @@
+# Shared files (decision 0039): served by matte-storaged on
+# /run/matte/storage.sock to apps with a storage.shared.* permission.
+#
+# Apps never see paths. A location ("media": the viewer's drives) and the
+# handles under it are opaque strings; Open answers with an fd (the reply's
+# fd 0), opened by the service, read-only unless the permission is :rw.
+interface org.matte.storage.v1
+
+type Entry (
+  handle: string,
+  name: string,
+  kind: (file, directory),
+  size: ?int
+)
+
+# The locations the app may use, and their root handles.
+method Locations() -> (locations: []Entry)
+
+# A directory's entries, at most 1000 from offset.
+method List(handle: string, offset: int) -> (entries: []Entry, truncated: bool)
+
+# An open fd of a file, in the reply. write needs :rw.
+method Open(handle: string, write: bool) -> (size: int)
+
+# A new file in a directory (:rw only); its fd comes in the reply.
+method Create(directory: string, name: string) -> (handle: string)
+
+error NotFound (handle: string)
+error PermissionDenied ()
+error InvalidName (name: string)
+error Exists (name: string)

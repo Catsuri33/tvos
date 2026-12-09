@@ -7,7 +7,7 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tvos_ipc::app::TrickplayImage;
+use matte_ipc::app::TrickplayImage;
 
 /// The seek happens this long after the last Left or Right.
 pub(super) const SCRUB_COMMIT: Duration = Duration::from_millis(1000);
@@ -54,7 +54,7 @@ pub(super) fn picture(
         match c.as_ref() {
             Some((path, sheet)) if *path == img.path => sheet.clone(),
             _ => {
-                let decoded = tvos_picture::open(std::path::Path::new(&img.path));
+                let decoded = matte_picture::open(std::path::Path::new(&img.path));
                 let sheet = match decoded {
                     Ok(i) => Arc::new(i.into_rgb8()),
                     Err(e) => {
@@ -77,9 +77,9 @@ pub(super) fn picture(
     }
     let tile = image::imageops::crop_imm(&*sheet, x, y, cw, ch).to_image();
     // Its size on the stage, then in the window's pixels.
-    let (tw, th) = tvos_picture::contain_size((cw, ch), TRICK_BOX, true);
-    let out = tvos_picture::resize_rgb(&tile, tvos_picture::px((tw as f32, th as f32), scale));
-    Some(tvos_picture::rgb_buffer(&out))
+    let (tw, th) = matte_picture::contain_size((cw, ch), TRICK_BOX, true);
+    let out = matte_picture::resize_rgb(&tile, matte_picture::px((tw as f32, th as f32), scale));
+    Some(matte_picture::rgb_buffer(&out))
 }
 
 /// What the player screen keeps for seeking.
@@ -258,7 +258,7 @@ mod tests {
                 image::Rgb([0, 0, 255])
             };
         }
-        let path = std::env::temp_dir().join(format!("tvos-trick-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("matte-trick-{}.png", std::process::id()));
         sheet.save(&path).unwrap();
         let path = path.to_string_lossy().into_owned();
         let cache = SheetCache::default();

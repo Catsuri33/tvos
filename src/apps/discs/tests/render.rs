@@ -9,12 +9,12 @@ fn render(name: &str, script: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join(format!("{name}.png"));
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let status = Command::new(env!("CARGO_BIN_EXE_tvos-discs"))
+    let status = Command::new(env!("CARGO_BIN_EXE_matte-discs"))
         .args(["--headless", "--data", &dir.join("data").to_string_lossy()])
         .args(["--script", &format!("{script} shot:{}", out.display())])
-        .env("TVOS_POLICY_DIR", repo.join("policy"))
+        .env("MATTE_POLICY_DIR", repo.join("policy"))
         .status()
-        .expect("run tvos-discs");
+        .expect("run matte-discs");
     assert!(status.success());
     out
 }

@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-/* The curves, as tvos_settings::ToneMapping. */
+/* The curves, as matte_settings::ToneMapping. */
 enum { TONE_NATURAL = 0, TONE_BRIGHT = 1, TONE_FILMIC = 2, TONE_REFERENCE = 3 };
 /* Source transfers, as tav_info.transfer. */
 enum { TONE_PQ = 1, TONE_HLG = 2 };

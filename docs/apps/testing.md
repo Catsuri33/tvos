@@ -16,10 +16,10 @@ Time is simulated: animations settle the same way on every run. The steps:
 | `wait:<ms>` | Let time pass. |
 | `shot:<file.png>` | Write the screen (1920x1080) once animations end. |
 | `open:<uri>` | `Event::Open(Some(uri))` (as the first step: instead of `Open(None)`). |
-| `event:<file.json>` | Any event, as the shell would send it (`tvos_ipc::app::AppEvent` in JSON), e.g. `{"type":"system","news":"display","display":null}`. |
+| `event:<file.json>` | Any event, as the shell would send it (`matte_ipc::app::AppEvent` in JSON), e.g. `{"type":"system","news":"display","display":null}`. |
 
 What the app asks (play, publish, notify...) is written to the log
-instead. `tvos_app::headless()` says the app runs this way: do at once
+instead. `matte_app::headless()` says the app runs this way: do at once
 what would otherwise go to a thread, so pictures don't depend on timing.
 
 An app can add steps of its own for made-up data with
@@ -37,9 +37,9 @@ pixels the design system pins down.
 ## With the shell
 
 `just run-desktop` runs everything on a PC, the shell in a window;
-`TVOS_APPS_DIRS` says where the apps are. The shell's headless backend
+`MATTE_APPS_DIRS` says where the apps are. The shell's headless backend
 starts real apps too (waiting in real time while one runs):
 
 ```sh
-TVOS_APPS_DIRS=$PWD/src/apps tvos-shell --backend headless --script "boot ok wait:1500 shot:files.png"
+MATTE_APPS_DIRS=$PWD/src/apps matte-shell --backend headless --script "boot ok wait:1500 shot:files.png"
 ```

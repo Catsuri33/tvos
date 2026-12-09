@@ -22,7 +22,7 @@ keep_firmware_mode = true
 #               (no driver, EGL failing, or only an OpenGL on the CPU), the
 #               CPU draws and the shell logs why.
 #   "software"  the CPU, always (Slint's software renderer).
-# tvos.renderer=gpu|software on the kernel command line overrides this.
+# matte.renderer=gpu|software on the kernel command line overrides this.
 renderer = "gpu"
 
 # Mode the UI runs in, in order of preference. The first one the TV supports

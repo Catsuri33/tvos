@@ -7,11 +7,11 @@
 # the system (read-only root): only they may use the system API. The others
 # hold installed apps. An app id found again in a later folder is refused:
 # an installed app can't take a system app's place.
-dirs = ["/usr/share/tvos/apps", "/data/apps"]
+dirs = ["/usr/share/matte/apps", "/data/apps"]
 
 # Home and All apps show these first, in this order; any other app after
 # them, by name.
-order = ["tvos.files", "tvos.tv", "tvos.discs", "tvos.iptv", "tvos.settings", "tvos.store"]
+order = ["matte.files", "matte.tv", "matte.discs", "matte.iptv", "matte.settings", "matte.store"]
 
 # A stopped app (the viewer left it) has this long to save and exit before
 # it is killed, in ms.
@@ -29,9 +29,9 @@ software_renderer = []
 # app whose own pattern is most specific opens it, then a system app before
 # an installed one, then the first by id.
 [uri]
-"file" = "tvos.files"
-"settings" = "tvos.settings"
-"tv" = "tvos.tv"
+"file" = "matte.files"
+"settings" = "matte.settings"
+"tv" = "matte.tv"
 
 # The apps' caches (CacheStorage, decision 0031): values an app can fetch or
 # make again, which the system takes away, the least recently used first,

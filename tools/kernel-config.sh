@@ -21,7 +21,7 @@ case "${1:-}" in -h|--help) help ;; esac
 BOARD="$1"
 KSRC="$2"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEFCONFIG="$ROOT/external/configs/tvos_${BOARD}_defconfig"
+DEFCONFIG="$ROOT/external/configs/matte_${BOARD}_defconfig"
 if grep -qx 'BR2_aarch64=y' "$DEFCONFIG"; then ARCH="${3:-arm64}"; else ARCH="${3:-x86_64}"; fi
 B="$ROOT/external/board"
 OUT="$(mktemp -d)"

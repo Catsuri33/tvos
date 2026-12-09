@@ -8,7 +8,7 @@ pub(super) struct Remote {
     pub(super) error: Option<String>,
 }
 
-impl tvos_av::Source for Remote {
+impl matte_av::Source for Remote {
     fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
         let r = self.stream.read(buf);
         self.error = r.as_ref().err().cloned();
@@ -55,7 +55,7 @@ pub(super) fn answers_playlist(s: &mut Stream) -> Result<bool, String> {
     }
     // Back to the start: it is within the buffer.
     s.seek(0);
-    Ok(tvos_http::hls::is_playlist(&head[..n]))
+    Ok(matte_http::hls::is_playlist(&head[..n]))
 }
 
 /// An HLS playlist's segments, as one stream (decision 0034), and the
@@ -65,9 +65,9 @@ pub(super) fn open_hls(
     headers: &[(String, String)],
     closed: &Cancel,
     keep: timeshift::Config,
-) -> Result<(Box<dyn tvos_av::Source>, Arc<Timeshift>), String> {
+) -> Result<(Box<dyn matte_av::Source>, Arc<Timeshift>), String> {
     log::info!("live: HLS");
-    let stream = tvos_http::hls::Stream::open(uri, headers.to_vec(), closed.clone(), keep)?;
+    let stream = matte_http::hls::Stream::open(uri, headers.to_vec(), closed.clone(), keep)?;
     let ts = stream.timeshift();
     Ok((
         Box::new(RemoteHls {
@@ -81,8 +81,8 @@ pub(super) fn open_hls(
 /// How a live channel is kept for pausing (`live.toml`): None if it
 /// can't be paused (the policy says so, or there is no room).
 pub(super) fn timeshift_config() -> Option<timeshift::Config> {
-    use tvos_policy::TimeshiftStore;
-    let p = match tvos_policy::LivePolicy::load() {
+    use matte_policy::TimeshiftStore;
+    let p = match matte_policy::LivePolicy::load() {
         Ok(p) => p.timeshift,
         Err(e) => {
             log::warn!("live: {e}; live TV can't be paused");
@@ -144,11 +144,11 @@ pub(super) fn free_bytes(dir: &std::path::Path) -> Option<u64> {
 }
 
 pub(super) struct RemoteHls {
-    pub(super) stream: tvos_http::hls::Stream,
+    pub(super) stream: matte_http::hls::Stream,
     pub(super) error: Option<String>,
 }
 
-impl tvos_av::Source for RemoteHls {
+impl matte_av::Source for RemoteHls {
     fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
         let r = self.stream.read(buf);
         self.error = r.as_ref().err().cloned();
@@ -190,12 +190,12 @@ pub(super) fn is_remote(uri: &str) -> bool {
 /// clips one after the other, as FFmpeg reads a file. The disc's own
 /// tables name the tracks' languages and the length.
 pub(super) struct DiscTitle {
-    pub(super) reader: tvos_disc::Reader,
-    pub(super) described: tvos_av::Described,
+    pub(super) reader: matte_disc::Reader,
+    pub(super) described: matte_av::Described,
     pub(super) error: Option<String>,
 }
 
-impl tvos_av::Source for DiscTitle {
+impl matte_av::Source for DiscTitle {
     fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
         let r = self.reader.read(buf);
         self.error = r.as_ref().err().cloned();
@@ -214,13 +214,13 @@ impl tvos_av::Source for DiscTitle {
     fn error(&self) -> Option<String> {
         self.error.clone()
     }
-    fn describe(&self) -> tvos_av::Described {
+    fn describe(&self) -> matte_av::Described {
         self.described.clone()
     }
 }
 
-pub(super) fn open_disc(at: &tvos_disc::Location) -> Result<Media, String> {
-    let disc = tvos_disc::Disc::open(&at.root, at.kind)?;
+pub(super) fn open_disc(at: &matte_disc::Location) -> Result<Media, String> {
+    let disc = matte_disc::Disc::open(&at.root, at.kind)?;
     if disc.encrypted {
         return Err(format!(
             "This {} is copy-protected: Matte can't play it",
@@ -232,7 +232,7 @@ pub(super) fn open_disc(at: &tvos_disc::Location) -> Result<Media, String> {
         .iter()
         .find(|t| t.id == at.title)
         .ok_or_else(|| format!("This {} has no title {}", at.kind.name(), at.title))?;
-    let described = tvos_av::Described {
+    let described = matte_av::Described {
         duration_us: (title.duration_ms > 0).then_some(title.duration_ms as i64 * 1000),
         languages: title
             .streams
@@ -241,7 +241,7 @@ pub(super) fn open_disc(at: &tvos_disc::Location) -> Result<Media, String> {
             .collect(),
         dvd_palette: title.palette,
     };
-    let reader = tvos_disc::Reader::open(at)?;
+    let reader = matte_disc::Reader::open(at)?;
     log::info!(
         "{}: {} title {}, {} bytes",
         at.root.display(),
@@ -255,7 +255,7 @@ pub(super) fn open_disc(at: &tvos_disc::Location) -> Result<Media, String> {
             described,
             error: None,
         }),
-        &tvos_av::OpenOptions {
+        &matte_av::OpenOptions {
             hwaccel: true,
             format: Some(at.kind.format().into()),
             ..Default::default()
@@ -321,7 +321,7 @@ impl Session {
         let mut media = match input {
             PlayerInput::Container { headers, .. } => {
                 let media = if remote {
-                    let source: Box<dyn tvos_av::Source> = if tvos_http::hls::is_playlist_url(uri) {
+                    let source: Box<dyn matte_av::Source> = if matte_http::hls::is_playlist_url(uri) {
                         live = true;
                         let (source, ts) = open_hls(uri, headers, &closed, kept)?;
                         timeshift = Some(ts);
@@ -353,7 +353,7 @@ impl Session {
                         })
                     };
                     Media::open_source(source, true)?
-                } else if let Some(at) = tvos_disc::Location::parse(uri) {
+                } else if let Some(at) = matte_disc::Location::parse(uri) {
                     open_disc(&at)?
                 } else {
                     Media::open(path, true)?
@@ -367,7 +367,7 @@ impl Session {
         }
         // The viewer's look for text subtitles, as set when it opens
         // (decision 0050).
-        media.set_subtitle_style(&subtitle_style(tvos_settings::Reader::new().get()));
+        media.set_subtitle_style(&subtitle_style(matte_settings::Reader::new().get()));
         let tracks = media.tracks();
         // Subtitles start off, except forced ones (foreign-language parts)
         // in the language of the sound.
@@ -386,7 +386,7 @@ impl Session {
                     && is_forced(t)
                     && t.language
                         .as_deref()
-                        .is_some_and(|l| tvos_media::lang::same(l, &audio_lang))
+                        .is_some_and(|l| matte_media::lang::same(l, &audio_lang))
             })
             .map(|t| t.id);
         // A custom input's own choice wins.
@@ -404,7 +404,7 @@ impl Session {
             selected.0,
             selected.1
         );
-        let policy = tvos_policy::AudioPolicy::load().ok();
+        let policy = matte_policy::AudioPolicy::load().ok();
         let volume_policy = policy.as_ref().map(|p| p.volume.clone());
         let pcm_rates = policy.map(|p| p.pcm_rates);
         let sink = match active_sink() {
@@ -473,7 +473,7 @@ impl Session {
             subtitle_tracks: tracks.iter().filter(|t| !t.audio).map(to_track).collect(),
             decoder,
         };
-        let settings = tvos_settings::Reader::new().get().clone();
+        let settings = matte_settings::Reader::new().get().clone();
         let volume = sink
             .as_ref()
             .and_then(|o| o.volume(&settings, volume_policy.as_ref()));
@@ -645,7 +645,7 @@ impl Session {
     pub(super) fn select(&mut self, req: TrackReq) {
         let reads_nothing = match req {
             TrackReq::Subtitle(None) | TrackReq::Subtitles(_) => true,
-            TrackReq::Subtitle(Some(id)) => id >= tvos_av::EXTERNAL,
+            TrackReq::Subtitle(Some(id)) => id >= matte_av::EXTERNAL,
             TrackReq::Audio(..) | TrackReq::Output => false,
         };
         // Live: nothing to seek back to; the new track follows from what is
@@ -890,15 +890,15 @@ impl Drop for Session {
 /// The kernel driver of the GPU that VA-API uses: the shell's render node
 /// (decision 0044), else libva's default, the first one.
 pub(super) fn gpu_kernel_driver() -> String {
-    let node = tvos_av::hw_device().unwrap_or_else(|| "/dev/dri/renderD128".into());
-    tvos_display::gpu::node_driver(std::path::Path::new(&node))
+    let node = matte_av::hw_device().unwrap_or_else(|| "/dev/dri/renderD128".into());
+    matte_display::gpu::node_driver(std::path::Path::new(&node))
 }
 
 /// The viewer's look for text subtitles, from the settings.
-pub(super) fn subtitle_style(s: &tvos_settings::Settings) -> tvos_av::SubtitleStyle {
-    use tvos_av::SubtitleBackground as B;
-    use tvos_settings::SubtitleBackground as S;
-    tvos_av::SubtitleStyle {
+pub(super) fn subtitle_style(s: &matte_settings::Settings) -> matte_av::SubtitleStyle {
+    use matte_av::SubtitleBackground as B;
+    use matte_settings::SubtitleBackground as S;
+    matte_av::SubtitleStyle {
         scale: s.subtitle_size.scale(),
         rgb: s.subtitle_colour.rgb(),
         background: match s.subtitle_background {
@@ -911,16 +911,16 @@ pub(super) fn subtitle_style(s: &tvos_settings::Settings) -> tvos_av::SubtitleSt
 }
 
 /// The font for text subtitles: the UI's (Inter), installed with the
-/// player; `TVOS_FONT_DIR` in development.
+/// player; `MATTE_FONT_DIR` in development.
 pub(super) fn subtitle_font() -> Option<String> {
-    let dir = std::env::var("TVOS_FONT_DIR").unwrap_or_else(|_| "/usr/share/tvos/fonts".into());
+    let dir = std::env::var("MATTE_FONT_DIR").unwrap_or_else(|_| "/usr/share/matte/fonts".into());
     let f = std::path::Path::new(&dir).join("Inter-Variable.ttf");
     f.exists().then(|| f.to_string_lossy().into_owned())
 }
 
 /// Forced subtitles: flagged so, or named so (discs often only say it in
 /// the title: "Sous-titres français forcés").
-pub(super) fn is_forced(t: &tvos_av::Track) -> bool {
+pub(super) fn is_forced(t: &matte_av::Track) -> bool {
     let title = t.title.as_deref().unwrap_or("").to_lowercase();
     t.forced
         || ["forced", "forcé", "forzad", "erzwungen", "forçad"]
@@ -928,7 +928,7 @@ pub(super) fn is_forced(t: &tvos_av::Track) -> bool {
             .any(|w| title.contains(w))
 }
 
-pub(super) fn to_track(t: &tvos_av::Track) -> Track {
+pub(super) fn to_track(t: &matte_av::Track) -> Track {
     Track {
         index: t.id,
         codec: t.codec.clone(),

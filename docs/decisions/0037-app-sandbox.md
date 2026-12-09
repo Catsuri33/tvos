@@ -2,19 +2,19 @@
 
 **Decision.** Every app installed from an OCI artifact (decision 0035) runs
 in a container: an OCI runtime spec generated from its manifest by a pure
-function (`tvos-sandbox`, `src/lib/sandbox`, golden-tested), run with
+function (`matte-sandbox`, `src/lib/sandbox`, golden-tested), run with
 `crun`. System apps (Files, Settings, the App Store, Discs, Live TV, IPTV)
 are not containerized; they are registered in appd with `class: system`
 and keep running as they do (decision 0022).
 
 **No systemd** (decision 0006 stands; the plan asked for transient units).
-`tvos-appd` is a service of `services.toml`, and it is crun's parent:
+`matte-appd` is a service of `services.toml`, and it is crun's parent:
 it starts `crun run` for an app, waits for it, kills it with `crun kill`,
 freezes it with `crun pause`. What systemd would have given is done by
 hand, and is small: crun creates the app's cgroup itself
-(`linux.cgroupsPath = /tvos/apps/<id>`), init mounts cgroup2 on
+(`linux.cgroupsPath = /matte/apps/<id>`), init mounts cgroup2 on
 `/sys/fs/cgroup` and enables the `memory pids cpu` controllers for
-`/tvos`. Logs go to `app-<id>.log` in init's log directory (`TVOS_LOG_DIR`: `/run/log`, or `/data/log/boot-<n>` on a development build), moved to `.log.1` at launch past 1 MiB.
+`/matte`. Logs go to `app-<id>.log` in init's log directory (`MATTE_LOG_DIR`: `/run/log`, or `/data/log/boot-<n>` on a development build), moved to `.log.1` at launch past 1 MiB.
 
 **The container** (from section 4.3 of the plan, unchanged unless said):
 
@@ -30,7 +30,7 @@ hand, and is small: crun creates the app's cgroup itself
 - `noNewPrivileges`, no capability in any set, `oomScoreAdj` set by appd.
 - Mounts and only these: `/` the payload's erofs, read-only; `/data` and
   `/cache` bound from the app's folders (decision 0038); `/run` a small
-  tmpfs holding `/run/tvos/<api>.sock` for each granted API (bound from
+  tmpfs holding `/run/matte/<api>.sock` for each granted API (bound from
   appd's per-app socket folder); `/proc`; `/dev` a tmpfs with `null`,
   `zero`, `urandom` (and `random`, its alias) only; `/tmp` a 64 MiB tmpfs.
 - Masked: the OCI defaults (`/proc/kcore`, `/proc/keys`, ...) plus
@@ -59,7 +59,7 @@ hand, and is small: crun creates the app's cgroup itself
 
 **Abstract Unix sockets and signals.** With the host network namespace
 an app can connect to any `@name` socket. Matte's own services use paths
-in `/run/tvos` only; `tools/audit-sockets.sh` lists listening sockets in a
+in `/run/matte` only; `tools/audit-sockets.sh` lists listening sockets in a
 booted image and fails on an abstract or a TCP/UDP listener not in its
 list. On kernels with Landlock ABI 6 (6.12+), appd puts crun in a Landlock
 domain scoped for abstract Unix sockets and signals

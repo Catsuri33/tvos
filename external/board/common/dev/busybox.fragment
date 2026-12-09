@@ -1,4 +1,4 @@
-# Development builds get busybox for the serial shell. tvos-init stays PID 1:
+# Development builds get busybox for the serial shell. matte-init stays PID 1:
 # no busybox init, no /linuxrc.
 # CONFIG_INIT is not set
 # CONFIG_LINUXRC is not set

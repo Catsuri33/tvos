@@ -395,8 +395,8 @@ impl ActiveOutput {
     /// report); None: full level.
     pub(super) fn volume(
         &self,
-        settings: &tvos_settings::Settings,
-        policy: Option<&tvos_policy::VolumePolicy>,
+        settings: &matte_settings::Settings,
+        policy: Option<&matte_policy::VolumePolicy>,
     ) -> Option<u32> {
         let v = policy?;
         self.software_volume.then(|| {
@@ -417,7 +417,7 @@ pub fn scale(samples: &mut [u8], bits: u32, channels: usize, from: f32, to: f32)
     if from == 1.0 && to == 1.0 {
         return;
     }
-    let width = tvos_av::sample_bytes(bits);
+    let width = matte_av::sample_bytes(bits);
     let frame = channels.max(1) * width;
     let frames = samples.len() / frame;
     for (i, fr) in samples.chunks_exact_mut(frame).enumerate() {

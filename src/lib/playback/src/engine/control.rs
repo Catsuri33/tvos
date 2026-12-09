@@ -139,7 +139,7 @@ fn tick_loop(inner: Arc<Inner>) {
     let mut tick = 0u32;
     // Settings > Display > Tone mapping, re-read when the file changes (the
     // tick looks anyway: nothing to wake).
-    let mut settings = tvos_settings::Reader::watched(|| {});
+    let mut settings = matte_settings::Reader::watched(|| {});
     while inner.alive.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(250));
         tick += 1;
@@ -199,7 +199,7 @@ fn tick_loop(inner: Arc<Inner>) {
             let stats = s.stats();
             // Development builds: what the information panel shows, every
             // 10 s of playback, for reading back afterwards.
-            if tvos_ipc::logger::development()
+            if matte_ipc::logger::development()
                 && tick.is_multiple_of(40)
                 && s.sh.playing.load(Ordering::Relaxed)
             {
@@ -261,7 +261,7 @@ fn command_loop(
             }
             PlayerCommand::DisplayCaps { caps } => {
                 // The shell's GPU decodes from the next title on.
-                tvos_av::set_hw_device(caps.render_node.as_deref());
+                matte_av::set_hw_device(caps.render_node.as_deref());
                 *inner.caps.lock().unwrap() = Some(caps)
             }
             PlayerCommand::Play => {
@@ -445,14 +445,14 @@ fn open(
                     position_ms: s.position_ms(),
                 });
             }
-            let policy = match tvos_policy::DisplayPolicy::load() {
+            let policy = match matte_policy::DisplayPolicy::load() {
                 Ok(p) => Some(p),
                 Err(e) => {
                     log::error!("display: {e}; no refresh rate matching");
                     None
                 }
             };
-            let settings = crate::display::Settings::from(tvos_settings::Reader::new().get());
+            let settings = crate::display::Settings::from(matte_settings::Reader::new().get());
             let plan = crate::display::plan(
                 &info,
                 inner.caps.lock().unwrap().as_ref(),

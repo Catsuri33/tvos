@@ -1,7 +1,7 @@
 # Video player
 
 This is the Video Player API: what an app calls. Underneath it the Video
-Playback API (`tvos-playback`, no UI, [decision 0027](../decisions/0027-playback-and-player-apis.md))
+Playback API (`matte-playback`, no UI, [decision 0027](../decisions/0027-playback-and-player-apis.md))
 does the decoding, sound and display decisions; the player adds the screen.
 
 Apps play with the system's player: the same screen, controls, audio and
@@ -25,7 +25,7 @@ A title of a DVD or Blu-ray mounted at a path plays from
 `dvd:///run/media/sr0?title=1` (the title number) or
 `bluray:///run/media/sr0?title=800` (the playlist number): its tracks'
 languages and its length come from the disc ([decision 0033](../decisions/0033-discs.md)).
-`tvos_disc::Location` makes and reads these URIs.
+`matte_disc::Location` makes and reads these URIs.
 
 ## About and chapters
 
@@ -162,7 +162,7 @@ app.play(PlayRequest {
 `skip` lists parts the player passes over by itself: when playback reaches
 one it goes on from its end and shows the label. A seek into one plays it,
 so the viewer can always go back and watch. Sandboxed apps give the same in
-`org.tvos.player.v1`'s `Play` (`audio`, `subtitles`, `skip`); a system
+`org.matte.player.v1`'s `Play` (`audio`, `subtitles`, `skip`); a system
 older than them answers `InvalidParameter`, and the app plays what it can
 without them.
 

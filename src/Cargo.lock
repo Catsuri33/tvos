@@ -2991,6 +2991,562 @@ dependencies = [
 ]
 
 [[package]]
+name = "matte-alsa"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-policy",
+ "matte-settings",
+]
+
+[[package]]
+name = "matte-api"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-app"
+version = "0.2.0"
+dependencies = [
+ "fontique",
+ "libc",
+ "log",
+ "matte-gl",
+ "matte-ipc",
+ "matte-storage",
+ "png 0.17.16",
+ "serde",
+ "serde_json",
+ "slint",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "matte-app-build"
+version = "0.2.0"
+dependencies = [
+ "slint-build",
+]
+
+[[package]]
+name = "matte-app-manifest"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-app-trust"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "p256",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "matte-appctl"
+version = "0.2.0"
+dependencies = [
+ "log",
+ "matte-api",
+ "matte-app-manifest",
+ "matte-app-trust",
+ "matte-appstore",
+ "matte-oci",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-appd"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-api",
+ "matte-app-manifest",
+ "matte-app-trust",
+ "matte-appstore",
+ "matte-ipc",
+ "matte-oci",
+ "matte-sandbox",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "matte-appstore"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-app-manifest",
+ "matte-app-trust",
+ "matte-oci",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "tar",
+]
+
+[[package]]
+name = "matte-audiod"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-alsa",
+ "matte-dbus",
+ "matte-ipc",
+ "matte-policy",
+ "matte-settings",
+ "matte-watch",
+ "zbus",
+]
+
+[[package]]
+name = "matte-av"
+version = "0.2.0"
+dependencies = [
+ "cc",
+ "libc",
+ "log",
+ "pkg-config",
+]
+
+[[package]]
+name = "matte-btd"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-dbus",
+ "matte-ipc",
+ "matte-policy",
+ "matte-settings",
+ "zbus",
+]
+
+[[package]]
+name = "matte-cecd"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-display",
+ "matte-ipc",
+ "matte-policy",
+ "matte-watch",
+]
+
+[[package]]
+name = "matte-dbus"
+version = "0.2.0"
+dependencies = [
+ "log",
+ "matte-watch",
+ "zbus",
+]
+
+[[package]]
+name = "matte-devd"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-ipc",
+ "matte-policy",
+]
+
+[[package]]
+name = "matte-disc"
+version = "0.2.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "matte-discs"
+version = "0.2.0"
+dependencies = [
+ "log",
+ "matte-app",
+ "matte-app-build",
+ "matte-disc",
+ "matte-ipc",
+ "matte-media",
+ "png 0.17.16",
+ "slint",
+]
+
+[[package]]
+name = "matte-display"
+version = "0.2.0"
+dependencies = [
+ "drm 0.15.0",
+ "drm-ffi",
+ "libc",
+ "log",
+ "matte-policy",
+ "matte-settings",
+]
+
+[[package]]
+name = "matte-files"
+version = "0.2.0"
+dependencies = [
+ "log",
+ "matte-app",
+ "matte-app-build",
+ "matte-ipc",
+ "matte-policy",
+ "png 0.17.16",
+ "serde",
+ "serde_json",
+ "slint",
+]
+
+[[package]]
+name = "matte-gl"
+version = "0.2.0"
+dependencies = [
+ "glow",
+ "libc",
+ "log",
+ "matte-av",
+ "matte-display",
+]
+
+[[package]]
+name = "matte-http"
+version = "0.2.0"
+dependencies = [
+ "aes",
+ "cbc",
+ "log",
+ "rustls",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "matte-init"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-ipc",
+ "serde",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "matte-input"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-ipc",
+ "matte-policy",
+ "matte-watch",
+]
+
+[[package]]
+name = "matte-ipc"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-watch",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-iptv"
+version = "0.2.0"
+dependencies = [
+ "flate2",
+ "log",
+ "matte-app",
+ "matte-app-build",
+ "matte-http",
+ "matte-ipc",
+ "matte-live",
+ "matte-picture",
+ "png 0.17.16",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "slint",
+]
+
+[[package]]
+name = "matte-live"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-ipc",
+ "matte-settings",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-media"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-ipc",
+]
+
+[[package]]
+name = "matte-netd"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-dbus",
+ "matte-ipc",
+ "matte-policy",
+ "matte-settings",
+ "matte-wireguard",
+ "zbus",
+]
+
+[[package]]
+name = "matte-oci"
+version = "0.2.0"
+dependencies = [
+ "futures-util",
+ "log",
+ "oci-client",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
+name = "matte-picture"
+version = "0.2.0"
+dependencies = [
+ "image",
+ "slint",
+]
+
+[[package]]
+name = "matte-playback"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-av",
+ "matte-disc",
+ "matte-display",
+ "matte-http",
+ "matte-ipc",
+ "matte-media",
+ "matte-policy",
+ "matte-settings",
+]
+
+[[package]]
+name = "matte-player"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-ipc",
+ "matte-playback",
+]
+
+[[package]]
+name = "matte-policy"
+version = "0.2.0"
+dependencies = [
+ "matte-ipc",
+ "serde",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "matte-sandbox"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-app-manifest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-sdk"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-settings"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-ipc",
+ "matte-watch",
+ "serde",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "matte-settings-app"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-api",
+ "matte-app",
+ "matte-app-build",
+ "matte-display",
+ "matte-input",
+ "matte-ipc",
+ "matte-picture",
+ "matte-policy",
+ "matte-settings",
+ "matte-storage",
+ "matte-watch",
+ "matte-wireguard",
+ "png 0.17.16",
+ "serde",
+ "slint",
+]
+
+[[package]]
+name = "matte-shell"
+version = "0.2.0"
+dependencies = [
+ "drm 0.15.0",
+ "fontique",
+ "image",
+ "libc",
+ "log",
+ "matte-api",
+ "matte-app",
+ "matte-app-build",
+ "matte-app-manifest",
+ "matte-display",
+ "matte-gl",
+ "matte-input",
+ "matte-ipc",
+ "matte-live",
+ "matte-media",
+ "matte-picture",
+ "matte-policy",
+ "matte-sdk",
+ "matte-settings",
+ "matte-storage",
+ "matte-watch",
+ "png 0.17.16",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "slint",
+ "slint-build",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "matte-storage"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-storaged"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-api",
+ "matte-ipc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "matte-store"
+version = "0.2.0"
+dependencies = [
+ "flate2",
+ "log",
+ "matte-api",
+ "matte-app",
+ "matte-app-build",
+ "matte-app-manifest",
+ "matte-http",
+ "matte-picture",
+ "matte-policy",
+ "matte-settings",
+ "matte-storage",
+ "png 0.17.16",
+ "ring",
+ "serde",
+ "serde_json",
+ "slint",
+ "tar",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "matte-tv"
+version = "0.2.0"
+dependencies = [
+ "log",
+ "matte-app",
+ "matte-app-build",
+ "matte-live",
+ "matte-picture",
+ "png 0.17.16",
+ "slint",
+]
+
+[[package]]
+name = "matte-watch"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+]
+
+[[package]]
+name = "matte-wireguard"
+version = "0.2.0"
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5580,562 +6136,6 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
-
-[[package]]
-name = "tvos-alsa"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "tvos-policy",
- "tvos-settings",
-]
-
-[[package]]
-name = "tvos-api"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "tvos-app"
-version = "0.2.0"
-dependencies = [
- "fontique",
- "libc",
- "log",
- "png 0.17.16",
- "serde",
- "serde_json",
- "slint",
- "toml 0.8.23",
- "tvos-gl",
- "tvos-ipc",
- "tvos-storage",
-]
-
-[[package]]
-name = "tvos-app-build"
-version = "0.2.0"
-dependencies = [
- "slint-build",
-]
-
-[[package]]
-name = "tvos-app-manifest"
-version = "0.2.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "tvos-app-trust"
-version = "0.2.0"
-dependencies = [
- "base64 0.22.1",
- "p256",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "toml 0.8.23",
-]
-
-[[package]]
-name = "tvos-appctl"
-version = "0.2.0"
-dependencies = [
- "log",
- "serde_json",
- "tvos-api",
- "tvos-app-manifest",
- "tvos-app-trust",
- "tvos-appstore",
- "tvos-oci",
-]
-
-[[package]]
-name = "tvos-appd"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
- "toml 0.8.23",
- "tvos-api",
- "tvos-app-manifest",
- "tvos-app-trust",
- "tvos-appstore",
- "tvos-ipc",
- "tvos-oci",
- "tvos-sandbox",
-]
-
-[[package]]
-name = "tvos-appstore"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "ruzstd",
- "serde",
- "serde_json",
- "tar",
- "tvos-app-manifest",
- "tvos-app-trust",
- "tvos-oci",
-]
-
-[[package]]
-name = "tvos-audiod"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "tvos-alsa",
- "tvos-dbus",
- "tvos-ipc",
- "tvos-policy",
- "tvos-settings",
- "tvos-watch",
- "zbus",
-]
-
-[[package]]
-name = "tvos-av"
-version = "0.2.0"
-dependencies = [
- "cc",
- "libc",
- "log",
- "pkg-config",
-]
-
-[[package]]
-name = "tvos-btd"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "tvos-dbus",
- "tvos-ipc",
- "tvos-policy",
- "tvos-settings",
- "zbus",
-]
-
-[[package]]
-name = "tvos-cecd"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "tvos-display",
- "tvos-ipc",
- "tvos-policy",
- "tvos-watch",
-]
-
-[[package]]
-name = "tvos-dbus"
-version = "0.2.0"
-dependencies = [
- "log",
- "tvos-watch",
- "zbus",
-]
-
-[[package]]
-name = "tvos-devd"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "tvos-ipc",
- "tvos-policy",
-]
-
-[[package]]
-name = "tvos-disc"
-version = "0.2.0"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "tvos-discs"
-version = "0.2.0"
-dependencies = [
- "log",
- "png 0.17.16",
- "slint",
- "tvos-app",
- "tvos-app-build",
- "tvos-disc",
- "tvos-ipc",
- "tvos-media",
-]
-
-[[package]]
-name = "tvos-display"
-version = "0.2.0"
-dependencies = [
- "drm 0.15.0",
- "drm-ffi",
- "libc",
- "log",
- "tvos-policy",
- "tvos-settings",
-]
-
-[[package]]
-name = "tvos-files"
-version = "0.2.0"
-dependencies = [
- "log",
- "png 0.17.16",
- "serde",
- "serde_json",
- "slint",
- "tvos-app",
- "tvos-app-build",
- "tvos-ipc",
- "tvos-policy",
-]
-
-[[package]]
-name = "tvos-gl"
-version = "0.2.0"
-dependencies = [
- "glow",
- "libc",
- "log",
- "tvos-av",
- "tvos-display",
-]
-
-[[package]]
-name = "tvos-http"
-version = "0.2.0"
-dependencies = [
- "aes",
- "cbc",
- "log",
- "rustls",
- "ureq",
- "url",
-]
-
-[[package]]
-name = "tvos-init"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "serde",
- "toml 0.8.23",
- "tvos-ipc",
-]
-
-[[package]]
-name = "tvos-input"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "tvos-ipc",
- "tvos-policy",
- "tvos-watch",
-]
-
-[[package]]
-name = "tvos-ipc"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
- "tvos-watch",
-]
-
-[[package]]
-name = "tvos-iptv"
-version = "0.2.0"
-dependencies = [
- "flate2",
- "log",
- "png 0.17.16",
- "quick-xml",
- "serde",
- "serde_json",
- "slint",
- "tvos-app",
- "tvos-app-build",
- "tvos-http",
- "tvos-ipc",
- "tvos-live",
- "tvos-picture",
-]
-
-[[package]]
-name = "tvos-live"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
- "tvos-ipc",
- "tvos-settings",
-]
-
-[[package]]
-name = "tvos-media"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "tvos-ipc",
-]
-
-[[package]]
-name = "tvos-netd"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "tvos-dbus",
- "tvos-ipc",
- "tvos-policy",
- "tvos-settings",
- "tvos-wireguard",
- "zbus",
-]
-
-[[package]]
-name = "tvos-oci"
-version = "0.2.0"
-dependencies = [
- "futures-util",
- "log",
- "oci-client",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
-]
-
-[[package]]
-name = "tvos-picture"
-version = "0.2.0"
-dependencies = [
- "image",
- "slint",
-]
-
-[[package]]
-name = "tvos-playback"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "tvos-av",
- "tvos-disc",
- "tvos-display",
- "tvos-http",
- "tvos-ipc",
- "tvos-media",
- "tvos-policy",
- "tvos-settings",
-]
-
-[[package]]
-name = "tvos-player"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "tvos-ipc",
- "tvos-playback",
-]
-
-[[package]]
-name = "tvos-policy"
-version = "0.2.0"
-dependencies = [
- "serde",
- "toml 0.8.23",
- "tvos-ipc",
-]
-
-[[package]]
-name = "tvos-sandbox"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
- "tvos-app-manifest",
-]
-
-[[package]]
-name = "tvos-sdk"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
- "tvos-api",
-]
-
-[[package]]
-name = "tvos-settings"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "serde",
- "toml 0.8.23",
- "tvos-ipc",
- "tvos-watch",
-]
-
-[[package]]
-name = "tvos-settings-app"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "png 0.17.16",
- "serde",
- "slint",
- "tvos-api",
- "tvos-app",
- "tvos-app-build",
- "tvos-display",
- "tvos-input",
- "tvos-ipc",
- "tvos-picture",
- "tvos-policy",
- "tvos-settings",
- "tvos-storage",
- "tvos-watch",
- "tvos-wireguard",
-]
-
-[[package]]
-name = "tvos-shell"
-version = "0.2.0"
-dependencies = [
- "drm 0.15.0",
- "fontique",
- "image",
- "libc",
- "log",
- "png 0.17.16",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "slint",
- "slint-build",
- "toml 0.8.23",
- "tvos-api",
- "tvos-app",
- "tvos-app-build",
- "tvos-app-manifest",
- "tvos-display",
- "tvos-gl",
- "tvos-input",
- "tvos-ipc",
- "tvos-live",
- "tvos-media",
- "tvos-picture",
- "tvos-policy",
- "tvos-sdk",
- "tvos-settings",
- "tvos-storage",
- "tvos-watch",
-]
-
-[[package]]
-name = "tvos-storage"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "tvos-storaged"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "serde",
- "serde_json",
- "tvos-api",
- "tvos-ipc",
-]
-
-[[package]]
-name = "tvos-store"
-version = "0.2.0"
-dependencies = [
- "flate2",
- "log",
- "png 0.17.16",
- "ring",
- "serde",
- "serde_json",
- "slint",
- "tar",
- "toml 0.8.23",
- "tvos-api",
- "tvos-app",
- "tvos-app-build",
- "tvos-app-manifest",
- "tvos-http",
- "tvos-picture",
- "tvos-policy",
- "tvos-settings",
- "tvos-storage",
-]
-
-[[package]]
-name = "tvos-tv"
-version = "0.2.0"
-dependencies = [
- "log",
- "png 0.17.16",
- "slint",
- "tvos-app",
- "tvos-app-build",
- "tvos-live",
- "tvos-picture",
-]
-
-[[package]]
-name = "tvos-watch"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
-]
-
-[[package]]
-name = "tvos-wireguard"
-version = "0.2.0"
 
 [[package]]
 name = "twox-hash"

@@ -1,5 +1,5 @@
 # Bluetooth audio (decision 0021). bluez-alsa is started with these
-# (`tvos-btd --exec-bluealsa`); a change needs bluealsa restarted
+# (`matte-btd --exec-bluealsa`); a change needs bluealsa restarted
 # (Settings > Diagnostics > Services, or a reboot).
 
 # A2DP codecs bluez-alsa runs, in the order Auto prefers them when a device

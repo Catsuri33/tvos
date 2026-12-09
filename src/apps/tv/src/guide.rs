@@ -6,14 +6,14 @@
 //! the time, so focus stays in the same column. There is nothing before
 //! now (no catch-up): Left from the programme on now goes to the channel.
 
-use tvos_live::Programme;
+use matte_live::Programme;
 
 /// A step of the time line.
 pub const SLOT: i64 = 1800;
 /// The time line on screen: two and a half hours.
 pub const WINDOW: i64 = 5 * SLOT;
 /// The guide doesn't go further ahead than this (what the shell keeps).
-pub const HORIZON: i64 = tvos_live::GUIDE_DAYS * 86400;
+pub const HORIZON: i64 = matte_live::GUIDE_DAYS * 86400;
 
 /// The half hour `t` is in.
 pub fn floor_slot(t: i64) -> i64 {

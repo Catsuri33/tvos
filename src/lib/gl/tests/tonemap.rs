@@ -8,15 +8,15 @@
 //! first test), or a render node with OpenGL ES 3 and DMA-BUF import.
 
 use std::os::fd::{AsFd, BorrowedFd};
-use tvos_av::{Frame, Media, ToneMapping, Transfer, YcbcrEncoding};
-use tvos_gl::compose::{Compositor, DmabufPlane, Frame as Picture, YuvDraw};
-use tvos_gl::Gles;
+use matte_av::{Frame, Media, ToneMapping, Transfer, YcbcrEncoding};
+use matte_gl::compose::{Compositor, DmabufPlane, Frame as Picture, YuvDraw};
+use matte_gl::Gles;
 
 const W: u32 = 1920;
 const H: u32 = 1080;
 
 fn clip() -> Option<std::path::PathBuf> {
-    let path = std::env::temp_dir().join(format!("tvos-gl-hdr10-{}.mkv", std::process::id()));
+    let path = std::env::temp_dir().join(format!("matte-gl-hdr10-{}.mkv", std::process::id()));
     // Bright, saturated bars and gradients, coded as PQ BT.2020 10-bit
     // (as a UHD disc), 2.39:1 inside 16:9.
     let ok = std::process::Command::new("ffmpeg")
@@ -103,7 +103,7 @@ fn compare_packed(path: &std::path::Path, node: &std::fs::File, profile: ToneMap
     let px = u32::from_le_bytes(packed[..4].try_into().unwrap());
     assert_eq!((px & 1023, px >> 10 & 1023, px >> 20 & 1023), (512, 64, 512));
 
-    let mut g = match Gles::new(node.as_fd(), tvos_gl::ARGB8888, true) {
+    let mut g = match Gles::new(node.as_fd(), matte_gl::ARGB8888, true) {
         Ok(g) => g,
         Err(e) => return eprintln!("skipped: {e}"),
     };
@@ -202,7 +202,7 @@ fn compare(path: &std::path::Path, node: &std::fs::File, profile: ToneMapping) {
         .and_then(|p| p.parse().ok())
         .unwrap_or(1000.0);
 
-    let mut g = match Gles::new(node.as_fd(), tvos_gl::ARGB8888, true) {
+    let mut g = match Gles::new(node.as_fd(), matte_gl::ARGB8888, true) {
         Ok(g) => g,
         Err(e) => return eprintln!("skipped: {e}"),
     };
@@ -305,7 +305,7 @@ fn differ(gpu: &[u8], cpu: &[u8], dst: (i32, i32, u32, u32), what: &str) -> f64 
             far += (d > 6) as u64;
         }
     }
-    if let Ok(dir) = std::env::var("TVOS_GL_DUMP") {
+    if let Ok(dir) = std::env::var("MATTE_GL_DUMP") {
         // Both pictures, top-down RGB, for a look: ffmpeg -f rawvideo
         // -pix_fmt rgb24 -s 1920x1080 -i <file> out.png
         let mut a = Vec::new();

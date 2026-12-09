@@ -46,8 +46,8 @@ pub struct InitialVolume {
 
 impl VolumePolicy {
     /// A device's volume before the user sets one.
-    pub fn initial(&self, kind: tvos_ipc::OutputKind) -> u32 {
-        use tvos_ipc::OutputKind::*;
+    pub fn initial(&self, kind: matte_ipc::OutputKind) -> u32 {
+        use matte_ipc::OutputKind::*;
         let i = &self.initial_percent;
         match kind {
             Hdmi => i.hdmi,
@@ -58,7 +58,7 @@ impl VolumePolicy {
     }
 
     /// A device's volume: the one saved for it, else where its kind starts.
-    pub fn percent(&self, saved: Option<u32>, kind: tvos_ipc::OutputKind) -> u32 {
+    pub fn percent(&self, saved: Option<u32>, kind: matte_ipc::OutputKind) -> u32 {
         saved.unwrap_or_else(|| self.initial(kind)).min(100)
     }
 

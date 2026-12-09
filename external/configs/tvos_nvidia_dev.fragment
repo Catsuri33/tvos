@@ -1,4 +1,0 @@
-# The nvidia board's development variant (tools/configure.sh adds this after
-# dev.fragment): its overlay, which carries init's list of NVIDIA's modules
-# (decision 0046), on top of the development one dev.fragment sets.
-BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_TVOS_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_TVOS_PATH)/board/common/dev/rootfs-overlay $(BR2_EXTERNAL_TVOS_PATH)/board/nvidia/rootfs-overlay"

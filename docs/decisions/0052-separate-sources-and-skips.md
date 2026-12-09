@@ -1,6 +1,6 @@
 # 0052: The player takes sound and subtitles from URLs of their own, and skips parts
 
-**Decision.** An app's `Play` (`org.tvos.player.v1` and the system apps'
+**Decision.** An app's `Play` (`org.matte.player.v1` and the system apps'
 `PlayRequest`) can give, besides `url`:
 
 - `audio`: sound tracks, each at a URL of its own, with a language, a
@@ -44,7 +44,7 @@ skipped. Not while live TV plays, nor while the viewer moves the playhead.
 https, as `url`. A language that isn't a code ("en", "pt-BR") is dropped.
 A part that ends where it starts, or before, is dropped.
 
-**Older systems.** The three fields are newer than `org.tvos.player.v1`.
+**Older systems.** The three fields are newer than `org.matte.player.v1`.
 `Play`'s parameters are read strictly: a system without them answers
 `InvalidParameter` naming the field. An app calls again without them and
 plays what it can (YouTube's 360p stream, no skipping); the interface

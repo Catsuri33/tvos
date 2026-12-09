@@ -266,7 +266,7 @@ impl Ring {
         let (subs, sub_size) = (slots + 1, (stride * height as usize).next_multiple_of(4096));
         let data_offset = std::mem::size_of::<Header>().next_multiple_of(4096);
         let len = data_offset + frame_size * slots + sub_size * subs;
-        let fd = unsafe { libc::memfd_create(c"tvos-video".as_ptr(), libc::MFD_CLOEXEC) };
+        let fd = unsafe { libc::memfd_create(c"matte-video".as_ptr(), libc::MFD_CLOEXEC) };
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }

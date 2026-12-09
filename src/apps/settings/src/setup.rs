@@ -6,7 +6,7 @@
 
 use crate::nav::*;
 use crate::{icon, BtPage, SettingRow, Settings, SettingsWindow, SystemPage};
-use tvos_settings::SETUP_VERSION;
+use matte_settings::SETUP_VERSION;
 
 /// What opens setup.
 pub const URI: &str = "settings:setup";
@@ -59,7 +59,7 @@ impl Step {
     /// Its title over its rows.
     pub fn title(self) -> &'static str {
         match self {
-            Step::Welcome => "Welcome to TV OS",
+            Step::Welcome => "Welcome to Matte",
             Step::Network => "Connect to a network",
             Step::TimeZone => "Where are you?",
             Step::Keyboard => "Your keyboard",
@@ -102,7 +102,7 @@ impl Settings {
             None => true,
             Some(list) => list
                 .iter()
-                .any(|d| d.kind == tvos_input::DeviceKind::Keyboard),
+                .any(|d| d.kind == matte_input::DeviceKind::Keyboard),
         };
         Step::ALL
             .into_iter()
@@ -186,7 +186,7 @@ impl Settings {
         let wifi_connected = self.net.as_ref().is_some_and(|n| {
             n.wifi
                 .as_ref()
-                .is_some_and(|w| matches!(w.state, tvos_ipc::WifiState::Connected { .. }))
+                .is_some_and(|w| matches!(w.state, matte_ipc::WifiState::Connected { .. }))
         });
         if self.connection().as_deref() != Some("Ethernet") || wifi_connected {
             return;

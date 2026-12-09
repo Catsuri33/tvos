@@ -1,4 +1,4 @@
-//! tvos-shell: the UI process.
+//! matte-shell: the UI process.
 //!
 //! Backends:
 //! - `kms`      the device: owns /dev/dri, reads /dev/input directly
@@ -32,7 +32,7 @@ pub fn with_shell<R>(f: impl FnOnce(&mut app::Shell) -> R) -> Option<R> {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: tvos-shell [--backend kms|desktop|headless] [--script \"<steps>\"] [--connect] [--renderer gpu|software]\n\
+        "usage: matte-shell [--backend kms|desktop|headless] [--script \"<steps>\"] [--connect] [--renderer gpu|software]\n\
          --renderer: what draws a headless run (kms: display-modes.toml `renderer`)\n\
          headless steps: boot, wait:<ms>, shot:<file.png>, or an action (up, down, left, right, ok, back, home, menu, ...)"
     );
@@ -40,7 +40,7 @@ fn usage() -> ! {
 }
 
 fn main() {
-    tvos_ipc::logger::init("shell");
+    matte_ipc::logger::init("shell");
     let mut backend =
         if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some() {
             "desktop".to_string()
@@ -88,7 +88,7 @@ pub fn start(
     host: Rc<dyn app::Host>,
     splash: Option<Duration>,
 ) {
-    let store = tvos_settings::Store::open();
+    let store = matte_settings::Store::open();
     let shell = app::Shell::new(ui, services, host, store);
     SHELL.with(|s| *s.borrow_mut() = Some(shell));
     with_shell(|s| s.sync());
@@ -147,13 +147,13 @@ fn run_desktop() {
     });
     ui.on_key_up(move |text| {
         // Only OK's and Home's releases matter (a press or a hold).
-        use tvos_ipc::Action;
+        use matte_ipc::Action;
         let action = keys::desktop_key(&text, false, &up_shortcuts)
             .action
             .filter(|a| matches!(a, Action::Ok | Action::Home));
         if action.is_some() {
             with_shell(|s| {
-                s.input(tvos_input::InputEvent {
+                s.input(matte_input::InputEvent {
                     action,
                     release: true,
                     ..Default::default()

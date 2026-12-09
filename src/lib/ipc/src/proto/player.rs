@@ -531,7 +531,7 @@ pub enum PlayerEvent {
         #[serde(default)]
         title: u64,
     },
-    /// Video frames are in the ring at `path` (tvos_media::video), at the
+    /// Video frames are in the ring at `path` (matte_media::video), at the
     /// size given by `Output`.
     Video {
         path: String,

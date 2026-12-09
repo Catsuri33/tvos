@@ -1,4 +1,4 @@
-//! The keys a repository file (`tvos-repo.toml`, format 2, decision 0036)
+//! The keys a repository file (`matte-repo.toml`, format 2, decision 0036)
 //! lists for its apps.
 //!
 //! Only `format`, and each `[[apps]]` entry's `id`, `oci` and `keys` are

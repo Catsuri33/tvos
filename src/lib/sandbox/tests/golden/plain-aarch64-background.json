@@ -1,7 +1,7 @@
 {
   "hostname": "app",
   "linux": {
-    "cgroupsPath": "/tvos/apps/com.example.player",
+    "cgroupsPath": "/matte/apps/com.example.player",
     "devices": [
       {
         "fileMode": 438,
@@ -473,7 +473,7 @@
       "type": "bind"
     },
     {
-      "destination": "/run/tvos/ui.sock",
+      "destination": "/run/matte/ui.sock",
       "options": [
         "rbind",
         "nosuid",
@@ -485,7 +485,7 @@
       "type": "bind"
     },
     {
-      "destination": "/run/tvos/lifecycle.sock",
+      "destination": "/run/matte/lifecycle.sock",
       "options": [
         "rbind",
         "nosuid",
@@ -514,9 +514,9 @@
     "env": [
       "PATH=/usr/local/bin:/usr/bin:/bin",
       "HOME=/data",
-      "TVOS_APP_ID=com.example.player",
-      "TVOS_APP_VERSION=1.4.2",
-      "TVOS_API_DIR=/run/tvos",
+      "MATTE_APP_ID=com.example.player",
+      "MATTE_APP_VERSION=1.4.2",
+      "MATTE_API_DIR=/run/matte",
       "XDG_RUNTIME_DIR=/run",
       "XDG_CACHE_HOME=/cache",
       "TMPDIR=/tmp",

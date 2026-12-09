@@ -75,9 +75,9 @@ driver but no firmware: Realtek and MediaTek radios need theirs.
 
 The QEMU board has a testbed, like Wi-Fi's: BlueZ's controller emulator
 (`btvirt`, package bluez-btvirt) makes two virtual controllers through the
-kernel's hci_vhci. hci0 is the box's adapter; hci1 is "TVOS Test Speaker",
+kernel's hci_vhci. hci0 is the box's adapter; hci1 is "Matte Test Speaker",
 discoverable, with an A2DP sink (a second bluez-alsa) and an agent that
-accepts anything (`tvos-btd --testbed-peer hci1`, which is also BlueZ's
+accepts anything (`matte-btd --testbed-peer hci1`, which is also BlueZ's
 default agent there). The smoke test opens Settings > Remotes & devices, waits for
 the scan to find the speaker, pairs it with OK, checks it connects and
 becomes the active output, switches Bluetooth off (the speaker

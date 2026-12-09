@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/RichardDorian/tvos/docs/apps/oci-manifest.schema.json",
-  "title": "Matte app manifest (OCI config blob, application/vnd.tvos.app.config.v1+json)",
-  "description": "Decision 0035. tvos-app-manifest is the reference: it also checks what JSON Schema can't (no duplicate permissions, media:ro and :rw together).",
+  "title": "Matte app manifest (OCI config blob, application/vnd.matte.app.config.v1+json)",
+  "description": "Decision 0035. matte-app-manifest is the reference: it also checks what JSON Schema can't (no duplicate permissions, media:ro and :rw together).",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "id", "version", "name", "entrypoint", "arch", "min_api", "limits"],
@@ -26,7 +26,7 @@
     "env": {
       "type": "object",
       "maxProperties": 64,
-      "propertyNames": { "pattern": "^(?!TVOS_|LD_|PATH$|HOME$)[A-Z_][A-Z0-9_]{0,63}$" },
+      "propertyNames": { "pattern": "^(?!MATTE_|LD_|PATH$|HOME$)[A-Z_][A-Z0-9_]{0,63}$" },
       "additionalProperties": { "type": "string", "maxLength": 4096 }
     },
     "arch": { "enum": ["x86_64", "aarch64"] },

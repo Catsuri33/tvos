@@ -2,7 +2,7 @@
 //! Sound list them.
 
 use crate::Settings;
-use tvos_ipc::{AudioOutput, AudioStatus, BtStatus};
+use matte_ipc::{AudioOutput, AudioStatus, BtStatus};
 
 /// An audio device: (id, name, its output while connected).
 pub type Device<'a> = (String, String, Option<&'a AudioOutput>);
@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn bluetooth_audio_ids() {
         assert_eq!(
-            bt_address("bt:00:AA:01:01:00:01:TVOS Test Speaker"),
+            bt_address("bt:00:AA:01:01:00:01:Matte Test Speaker"),
             Some("00:AA:01:01:00:01")
         );
         assert_eq!(

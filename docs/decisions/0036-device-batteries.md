@@ -13,7 +13,7 @@ be charged.
 | Bluetooth headphones | HFP: the headphones send it to bluez-alsa, which gives it to BlueZ (`Battery1`) |
 
 devd takes supplies whose scope is `Device`: a laptop's own battery isn't
-listed. `tvos_settings::batteries::merged` joins both lists, for the shell
+listed. `matte_settings::batteries::merged` joins both lists, for the shell
 and Settings. A device in both (same Bluetooth address) is listed once, with
 BlueZ's level if it has one: it comes in percent from the battery service,
 where the driver's can be rough.

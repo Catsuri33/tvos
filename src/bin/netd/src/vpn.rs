@@ -30,8 +30,8 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
-use tvos_ipc::*;
-use tvos_wireguard::{Cidr, Config, Setting};
+use matte_ipc::*;
+use matte_wireguard::{Cidr, Config, Setting};
 
 const IFACE: &str = "wg0";
 /// WireGuard's usual MTU: 1500 less its headers (over IPv6, the larger).
@@ -75,7 +75,7 @@ struct Saved {
 }
 
 fn dir() -> PathBuf {
-    tvos_settings::data_dir().join("wireguard")
+    matte_settings::data_dir().join("wireguard")
 }
 
 /// An id is ours: 8 hex digits, so never a path.
@@ -96,9 +96,8 @@ fn clean_name(name: &str) -> String {
     }
 }
 
-// Written by TV OS, the system's name before Matte: files on existing
-// boxes carry it, so it stays (decision 0047).
-const NAME_LINE: &str = "# TV OS name: ";
+// The line naming the tunnel in its .conf file.
+const NAME_LINE: &str = "# Matte name: ";
 
 fn load(dir: &Path) -> Vec<Saved> {
     let mut v: Vec<Saved> = std::fs::read_dir(dir)
@@ -112,7 +111,7 @@ fn load(dir: &Path) -> Vec<Saved> {
                 .map_err(|e| log::error!("vpn: {file}: {e}"))
                 .ok()?;
             let name = text.lines().next()?.strip_prefix(NAME_LINE)?;
-            let config = tvos_wireguard::parse(&text)
+            let config = matte_wireguard::parse(&text)
                 .map_err(|e| log::error!("vpn: {file}: {e}"))
                 .ok()?;
             Some(Saved {
@@ -127,7 +126,7 @@ fn load(dir: &Path) -> Vec<Saved> {
 }
 
 fn save(dir: &Path, name: &str, text: &str) -> Result<String, String> {
-    tvos_wireguard::parse(text)?;
+    matte_wireguard::parse(text)?;
     let _one = FILES.lock().unwrap();
     if load(dir).len() >= MAX_PROFILES {
         return Err("Too many VPNs are saved. Remove one first.".into());
@@ -194,7 +193,7 @@ fn change(dir: &Path, id: &str, c: VpnChanges) -> Result<(), String> {
     .into_iter()
     .filter_map(|(s, v)| Some((s, v?)))
     .collect();
-    write(dir, id, &name, &tvos_wireguard::edit(text, &changes)?)
+    write(dir, id, &name, &matte_wireguard::edit(text, &changes)?)
 }
 
 fn remove(dir: &Path, id: &str) -> Result<(), String> {
@@ -478,7 +477,7 @@ impl Drop for DnsWindow<'_> {
 }
 
 /// The VPN in use, and whether its kill switch is on.
-fn wanted<'a>(s: &tvos_settings::Settings, saved: &'a [Saved]) -> (Option<&'a Saved>, bool) {
+fn wanted<'a>(s: &matte_settings::Settings, saved: &'a [Saved]) -> (Option<&'a Saved>, bool) {
     let want = s
         .vpn_active
         .as_ref()
@@ -491,12 +490,12 @@ fn wanted<'a>(s: &tvos_settings::Settings, saved: &'a [Saved]) -> (Option<&'a Sa
 /// set its kill switch, so that nothing gets out before the tunnel is made.
 pub fn prepare(shared: &Shared) {
     at_startup(
-        &tvos_ipc::run_dir().join("vpn-started"),
+        &matte_ipc::run_dir().join("vpn-started"),
         &dir(),
-        &mut tvos_settings::Store::open(),
+        &mut matte_settings::Store::open(),
     );
     let saved = load(&dir());
-    let mut settings = tvos_settings::Reader::new();
+    let mut settings = matte_settings::Reader::new();
     let (want, kill) = wanted(settings.get(), &saved);
     let barrier = Barrier::set(want.filter(|_| kill).map(|w| &w.config));
     if barrier.up {
@@ -533,7 +532,7 @@ struct Tunnel {
 impl Tunnel {
     /// Make the interface and start the handshake.
     fn open(s: &Saved, link: Underlay, barrier: Barrier, shared: &Shared) -> Result<Self, String> {
-        let named = |p: &tvos_wireguard::Peer| {
+        let named = |p: &matte_wireguard::Peer| {
             let e = p.endpoint.as_ref();
             e.is_some_and(|e| e.host.parse::<Ipv4Addr>().is_err())
         };
@@ -703,7 +702,7 @@ impl Failure {
 /// The first run since the box started (`marker`, in /run, isn't there
 /// yet): use the VPN chosen for startup, or none. A netd that is only
 /// restarted leaves the one in use alone.
-fn at_startup(marker: &Path, dir: &Path, store: &mut tvos_settings::Store) {
+fn at_startup(marker: &Path, dir: &Path, store: &mut matte_settings::Store) {
     if marker.exists() {
         return;
     }
@@ -730,7 +729,7 @@ fn at_startup(marker: &Path, dir: &Path, store: &mut tvos_settings::Store) {
 /// Keep the tunnel as the settings say, forever (in its own thread).
 pub fn run(shared: Shared) {
     let wake = WAKE.get_or_init(Wake::new);
-    let mut settings = tvos_settings::Reader::watched(self::wake);
+    let mut settings = matte_settings::Reader::watched(self::wake);
     let mut tunnel: Option<Tunnel> = None;
     let mut failed: Option<Failure> = None;
     let mut had_barrier = None;
@@ -879,7 +878,7 @@ mod tests {
     const CONF: &str = "[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.0.0.2/24\n[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nEndpoint = 1.2.3.4:51820\nAllowedIPs = 10.0.0.0/24\n";
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tvos-vpn-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("matte-vpn-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
     }
@@ -932,7 +931,7 @@ mod tests {
         let d = tmp("startup");
         let (a, b) = (save(&d, "a", CONF).unwrap(), save(&d, "b", CONF).unwrap());
         let marker = d.join("run/vpn-started");
-        let mut store = tvos_settings::Store::open_at(d.join("settings.toml"));
+        let mut store = matte_settings::Store::open_at(d.join("settings.toml"));
         let mut boot = |active: Option<&String>, start: Option<&String>, first: bool| {
             let (active, start) = (active.cloned(), start.cloned());
             store
@@ -1064,7 +1063,7 @@ mod tests {
             }
         };
         let set = |v: Option<String>| {
-            tvos_settings::Store::open()
+            matte_settings::Store::open()
                 .update(move |s| s.vpn_active = v.clone())
                 .unwrap()
         };
@@ -1284,9 +1283,9 @@ mod tests {
         let connected = |v: &VpnStatus| v.state == VpnState::Connected;
         let failed = |v: &VpnStatus| matches!(v.state, VpnState::Failed { .. });
         let pause = || std::thread::sleep(Duration::from_secs(1));
-        let set = |f: fn(&mut tvos_settings::Settings, String), id: &str| {
+        let set = |f: fn(&mut matte_settings::Settings, String), id: &str| {
             let id = id.to_string();
-            let r = tvos_settings::Store::open().update(move |s| f(s, id.clone()));
+            let r = matte_settings::Store::open().update(move |s| f(s, id.clone()));
             r.unwrap()
         };
 

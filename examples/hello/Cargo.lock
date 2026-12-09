@@ -1317,8 +1317,8 @@ name = "hello"
 version = "0.1.0"
 dependencies = [
  "slint",
- "tvos-app",
- "tvos-app-build",
+ "matte-app",
+ "matte-app-build",
 ]
 
 [[package]]
@@ -4009,7 +4009,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tvos-app"
+name = "matte-app"
 version = "0.1.0"
 dependencies = [
  "fontique",
@@ -4020,29 +4020,29 @@ dependencies = [
  "serde_json",
  "slint",
  "toml 0.8.23",
- "tvos-ipc",
+ "matte-ipc",
 ]
 
 [[package]]
-name = "tvos-app-build"
+name = "matte-app-build"
 version = "0.1.0"
 dependencies = [
  "slint-build",
 ]
 
 [[package]]
-name = "tvos-ipc"
+name = "matte-ipc"
 version = "0.1.0"
 dependencies = [
  "libc",
  "log",
  "serde",
  "serde_json",
- "tvos-watch",
+ "matte-watch",
 ]
 
 [[package]]
-name = "tvos-watch"
+name = "matte-watch"
 version = "0.1.0"
 dependencies = [
  "libc",
