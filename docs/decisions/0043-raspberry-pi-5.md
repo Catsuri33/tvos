@@ -42,6 +42,7 @@ Unchanged from the Pi 4: GPT disk with root by `PARTLABEL`, the forced
 kernel command line (the firmware's `cgroup_disable=memory` would break
 the app sandbox's limits), built-in firmware (the CYW43455's Wi-Fi and
 Bluetooth files are the Pi 4's), vc4 for both HDMI ports with CEC and
-audio, the UI drawn on the CPU (v3d isn't built).
+audio, the UI drawn on the GPU with v3d (decision 0044; the CPU if it
+can't).
 
 Not tested on hardware when written.

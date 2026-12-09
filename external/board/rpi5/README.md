@@ -50,7 +50,7 @@ Built and configured, not yet run on hardware:
 
 | | |
 | --- | --- |
-| Display | Both HDMI ports through vc4 (KMS), each up to 4Kp60. The UI draws on the CPU, as on every board. |
+| Display | Both HDMI ports through vc4 (KMS), each up to 4Kp60. The UI draws on the GPU (v3d, Mesa; decision 0044), on the CPU if the GPU can't. |
 | Sound | HDMI audio (vc4), USB audio, Bluetooth A2DP. The Pi 5 has no analog jack. |
 | HDMI-CEC | Built into vc4: `/dev/cec0` (HDMI 0) and `/dev/cec1` (HDMI 1). No adapter needed. |
 | Network | Gigabit Ethernet (RP1's Cadence GEM, Broadcom PHY), Wi-Fi (CYW43455, `brcmfmac`), firmware built into the kernel. |

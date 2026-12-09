@@ -11,12 +11,3 @@ BR2_LINUX_KERNEL_BZIMAGE=y
 # aside, which makes a much larger image). Buildroot sets the kernel's
 # CONFIG_KERNEL_* from this, whatever linux.config says.
 BR2_LINUX_KERNEL_ZSTD=y
-
-# The UI is drawn by the GPU (docs/decisions/0044-rendering.md): Mesa's EGL
-# on GBM with OpenGL ES (GBM comes with EGL). Each board adds its GPU's
-# driver. The shell opens libEGL and libgbm at run time and draws with the
-# CPU if they or the driver are missing. No OpenGL on the CPU (llvmpipe,
-# softpipe): Slint's software renderer is better at that.
-BR2_PACKAGE_MESA3D=y
-BR2_PACKAGE_MESA3D_OPENGL_EGL=y
-BR2_PACKAGE_MESA3D_OPENGL_ES=y

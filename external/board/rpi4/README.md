@@ -43,7 +43,7 @@ Built and configured, not yet run on hardware:
 
 | | |
 | --- | --- |
-| Display | Both HDMI ports through vc4 (KMS), up to 4Kp60 on HDMI 0 (`hdmi_enable_4kp60`). The UI draws on the CPU, as on every board. |
+| Display | Both HDMI ports through vc4 (KMS), up to 4Kp60 on HDMI 0 (`hdmi_enable_4kp60`). The UI draws on the GPU (v3d, Mesa; decision 0044), on the CPU if the GPU can't. |
 | Sound | HDMI audio (vc4), the 3.5 mm jack (`snd_bcm2835`, through the firmware), USB audio, Bluetooth A2DP. |
 | HDMI-CEC | Built into vc4: `/dev/cec0` (HDMI 0) and `/dev/cec1` (HDMI 1). No adapter needed. |
 | Network | Gigabit Ethernet (GENET), Wi-Fi (CYW43455, `brcmfmac`), firmware built into the kernel. |

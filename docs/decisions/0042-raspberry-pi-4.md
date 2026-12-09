@@ -42,8 +42,10 @@ own drivers in staging (VCHIQ, `bcm2835-codec`, `snd_bcm2835`).
   the EFI boards build theirs in: the firmware adds its own to
   `cmdline.txt`, and `cgroup_disable=memory` among it would break the app
   sandbox's memory limits.
-- **The UI draws on the CPU**, as on every board: the 3D GPU (v3d) isn't
-  built.
+- **The UI draws on the GPU** (decision 0044): v3d, the 3D GPU, is built
+  into the kernel and Mesa's v3d and vc4 drivers into the image; the vc4
+  card drives the TV, v3d's render node draws. Not yet seen on hardware:
+  if the GPU can't, the CPU draws, as before.
 - **Video plays on the CPU until the player uses the decoders.** Both
   drivers are built in now. Next: FFmpeg with the V4L2 request hwaccel
   (out of tree), a V4L2 path in the player next to VA-API, and the HEVC

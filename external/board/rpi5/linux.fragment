@@ -111,9 +111,10 @@ CONFIG_USB_DWC3_HOST=y
 
 # --- display: vc4 (both HDMI ports, KMS planes), CEC on each port
 # (/dev/cec0, /dev/cec1), HDMI audio through ASoC. The HDMI ports read the
-# TV's EDID over their own I2C. The 3D GPU (v3d) isn't built: the UI draws
-# on the CPU. ---
+# TV's EDID over their own I2C. The 3D GPU (v3d, a device of its own with
+# the render node) draws the UI (decision 0044). ---
 CONFIG_DRM_VC4=y
+CONFIG_DRM_V3D=y
 CONFIG_DRM_VC4_HDMI_CEC=y
 CONFIG_I2C=y
 CONFIG_I2C_BRCMSTB=y

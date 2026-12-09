@@ -89,3 +89,12 @@ BR2_PACKAGE_FFMPEG_EXTRACONF="--disable-avfilter --disable-avdevice --disable-ne
 # tune2fs: init adds the ext4 features sandboxed apps need to an older
 # data partition (decision 0038).
 BR2_PACKAGE_E2FSPROGS=y
+
+# The UI is drawn by the GPU (docs/decisions/0044-rendering.md): Mesa's EGL
+# on GBM with OpenGL ES (GBM comes with EGL). Each board adds its GPU's
+# driver. The shell opens libEGL and libgbm at run time and draws with the
+# CPU if they or the driver are missing. No OpenGL on the CPU (llvmpipe,
+# softpipe): Slint's software renderer is better at that.
+BR2_PACKAGE_MESA3D=y
+BR2_PACKAGE_MESA3D_OPENGL_EGL=y
+BR2_PACKAGE_MESA3D_OPENGL_ES=y
