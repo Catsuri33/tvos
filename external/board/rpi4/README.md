@@ -49,7 +49,7 @@ Built and configured, not yet run on hardware:
 | Network | Gigabit Ethernet (GENET), Wi-Fi (CYW43455, `brcmfmac`), firmware built into the kernel. |
 | Bluetooth | The same chip, on the PL011 UART (`hci_uart`, BCM protocol). |
 | Storage | The SD card, USB drives (the VL805 USB 3 controller, whose firmware the kernel has the VideoCore load). |
-| Video decoding | **CPU only for now.** The kernel has both hardware decoders (HEVC: `rpi-hevc-dec`, H.264: `bcm2835-codec`); the player doesn't use them yet. Until it does, 1080p H.264 plays, HEVC and 4K won't keep up. |
+| Video decoding | **HEVC on the SoC's decoder, not yet seen on hardware.** `rpi-hevc-dec` (up to 4Kp60, 10-bit) through Raspberry Pi's FFmpeg patches; its frames go on a vc4 plane ([0045](../../../docs/decisions/0045-raspberry-pi-decoding.md)). H.264 is decoded on the CPU (1080p keeps up); the firmware's H.264 decoder (`bcm2835-codec`) is built in but unused. |
 
 App Store apps are built per architecture: one published for `x86_64` only
 (Jellyfin, Encore so far) isn't offered here.

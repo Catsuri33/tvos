@@ -59,8 +59,8 @@ don't include the artwork shown above: Home has a plain background.
 | --- | --- | --- | --- |
 | `intel` | Intel integrated graphics, Skylake (2015) to Meteor Lake / Arrow Lake | GPU (Mesa iris) | GPU (VA-API) |
 | `amd` | Ryzen with a Radeon 780M; other GPUs need their firmware added | GPU (Mesa radeonsi) | GPU (VA-API, Mesa) |
-| `rpi4` | Raspberry Pi 4, Pi 400, Compute Module 4 (SD card or USB drive) | GPU (Mesa v3d) | CPU for now |
-| `rpi5` | Raspberry Pi 5, Pi 500, Compute Module 5 (SD card, USB or NVMe drive) | GPU (Mesa v3d) | CPU for now |
+| `rpi4` | Raspberry Pi 4, Pi 400, Compute Module 4 (SD card or USB drive) | GPU (Mesa v3d) | HEVC on the SoC's decoder (untested on hardware), H.264 on the CPU |
+| `rpi5` | Raspberry Pi 5, Pi 500, Compute Module 5 (SD card, USB or NVMe drive) | GPU (Mesa v3d) | HEVC on the SoC's decoder (untested on hardware), H.264 on the CPU |
 | `qemu` | Virtual machine | GPU with `--gpu virgl` (Mesa virgl), else CPU | CPU |
 
 The UI is drawn by the GPU with OpenGL ES wherever it can, and by the CPU
@@ -77,9 +77,10 @@ AX211 card; so does that card's Bluetooth. The `amd` board has no Wi-Fi driver
 and no built-in Bluetooth firmware: use Ethernet.
 The [Intel board notes](external/board/intel/README.md) list what is and
 isn't covered. The `rpi4` board has Wi-Fi, Bluetooth and HDMI-CEC built in
-but hasn't run on hardware yet; its kernel has the Pi's hardware decoders,
-which the player doesn't use yet ([notes](external/board/rpi4/README.md)).
-The same goes for the `rpi5` board, whose only hardware decoder is HEVC
+but hasn't run on hardware yet; the player decodes HEVC with the Pi's
+decoder through Raspberry Pi's FFmpeg patches, H.264 on the CPU
+([notes](external/board/rpi4/README.md)). The same goes for the `rpi5`
+board, whose only hardware decoder is HEVC
 ([notes](external/board/rpi5/README.md)).
 
 TV OS runs from the USB stick and installs nothing on the PC's internal disk,

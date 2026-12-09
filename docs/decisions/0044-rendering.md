@@ -155,11 +155,10 @@ Done:
 
 Not done, and why:
 
-- **The Pi's video decoders.** The Pi 4's H.264 decoder is stateful
-  (`h264_v4l2m2m` in FFmpeg as it is); the HEVC decoder of both Pis is
-  stateless and needs FFmpeg's V4L2 request API, which upstream FFmpeg
-  (9.0.3 in Buildroot) doesn't have: Raspberry Pi's fork carries it. Taking
-  those patches is a choice of its own, made with a Pi to test on.
+- **The Pi's video decoders**: HEVC now goes through Raspberry Pi's FFmpeg
+  patches ([decision 0045](0045-raspberry-pi-decoding.md)); the shader
+  can't import its SAND frames yet (they go on a plane, or the CPU
+  converts them). The Pi 4's H.264 decoder stays unused.
 - **NVIDIA.** Buildroot's `nvidia-driver` is 390.151: closed kernel
   modules, no GBM backend. A board needs a new package (the open kernel
   modules and matching libraries), loadable modules (this system has

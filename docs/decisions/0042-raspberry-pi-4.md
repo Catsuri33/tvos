@@ -46,10 +46,8 @@ own drivers in staging (VCHIQ, `bcm2835-codec`, `snd_bcm2835`).
   into the kernel and Mesa's v3d and vc4 drivers into the image; the vc4
   card drives the TV, v3d's render node draws. Not yet seen on hardware:
   if the GPU can't, the CPU draws, as before.
-- **Video plays on the CPU until the player uses the decoders.** Both
-  drivers are built in now. Next: FFmpeg with the V4L2 request hwaccel
-  (out of tree), a V4L2 path in the player next to VA-API, and the HEVC
-  decoder's SAND frames on a vc4 plane, which displays that layout
-  directly.
+- **HEVC decoded by the SoC** ([decision 0045](0045-raspberry-pi-decoding.md)):
+  Raspberry Pi's FFmpeg patches, the V4L2 request API, SAND frames on a
+  vc4 plane. H.264 (`bcm2835-codec`) isn't used: the CPU decodes it.
 
 Not tested on hardware when written.

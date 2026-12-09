@@ -50,3 +50,7 @@ errors in every process.
 
 **Shutdown** remounts every `[[mount]]` read-only, the last one first, not
 only /data.
+
+**Since.** [Decision 0045](0045-raspberry-pi-decoding.md): the Pi boards
+ship `libudev-zero`, a library with libudev's API that reads sysfs, for
+FFmpeg to find the HEVC decoder. Still no udev daemon, no device database.

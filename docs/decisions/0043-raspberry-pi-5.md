@@ -18,8 +18,8 @@ means changing both defconfigs and running `just kernel-config` for each.
 - **No H.264 decoder in hardware.** The Pi 5 dropped the VideoCore's
   codecs, so there is no `bcm2835-codec`, no VCHIQ and nothing in staging.
   Its Cortex-A76 cores decode H.264 at 1080p on the CPU; HEVC (up to 4Kp60,
-  10-bit) has the stateless decoder, which the player doesn't use yet, as
-  on the Pi 4.
+  10-bit) has the stateless decoder, used as on the Pi 4 ([decision
+  0045](0045-raspberry-pi-decoding.md)).
 - **No firmware on the boot partition.** The bootloader and the
   VideoCore's firmware are in the EEPROM; the boot partition holds
   `config.txt`, the kernel, the device trees and the KMS overlay
