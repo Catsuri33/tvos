@@ -7,5 +7,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# The same as FemtoVG's (Slint's): one copy.
+glow = "0.18"
 libc.workspace = true
 log.workspace = true
+
+[dev-dependencies]
+# Real decoder surfaces (VA-API) for the compositor's tests.
+tvos-av.workspace = true

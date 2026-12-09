@@ -1,0 +1,807 @@
+//! Video composed by the GPU (decision 0044): a frame the display's planes
+//! won't take, drawn into the frame the UI is drawn over.
+//!
+//! Two kinds of frames:
+//! - pixels made by the CPU (BGRX, the screen's size): uploaded into a
+//!   texture and drawn as they are;
+//! - surfaces of the GPU's decoder (DMA-BUFs, NV12 or P010): each plane
+//!   imported as an EGLImage (R8 and GR88, or R16 and GR1616), and
+//!   converted by a shader: YCbCr to RGB with the frame's matrix and range,
+//!   and HDR (PQ, HLG) to SDR with the tone mapping curves of
+//!   `src/lib/av/csrc/tonemap.c` (decision 0012), the same maths on every
+//!   vendor.
+//!
+//! It draws with OpenGL ES 3 inside FemtoVG's frame (Slint's
+//! `BeforeRendering`), after the clear and before the UI, and leaves the GL
+//! state it touched as it found it.
+
+use crate::ffi::*;
+use crate::Gles;
+use glow::HasContext;
+use std::os::fd::{AsRawFd, BorrowedFd};
+use std::rc::Rc;
+
+/// DRM formats of single planes, for importing a plane of a YCbCr surface.
+const R8: u32 = u32::from_le_bytes(*b"R8  ");
+const GR88: u32 = u32::from_le_bytes(*b"GR88");
+const R16: u32 = u32::from_le_bytes(*b"R16 ");
+const GR1616: u32 = u32::from_le_bytes(*b"GR32");
+pub const NV12: u32 = u32::from_le_bytes(*b"NV12");
+pub const P010: u32 = u32::from_le_bytes(*b"P010");
+
+/// A DMA-BUF plane as an EGLImage, bound to a texture of its own.
+struct Plane {
+    l: Rc<crate::Libs>,
+    display: EGLDisplay,
+    image: EGLImage,
+    texture: glow::Texture,
+}
+
+impl Drop for Plane {
+    fn drop(&mut self) {
+        if let Some(destroy) = self.l.ext.destroy_image {
+            unsafe { destroy(self.display, self.image) };
+        }
+        // The texture goes with the compositor's context (see `Surface`).
+    }
+}
+
+/// A decoder surface imported for drawing: its luma and chroma planes.
+pub struct Surface {
+    y: Plane,
+    uv: Plane,
+    size: (u32, u32),
+    ten_bit: bool,
+}
+
+/// One plane of a DMA-BUF: its fd, offset and pitch.
+#[derive(Clone, Copy)]
+pub struct DmabufPlane<'a> {
+    pub fd: BorrowedFd<'a>,
+    pub offset: u32,
+    pub pitch: u32,
+}
+
+/// How a YCbCr picture is drawn: its rectangle in the surface (x, y, w, h,
+/// pixels), where it goes on the screen, its matrix (0 BT.601, 1 BT.709, 2
+/// BT.2020) and range, and its transfer (0 SDR, 1 PQ, 2 HLG) with the tone
+/// mapping curve (as tonemap.h) and the content's peak (nits) for HDR.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct YuvDraw {
+    pub src: [u32; 4],
+    pub dst: (i32, i32, u32, u32),
+    pub encoding: u8,
+    pub full_range: bool,
+    pub transfer: u8,
+    pub tone: u8,
+    pub peak_nits: f32,
+}
+
+/// What goes under the UI this frame.
+pub enum Frame<'a> {
+    /// The CPU's picture at the screen's size, BGRX (`stride` bytes a row).
+    /// `new`: other pixels than the last time (they are uploaded).
+    Bgrx {
+        size: (u32, u32),
+        stride: usize,
+        pixels: &'a [u8],
+        new: bool,
+    },
+    Yuv(&'a Surface, YuvDraw),
+}
+
+/// Subtitles over the picture: premultiplied BGRA rows of the screen's
+/// size (`stride` bytes a row), only `rows` (start, end) holding any;
+/// `new` if they changed since the last time (they are uploaded).
+#[derive(Clone, Copy)]
+pub struct Subtitles<'a> {
+    pub pixels: &'a [u8],
+    pub stride: usize,
+    pub rows: (u32, u32),
+    pub new: bool,
+}
+
+struct Program {
+    program: glow::Program,
+    loc: Vec<Option<glow::UniformLocation>>,
+}
+
+pub struct Compositor {
+    gl: glow::Context,
+    l: Rc<crate::Libs>,
+    display: EGLDisplay,
+    rgb: Program,
+    yuv: Program,
+    /// The CPU's frames, and subtitles: textures of the screen's size.
+    frame: Option<(glow::Texture, (u32, u32))>,
+    subs: Option<(glow::Texture, (u32, u32))>,
+    /// Textures of surfaces let go of: deleted when the context is current.
+    dead: Vec<glow::Texture>,
+}
+
+const VERTEX: &str = r#"#version 300 es
+uniform vec2 screen;
+uniform vec4 dst; // x, y, w, h in screen pixels, from the top left
+uniform vec4 src; // in texture coordinates
+out vec2 uv;
+void main() {
+    vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+    uv = src.xy + c * src.zw;
+    vec2 p = (dst.xy + c * dst.zw) / screen;
+    gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+}
+"#;
+
+/// BGRX (or premultiplied BGRA) bytes uploaded as RGBA: swapped back.
+const RGB: &str = r#"#version 300 es
+precision mediump float;
+uniform sampler2D tex;
+uniform float opaque;
+in vec2 uv;
+out vec4 color;
+void main() {
+    vec4 t = texture(tex, uv);
+    color = vec4(t.bgr, max(t.a, opaque));
+}
+"#;
+
+const YUV: &str = r#"#version 300 es
+precision highp float;
+uniform sampler2D tex_y;
+uniform sampler2D tex_uv;
+uniform float code_scale;  // texture value to code value
+uniform vec3 offsets;      // Y, Cb, Cr codes taken off
+uniform vec3 ranges;       // and the span they are divided by
+uniform mat3 to_rgb;       // Y'CbCr to R'G'B'
+uniform int transfer;      // 0 SDR, 1 PQ, 2 HLG
+uniform int profile;       // tone mapping curve
+uniform float peak;        // content's peak (nits)
+uniform int bt2020;        // primaries to convert to BT.709
+uniform float chroma_shift; // left-sited chroma: half a luma pixel, in uv
+in vec2 uv;
+out vec4 color;
+
+const float M1 = 2610.0 / 16384.0;
+const float M2 = 2523.0 / 4096.0 * 128.0;
+const float C1 = 3424.0 / 4096.0;
+const float C2 = 2413.0 / 4096.0 * 32.0;
+const float C3 = 2392.0 / 4096.0 * 32.0;
+const float SDR_WHITE = 203.0;
+
+float pq_to_nits(float e) {
+    float p = pow(max(e, 0.0), 1.0 / M2);
+    return 10000.0 * pow(max(p - C1, 0.0) / (C2 - C3 * p), 1.0 / M1);
+}
+
+float nits_to_pq(float l) {
+    float y = pow(max(l, 0.0) / 10000.0, M1);
+    return pow((C1 + C2 * y) / (1.0 + C3 * y), M2);
+}
+
+float hlg_to_scene(float e) {
+    const float a = 0.17883277, b = 0.28466892, c = 0.55991073;
+    return e <= 0.5 ? e * e / 3.0 : (exp((e - c) / a) + b) / 12.0;
+}
+
+float bt2390(float l, float pk) {
+    if (pk <= SDR_WHITE) return min(l / SDR_WHITE, 1.0);
+    float pw = nits_to_pq(pk);
+    float e1 = nits_to_pq(l) / pw;
+    float max_lum = nits_to_pq(SDR_WHITE) / pw;
+    float ks = 1.5 * max_lum - 0.5;
+    if (e1 >= 1.0) return 1.0;
+    float e2 = e1;
+    if (e1 > ks) {
+        float t = (e1 - ks) / (1.0 - ks), t2 = t * t, t3 = t2 * t;
+        e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * ks + (t3 - 2.0 * t2 + t) * (1.0 - ks)
+            + (-2.0 * t3 + 3.0 * t2) * max_lum;
+    }
+    return min(pq_to_nits(e2 * pw) / SDR_WHITE, 1.0);
+}
+
+float hable(float x) {
+    const float a = 0.15, b = 0.50, c = 0.10, d = 0.20, e = 0.02, f = 0.30;
+    return (x * (a * x + c * b) + d * e) / (x * (a * x + b) + d * f) - e / f;
+}
+
+float curve(float l, float pk) {
+    if (l <= 0.0) return 0.0;
+    if (profile == 1) return bt2390(l * 1.5, pk * 1.5);
+    if (profile == 2) {
+        float x = l / SDR_WHITE * 2.0, w = max(pk, SDR_WHITE) / SDR_WHITE * 2.0;
+        return min(hable(x) / hable(w), 1.0);
+    }
+    if (profile == 3) return min(l / SDR_WHITE, 1.0);
+    return bt2390(l, pk);
+}
+
+void main() {
+    float y = texture(tex_y, uv).r * code_scale;
+    // 4:2:0 chroma of MPEG codecs sits on the even luma columns, not
+    // between two: where bilinear sampling assumes it, half a luma pixel
+    // to the right.
+    vec2 c = texture(tex_uv, uv + vec2(chroma_shift, 0.0)).rg * code_scale;
+    vec3 ycc = (vec3(y, c) - offsets) / ranges;
+    vec3 rgb = clamp(to_rgb * ycc, 0.0, 1.0);
+    if (transfer != 0) {
+        vec3 lin;
+        if (transfer == 1) {
+            lin = vec3(pq_to_nits(rgb.r), pq_to_nits(rgb.g), pq_to_nits(rgb.b));
+        } else {
+            // HLG: scene light, then the OOTF of a 1000-nit screen.
+            lin = vec3(hlg_to_scene(rgb.r), hlg_to_scene(rgb.g), hlg_to_scene(rgb.b));
+            float ys = dot(vec3(0.2627, 0.6780, 0.0593), lin);
+            lin *= 1000.0 * pow(max(ys, 0.0), 0.2);
+        }
+        // One gain for the three channels, from the brightest: hues stay.
+        float mx = max(max(lin.r, lin.g), max(lin.b, 1e-3));
+        lin *= curve(mx, peak) / mx;
+        if (bt2020 != 0) {
+            lin = mat3(1.6605, -0.1246, -0.0182,
+                       -0.5876, 1.1329, -0.1006,
+                       -0.0728, -0.0083, 1.1187) * lin;
+        }
+        rgb = pow(clamp(lin, 0.0, 1.0), vec3(1.0 / 2.4));
+        // Dithered to 8 bits: the 10-bit source's gradients don't band.
+        float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        rgb += (n - 0.5) / 255.0;
+    }
+    color = vec4(rgb, 1.0);
+}
+"#;
+
+/// The uniforms of each program, in the order of `loc`.
+const RGB_UNIFORMS: &[&str] = &["screen", "dst", "src", "tex", "opaque"];
+const YUV_UNIFORMS: &[&str] = &[
+    "screen",
+    "dst",
+    "src",
+    "tex_y",
+    "tex_uv",
+    "code_scale",
+    "offsets",
+    "ranges",
+    "to_rgb",
+    "transfer",
+    "profile",
+    "peak",
+    "bt2020",
+    "chroma_shift",
+];
+
+unsafe fn program(
+    gl: &glow::Context,
+    fragment: &str,
+    uniforms: &[&str],
+) -> Result<Program, String> {
+    let p = gl.create_program()?;
+    let mut shaders = Vec::new();
+    for (kind, src) in [
+        (glow::VERTEX_SHADER, VERTEX),
+        (glow::FRAGMENT_SHADER, fragment),
+    ] {
+        let s = gl.create_shader(kind)?;
+        gl.shader_source(s, src);
+        gl.compile_shader(s);
+        if !gl.get_shader_compile_status(s) {
+            let log = gl.get_shader_info_log(s);
+            gl.delete_shader(s);
+            gl.delete_program(p);
+            return Err(format!("shader: {log}"));
+        }
+        gl.attach_shader(p, s);
+        shaders.push(s);
+    }
+    gl.link_program(p);
+    for s in shaders {
+        gl.detach_shader(p, s);
+        gl.delete_shader(s);
+    }
+    if !gl.get_program_link_status(p) {
+        let log = gl.get_program_info_log(p);
+        gl.delete_program(p);
+        return Err(format!("program: {log}"));
+    }
+    let loc = uniforms
+        .iter()
+        .map(|u| gl.get_uniform_location(p, u))
+        .collect();
+    Ok(Program { program: p, loc })
+}
+
+/// Y'CbCr to R'G'B' for a matrix (0 BT.601, 1 BT.709, 2 BT.2020), as GL's
+/// column-major mat3.
+fn ycbcr_matrix(encoding: u8) -> [f32; 9] {
+    let (kr, kb) = match encoding {
+        0 => (0.299, 0.114),
+        2 => (0.2627, 0.0593),
+        _ => (0.2126, 0.0722),
+    };
+    let kg = 1.0 - kr - kb;
+    // R = Y + 2(1-Kr) Cr; B = Y + 2(1-Kb) Cb; G = (Y - Kr R - Kb B) / Kg.
+    let rv = 2.0 * (1.0 - kr);
+    let bu = 2.0 * (1.0 - kb);
+    let gu = -kb * bu / kg;
+    let gv = -kr * rv / kg;
+    [1.0, 1.0, 1.0, 0.0, gu, bu, rv, gv, 0.0]
+}
+
+/// Code offsets and spans of Y, Cb, Cr for a bit depth and range.
+fn code_range(bits: u32, full: bool) -> ([f32; 3], [f32; 3]) {
+    let s = (1u32 << (bits - 8)) as f32;
+    let max = ((1u32 << bits) - 1) as f32;
+    let mid = 128.0 * s;
+    if full {
+        ([0.0, mid, mid], [max, max, max])
+    } else {
+        ([16.0 * s, mid, mid], [219.0 * s, 224.0 * s, 224.0 * s])
+    }
+}
+
+/// GL state the compositor changes, to put back.
+struct Saved {
+    program: Option<glow::Program>,
+    active: i32,
+    tex: [Option<glow::Texture>; 2],
+    blend: bool,
+    blend_func: [i32; 4],
+    scissor: bool,
+    stencil: bool,
+    viewport: [i32; 4],
+}
+
+impl Compositor {
+    /// The programs, in `g`'s context (current). Fails without OpenGL ES 3
+    /// or without EGL's DMA-BUF import (then video is composed by the CPU).
+    pub fn new(g: &Gles) -> Result<Self, String> {
+        if !g.egl_extensions.contains("EGL_EXT_image_dma_buf_import") {
+            return Err("EGL can't import DMA-BUFs".into());
+        }
+        let l = g.l.clone();
+        if l.ext.create_image.is_none() || l.ext.image_target_texture_2d.is_none() {
+            return Err("no EGLImage functions".into());
+        }
+        let gl = unsafe { glow::Context::from_loader_function_cstr(|n| g.get_proc_address(n)) };
+        let v = gl.version();
+        if !v.is_embedded || v.major < 3 {
+            return Err(format!(
+                "OpenGL ES 3 needed, this is {}.{}",
+                v.major, v.minor
+            ));
+        }
+        let (rgb, yuv) = unsafe {
+            (
+                program(&gl, RGB, RGB_UNIFORMS)?,
+                program(&gl, YUV, YUV_UNIFORMS)?,
+            )
+        };
+        Ok(Self {
+            gl,
+            l,
+            display: g.display,
+            rgb,
+            yuv,
+            frame: None,
+            subs: None,
+            dead: Vec::new(),
+        })
+    }
+
+    /// Import a decoder surface (NV12 or P010, `planes[0]` luma,
+    /// `planes[1]` chroma), for [`Frame::Yuv`]. The context must be
+    /// current.
+    pub fn import(
+        &mut self,
+        size: (u32, u32),
+        fourcc: u32,
+        modifier: u64,
+        planes: [DmabufPlane<'_>; 2],
+    ) -> Result<Surface, String> {
+        let (luma, chroma, ten_bit) = match fourcc {
+            NV12 => (R8, GR88, false),
+            P010 => (R16, GR1616, true),
+            f => {
+                return Err(format!(
+                    "can't draw {}",
+                    String::from_utf8_lossy(&f.to_le_bytes())
+                ))
+            }
+        };
+        let half = (size.0.div_ceil(2), size.1.div_ceil(2));
+        let y = self.plane(size, luma, modifier, planes[0])?;
+        let uv = self.plane(half, chroma, modifier, planes[1])?;
+        Ok(Surface {
+            y,
+            uv,
+            size,
+            ten_bit,
+        })
+    }
+
+    fn plane(
+        &mut self,
+        (w, h): (u32, u32),
+        fourcc: u32,
+        modifier: u64,
+        p: DmabufPlane<'_>,
+    ) -> Result<Plane, String> {
+        let mut a = vec![
+            EGL_WIDTH,
+            w as i32,
+            EGL_HEIGHT,
+            h as i32,
+            EGL_LINUX_DRM_FOURCC_EXT,
+            fourcc as i32,
+            EGL_DMA_BUF_PLANE0_FD_EXT,
+            p.fd.as_raw_fd(),
+            EGL_DMA_BUF_PLANE0_OFFSET_EXT,
+            p.offset as i32,
+            EGL_DMA_BUF_PLANE0_PITCH_EXT,
+            p.pitch as i32,
+        ];
+        if modifier != crate::MOD_INVALID {
+            a.extend_from_slice(&[
+                EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,
+                modifier as u32 as i32,
+                EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,
+                (modifier >> 32) as u32 as i32,
+            ]);
+        }
+        a.push(EGL_NONE);
+        let create = self.l.ext.create_image.unwrap();
+        let image = unsafe {
+            create(
+                self.display,
+                std::ptr::null_mut(),
+                EGL_LINUX_DMA_BUF_EXT,
+                std::ptr::null_mut(),
+                a.as_ptr(),
+            )
+        };
+        if image.is_null() {
+            return Err(self.l.error("eglCreateImage(DMA-BUF plane)"));
+        }
+        let gl = &self.gl;
+        unsafe {
+            let saved = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
+            let texture = gl.create_texture()?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            (self.l.ext.image_target_texture_2d.unwrap())(glow::TEXTURE_2D, image);
+            let err = gl.get_error();
+            for (k, v) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+            }
+            gl.bind_texture(glow::TEXTURE_2D, saved);
+            let plane = Plane {
+                l: self.l.clone(),
+                display: self.display,
+                image,
+                texture,
+            };
+            if err != glow::NO_ERROR {
+                gl.delete_texture(texture);
+                return Err(format!(
+                    "the GPU can't sample {} (GL error {err:#x})",
+                    String::from_utf8_lossy(&fourcc.to_le_bytes())
+                ));
+            }
+            Ok(plane)
+        }
+    }
+
+    /// Let go of a surface (its textures go the next time the context is
+    /// current: now if it is).
+    pub fn release(&mut self, s: Surface) {
+        self.dead.push(s.y.texture);
+        self.dead.push(s.uv.texture);
+    }
+
+    unsafe fn save(&self) -> Saved {
+        let gl = &self.gl;
+        let active = gl.get_parameter_i32(glow::ACTIVE_TEXTURE);
+        let mut tex = [None; 2];
+        for (i, t) in tex.iter_mut().enumerate() {
+            gl.active_texture(glow::TEXTURE0 + i as u32);
+            *t = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
+        }
+        let mut viewport = [0; 4];
+        gl.get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
+        Saved {
+            program: gl.get_parameter_program(glow::CURRENT_PROGRAM),
+            active,
+            tex,
+            blend: gl.is_enabled(glow::BLEND),
+            blend_func: [
+                gl.get_parameter_i32(glow::BLEND_SRC_RGB),
+                gl.get_parameter_i32(glow::BLEND_DST_RGB),
+                gl.get_parameter_i32(glow::BLEND_SRC_ALPHA),
+                gl.get_parameter_i32(glow::BLEND_DST_ALPHA),
+            ],
+            scissor: gl.is_enabled(glow::SCISSOR_TEST),
+            stencil: gl.is_enabled(glow::STENCIL_TEST),
+            viewport,
+        }
+    }
+
+    unsafe fn restore(&self, s: Saved) {
+        let gl = &self.gl;
+        for (i, t) in s.tex.iter().enumerate() {
+            gl.active_texture(glow::TEXTURE0 + i as u32);
+            gl.bind_texture(glow::TEXTURE_2D, *t);
+        }
+        gl.active_texture(s.active as u32);
+        gl.use_program(s.program);
+        let set = |cap, on: bool| if on { gl.enable(cap) } else { gl.disable(cap) };
+        set(glow::BLEND, s.blend);
+        set(glow::SCISSOR_TEST, s.scissor);
+        set(glow::STENCIL_TEST, s.stencil);
+        let f = s.blend_func.map(|v| v as u32);
+        gl.blend_func_separate(f[0], f[1], f[2], f[3]);
+        gl.viewport(s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3]);
+    }
+
+    /// A screen-sized RGBA texture in `slot`, made (again) for `size`.
+    unsafe fn screen_texture(
+        gl: &glow::Context,
+        slot: &mut Option<(glow::Texture, (u32, u32))>,
+        size: (u32, u32),
+    ) -> Result<glow::Texture, String> {
+        if let Some((t, s)) = slot {
+            if *s == size {
+                return Ok(*t);
+            }
+            gl.delete_texture(*t);
+            *slot = None;
+        }
+        let t = gl.create_texture()?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(t));
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA8 as i32,
+            size.0 as i32,
+            size.1 as i32,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(None),
+        );
+        for (k, v) in [
+            (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+        ] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+        }
+        *slot = Some((t, size));
+        Ok(t)
+    }
+
+    /// Rows `rows` of `pixels` (`stride` bytes a row, 4 bytes a pixel)
+    /// into the bound texture.
+    unsafe fn upload(
+        gl: &glow::Context,
+        width: u32,
+        pixels: &[u8],
+        stride: usize,
+        rows: (u32, u32),
+    ) {
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+        gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, (stride / 4) as i32);
+        let from = rows.0 as usize * stride;
+        gl.tex_sub_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            0,
+            rows.0 as i32,
+            width as i32,
+            (rows.1 - rows.0) as i32,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(&pixels[from..])),
+        );
+        gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
+    }
+
+    /// Draw `frame` onto a `screen`-sized target (what was there stays
+    /// where it doesn't cover), then `subtitles` over it.
+    pub fn draw(
+        &mut self,
+        screen: (u32, u32),
+        frame: &Frame<'_>,
+        subtitles: Option<Subtitles<'_>>,
+    ) -> Result<(), String> {
+        unsafe {
+            let saved = self.save();
+            let r = self.draw_inner(screen, frame, subtitles);
+            self.restore(saved);
+            r
+        }
+    }
+
+    unsafe fn draw_inner(
+        &mut self,
+        screen: (u32, u32),
+        frame: &Frame<'_>,
+        subtitles: Option<Subtitles<'_>>,
+    ) -> Result<(), String> {
+        let gl = &self.gl;
+        for t in self.dead.drain(..) {
+            gl.delete_texture(t);
+        }
+        gl.viewport(0, 0, screen.0 as i32, screen.1 as i32);
+        gl.disable(glow::SCISSOR_TEST);
+        gl.disable(glow::STENCIL_TEST);
+        gl.disable(glow::BLEND);
+        match frame {
+            Frame::Bgrx {
+                size,
+                stride,
+                pixels,
+                new,
+            } => {
+                gl.active_texture(glow::TEXTURE0);
+                let created = self.frame.is_none_or(|(_, s)| s != *size);
+                let t = Self::screen_texture(gl, &mut self.frame, *size)?;
+                gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                if *new || created {
+                    Self::upload(gl, size.0, pixels, *stride, (0, size.1));
+                }
+                let p = &self.rgb;
+                gl.use_program(Some(p.program));
+                gl.uniform_2_f32(p.loc[0].as_ref(), screen.0 as f32, screen.1 as f32);
+                gl.uniform_4_f32(p.loc[1].as_ref(), 0.0, 0.0, size.0 as f32, size.1 as f32);
+                gl.uniform_4_f32(p.loc[2].as_ref(), 0.0, 0.0, 1.0, 1.0);
+                gl.uniform_1_i32(p.loc[3].as_ref(), 0);
+                gl.uniform_1_f32(p.loc[4].as_ref(), 1.0);
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
+            Frame::Yuv(s, d) => {
+                let p = &self.yuv;
+                gl.use_program(Some(p.program));
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(s.y.texture));
+                gl.active_texture(glow::TEXTURE1);
+                gl.bind_texture(glow::TEXTURE_2D, Some(s.uv.texture));
+                let (sw, sh) = (s.size.0 as f32, s.size.1 as f32);
+                gl.uniform_2_f32(p.loc[0].as_ref(), screen.0 as f32, screen.1 as f32);
+                gl.uniform_4_f32(
+                    p.loc[1].as_ref(),
+                    d.dst.0 as f32,
+                    d.dst.1 as f32,
+                    d.dst.2 as f32,
+                    d.dst.3 as f32,
+                );
+                gl.uniform_4_f32(
+                    p.loc[2].as_ref(),
+                    d.src[0] as f32 / sw,
+                    d.src[1] as f32 / sh,
+                    d.src[2] as f32 / sw,
+                    d.src[3] as f32 / sh,
+                );
+                gl.uniform_1_i32(p.loc[3].as_ref(), 0);
+                gl.uniform_1_i32(p.loc[4].as_ref(), 1);
+                // R16 holds P010's 10 bits at the top of 16.
+                let (bits, scale) = if s.ten_bit {
+                    (10, 65535.0 / 64.0)
+                } else {
+                    (8, 255.0)
+                };
+                gl.uniform_1_f32(p.loc[5].as_ref(), scale);
+                let (off, span) = code_range(bits, d.full_range);
+                gl.uniform_3_f32(p.loc[6].as_ref(), off[0], off[1], off[2]);
+                gl.uniform_3_f32(p.loc[7].as_ref(), span[0], span[1], span[2]);
+                gl.uniform_matrix_3_f32_slice(p.loc[8].as_ref(), false, &ycbcr_matrix(d.encoding));
+                gl.uniform_1_i32(p.loc[9].as_ref(), d.transfer as i32);
+                gl.uniform_1_i32(p.loc[10].as_ref(), d.tone as i32);
+                let peak = if d.transfer == 2 {
+                    1000.0
+                } else {
+                    d.peak_nits.clamp(203.0, 10000.0)
+                };
+                gl.uniform_1_f32(p.loc[11].as_ref(), peak);
+                gl.uniform_1_i32(p.loc[12].as_ref(), (d.encoding == 2) as i32);
+                gl.uniform_1_f32(p.loc[13].as_ref(), 0.5 / sw);
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
+        }
+        if let Some(Subtitles {
+            pixels: px,
+            stride,
+            rows,
+            new,
+        }) = subtitles
+        {
+            if rows.1 > rows.0 {
+                gl.active_texture(glow::TEXTURE0);
+                let created = self.subs.is_none_or(|(_, s)| s != screen);
+                let t = Self::screen_texture(gl, &mut self.subs, screen)?;
+                gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                let rows = (rows.0.min(screen.1), rows.1.min(screen.1));
+                if new || created {
+                    Self::upload(gl, screen.0, px, stride, rows);
+                }
+                gl.enable(glow::BLEND);
+                gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+                let p = &self.rgb;
+                gl.use_program(Some(p.program));
+                let (w, h) = (screen.0 as f32, screen.1 as f32);
+                let (y0, y1) = (rows.0 as f32, rows.1 as f32);
+                gl.uniform_2_f32(p.loc[0].as_ref(), w, h);
+                gl.uniform_4_f32(p.loc[1].as_ref(), 0.0, y0, w, y1 - y0);
+                gl.uniform_4_f32(p.loc[2].as_ref(), 0.0, y0 / h, 1.0, (y1 - y0) / h);
+                gl.uniform_1_i32(p.loc[3].as_ref(), 0);
+                gl.uniform_1_f32(p.loc[4].as_ref(), 0.0);
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
+        }
+        match gl.get_error() {
+            glow::NO_ERROR => Ok(()),
+            e => Err(format!("drawing video failed (GL error {e:#x})")),
+        }
+    }
+}
+
+impl Drop for Compositor {
+    fn drop(&mut self) {
+        unsafe {
+            let gl = &self.gl;
+            for t in self.dead.drain(..) {
+                gl.delete_texture(t);
+            }
+            for (t, _) in [self.frame.take(), self.subs.take()].into_iter().flatten() {
+                gl.delete_texture(t);
+            }
+            gl.delete_program(self.rgb.program);
+            gl.delete_program(self.yuv.program);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bt709_white_and_red_come_out_right() {
+        let m = ycbcr_matrix(1);
+        // Column-major: rgb = m * (y, cb, cr).
+        let apply = |y: f32, cb: f32, cr: f32| {
+            [
+                m[0] * y + m[3] * cb + m[6] * cr,
+                m[1] * y + m[4] * cb + m[7] * cr,
+                m[2] * y + m[5] * cb + m[8] * cr,
+            ]
+        };
+        let w = apply(1.0, 0.0, 0.0);
+        assert!(w.iter().all(|v| (v - 1.0).abs() < 1e-6), "{w:?}");
+        // BT.709 red: Y 0.2126, Cb -0.1146, Cr 0.5.
+        let r = apply(0.2126, -0.114_572, 0.5);
+        assert!(
+            (r[0] - 1.0).abs() < 1e-3 && r[1].abs() < 1e-3 && r[2].abs() < 1e-3,
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn code_ranges_by_depth() {
+        assert_eq!(
+            code_range(8, false),
+            ([16.0, 128.0, 128.0], [219.0, 224.0, 224.0])
+        );
+        assert_eq!(
+            code_range(10, false),
+            ([64.0, 512.0, 512.0], [876.0, 896.0, 896.0])
+        );
+        assert_eq!(
+            code_range(8, true),
+            ([0.0, 128.0, 128.0], [255.0, 255.0, 255.0])
+        );
+    }
+}

@@ -7,6 +7,7 @@ pub type EGLDisplay = *mut c_void;
 pub type EGLConfig = *mut c_void;
 pub type EGLContext = *mut c_void;
 pub type EGLSurface = *mut c_void;
+pub type EGLImage = *mut c_void;
 pub type EGLint = i32;
 pub type EGLBoolean = u32;
 pub type EGLenum = u32;
@@ -28,6 +29,17 @@ pub const EGL_ALPHA_SIZE: EGLint = 0x3021;
 pub const EGL_STENCIL_SIZE: EGLint = 0x3026;
 pub const EGL_NATIVE_VISUAL_ID: EGLint = 0x302E;
 pub const EGL_CONTEXT_MAJOR_VERSION: EGLint = 0x3098;
+
+// EGL_EXT_image_dma_buf_import(_modifiers).
+pub const EGL_LINUX_DMA_BUF_EXT: EGLenum = 0x3270;
+pub const EGL_WIDTH: EGLint = 0x3057;
+pub const EGL_HEIGHT: EGLint = 0x3056;
+pub const EGL_LINUX_DRM_FOURCC_EXT: EGLint = 0x3271;
+pub const EGL_DMA_BUF_PLANE0_FD_EXT: EGLint = 0x3272;
+pub const EGL_DMA_BUF_PLANE0_OFFSET_EXT: EGLint = 0x3273;
+pub const EGL_DMA_BUF_PLANE0_PITCH_EXT: EGLint = 0x3274;
+pub const EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT: EGLint = 0x3443;
+pub const EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT: EGLint = 0x3444;
 
 pub const GL_RENDERER: u32 = 0x1F01;
 pub const GL_VERSION: u32 = 0x1F02;
@@ -131,6 +143,18 @@ functions!(Egl {
 pub struct EglExt {
     pub get_platform_display:
         unsafe extern "C" fn(EGLenum, *mut c_void, *const EGLint) -> EGLDisplay,
+    /// EGL_KHR_image_base and GL_OES_EGL_image (None without them).
+    pub create_image: Option<
+        unsafe extern "C" fn(
+            EGLDisplay,
+            EGLContext,
+            EGLenum,
+            *mut c_void,
+            *const EGLint,
+        ) -> EGLImage,
+    >,
+    pub destroy_image: Option<unsafe extern "C" fn(EGLDisplay, EGLImage) -> EGLBoolean>,
+    pub image_target_texture_2d: Option<unsafe extern "C" fn(u32, EGLImage)>,
 }
 
 functions!(Gbm {

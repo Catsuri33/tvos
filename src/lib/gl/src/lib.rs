@@ -11,6 +11,7 @@
 //! buffers can then be scanned out as they are, their handles are the
 //! display's), or a render node (apps, which only share their buffers).
 
+pub mod compose;
 mod ffi;
 
 use ffi::*;
@@ -94,8 +95,16 @@ impl Libs {
         if gpd.is_null() {
             return Err("EGL has no eglGetPlatformDisplay".into());
         }
+        let opt = |n: &str| {
+            let p = proc(n);
+            (!p.is_null()).then_some(p)
+        };
         let ext = EglExt {
             get_platform_display: unsafe { fn_ptr(gpd) },
+            create_image: opt("eglCreateImageKHR").map(|p| unsafe { fn_ptr(p) }),
+            destroy_image: opt("eglDestroyImageKHR").map(|p| unsafe { fn_ptr(p) }),
+            image_target_texture_2d: opt("glEGLImageTargetTexture2DOES")
+                .map(|p| unsafe { fn_ptr(p) }),
         };
         let gl = Gl::load_with(proc)?;
         Ok(Self {

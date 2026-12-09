@@ -5811,8 +5811,10 @@ dependencies = [
 name = "tvos-gl"
 version = "0.2.0"
 dependencies = [
+ "glow",
  "libc",
  "log",
+ "tvos-av",
 ]
 
 [[package]]
