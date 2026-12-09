@@ -1,0 +1,146 @@
+# TV OS kernel for the Raspberry Pi 5 (Model B, Pi 500, Compute Module 5):
+# Raspberry Pi's own kernel (raspberrypi/linux, decisions 0042 and 0043),
+# built for arm64 on top of board/common/linux.fragment; built-in firmware
+# from firmware.list. `just kernel-config rpi5` regenerates linux.config.
+# 4 KiB pages (the kernel's default), not the 16 KiB of Raspberry Pi's own
+# bcm2712_defconfig: the same userspace as the Pi 4.
+
+# --- core: the BCM2712 SoC, its four Cortex-A76 cores; Broadcom's set-top
+# box blocks (interrupts, GPIOs, resets, PCIe) ---
+CONFIG_ARCH_BCM=y
+CONFIG_ARCH_BCM2835=y
+CONFIG_ARCH_BRCMSTB=y
+CONFIG_NR_CPUS=4
+CONFIG_PM=y
+CONFIG_BRCMSTB_L2_IRQ=y
+
+# The VideoCore firmware: its mailbox, the clocks, power domains and resets
+# it owns.
+CONFIG_MAILBOX=y
+CONFIG_BCM2835_MBOX=y
+CONFIG_RASPBERRYPI_FIRMWARE=y
+CONFIG_RASPBERRYPI_POWER=y
+CONFIG_CLK_RASPBERRYPI=y
+CONFIG_RESET_CONTROLLER=y
+CONFIG_RESET_RASPBERRYPI=y
+CONFIG_RESET_BRCMSTB=y
+CONFIG_RESET_BRCMSTB_RESCAL=y
+# The HDMI controllers' clocks and resets.
+CONFIG_CLK_BCM2711_DVP=y
+
+# The display's IOMMU (the HVS reads through it).
+CONFIG_IOMMU_SUPPORT=y
+CONFIG_BCM2712_IOMMU=y
+
+# GPIOs (the SoC's own, the always-on block's: the SD card's power and
+# 1.8 V switch, the Wi-Fi and Bluetooth enables) and the regulators wired
+# to them.
+CONFIG_GPIOLIB=y
+CONFIG_GPIO_BRCMSTB=y
+CONFIG_PINCTRL_BRCMSTB=y
+CONFIG_PINCTRL_BCM2712=y
+CONFIG_REGULATOR=y
+CONFIG_REGULATOR_FIXED_VOLTAGE=y
+CONFIG_REGULATOR_GPIO=y
+
+# --- RP1, the I/O chip on PCIe: Ethernet, USB, the header's GPIOs, the
+# fan's PWM. Its MSIs go through the SoC's MIP. ---
+CONFIG_PCIE_BRCMSTB=y
+CONFIG_BCM2712_MIP=y
+CONFIG_MFD_RP1=y
+CONFIG_COMMON_CLK_RP1=y
+CONFIG_PINCTRL_RP1=y
+
+# DMA (the SoC's and RP1's), and the contiguous memory the display and the
+# decoder allocate from (its size: the vc4-kms-v3d-pi5 overlay, config.txt).
+CONFIG_DMADEVICES=y
+CONFIG_DMA_BCM2835=y
+CONFIG_DW_AXI_DMAC=y
+CONFIG_CMA=y
+CONFIG_DMA_CMA=y
+
+# The kernel ignores the command line the firmware passes (cmdline.txt, plus
+# what the firmware adds, cgroup_disable=memory among it, which would break
+# the app sandbox's memory limits): this one is used, as on the other
+# boards. The console is the Pi 5's own 3-pin debug UART (ttyAMA10).
+CONFIG_CMDLINE="root=PARTLABEL=rootfs ro rootwait rootfstype=squashfs console=ttyAMA10,115200 quiet loglevel=3 init=/sbin/init"
+CONFIG_CMDLINE_FORCE=y
+
+# --- power, thermal, cooling, watchdog: CPU frequency through the
+# firmware, the SoC's temperature sensor, the fan (the official Active
+# Cooler or case fan, on RP1's PWM, driven by the device tree's trip
+# points), the RTC (its battery connector), the power button (KEY_POWER);
+# the watchdog also reboots and powers off ---
+CONFIG_CPU_FREQ=y
+CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
+CONFIG_CPUFREQ_DT=y
+CONFIG_ARM_RASPBERRYPI_CPUFREQ=y
+CONFIG_THERMAL=y
+CONFIG_THERMAL_OF=y
+CONFIG_MFD_SYSCON=y
+CONFIG_BCM2711_THERMAL=y
+CONFIG_PWM=y
+CONFIG_PWM_RP1=y
+CONFIG_HWMON=y
+CONFIG_SENSORS_PWM_FAN=y
+CONFIG_RTC_DRV_RPI=y
+CONFIG_INPUT_KEYBOARD=y
+CONFIG_KEYBOARD_GPIO=y
+CONFIG_BCM2835_WDT=y
+CONFIG_HW_RANDOM_IPROC_RNG200=y
+
+# --- serial: the console on the debug UART (PL011, ttyAMA10); the
+# Bluetooth chip's UART is the SoC's 8250 (below) ---
+CONFIG_SERIAL_AMBA_PL011=y
+CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
+CONFIG_SERIAL_8250_BCM7271=y
+CONFIG_SERIAL_DEV_BUS=y
+
+# --- disks: the SD card (SDHCI), GPT partitions, an NVMe drive on the
+# PCIe connector; USB drives through RP1's two USB 3 controllers ---
+CONFIG_MMC=y
+CONFIG_MMC_BLOCK=y
+CONFIG_MMC_SDHCI=y
+CONFIG_MMC_SDHCI_PLTFM=y
+CONFIG_MMC_SDHCI_BRCMSTB=y
+CONFIG_PARTITION_ADVANCED=y
+CONFIG_EFI_PARTITION=y
+CONFIG_BLK_DEV_NVME=y
+CONFIG_USB_DWC3=y
+CONFIG_USB_DWC3_HOST=y
+
+# --- display: vc4 (both HDMI ports, KMS planes), CEC on each port
+# (/dev/cec0, /dev/cec1), HDMI audio through ASoC. The HDMI ports read the
+# TV's EDID over their own I2C. The 3D GPU (v3d) isn't built: the UI draws
+# on the CPU. ---
+CONFIG_DRM_VC4=y
+CONFIG_DRM_VC4_HDMI_CEC=y
+CONFIG_I2C=y
+CONFIG_I2C_BRCMSTB=y
+CONFIG_SND_SOC=y
+
+# --- video decoding (decision 0043): HEVC up to 4Kp60 and 10-bit in
+# hardware (stateless, V4L2 request API). The Pi 5 has no H.264 decoder:
+# its CPU decodes H.264. The player doesn't use the HEVC one yet. ---
+CONFIG_VIDEO_DEV=y
+CONFIG_MEDIA_CONTROLLER=y
+CONFIG_MEDIA_PLATFORM_SUPPORT=y
+CONFIG_MEDIA_PLATFORM_DRIVERS=y
+CONFIG_V4L_MEM2MEM_DRIVERS=y
+CONFIG_VIDEO_RPI_HEVC_DEC=y
+
+# --- network: Gigabit Ethernet (RP1's Cadence GEM, Broadcom PHY) ---
+CONFIG_NET_VENDOR_CADENCE=y
+CONFIG_MACB=y
+CONFIG_BROADCOM_PHY=y
+
+# --- Wi-Fi: the CYW43455 on SDIO (brcmfmac), powered up by its pwrseq ---
+CONFIG_PWRSEQ_SIMPLE=y
+CONFIG_WLAN_VENDOR_BROADCOM=y
+CONFIG_BRCMFMAC=y
+CONFIG_BRCMFMAC_SDIO=y
+
+# --- Bluetooth: the same chip's radio on the SoC's UART (serdev), BCM
+# protocol; its firmware patch is built in ---
+CONFIG_BT_HCIUART=y
+CONFIG_BT_HCIUART_BCM=y

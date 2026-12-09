@@ -41,8 +41,8 @@ screenshots: build
     src/target/debug/tvos-settings --headless --script \
       "tv net-demo audio-demo apps-demo shot:shots/settings-display.png left down down down down right shot:shots/settings-apps.png"
 
-# Configure a board's Buildroot output directory: qemu, amd, intel, rpi4, or
-# a development variant (amd-dev, intel-dev, rpi4-dev).
+# Configure a board's Buildroot output directory: qemu, amd, intel, rpi4,
+# rpi5, or a development variant (amd-dev, intel-dev, rpi4-dev, rpi5-dev).
 configure board="qemu":
     tools/configure.sh {{board}}
 
@@ -60,6 +60,7 @@ image board="qemu":
     if [ ! -f output/{{board}}/.config ] || [ ! -f "$cfg" ] || \
        [ -n "$(find external/configs/common.fragment external/configs/x86.fragment external/configs/aarch64.fragment \
                external/configs/dev.fragment "external/configs/tvos_${base}_defconfig" \
+               $(ls "external/configs/tvos_${base}_dev.fragment" 2>/dev/null) \
                external/package/*/Config.in buildroot/Makefile -newer "$cfg" 2>/dev/null)" ]; then
         just configure {{board}}
     fi
@@ -71,7 +72,7 @@ image-userspace board="qemu":
 
 # Regenerate a board's full kernel config from its fragments, with a clean
 # copy of the kernel Buildroot downloaded (its build trees aren't clean):
-# the board's pinned tarball (rpi4: Raspberry Pi's kernel), or the latest
+# the board's pinned tarball (rpi4, rpi5: Raspberry Pi's kernel), or the latest
 # mainline one.
 kernel-config board="qemu":
     #!/bin/sh

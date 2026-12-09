@@ -1,0 +1,25 @@
+# The Raspberry Pi 5's firmware settings (its EEPROM bootloader reads this
+# from the boot partition). Everything else is the kernel's: its command
+# line is built in (board/rpi5/linux.fragment), so there is no cmdline.txt.
+
+# The plain Image Buildroot builds, not the default kernel_2712.img.
+kernel=Image
+
+# The firmware picks the device tree by model (bcm2712-rpi-5-b.dtb, or
+# bcm2712d0-rpi-5-b.dtb on the D0 stepping, bcm2712-rpi-500.dtb,
+# bcm2712-rpi-cm5-cm5io.dtb, bcm2712-rpi-cm5l-cm5io.dtb). KMS: the
+# kernel's vc4 driver owns both HDMI ports and their audio; the overlay
+# also sizes the contiguous memory the display and the decoder use. The
+# firmware sets up no display of its own. Both ports do 4Kp60 without a
+# setting.
+dtoverlay=vc4-kms-v3d-pi5
+disable_fw_kms_setup=1
+disable_overscan=1
+disable_splash=1
+# No camera or DSI display probing: not a TV's.
+camera_auto_detect=0
+display_auto_detect=0
+
+# The debug UART (the 3-pin connector between the HDMI ports) is always on;
+# no enable_uart needed. Boot without waiting.
+boot_delay=0

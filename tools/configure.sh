@@ -3,9 +3,10 @@
 # architecture's fragment (aarch64.fragment when the board's defconfig says
 # BR2_aarch64=y, x86.fragment otherwise), then tvos_<board>_defconfig,
 # assembled into output/<board>/tvos.defconfig.
-# `<board>-dev` (amd-dev, intel-dev, rpi4-dev) is the development variant: the same
-# plus external/configs/dev.fragment (boot logs on screen and on the data
-# partition, a root shell on the serial port), built in its own
+# `<board>-dev` (amd-dev, intel-dev, rpi4-dev, rpi5-dev) is the development
+# variant: the same plus external/configs/dev.fragment (boot logs on screen
+# and on the data partition, a root shell on the serial port) and the
+# board's own tvos_<board>_dev.fragment if it has one, built in its own
 # output/<board>-dev. TVOS_OUT overrides the output directory.
 # TVOS_FRAGMENTS adds fragments of its own, last (space-separated paths,
 # relative to the repository): CI sets external/configs/ccache.fragment.
@@ -24,6 +25,9 @@ DEV=""
 if [ "$BOARD" != "$BASE" ]; then
     [ "$BASE" = qemu ] && { echo "qemu has no -dev variant: it already has a serial shell and shows everything there (just run-qemu)"; exit 1; }
     DEV="$CONFIGS/dev.fragment"
+    if [ -f "$CONFIGS/tvos_${BASE}_dev.fragment" ]; then
+        DEV="$DEV $CONFIGS/tvos_${BASE}_dev.fragment"
+    fi
 fi
 EXTRA=""
 for f in ${TVOS_FRAGMENTS:-}; do

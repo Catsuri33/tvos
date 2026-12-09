@@ -1,4 +1,4 @@
-# The 64-bit Arm boards (Raspberry Pi 4): their toolchain and kernel image.
+# The 64-bit Arm boards (Raspberry Pi 4 and 5): their toolchain and kernel image.
 # Between common.fragment and the board's defconfig (tools/configure.sh),
 # for a defconfig that says BR2_aarch64=y. The board picks its CPU and its
 # kernel source.

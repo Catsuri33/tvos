@@ -1,0 +1,18 @@
+From: TV OS <noreply@invalid>
+Subject: [PATCH] nvme-pci: select SGL_ALLOC
+
+Raspberry Pi's nvme-pci frees its host memory buffer with sgl_free(),
+which only exists with CONFIG_SGL_ALLOC; nothing selects it, so a
+configuration without another user of it fails to build (implicit
+declaration of sgl_free).
+---
+--- a/drivers/nvme/host/Kconfig
++++ b/drivers/nvme/host/Kconfig
+@@ -6,6 +6,7 @@
+ 	tristate "NVM Express block device"
+ 	depends on PCI && BLOCK
+ 	select NVME_CORE
++	select SGL_ALLOC
+ 	help
+ 	  The NVM Express driver is for solid state drives directly
+ 	  connected to the PCI or PCI Express bus.  If you know you

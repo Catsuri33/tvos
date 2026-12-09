@@ -1,0 +1,22 @@
+# Firmware built into the Raspberry Pi 5 kernel: tools/kernel-config.sh
+# turns this list into CONFIG_EXTRA_FIRMWARE. The image ships no
+# /lib/firmware (board/common/post-fakeroot.sh), so a file not listed here
+# can't load. The VideoCore's own firmware is in the board's EEPROM, not
+# here or on the boot partition.
+#
+# Wi-Fi: the CYW43455 (brcmfmac43455-sdio), from LibreELEC's
+# brcmfmac_sdio-firmware-rpi, the same files as the Pi 4's. The driver
+# asks for the board's name first (brcmfmac43455-sdio.raspberrypi,5-model-b.bin),
+# then these: in that package the Pi 5, Pi 500 and CM5 names are links to
+# them.
+brcm/brcmfmac43455-sdio.bin
+brcm/brcmfmac43455-sdio.txt
+brcm/brcmfmac43455-sdio.clm_blob
+# Regulatory database (wireless-regdb), so channels and power follow the
+# country the access point announces.
+regulatory.db
+regulatory.db.p7s
+
+# Bluetooth: the same chip's patch file (btbcm asks for the board's name
+# first, then this one).
+brcm/BCM4345C0.hcd
