@@ -163,7 +163,8 @@ fn compare(path: &std::path::Path, node: &std::fs::File, profile: ToneMapping) {
         cc(0.0, 0.0, 0.0, 1.0);
         cl(0x4000);
     }
-    c.draw((W, H), &Picture::Yuv(&surface, draw), None).unwrap();
+    c.draw((W, H), Some(&Picture::Yuv(&surface, draw)), None)
+        .unwrap();
     let mut gpu = vec![0u8; (W * H * 4) as usize];
     g.read_pixels((W, H), &mut gpu).unwrap();
 

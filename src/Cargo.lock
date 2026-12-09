@@ -5816,6 +5816,7 @@ dependencies = [
  "libc",
  "log",
  "tvos-av",
+ "tvos-display",
 ]
 
 [[package]]

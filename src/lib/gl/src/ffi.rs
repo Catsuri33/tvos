@@ -176,6 +176,9 @@ functions!(Gbm {
     gbm_bo_get_stride_for_plane: fn(*mut c_void, c_int) -> u32;
     gbm_bo_get_offset: fn(*mut c_void, c_int) -> u32;
     gbm_bo_get_fd_for_plane: fn(*mut c_void, c_int) -> c_int;
+    gbm_bo_create: fn(*mut c_void, u32, u32, u32, u32) -> *mut c_void;
+    gbm_bo_create_with_modifiers: fn(*mut c_void, u32, u32, u32, *const u64, u32) -> *mut c_void;
+    gbm_bo_destroy: fn(*mut c_void);
 });
 
 functions!(Gl {

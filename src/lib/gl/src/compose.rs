@@ -14,12 +14,24 @@
 //! It draws with OpenGL ES 3 inside FemtoVG's frame (Slint's
 //! `BeforeRendering`), after the clear and before the UI, and leaves the GL
 //! state it touched as it found it.
+//!
+//! Where the frame FemtoVG drew can't be shown as it is, a final pass makes
+//! the one the display shows ([`Compositor::begin_target`]): the UI copied
+//! into a texture, then drawn into a buffer of the display's own (GBM,
+//! scanned out as it is) over what goes under it, converted into the TV's
+//! HDR signal if it is in one. Two uses: the UI plane above video on a
+//! plane (ARGB8888, its transparency kept, the subtitles under the UI), and
+//! the whole screen while the TV is in HDR (10 bits: ARGB2101010, shown as
+//! XRGB; video in the signal as it is, the UI converted as
+//! `tvos_display::hdr::SdrInHdr` does on the CPU). No pixel goes through
+//! the CPU either way.
 
 use crate::ffi::*;
 use crate::Gles;
 use glow::HasContext;
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// DRM formats of single planes, for importing a plane of a YCbCr surface.
 const R8: u32 = u32::from_le_bytes(*b"R8  ");
@@ -93,13 +105,15 @@ pub struct YuvDraw {
 
 /// What goes under the UI this frame.
 pub enum Frame<'a> {
-    /// The CPU's picture at the screen's size, BGRX (`stride` bytes a row).
-    /// `new`: other pixels than the last time (they are uploaded).
+    /// The CPU's picture at the screen's size, BGRX (`stride` bytes a row),
+    /// or (`deep`) XRGB2101010, already in the TV's HDR signal. `new`:
+    /// other pixels than the last time (they are uploaded).
     Bgrx {
         size: (u32, u32),
         stride: usize,
         pixels: &'a [u8],
         new: bool,
+        deep: bool,
     },
     Yuv(&'a Surface, YuvDraw),
 }
@@ -118,37 +132,79 @@ pub struct Subtitles<'a> {
 struct Program {
     program: glow::Program,
     loc: Vec<Option<glow::UniformLocation>>,
+    y_dir: Option<glow::UniformLocation>,
 }
+
+/// A screen-sized texture: its size, and whether it holds 10-bit pixels.
+type ScreenTexture = Option<(glow::Texture, (u32, u32), bool)>;
+
+/// A buffer the final pass draws into, for the display to show as it is:
+/// the GBM buffer object, how the display takes it, the same memory as a
+/// texture to draw into, and whether the display still has it.
+struct TargetBo {
+    bo: *mut std::ffi::c_void,
+    buffer: crate::Buffer,
+    plane: Plane,
+    fbo: glow::Framebuffer,
+    busy: bool,
+}
+
+/// The final pass's buffers of one format and size.
+struct Target {
+    fourcc: u32,
+    size: (u32, u32),
+    bos: Vec<TargetBo>,
+}
+
+/// Each target starts with two buffers (presenting waits for the screen:
+/// one shown, one drawn), and takes a third if the display keeps both.
+const TARGET_BUFFERS: usize = 3;
+
+/// Keys of the final pass's buffers: apart from the window surface's
+/// (pointers, below 2^47), never used twice.
+static NEXT_KEY: AtomicU64 = AtomicU64::new(1 << 62);
 
 pub struct Compositor {
     gl: glow::Context,
     l: Rc<crate::Libs>,
     display: EGLDisplay,
+    /// The GBM device of the context (its `Gles` outlives this).
+    device: *mut std::ffi::c_void,
     rgb: Program,
     yuv: Program,
-    /// The CPU's frames, and subtitles: textures of the screen's size.
-    frame: Option<(glow::Texture, (u32, u32))>,
-    subs: Option<(glow::Texture, (u32, u32))>,
+    ui: Program,
+    /// The CPU's frames, subtitles, the UI for the final pass: textures of
+    /// the screen's size.
+    frame: ScreenTexture,
+    subs: ScreenTexture,
+    ui_frame: ScreenTexture,
     /// Textures of surfaces let go of: deleted when the context is current.
     dead: Vec<glow::Texture>,
+    targets: Vec<Target>,
+    /// The final pass under way: the target and buffer drawn into, and the
+    /// framebuffer bound before.
+    bound: Option<(usize, usize, Option<glow::Framebuffer>)>,
+    /// Into a window's frame (1) or a buffer's (-1, rows top-down).
+    y_dir: f32,
 }
 
 const VERTEX: &str = r#"#version 300 es
 uniform vec2 screen;
 uniform vec4 dst; // x, y, w, h in screen pixels, from the top left
 uniform vec4 src; // in texture coordinates
+uniform float y_dir; // 1 into a window's frame, -1 into a buffer's (rows top-down)
 out vec2 uv;
 void main() {
     vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
     uv = src.xy + c * src.zw;
     vec2 p = (dst.xy + c * dst.zw) / screen;
-    gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+    gl_Position = vec4(p.x * 2.0 - 1.0, (1.0 - p.y * 2.0) * y_dir, 0.0, 1.0);
 }
 "#;
 
 /// BGRX (or premultiplied BGRA) bytes uploaded as RGBA: swapped back.
 const RGB: &str = r#"#version 300 es
-precision mediump float;
+precision highp float;
 uniform sampler2D tex;
 uniform float opaque;
 in vec2 uv;
@@ -264,7 +320,54 @@ void main() {
 }
 "#;
 
+/// The UI (premultiplied RGBA, SDR: BT.709, gamma 2.4) as it is, or
+/// converted into the TV's HDR signal: BT.2020 primaries, SDR white at the
+/// reference white of BT.2408 (203 nits in PQ, 75% in HLG), as a TV shows
+/// SDR in HDR mode; premultiplied again in the signal's code values, which
+/// is how the CPU blends it over video (`tvos_display::hdr`).
+const UI: &str = r#"#version 300 es
+precision highp float;
+uniform sampler2D tex;
+uniform int signal; // 0 as it is, 1 PQ, 2 HLG
+in vec2 uv;
+out vec4 color;
+
+const float M1 = 2610.0 / 16384.0;
+const float M2 = 2523.0 / 4096.0 * 128.0;
+const float C1 = 3424.0 / 4096.0;
+const float C2 = 2413.0 / 4096.0 * 32.0;
+const float C3 = 2392.0 / 4096.0 * 32.0;
+
+vec3 nits_to_pq(vec3 l) {
+    vec3 y = pow(max(l, 0.0) / 10000.0, vec3(M1));
+    return pow((C1 + C2 * y) / (1.0 + C3 * y), vec3(M2));
+}
+
+float hlg(float s) {
+    const float a = 0.17883277, b = 0.28466892, c = 0.55991073;
+    return s <= 1.0 / 12.0 ? sqrt(3.0 * max(s, 0.0)) : a * log(12.0 * s - b) + c;
+}
+
+void main() {
+    vec4 t = texture(tex, uv);
+    if (signal == 0 || t.a <= 0.0) {
+        color = t;
+        return;
+    }
+    vec3 lin = pow(clamp(t.rgb / t.a, 0.0, 1.0), vec3(2.4));
+    // BT.709 to BT.2020 (BT.2087), in linear light.
+    lin = mat3(0.6274, 0.0691, 0.0164,
+               0.3293, 0.9195, 0.0880,
+               0.0433, 0.0114, 0.8956) * lin;
+    vec3 e = signal == 1
+        ? nits_to_pq(lin * 203.0)
+        : vec3(hlg(lin.r * 0.2647), hlg(lin.g * 0.2647), hlg(lin.b * 0.2647));
+    color = vec4(e * t.a, t.a);
+}
+"#;
+
 /// The uniforms of each program, in the order of `loc`.
+const UI_UNIFORMS: &[&str] = &["screen", "dst", "src", "tex", "signal"];
 const RGB_UNIFORMS: &[&str] = &["screen", "dst", "src", "tex", "opaque"];
 const YUV_UNIFORMS: &[&str] = &[
     "screen",
@@ -320,7 +423,12 @@ unsafe fn program(
         .iter()
         .map(|u| gl.get_uniform_location(p, u))
         .collect();
-    Ok(Program { program: p, loc })
+    let y_dir = gl.get_uniform_location(p, "y_dir");
+    Ok(Program {
+        program: p,
+        loc,
+        y_dir,
+    })
 }
 
 /// Y'CbCr to R'G'B' for a matrix (0 BT.601, 1 BT.709, 2 BT.2020), as GL's
@@ -383,21 +491,28 @@ impl Compositor {
                 v.major, v.minor
             ));
         }
-        let (rgb, yuv) = unsafe {
+        let (rgb, yuv, ui) = unsafe {
             (
                 program(&gl, RGB, RGB_UNIFORMS)?,
                 program(&gl, YUV, YUV_UNIFORMS)?,
+                program(&gl, UI, UI_UNIFORMS)?,
             )
         };
         Ok(Self {
             gl,
             l,
             display: g.display,
+            device: g.device,
             rgb,
             yuv,
+            ui,
             frame: None,
             subs: None,
+            ui_frame: None,
             dead: Vec::new(),
+            targets: Vec::new(),
+            bound: None,
+            y_dir: 1.0,
         })
     }
 
@@ -543,6 +658,367 @@ impl Compositor {
         self.dead.push(s.uv.texture);
     }
 
+    /// The UI just drawn into the window's frame (FemtoVG's, not swapped),
+    /// copied into a texture for [`Self::draw_ui`]. The context must be
+    /// current; call it before [`Self::begin_target`].
+    pub fn grab_ui(&mut self, size: (u32, u32)) -> Result<(), String> {
+        unsafe {
+            let gl = &self.gl;
+            let active = gl.get_parameter_i32(glow::ACTIVE_TEXTURE);
+            gl.active_texture(glow::TEXTURE0);
+            let saved_tex = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
+            let saved_read = gl.get_parameter_framebuffer(glow::READ_FRAMEBUFFER_BINDING);
+            let r = Self::screen_texture(gl, &mut self.ui_frame, size, false).map(|t| {
+                gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+                gl.copy_tex_sub_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    size.0 as i32,
+                    size.1 as i32,
+                );
+            });
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, saved_read);
+            gl.bind_texture(glow::TEXTURE_2D, saved_tex);
+            gl.active_texture(active as u32);
+            r?;
+            match gl.get_error() {
+                glow::NO_ERROR => Ok(()),
+                e => Err(format!("copying the UI failed (GL error {e:#x})")),
+            }
+        }
+    }
+
+    /// Start the final pass: one of the buffers of `fourcc` at `size` the
+    /// display doesn't have, bound and cleared to `clear` (RGBA). Made the
+    /// first time with one of `modifiers()` (those the display's plane
+    /// takes; none or none that works: the driver's own layout for
+    /// scanout). Buffers of another size go. Draw with [`Self::draw`] and
+    /// [`Self::draw_ui`], then [`Self::end_target`].
+    pub fn begin_target(
+        &mut self,
+        size: (u32, u32),
+        fourcc: u32,
+        modifiers: impl FnOnce() -> Vec<u64>,
+        clear: [f32; 4],
+    ) -> Result<(), String> {
+        if self.bound.is_some() {
+            return Err("a final pass is already under way".into());
+        }
+        self.drop_targets(|t| t.size != size);
+        let ti = match self
+            .targets
+            .iter()
+            .position(|t| t.fourcc == fourcc && t.size == size)
+        {
+            Some(i) => i,
+            None => {
+                let mods = modifiers();
+                let mut bos = Vec::new();
+                for _ in 0..2 {
+                    match self.make_bo(size, fourcc, &mods) {
+                        Ok(b) => bos.push(b),
+                        Err(e) => {
+                            for b in bos {
+                                self.destroy_bo(b);
+                            }
+                            return Err(e);
+                        }
+                    }
+                }
+                log::info!(
+                    "gl: final pass into {} {}x{} buffers, modifier {:#x}",
+                    String::from_utf8_lossy(&fourcc.to_le_bytes()),
+                    size.0,
+                    size.1,
+                    bos[0].buffer.modifier
+                );
+                self.targets.push(Target { fourcc, size, bos });
+                self.targets.len() - 1
+            }
+        };
+        let bi = match self.targets[ti].bos.iter().position(|b| !b.busy) {
+            Some(i) => i,
+            None if self.targets[ti].bos.len() < TARGET_BUFFERS => {
+                // The layout the others got.
+                let mods = [self.targets[ti].bos[0].buffer.modifier];
+                let b = self.make_bo(size, fourcc, &mods)?;
+                self.targets[ti].bos.push(b);
+                self.targets[ti].bos.len() - 1
+            }
+            None => return Err("the display still has every buffer of the final pass".into()),
+        };
+        unsafe {
+            let gl = &self.gl;
+            for t in self.dead.drain(..) {
+                gl.delete_texture(t);
+            }
+            let saved = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+            let mut cc = [0f32; 4];
+            gl.get_parameter_f32_slice(glow::COLOR_CLEAR_VALUE, &mut cc);
+            let scissor = gl.is_enabled(glow::SCISSOR_TEST);
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.targets[ti].bos[bi].fbo));
+            gl.disable(glow::SCISSOR_TEST);
+            gl.color_mask(true, true, true, true);
+            gl.clear_color(clear[0], clear[1], clear[2], clear[3]);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+            gl.clear_color(cc[0], cc[1], cc[2], cc[3]);
+            if scissor {
+                gl.enable(glow::SCISSOR_TEST);
+            }
+            self.bound = Some((ti, bi, saved));
+        }
+        self.y_dir = -1.0;
+        Ok(())
+    }
+
+    /// The UI from [`Self::grab_ui`] over what the final pass drew so far,
+    /// as it is (`signal` 0) or converted into the TV's HDR signal (1 PQ,
+    /// 2 HLG).
+    pub fn draw_ui(&mut self, screen: (u32, u32), signal: u8) -> Result<(), String> {
+        let Some((t, size, _)) = self.ui_frame else {
+            return Err("no UI grabbed".into());
+        };
+        unsafe {
+            let saved = self.save();
+            let gl = &self.gl;
+            gl.viewport(0, 0, screen.0 as i32, screen.1 as i32);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::STENCIL_TEST);
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(t));
+            let p = &self.ui;
+            gl.use_program(Some(p.program));
+            gl.uniform_1_f32(p.y_dir.as_ref(), self.y_dir);
+            gl.uniform_2_f32(p.loc[0].as_ref(), screen.0 as f32, screen.1 as f32);
+            gl.uniform_4_f32(p.loc[1].as_ref(), 0.0, 0.0, size.0 as f32, size.1 as f32);
+            // Copied from a window's frame: its rows go from the bottom up.
+            gl.uniform_4_f32(p.loc[2].as_ref(), 0.0, 1.0, 1.0, -1.0);
+            gl.uniform_1_i32(p.loc[3].as_ref(), 0);
+            gl.uniform_1_i32(p.loc[4].as_ref(), signal as i32);
+            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            let e = gl.get_error();
+            self.restore(saved);
+            match e {
+                glow::NO_ERROR => Ok(()),
+                e => Err(format!("drawing the UI failed (GL error {e:#x})")),
+            }
+        }
+    }
+
+    /// End the final pass: its buffer, for the display (the GPU finishes it
+    /// before the display shows it: implicit fences). Then
+    /// [`Self::target_done`] with whether the display took it.
+    pub fn end_target(&mut self) -> Result<crate::Buffer, String> {
+        let (ti, bi, saved) = self.bound.take().ok_or("no final pass under way")?;
+        self.y_dir = 1.0;
+        unsafe {
+            self.gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, saved);
+            self.gl.flush();
+        }
+        let b = &mut self.targets[ti].bos[bi];
+        b.busy = true;
+        Ok(b.buffer)
+    }
+
+    /// A buffer of the final pass went to the display (`shown`: it shows
+    /// it now, until [`Self::released`]), or didn't (free again).
+    pub fn target_done(&mut self, key: u64, shown: bool) {
+        if let Some(b) = self.target_bo(key) {
+            b.busy = shown;
+        }
+    }
+
+    /// The display no longer shows this buffer: whether it is the final
+    /// pass's (it may be drawn into again).
+    pub fn released(&mut self, key: u64) -> bool {
+        match self.target_bo(key) {
+            Some(b) => {
+                b.busy = false;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Let go of the final pass's buffers the display doesn't have (no
+    /// longer needed: back to SDR, video gone). Their keys, for the display
+    /// to let go of their framebuffers.
+    pub fn trim_targets(&mut self) -> Vec<u64> {
+        let mut gone = Vec::new();
+        for t in &mut self.targets {
+            let (free, kept): (Vec<_>, Vec<_>) = t.bos.drain(..).partition(|b| !b.busy);
+            t.bos = kept;
+            gone.extend(free);
+        }
+        self.targets.retain(|t| !t.bos.is_empty());
+        let keys = gone.iter().map(|b| b.buffer.key).collect();
+        for b in gone {
+            self.destroy_bo(b);
+        }
+        keys
+    }
+
+    fn target_bo(&mut self, key: u64) -> Option<&mut TargetBo> {
+        self.targets
+            .iter_mut()
+            .flat_map(|t| t.bos.iter_mut())
+            .find(|b| b.buffer.key == key)
+    }
+
+    /// Destroy the targets `which` picks (the display may still show one of
+    /// their buffers: its framebuffer keeps the memory).
+    fn drop_targets(&mut self, which: impl Fn(&Target) -> bool) {
+        let (gone, kept): (Vec<_>, Vec<_>) = self.targets.drain(..).partition(|t| which(t));
+        self.targets = kept;
+        for t in gone {
+            for b in t.bos {
+                self.destroy_bo(b);
+            }
+        }
+    }
+
+    fn destroy_bo(&mut self, b: TargetBo) {
+        unsafe { self.gl.delete_framebuffer(b.fbo) };
+        self.dead.push(b.plane.texture);
+        drop(b.plane);
+        unsafe { (self.l.gbm.gbm_bo_destroy)(b.bo) };
+    }
+
+    /// A buffer for the display to show (scanout) and the GPU to draw into:
+    /// with one of `modifiers` if the driver can, else its own layout.
+    fn make_bo(
+        &mut self,
+        size: (u32, u32),
+        fourcc: u32,
+        modifiers: &[u64],
+    ) -> Result<TargetBo, String> {
+        let mods: Vec<u64> = modifiers
+            .iter()
+            .copied()
+            .filter(|&m| m != crate::MOD_INVALID)
+            .collect();
+        let l = self.l.clone();
+        let g = &l.gbm;
+        let mut why = String::new();
+        for with_mods in [true, false] {
+            if with_mods && mods.is_empty() {
+                continue;
+            }
+            let bo = unsafe {
+                if with_mods {
+                    (g.gbm_bo_create_with_modifiers)(
+                        self.device,
+                        size.0,
+                        size.1,
+                        fourcc,
+                        mods.as_ptr(),
+                        mods.len() as u32,
+                    )
+                } else {
+                    (g.gbm_bo_create)(
+                        self.device,
+                        size.0,
+                        size.1,
+                        fourcc,
+                        GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING,
+                    )
+                }
+            };
+            if bo.is_null() {
+                why = format!(
+                    "gbm_bo_create {} {}x{}{} failed",
+                    String::from_utf8_lossy(&fourcc.to_le_bytes()),
+                    size.0,
+                    size.1,
+                    if with_mods {
+                        " with the plane's modifiers"
+                    } else {
+                        ""
+                    }
+                );
+                continue;
+            }
+            match self.wrap_bo(bo, size) {
+                Ok(t) => return Ok(t),
+                Err(e) => {
+                    unsafe { (self.l.gbm.gbm_bo_destroy)(bo) };
+                    why = e;
+                }
+            }
+        }
+        Err(why)
+    }
+
+    /// `bo` as a texture the GPU draws into through a framebuffer.
+    fn wrap_bo(&mut self, bo: *mut std::ffi::c_void, size: (u32, u32)) -> Result<TargetBo, String> {
+        let key = NEXT_KEY.fetch_add(1, Ordering::Relaxed);
+        let buffer = unsafe { crate::describe_bo(&self.l.gbm, bo, key) };
+        let fds = (0..buffer.planes as i32)
+            .map(|p| {
+                let fd = unsafe { (self.l.gbm.gbm_bo_get_fd_for_plane)(bo, p) };
+                if fd < 0 {
+                    Err(format!("gbm_bo_get_fd_for_plane({p}) failed"))
+                } else {
+                    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let planes: Vec<DmabufPlane> = fds
+            .iter()
+            .enumerate()
+            .map(|(i, fd)| DmabufPlane {
+                fd: fd.as_fd(),
+                offset: buffer.offsets[i],
+                pitch: buffer.pitches[i],
+            })
+            .collect();
+        // EGL took what it needs of the fds: they go after this.
+        let plane = self.plane(size, buffer.fourcc, buffer.modifier, &planes)?;
+        unsafe {
+            let gl = &self.gl;
+            let fbo = match gl.create_framebuffer() {
+                Ok(f) => f,
+                Err(e) => {
+                    self.dead.push(plane.texture);
+                    return Err(e);
+                }
+            };
+            let saved = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(fbo));
+            gl.framebuffer_texture_2d(
+                glow::DRAW_FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(plane.texture),
+                0,
+            );
+            let status = gl.check_framebuffer_status(glow::DRAW_FRAMEBUFFER);
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, saved);
+            if status != glow::FRAMEBUFFER_COMPLETE {
+                gl.delete_framebuffer(fbo);
+                self.dead.push(plane.texture);
+                return Err(format!(
+                    "the GPU can't draw into {} buffers (framebuffer status {status:#x})",
+                    String::from_utf8_lossy(&buffer.fourcc.to_le_bytes())
+                ));
+            }
+            Ok(TargetBo {
+                bo,
+                buffer,
+                plane,
+                fbo,
+                busy: false,
+            })
+        }
+    }
+
     unsafe fn save(&self) -> Saved {
         let gl = &self.gl;
         let active = gl.get_parameter_i32(glow::ACTIVE_TEXTURE);
@@ -587,14 +1063,16 @@ impl Compositor {
         gl.viewport(s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3]);
     }
 
-    /// A screen-sized RGBA texture in `slot`, made (again) for `size`.
+    /// A screen-sized RGBA texture in `slot`, made (again) for `size`:
+    /// 8 bits a colour, or 10 (`deep`).
     unsafe fn screen_texture(
         gl: &glow::Context,
-        slot: &mut Option<(glow::Texture, (u32, u32))>,
+        slot: &mut ScreenTexture,
         size: (u32, u32),
+        deep: bool,
     ) -> Result<glow::Texture, String> {
-        if let Some((t, s)) = slot {
-            if *s == size {
+        if let Some((t, s, d)) = slot {
+            if *s == size && *d == deep {
                 return Ok(*t);
             }
             gl.delete_texture(*t);
@@ -602,15 +1080,20 @@ impl Compositor {
         }
         let t = gl.create_texture()?;
         gl.bind_texture(glow::TEXTURE_2D, Some(t));
+        let (internal, kind) = if deep {
+            (glow::RGB10_A2, glow::UNSIGNED_INT_2_10_10_10_REV)
+        } else {
+            (glow::RGBA8, glow::UNSIGNED_BYTE)
+        };
         gl.tex_image_2d(
             glow::TEXTURE_2D,
             0,
-            glow::RGBA8 as i32,
+            internal as i32,
             size.0 as i32,
             size.1 as i32,
             0,
             glow::RGBA,
-            glow::UNSIGNED_BYTE,
+            kind,
             glow::PixelUnpackData::Slice(None),
         );
         for (k, v) in [
@@ -621,18 +1104,19 @@ impl Compositor {
         ] {
             gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
         }
-        *slot = Some((t, size));
+        *slot = Some((t, size, deep));
         Ok(t)
     }
 
-    /// Rows `rows` of `pixels` (`stride` bytes a row, 4 bytes a pixel)
-    /// into the bound texture.
+    /// Rows `rows` of `pixels` (`stride` bytes a row, 4 bytes a pixel:
+    /// 8-bit colours, or 10-bit if `deep`) into the bound texture.
     unsafe fn upload(
         gl: &glow::Context,
         width: u32,
         pixels: &[u8],
         stride: usize,
         rows: (u32, u32),
+        deep: bool,
     ) {
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
         gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, (stride / 4) as i32);
@@ -645,18 +1129,22 @@ impl Compositor {
             width as i32,
             (rows.1 - rows.0) as i32,
             glow::RGBA,
-            glow::UNSIGNED_BYTE,
+            if deep {
+                glow::UNSIGNED_INT_2_10_10_10_REV
+            } else {
+                glow::UNSIGNED_BYTE
+            },
             glow::PixelUnpackData::Slice(Some(&pixels[from..])),
         );
         gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
     }
 
-    /// Draw `frame` onto a `screen`-sized target (what was there stays
-    /// where it doesn't cover), then `subtitles` over it.
+    /// Draw `frame` (if any) onto a `screen`-sized target (what was there
+    /// stays where it doesn't cover), then `subtitles` over it.
     pub fn draw(
         &mut self,
         screen: (u32, u32),
-        frame: &Frame<'_>,
+        frame: Option<&Frame<'_>>,
         subtitles: Option<Subtitles<'_>>,
     ) -> Result<(), String> {
         unsafe {
@@ -670,7 +1158,7 @@ impl Compositor {
     unsafe fn draw_inner(
         &mut self,
         screen: (u32, u32),
-        frame: &Frame<'_>,
+        frame: Option<&Frame<'_>>,
         subtitles: Option<Subtitles<'_>>,
     ) -> Result<(), String> {
         let gl = &self.gl;
@@ -682,21 +1170,24 @@ impl Compositor {
         gl.disable(glow::STENCIL_TEST);
         gl.disable(glow::BLEND);
         match frame {
-            Frame::Bgrx {
+            None => {}
+            Some(Frame::Bgrx {
                 size,
                 stride,
                 pixels,
                 new,
-            } => {
+                deep,
+            }) => {
                 gl.active_texture(glow::TEXTURE0);
-                let created = self.frame.is_none_or(|(_, s)| s != *size);
-                let t = Self::screen_texture(gl, &mut self.frame, *size)?;
+                let created = self.frame.is_none_or(|(_, s, d)| s != *size || d != *deep);
+                let t = Self::screen_texture(gl, &mut self.frame, *size, *deep)?;
                 gl.bind_texture(glow::TEXTURE_2D, Some(t));
                 if *new || created {
-                    Self::upload(gl, size.0, pixels, *stride, (0, size.1));
+                    Self::upload(gl, size.0, pixels, *stride, (0, size.1), *deep);
                 }
                 let p = &self.rgb;
                 gl.use_program(Some(p.program));
+                gl.uniform_1_f32(p.y_dir.as_ref(), self.y_dir);
                 gl.uniform_2_f32(p.loc[0].as_ref(), screen.0 as f32, screen.1 as f32);
                 gl.uniform_4_f32(p.loc[1].as_ref(), 0.0, 0.0, size.0 as f32, size.1 as f32);
                 gl.uniform_4_f32(p.loc[2].as_ref(), 0.0, 0.0, 1.0, 1.0);
@@ -704,9 +1195,10 @@ impl Compositor {
                 gl.uniform_1_f32(p.loc[4].as_ref(), 1.0);
                 gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             }
-            Frame::Yuv(s, d) => {
+            Some(Frame::Yuv(s, d)) => {
                 let p = &self.yuv;
                 gl.use_program(Some(p.program));
+                gl.uniform_1_f32(p.y_dir.as_ref(), self.y_dir);
                 gl.active_texture(glow::TEXTURE0);
                 gl.bind_texture(glow::TEXTURE_2D, Some(s.y.texture));
                 gl.active_texture(glow::TEXTURE1);
@@ -762,17 +1254,18 @@ impl Compositor {
         {
             if rows.1 > rows.0 {
                 gl.active_texture(glow::TEXTURE0);
-                let created = self.subs.is_none_or(|(_, s)| s != screen);
-                let t = Self::screen_texture(gl, &mut self.subs, screen)?;
+                let created = self.subs.is_none_or(|(_, s, _)| s != screen);
+                let t = Self::screen_texture(gl, &mut self.subs, screen, false)?;
                 gl.bind_texture(glow::TEXTURE_2D, Some(t));
                 let rows = (rows.0.min(screen.1), rows.1.min(screen.1));
                 if new || created {
-                    Self::upload(gl, screen.0, px, stride, rows);
+                    Self::upload(gl, screen.0, px, stride, rows, false);
                 }
                 gl.enable(glow::BLEND);
                 gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
                 let p = &self.rgb;
                 gl.use_program(Some(p.program));
+                gl.uniform_1_f32(p.y_dir.as_ref(), self.y_dir);
                 let (w, h) = (screen.0 as f32, screen.1 as f32);
                 let (y0, y1) = (rows.0 as f32, rows.1 as f32);
                 gl.uniform_2_f32(p.loc[0].as_ref(), w, h);
@@ -792,16 +1285,21 @@ impl Compositor {
 
 impl Drop for Compositor {
     fn drop(&mut self) {
+        self.drop_targets(|_| true);
         unsafe {
             let gl = &self.gl;
             for t in self.dead.drain(..) {
                 gl.delete_texture(t);
             }
-            for (t, _) in [self.frame.take(), self.subs.take()].into_iter().flatten() {
+            for (t, _, _) in [self.frame.take(), self.subs.take(), self.ui_frame.take()]
+                .into_iter()
+                .flatten()
+            {
                 gl.delete_texture(t);
             }
             gl.delete_program(self.rgb.program);
             gl.delete_program(self.yuv.program);
+            gl.delete_program(self.ui.program);
         }
     }
 }

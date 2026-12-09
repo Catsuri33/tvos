@@ -22,6 +22,11 @@ use std::rc::Rc;
 /// DRM formats (fourcc) a surface can be in.
 pub const ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
 pub const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
+/// 10 bits a colour: the screen in the TV's HDR signal, as the display
+/// takes it (XRGB2101010), and as the GPU draws it (ARGB2101010: GL can
+/// draw into RGB10_A2, not into RGB10; the display shows it as XRGB).
+pub const XRGB2101010: u32 = u32::from_le_bytes(*b"XR30");
+pub const ARGB2101010: u32 = u32::from_le_bytes(*b"AR30");
 /// DRM_FORMAT_MOD_INVALID: no explicit modifier, the layout is implicit.
 pub const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 
@@ -120,6 +125,32 @@ impl Libs {
         let e = unsafe { (self.egl.eglGetError)() };
         format!("{what} failed (EGL error {e:#x})")
     }
+}
+
+/// A GBM buffer object as the display takes it, named `key`.
+///
+/// # Safety
+/// `bo` is a live buffer object of `g`'s device.
+unsafe fn describe_bo(g: &Gbm, bo: *mut c_void, key: u64) -> Buffer {
+    let planes = (g.gbm_bo_get_plane_count)(bo).clamp(1, 4) as u32;
+    let mut b = Buffer {
+        key,
+        width: (g.gbm_bo_get_width)(bo),
+        height: (g.gbm_bo_get_height)(bo),
+        fourcc: (g.gbm_bo_get_format)(bo),
+        modifier: (g.gbm_bo_get_modifier)(bo),
+        planes,
+        handles: [0; 4],
+        pitches: [0; 4],
+        offsets: [0; 4],
+    };
+    for p in 0..planes as usize {
+        // The union's u32 member: the low half on little endian.
+        b.handles[p] = (g.gbm_bo_get_handle_for_plane)(bo, p as i32) as u32;
+        b.pitches[p] = (g.gbm_bo_get_stride_for_plane)(bo, p as i32);
+        b.offsets[p] = (g.gbm_bo_get_offset)(bo, p as i32);
+    }
+    b
 }
 
 /// An OpenGL that runs on the CPU (Mesa's llvmpipe, softpipe): worse than
@@ -380,25 +411,7 @@ impl Gles {
         if bo.is_null() {
             return Err("gbm_surface_lock_front_buffer failed".into());
         }
-        let planes = unsafe { (g.gbm_bo_get_plane_count)(bo) }.clamp(1, 4) as u32;
-        let mut b = Buffer {
-            key: bo as u64,
-            width: unsafe { (g.gbm_bo_get_width)(bo) },
-            height: unsafe { (g.gbm_bo_get_height)(bo) },
-            fourcc: unsafe { (g.gbm_bo_get_format)(bo) },
-            modifier: unsafe { (g.gbm_bo_get_modifier)(bo) },
-            planes,
-            handles: [0; 4],
-            pitches: [0; 4],
-            offsets: [0; 4],
-        };
-        for p in 0..planes as usize {
-            // The union's u32 member: the low half on little endian.
-            b.handles[p] = unsafe { (g.gbm_bo_get_handle_for_plane)(bo, p as i32) } as u32;
-            b.pitches[p] = unsafe { (g.gbm_bo_get_stride_for_plane)(bo, p as i32) };
-            b.offsets[p] = unsafe { (g.gbm_bo_get_offset)(bo, p as i32) };
-        }
-        Ok(b)
+        Ok(unsafe { describe_bo(g, bo, bo as u64) })
     }
 
     /// A buffer from [`Self::lock_front`] as DMA-BUFs, one fd per plane
