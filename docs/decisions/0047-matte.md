@@ -1,7 +1,7 @@
 # 0047: The system is called Matte
 
 **Decision.** The system is called **Matte**, with its own identity: the
-cabochon glyph, the drawn wordmark, the Graphite, Chalk and Sky palette
+cascade glyph, the drawn wordmark, the Graphite, Chalk and Sky palette
 and a voice ([docs/brand.md](../brand.md)). Everything a person reads says
 Matte: the screens, the messages, the docs, the name other devices see
 (Bluetooth, HDMI-CEC, the hostname). The names only code reads stay as
@@ -23,7 +23,7 @@ system's own: quiet, plain, there when asked.
   (`Glyph`, `Wordmark`, `Lockup`, generated into `brand.slint` by `tools/brand.py`).
 - The design tokens (`theme.slint`, design system 0.2): warm Graphite and
   Chalk neutrals in place of the blue-greys. The blue accent stays, named
-  Sky, and is the glyph's colour too. Focus stays pure white.
+  Sky, and is the colour of the glyph's back panel. Focus stays pure white.
 
 ## What didn't, on purpose
 

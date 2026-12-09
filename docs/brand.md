@@ -5,7 +5,7 @@ The system's name, its logo and how they're used. The files are in
 (rerun it after changing a shape); the reasons for the rename are in
 [decision 0047](decisions/0047-matte.md).
 
-<p align="center"><img src="../brand/banner-dark.svg" width="560" alt="The Matte glyph and wordmark, Chalk on Graphite, the highlight and the full stop in Sky"></p>
+<p align="center"><img src="../brand/banner-dark.svg" width="560" alt="The Matte glyph and wordmark, Chalk on Graphite, the back panel and the full stop in Sky"></p>
 
 ## The idea
 
@@ -19,34 +19,36 @@ about television: the brand can outlive any one screen.
 
 ## The glyph
 
-<img src="../brand/icon.svg" width="96" align="right" alt="The Matte icon: the cabochon on a Graphite tile">
+<img src="../brand/icon.svg" width="96" align="right" alt="The Matte icon: three slanted panels, Sky to Chalk, on a Graphite tile">
 
-The glyph is **a cabochon**: a stone polished smooth instead of cut into
-facets, and the one highlight the light leaves on it. A cut stone throws
-light back from every face; a cabochon has a single soft glint, which is
-the brand's idea in one object. It is the brand on its own, where there is
-no room for the word: the app icon, the favicon, the remote's button, a
+The glyph is **the cascade**: three panels, slanted like screens seen from
+the couch, one in front of the other. The one at the back is in the
+accent, the one in front in the ink and the middle one halfway between, so
+the colour comes forward to you. It is the brand on its own, where there
+is no room for the word: the app icon, the favicon, the remote's button, a
 sticker on the box.
 
-- On a 48-unit square: the stone is a pill 38 by 30, centred. The
-  highlight is a band 4.2 thick with round ends, along an ellipse 11.5 by
-  8.5 centred on the stone, from 196° to 262° (top left, where the light
-  comes from).
-- The stone is in the ink (Chalk or Graphite), the highlight in the accent
-  (Sky on Graphite, Cobalt on Chalk). In one colour, the highlight is cut
-  out of the stone.
+- Drawn by `tools/brand.py` on a 48-unit square: three rounded panels,
+  smaller from back to front, sheared upward by 0.42, centred, with a
+  0.9-unit groove around each front panel.
+- The back panel is in the accent (Sky on Graphite, Cobalt on Chalk), the
+  front one in the ink (Chalk or Graphite), the middle one their even
+  mix. In one colour, all three are in the ink and only the grooves
+  separate them.
 - `glyph.svg` (on dark), `glyph-light.svg` (on light), `glyph-mono.svg`
-  and `glyph-mono-chalk.svg` (one colour, for print, engraving, fax).
+  and `glyph-mono-chalk.svg` (one colour, for print, engraving, fax). The
+  grooves are cut out, so the files sit on any ground.
 - `icon.svg`: the app and favicon form, the glyph on a Graphite tile.
 - Clear space: a sixth of its size on every side.
-- Beside the wordmark, the stone is 28 units tall (the x-height and a
-  little more), centred on the x-height, 9 units before the m.
+- Beside the wordmark, the glyph is 33 units tall, centred a little above
+  the x-height's middle, 10 units before the m.
 - In Slint, from `@tvos/components.slint`: `Glyph` (`size`, `color`,
-  `accent`) and `Lockup` (the glyph and the wordmark, `size` being the
-  x-height).
+  `accent`, `ground`) and `Lockup` (the glyph and the wordmark, `size`
+  being the x-height). `ground` is the colour behind them: the grooves are
+  drawn in it.
 
-Never draw it as an outline, never add facets, a second highlight or a
-shadow, never move the highlight off the top left.
+Never draw it as an outline, never reorder the colours (the accent stays
+at the back), never add a shadow or a fourth panel.
 
 ## The wordmark
 
@@ -89,7 +91,7 @@ Two grounds and one accent. Everything else is a step between the grounds.
 | --- | --- | --- |
 | **Graphite** | `#0E0D0C` | The screen's ground (`Theme.ground`), ink on paper |
 | **Chalk** | `#F2EEE7` | Text on Graphite (`Theme.text`), paper |
-| **Sky** | `#7AB8FF` | The accent on Graphite (`Theme.accent`): the highlight, the full stop, progress, what's on |
+| **Sky** | `#7AB8FF` | The accent on Graphite (`Theme.accent`): the glyph's back panel, the full stop, progress, what's on |
 | Cobalt | `#1F5FAF` | Sky's stand-in on Chalk, where Sky wouldn't show |
 | Stone | `#968F85` | Quiet text (`Theme.text-3`) |
 
@@ -124,7 +126,7 @@ Matte talks the way it looks:
 ## Don't
 
 - Don't put the wordmark in a font, stretch it, outline it or add effects.
-- Don't recolour the full stop or the highlight with anything but Sky or Cobalt.
+- Don't recolour the full stop or the back panel with anything but Sky or Cobalt.
 - Don't set the glyph on a busy picture without a Graphite or Chalk tile.
 - Don't use Sky for large areas, or put Chalk text on it.
 - Don't put Sky on Chalk: use Cobalt.
