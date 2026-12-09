@@ -26,13 +26,33 @@ impl slint::platform::EventLoopProxy for Proxy {
     }
 }
 
+/// What draws: Slint's software renderer, or FemtoVG on this machine's
+/// GPU (`--renderer gpu`), its frames read back into the screenshots.
+#[derive(Clone)]
+enum Ui {
+    Software(Rc<MinimalSoftwareWindow>),
+    Gpu(Rc<crate::platform::gpu::GpuWindow>),
+}
+
+impl Ui {
+    fn window(&self) -> &slint::Window {
+        match self {
+            Ui::Software(w) => w,
+            Ui::Gpu(g) => g.window(),
+        }
+    }
+}
+
 struct Headless {
-    window: Rc<MinimalSoftwareWindow>,
+    ui: Ui,
 }
 
 impl Platform for Headless {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
-        Ok(self.window.clone())
+        Ok(match &self.ui {
+            Ui::Software(w) => w.clone(),
+            Ui::Gpu(g) => g.clone(),
+        })
     }
     fn duration_since_start(&self) -> Duration {
         Duration::from_millis(NOW_MS.load(Ordering::Relaxed))
@@ -80,12 +100,27 @@ fn advance(ms: u64) {
     }
 }
 
-fn shoot(window: &MinimalSoftwareWindow, buf: &mut [Xrgb], path: &str) {
-    window.request_redraw();
+fn shoot(ui: &Ui, buf: &mut [Xrgb], path: &str) {
     let (sw, sh) = screen();
-    window.draw_if_needed(|r| {
-        r.render(buf, sw as usize);
-    });
+    match ui {
+        Ui::Software(window) => {
+            window.request_redraw();
+            window.draw_if_needed(|r| {
+                r.render(buf, sw as usize);
+            });
+        }
+        Ui::Gpu(g) => {
+            let w = sw as usize;
+            let r = g.read_back(true, |y, row| {
+                for (o, p) in buf[y * w..(y + 1) * w].iter_mut().zip(row) {
+                    *o = Xrgb((p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32);
+                }
+            });
+            if let Err(e) = r {
+                panic!("{path}: the GPU didn't draw: {e}");
+            }
+        }
+    }
     let file = std::fs::File::create(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), sw, sh);
     enc.set_color(png::ColorType::Rgb);
@@ -179,6 +214,7 @@ impl app::Host for FakeTv {
                 .flatten(),
             driver: if self.gpu_vrr { "amdgpu" } else { "i915" }.into(),
             render_node: None,
+            ui_renderer: "CPU · a headless run".into(),
             max_bpc: Some((8, 12)),
             hdr_metadata: self.hdr,
         })
@@ -285,19 +321,56 @@ fn bench(window: &MinimalSoftwareWindow, heap: &mut [Xrgb], card: &str) {
     window.draw_if_needed(|r| r.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer));
 }
 
+/// A GPU window on the first render node that works, at the screen's size.
+fn gpu_window() -> Result<Rc<crate::platform::gpu::GpuWindow>, String> {
+    let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
+        .map_err(|e| format!("/dev/dri: {e}"))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("renderD"))
+        })
+        .collect();
+    nodes.sort();
+    let mut why = String::from("no render node");
+    for n in nodes {
+        let f = std::fs::OpenOptions::new().read(true).write(true).open(&n);
+        match f.map_err(|e| e.to_string()).and_then(|f| {
+            use std::os::fd::AsFd;
+            crate::platform::gpu::GpuWindow::on(f.as_fd(), screen(), &[], false, true)
+        }) {
+            Ok(g) => {
+                log::info!(
+                    "headless: the GPU draws ({}, {})",
+                    n.display(),
+                    g.describe()
+                );
+                return Ok(g);
+            }
+            Err(e) => why = format!("{}: {e}", n.display()),
+        }
+    }
+    Err(why)
+}
+
 static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn live() -> bool {
     LIVE.load(Ordering::Relaxed)
 }
 
 /// `connect`: talk to the real services (integration tests) instead of none.
-pub fn run(script: &str, connect: bool) {
+/// `gpu`: FemtoVG on the GPU of the first render node (an OpenGL on the
+/// CPU, llvmpipe, will do), not the software renderer.
+pub fn run(script: &str, connect: bool, gpu: bool) {
     LIVE.store(connect, Ordering::Relaxed);
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
-    slint::platform::set_platform(Box::new(Headless {
-        window: window.clone(),
-    }))
-    .expect("platform");
+    let drawer = if gpu {
+        Ui::Gpu(gpu_window().unwrap_or_else(|e| panic!("--renderer gpu: {e}")))
+    } else {
+        Ui::Software(MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer))
+    };
+    let window = drawer.window();
+    slint::platform::set_platform(Box::new(Headless { ui: drawer.clone() })).expect("platform");
     let (w, h) = screen();
     window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
         scale_factor: (w as f32 / 1920.0).min(h as f32 / 1080.0),
@@ -683,7 +756,10 @@ pub fn run(script: &str, connect: bool) {
             with_shell(|s| s.update(services::Update::Net(Some(status))));
             advance(300);
         } else if let Some(card) = step.strip_prefix("bench:") {
-            bench(&window, &mut buf, card);
+            match &drawer {
+                Ui::Software(window) => bench(window, &mut buf, card),
+                Ui::Gpu(_) => log::warn!("bench: only for the software renderer"),
+            }
         } else if matches!(step, "tv" | "tv-novrr" | "tv-basic") {
             with_shell(|s| {
                 s.set_host(Rc::new(FakeTv::new(step)));
@@ -695,7 +771,7 @@ pub fn run(script: &str, connect: bool) {
         } else if let Some(ms) = step.strip_prefix("wait:") {
             advance(ms.parse().unwrap_or(500));
         } else if let Some(path) = step.strip_prefix("shot:") {
-            shoot(&window, &mut buf, path);
+            shoot(&drawer, &mut buf, path);
         } else if let Some(rest) = step.strip_prefix("app-toast:") {
             // "app-toast:tvos.store:Hello_there": as if that app sent it.
             let (id, text) = rest.split_once(':').unwrap_or((rest, ""));

@@ -109,6 +109,17 @@ pub fn display_lines(d: Option<&DisplayState>) -> Vec<Line> {
         format!("GPU driver: {}", d.driver)
     };
     out.push(l);
+    if !d.ui_renderer.is_empty() {
+        // "GPU · Mesa Intel(R) Graphics (MTL), OpenGL ES 3.2 Mesa 26.2.8",
+        // "CPU · the GPU can't: ...": the first word, the rest below.
+        let (what, more) = d
+            .ui_renderer
+            .split_once(" · ")
+            .unwrap_or((d.ui_renderer.as_str(), ""));
+        let mut l = line("UI drawn by", what);
+        l.description = more.to_string();
+        out.push(l);
+    }
     if let Some(e) = e {
         out.extend(identity_lines(e));
     } else {
@@ -749,6 +760,7 @@ mod tests {
             tv_vrr: Some((48.0, 60.0)),
             vrr_capable: false,
             video_planes: false,
+            ui_renderer: "GPU · virgl, OpenGL ES 3.2".into(),
             edid: Some(e),
             driver: "virtio_gpu".into(),
             max_bpc: None,
@@ -762,6 +774,7 @@ mod tests {
                 .map(|l| l.value.clone())
                 .unwrap_or_default()
         };
+        assert_eq!(get("UI drawn by"), "GPU");
         assert_eq!(get("HDR"), "HDR10 · HDR10+ · HLG");
         assert_eq!(get("Bit depth"), "8, 10, 12-bit");
         assert_eq!(get("Colour formats"), "RGB · YCbCr 4:4:4 · YCbCr 4:2:2");

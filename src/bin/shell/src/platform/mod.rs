@@ -1,3 +1,4 @@
+pub mod gpu;
 pub mod headless;
 pub mod kms;
 pub mod video;

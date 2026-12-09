@@ -10,6 +10,12 @@ const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
 const SURFACE_1: [u8; 3] = [0x15, 0x18, 0x1D];
 
 fn render(name: &str, script: &str) -> PathBuf {
+    render_with(name, script, "software")
+}
+
+/// The same, drawn by `renderer` ("software", or "gpu": FemtoVG on this
+/// machine's GPU).
+fn render_with(name: &str, script: &str, renderer: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render");
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join(format!("{name}.png"));
@@ -22,6 +28,8 @@ fn render(name: &str, script: &str) -> PathBuf {
             "headless",
             "--script",
             &format!("{script} shot:{}", out.display()),
+            "--renderer",
+            renderer,
         ])
         .env("TVOS_POLICY_DIR", repo.join("policy"))
         .env("TVOS_DATA_DIR", dir.join(format!("data-{name}")))
@@ -272,4 +280,38 @@ fn a_low_battery_shows_on_home() {
     // Nothing connected: nothing there.
     let p = render("battery-none", "boot battery-demo:0 wait:400");
     assert!(!amber(&p, 1300..1740, 64..96));
+}
+
+/// FemtoVG on the GPU (decision 0044) draws what the software renderer
+/// draws, give or take anti-aliasing: Home and Quick settings (gradients,
+/// a scrim, text, icons) compared pixel by pixel within a tolerance. Needs
+/// a render node with an OpenGL ES driver (llvmpipe will do); skipped
+/// without one.
+#[test]
+fn the_gpu_draws_what_the_cpu_draws() {
+    let has_node = std::fs::read_dir("/dev/dri").is_ok_and(|d| {
+        d.flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("renderD"))
+    });
+    if !has_node {
+        eprintln!("skipped: no render node");
+        return;
+    }
+    for (name, script) in [("home", "boot"), ("quick", "boot menu")] {
+        let cpu = pixels(&render_with(&format!("cmp-{name}-cpu"), script, "software"));
+        let gpu = pixels(&render_with(&format!("cmp-{name}-gpu"), script, "gpu"));
+        let mut far = 0usize;
+        let mut sum = 0u64;
+        for (c, g) in cpu.chunks(3).zip(gpu.chunks(3)) {
+            let d = c.iter().zip(g).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            sum += d as u64;
+            far += (d > 24) as usize;
+        }
+        let n = cpu.len() / 3;
+        let mean = sum as f64 / n as f64;
+        eprintln!("{name}: mean difference {mean:.3}, {far} of {n} pixels off by more than 24");
+        // Edges of text and shapes differ; the picture doesn't.
+        assert!(mean < 1.0, "{name}: mean difference {mean}");
+        assert!(far < n / 200, "{name}: {far} pixels far off");
+    }
 }

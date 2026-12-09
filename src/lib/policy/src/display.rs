@@ -36,9 +36,36 @@ pub struct DisplayPolicy {
     /// names: HDMI-A, DP, eDP, ...). An output not listed is never used.
     pub outputs: Vec<String>,
     pub keep_firmware_mode: bool,
+    /// What draws the UI (decision 0044).
+    pub renderer: Renderer,
     pub ui: Vec<ModeSpec>,
     pub playback: Vec<PlaybackModes>,
     pub refresh_matching: RefreshMatching,
+}
+
+/// What draws the UI: the GPU (OpenGL ES; the CPU when the GPU can't), or
+/// always the CPU (Slint's software renderer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Renderer {
+    Gpu,
+    Software,
+}
+
+impl Renderer {
+    /// `tvos.renderer=gpu|software` on the kernel command line, which
+    /// overrides the policy (to try a box with the other one).
+    pub fn from_cmdline(cmdline: &str) -> Option<Self> {
+        cmdline
+            .split_whitespace()
+            .filter_map(|w| w.strip_prefix("tvos.renderer="))
+            .last()
+            .and_then(|v| match v {
+                "gpu" => Some(Self::Gpu),
+                "software" => Some(Self::Software),
+                _ => None,
+            })
+    }
 }
 
 /// Kernel connector type names an `outputs` entry may use.

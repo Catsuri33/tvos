@@ -493,6 +493,7 @@ fn fake_tv(kind: &str) -> DisplayState {
         tv_vrr,
         vrr_capable: gpu_vrr,
         video_planes: false,
+        ui_renderer: "GPU · Mesa Intel(R) Graphics, OpenGL ES 3.2".into(),
         // The QEMU board's simulated TV, for the full TVs.
         edid: hdr
             .then(|| {

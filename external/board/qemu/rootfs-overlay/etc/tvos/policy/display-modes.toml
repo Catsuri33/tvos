@@ -10,6 +10,14 @@ outputs = ["Virtual"]
 
 keep_firmware_mode = true
 
+# What draws the UI (docs/decisions/0044-rendering.md):
+#   "gpu"       the GPU, with OpenGL ES (Mesa's driver for it). If it can't
+#               (no driver, EGL failing, or only an OpenGL on the CPU), the
+#               CPU draws and the shell logs why.
+#   "software"  the CPU, always (Slint's software renderer).
+# tvos.renderer=gpu|software on the kernel command line overrides this.
+renderer = "gpu"
+
 # Mode the UI runs in, in order of preference. The first one the TV supports
 # wins (refresh compared within 0.1 Hz). This is "Auto" in Settings; the
 # user may instead pick any refresh rate the TV offers at that resolution

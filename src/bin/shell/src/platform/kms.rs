@@ -1,8 +1,10 @@
 //! Device backend: the shell owns the display through KMS and reads input
-//! straight from evdev. Slint is used only as a renderer: it draws into our
-//! scanout buffers and we decide when to flip them.
+//! straight from evdev. Slint is used only as a renderer: it draws, on the
+//! GPU (`platform::gpu`, decision 0044) or the CPU, and we decide when to
+//! flip.
 
 use crate::app::{DisplayState, Host};
+use crate::platform::gpu::{row_rects, GpuWindow};
 use crate::platform::video::{PlaneOutcome, VideoLayer};
 use crate::platform::Xrgb;
 use crate::{services, with_shell, AppWindow};
@@ -88,8 +90,40 @@ impl EventLoopProxy for Proxy {
     }
 }
 
+/// What draws the UI.
+#[derive(Clone)]
+enum Ui {
+    /// Slint's software renderer, into a RAM frame.
+    Software(Rc<MinimalSoftwareWindow>),
+    /// FemtoVG on OpenGL ES.
+    Gpu(Rc<GpuWindow>),
+}
+
+impl Ui {
+    fn window(&self) -> &slint::Window {
+        match self {
+            Ui::Software(w) => w,
+            Ui::Gpu(g) => g.window(),
+        }
+    }
+
+    fn adapter(&self) -> Rc<dyn WindowAdapter> {
+        match self {
+            Ui::Software(w) => w.clone(),
+            Ui::Gpu(g) => g.clone(),
+        }
+    }
+
+    fn has_active_animations(&self) -> bool {
+        match self {
+            Ui::Software(w) => w.has_active_animations(),
+            Ui::Gpu(g) => g.has_active_animations(),
+        }
+    }
+}
+
 struct Kms {
-    window: Rc<MinimalSoftwareWindow>,
+    ui: Ui,
     display: Rc<RefCell<KmsDisplay>>,
     /// The frame, in ordinary (cached) memory: Slint renders here, then the
     /// changed rectangles are copied to the scanout buffer. See
@@ -113,7 +147,7 @@ struct Kms {
 
 impl Platform for Kms {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
-        Ok(self.window.clone())
+        Ok(self.ui.adapter())
     }
 
     fn duration_since_start(&self) -> Duration {
@@ -134,6 +168,9 @@ impl Platform for Kms {
         let (mut frames, mut render_total, mut present_total, mut worst) =
             (0u32, Duration::ZERO, Duration::ZERO, Duration::ZERO);
         let mut ui_fps = None;
+        // The GPU's last frame was shown as it is: a frame read back next
+        // must be read whole (the RAM copies missed the ones in between).
+        let mut scanned_out = false;
         loop {
             slint::platform::update_timers_and_animations();
             let show_ui_fps =
@@ -148,15 +185,25 @@ impl Platform for Kms {
             if resized {
                 self.size.set(size);
                 *self.shadow.borrow_mut() = vec![Xrgb(0); (size.0 * size.1) as usize];
-                fit_window(&self.window, size);
+                if let Ui::Gpu(g) = &self.ui {
+                    if let Err(e) = g.resize(&mut self.display.borrow_mut(), size) {
+                        log::error!("gpu: no surface at {}x{}: {e}", size.0, size.1);
+                    }
+                }
+                fit_window(self.ui.window(), size);
             }
 
             let playing_video = self.video.borrow().is_some();
-            let drew_ui = if playing_video && !self.blanked.get() {
+            let drew_ui = if let (Ui::Gpu(g), false) = (&self.ui, self.blanked.get()) {
+                self.gpu_frame(g, resized, &mut scanned_out)
+            } else if playing_video && !self.blanked.get() {
+                let Ui::Software(window) = &self.ui else {
+                    unreachable!("the GPU draws above")
+                };
                 let width = self.size.get().0 as usize;
                 let mut v = self.video.borrow_mut();
                 let v = v.as_mut().unwrap();
-                let ui = self.window.draw_if_needed(|renderer| {
+                let ui = window.draw_if_needed(|renderer| {
                     if resized || v.fresh {
                         renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
                         renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
@@ -169,47 +216,16 @@ impl Platform for Kms {
                         .collect();
                     v.ui_rendered(&rects);
                 });
-                // The frame due when the next refresh starts (from the last
-                // page flip); without flips, half a refresh from now.
-                let lead = {
-                    let d = self.display.borrow();
-                    d.next_vblank()
-                        .map(|t| t.saturating_duration_since(Instant::now()))
-                        .unwrap_or_else(|| {
-                            Duration::from_secs_f64(0.5 / d.info.mode.refresh.max(1.0))
-                        })
-                };
-                let new = v.tick(lead);
-                if v.planes() && (new || (ui && v.on_plane())) {
-                    // The frame on the video plane as it is, the UI above.
-                    let mut disp = self.display.borrow_mut();
-                    if let PlaneOutcome::Refused(why) = v.present_planes(&mut disp, ui) {
-                        self.planes_refused.set(true);
-                        v.close(&mut disp);
-                        // Black and the UI until the player sends pixels.
-                        if let Err(e) = disp.present_frame(|px, stride| v.compose(px, stride)) {
-                            log::error!("present failed: {e}");
-                        }
-                        let _ = slint::invoke_from_event_loop(move || {
-                            with_shell(|s| s.video_planes_refused(why));
-                        });
-                    }
-                } else if new || ui {
-                    // Straight into the scanout buffer, one pass.
-                    if let Err(e) = self
-                        .display
-                        .borrow_mut()
-                        .present_frame(|px, stride| v.compose(px, stride))
-                    {
-                        log::error!("present failed: {e}");
-                    }
-                }
+                self.show_video(v, ui);
                 ui
             } else if !self.blanked.get() {
+                let Ui::Software(window) = &self.ui else {
+                    unreachable!("the GPU draws above")
+                };
                 let width = self.size.get().0 as usize;
                 let mut disp = self.display.borrow_mut();
                 let redraw_all = self.redraw_all.replace(false);
-                self.window.draw_if_needed(|renderer| {
+                window.draw_if_needed(|renderer| {
                     if resized || redraw_all {
                         // Nothing of the old frame is reusable: draw it all.
                         renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
@@ -283,7 +299,7 @@ impl Platform for Kms {
                 with_shell(|s| s.set_ui_fps(fps));
             }
 
-            let timeout = if self.window.has_active_animations() && !self.blanked.get() {
+            let timeout = if self.ui.has_active_animations() && !self.blanked.get() {
                 Duration::ZERO
             } else if playing_video && self.video.borrow().as_ref().is_some_and(|v| v.running()) {
                 // Frames are due every few milliseconds; presenting waits
@@ -345,13 +361,132 @@ impl Platform for Kms {
     }
 }
 
+impl Kms {
+    /// The frame of the video layer due at the coming refresh, with the UI
+    /// over it (`ui`: the UI changed): on the video plane, or composed into
+    /// the scanout buffer.
+    fn show_video(&self, v: &mut VideoLayer, ui: bool) {
+        let lead = {
+            // The frame due when the next refresh starts (from the last
+            // page flip); without flips, half a refresh from now.
+            let d = self.display.borrow();
+            d.next_vblank()
+                .map(|t| t.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|| Duration::from_secs_f64(0.5 / d.info.mode.refresh.max(1.0)))
+        };
+        let new = v.tick(lead);
+        if v.planes() && (new || (ui && v.on_plane())) {
+            // The frame on the video plane as it is, the UI above.
+            let mut disp = self.display.borrow_mut();
+            if let PlaneOutcome::Refused(why) = v.present_planes(&mut disp, ui) {
+                self.planes_refused.set(true);
+                v.close(&mut disp);
+                // Black and the UI until the player sends pixels.
+                if let Err(e) = disp.present_frame(|px, stride| v.compose(px, stride)) {
+                    log::error!("present failed: {e}");
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    with_shell(|s| s.video_planes_refused(why));
+                });
+            }
+        } else if new || ui {
+            // Straight into the scanout buffer, one pass.
+            if let Err(e) = self
+                .display
+                .borrow_mut()
+                .present_frame(|px, stride| v.compose(px, stride))
+            {
+                log::error!("present failed: {e}");
+            }
+        }
+    }
+
+    /// One frame drawn by the GPU, if one is due: shown as it is, or read
+    /// back where the CPU needs the UI's pixels (video under it, the TV in
+    /// HDR, a display that can't show the GPU's buffers). Whether the UI
+    /// was drawn.
+    fn gpu_frame(&self, g: &GpuWindow, resized: bool, scanned_out: &mut bool) -> bool {
+        let redraw_all = self.redraw_all.replace(false);
+        let wanted = g.take_redraw() | resized | redraw_all;
+        let width = self.size.get().0;
+        if let Some(v) = self.video.borrow_mut().as_mut() {
+            let all = std::mem::take(&mut v.fresh) || resized || *scanned_out;
+            let drew = wanted || all;
+            if drew {
+                let w = width as usize;
+                match g.read_back(all, |y, row| v.set_overlay_row(y * w, row)) {
+                    Ok(rows) => v.ui_rendered(&row_rects(&rows, width)),
+                    Err(e) => log::error!("gpu: drawing the UI failed: {e}"),
+                }
+                *scanned_out = false;
+            }
+            self.show_video(v, drew);
+            return drew;
+        }
+        if !wanted {
+            return false;
+        }
+        let t = Instant::now();
+        let mut disp = self.display.borrow_mut();
+        let readback = disp.hdr().is_some() || g.no_scanout().is_some();
+        if !readback {
+            match g.render_and_present(&mut disp) {
+                Ok(()) => {
+                    *scanned_out = true;
+                    self.log_frame(t);
+                    return true;
+                }
+                Err(e) => {
+                    // Shown through our own buffers from now on.
+                    log::warn!(
+                        "gpu: the display can't show the GPU's buffers ({e}); reading frames back"
+                    );
+                    g.refuse_scanout(e);
+                }
+            }
+        }
+        let all = std::mem::take(scanned_out) || resized || redraw_all;
+        let mut shadow = self.shadow.borrow_mut();
+        let w = width as usize;
+        let rows = g.read_back(all, |y, row| {
+            for (o, p) in shadow[y * w..(y + 1) * w].iter_mut().zip(row) {
+                *o = Xrgb((p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32);
+            }
+        });
+        match rows {
+            Ok(rows) => {
+                let px: &[u32] = unsafe {
+                    std::slice::from_raw_parts(shadow.as_ptr() as *const u32, shadow.len())
+                };
+                if let Err(e) = disp.present_shadow(px, w, &row_rects(&rows, width)) {
+                    log::error!("present failed: {e}");
+                }
+                self.log_frame(t);
+                true
+            }
+            Err(e) => {
+                log::error!("gpu: drawing the UI failed: {e}");
+                false
+            }
+        }
+    }
+
+    fn log_frame(&self, t: Instant) {
+        if t.elapsed() > Duration::from_millis(17) {
+            log::debug!("slow GPU frame: {:?}", t.elapsed());
+        }
+    }
+}
+
 struct KmsHost {
     display: Rc<RefCell<KmsDisplay>>,
     video: Rc<RefCell<Option<VideoLayer>>>,
     redraw_all: Rc<Cell<bool>>,
     planes_refused: Rc<Cell<bool>>,
     blanked: Rc<Cell<bool>>,
-    window: Rc<MinimalSoftwareWindow>,
+    ui: Ui,
+    /// What draws the UI, said in Settings > Diagnostics.
+    renderer: String,
     /// The last title's video buffers, for the next one.
     spare: RefCell<Option<crate::platform::video::Spare>>,
 }
@@ -378,6 +513,7 @@ impl Host for KmsHost {
             edid: d.info.edid.clone(),
             driver: d.info.driver.clone(),
             render_node: d.info.render_node.clone(),
+            ui_renderer: self.renderer.clone(),
             max_bpc: d.info.max_bpc,
             hdr_metadata: d.info.hdr_metadata,
             video_planes: d.info.video_planes && !self.planes_refused.get(),
@@ -395,7 +531,7 @@ impl Host for KmsHost {
         }
         self.blanked.set(blank);
         if !blank {
-            self.window.request_redraw();
+            self.ui.window().request_redraw();
         }
     }
 
@@ -433,7 +569,7 @@ impl Host for KmsHost {
         if let Some(v) = self.video.borrow_mut().as_mut() {
             v.display_reset();
         }
-        self.window.request_redraw();
+        self.ui.window().request_redraw();
         r
     }
 
@@ -448,7 +584,7 @@ impl Host for KmsHost {
         if let Some(v) = self.video.borrow_mut().as_mut() {
             v.display_reset();
         }
-        self.window.request_redraw();
+        self.ui.window().request_redraw();
         (m.map_err(|e| e.to_string()), h.map_err(|e| e.to_string()))
     }
 
@@ -492,7 +628,7 @@ impl Host for KmsHost {
             // The next title may well take the plane.
             self.planes_refused.set(false);
         }
-        self.window.request_redraw();
+        self.ui.window().request_redraw();
     }
 
     fn set_ui_mode(&self, mode: Mode) -> Result<(), String> {
@@ -501,7 +637,7 @@ impl Host for KmsHost {
             .borrow_mut()
             .set_ui_mode(mode)
             .map_err(|e| e.to_string());
-        self.window.request_redraw();
+        self.ui.window().request_redraw();
         r
     }
 }
@@ -509,13 +645,39 @@ impl Host for KmsHost {
 /// The UI is designed for 1920x1080: other sizes draw the same layout
 /// scaled to fit (2160p at 2x, 720p at 2/3). On a screen that isn't 16:9
 /// it sits centred, with black bars (see app.slint).
-fn fit_window(window: &MinimalSoftwareWindow, (w, h): (u32, u32)) {
+fn fit_window(window: &slint::Window, (w, h): (u32, u32)) {
     let scale = (w as f32 / 1920.0).min(h as f32 / 1080.0);
     window.dispatch_event(WindowEvent::ScaleFactorChanged {
         scale_factor: scale,
     });
     window.set_size(PhysicalSize::new(w, h));
     window.request_redraw();
+}
+
+/// The GPU (FemtoVG on OpenGL ES) unless the policy, or the kernel command
+/// line (`tvos.renderer=`), says the CPU, or the GPU can't: then Slint's
+/// software renderer, which draws into one RAM frame (the shadow) that
+/// keeps last frame's pixels, so only what changed is redrawn.
+fn choose_renderer(policy: &DisplayPolicy, display: &KmsDisplay) -> (Ui, String) {
+    use tvos_policy::Renderer;
+    let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+    let wanted = Renderer::from_cmdline(&cmdline).unwrap_or(policy.renderer);
+    let software = || Ui::Software(MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer));
+    if wanted == Renderer::Software {
+        log::info!("renderer: the CPU draws the UI (software, as the policy says)");
+        return (software(), "CPU · as the policy says".into());
+    }
+    match GpuWindow::new(display) {
+        Ok(g) => {
+            log::info!("renderer: the GPU draws the UI ({})", g.describe());
+            let what = format!("GPU · {}", g.describe());
+            (Ui::Gpu(g), what)
+        }
+        Err(e) => {
+            log::warn!("renderer: the GPU can't draw the UI ({e}); the CPU does");
+            (software(), format!("CPU · the GPU can't: {e}"))
+        }
+    }
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -534,9 +696,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (w, h) = display.size();
     let display = Rc::new(RefCell::new(display));
 
-    // Slint always draws into the same RAM frame (the shadow), which keeps
-    // last frame's pixels: only what changed is redrawn.
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+    let (ui, renderer) = choose_renderer(&policy, &display.borrow());
     let (tx, rx) = mpsc::channel();
     let blanked = Rc::new(Cell::new(false));
     let video: Rc<RefCell<Option<VideoLayer>>> = Rc::new(RefCell::new(None));
@@ -553,7 +713,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let keymap = Keymap::load("evdev")?;
     let gamepad = crate::keys::load_optional_keymap("gamepad");
     slint::platform::set_platform(Box::new(Kms {
-        window: window.clone(),
+        ui: ui.clone(),
         display: display.clone(),
         shadow: RefCell::new(vec![Xrgb(0); (w * h) as usize]),
         size: Cell::new((w, h)),
@@ -569,7 +729,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }))
     .map_err(|e| format!("{e:?}"))?;
 
-    fit_window(&window, (w, h));
+    fit_window(ui.window(), (w, h));
 
     // Input thread: evdev -> actions.
     let input_tx = tx.clone();
@@ -591,24 +751,25 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         })?;
 
-    let ui = AppWindow::new()?;
-    ui.show()?;
+    let app = AppWindow::new()?;
+    app.show()?;
     let host = Rc::new(KmsHost {
         display,
         video,
         redraw_all,
         planes_refused,
         blanked,
-        window: window.clone(),
+        ui,
+        renderer,
         spare: RefCell::new(None),
     });
     crate::start(
-        &ui,
+        &app,
         services::Services::start(crate::service_sink()),
         host,
         Some(Duration::from_millis(1200)),
     );
-    let r = ui.run();
+    let r = app.run();
     crate::with_shell(|s| s.flush_settings());
     r?;
     Ok(())

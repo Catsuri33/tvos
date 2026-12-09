@@ -74,6 +74,8 @@ pub struct DisplayState {
     pub max_bpc: Option<(u64, u64)>,
     pub hdr_metadata: bool,
     pub video_planes: bool,
+    /// What draws the UI: "GPU · ..." or "CPU · why".
+    pub ui_renderer: String,
 }
 
 impl DisplayState {
@@ -96,6 +98,7 @@ impl DisplayState {
             max_bpc: d.max_bpc,
             hdr_metadata: d.hdr_metadata,
             video_planes: d.video_planes,
+            ui_renderer: d.ui_renderer,
         }
     }
 

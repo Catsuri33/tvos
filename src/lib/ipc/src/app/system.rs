@@ -121,6 +121,10 @@ pub struct DisplayInfo {
     pub max_bpc: Option<(u64, u64)>,
     pub hdr_metadata: bool,
     pub video_planes: bool,
+    /// What draws the UI (decision 0044): "GPU · <its OpenGL>", or "CPU"
+    /// and why the GPU doesn't.
+    #[serde(default)]
+    pub ui_renderer: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

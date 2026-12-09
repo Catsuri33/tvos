@@ -12,7 +12,7 @@ default = ["desktop"]
 desktop = ["slint/backend-winit"]
 
 [dependencies]
-slint = { workspace = true, features = ["renderer-software", "software-renderer-path"] }
+slint = { workspace = true, features = ["renderer-software", "software-renderer-path", "renderer-femtovg"] }
 png.workspace = true
 serde.workspace = true
 toml.workspace = true
@@ -30,6 +30,7 @@ tvos-policy.workspace = true
 tvos-settings.workspace = true
 tvos-input.workspace = true
 tvos-display.workspace = true
+tvos-gl.workspace = true
 tvos-media.workspace = true
 tvos-watch.workspace = true
 tvos-app.workspace = true

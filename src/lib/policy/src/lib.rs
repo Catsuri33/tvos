@@ -229,6 +229,21 @@ mod tests {
     }
 
     #[test]
+    fn the_kernel_command_line_picks_the_renderer() {
+        use crate::Renderer;
+        assert_eq!(
+            Renderer::from_cmdline("quiet tvos.renderer=software"),
+            Some(Renderer::Software)
+        );
+        assert_eq!(
+            Renderer::from_cmdline("tvos.renderer=gpu loglevel=3"),
+            Some(Renderer::Gpu)
+        );
+        assert_eq!(Renderer::from_cmdline("tvos.renderer=fast"), None);
+        assert_eq!(Renderer::from_cmdline("quiet"), None);
+    }
+
+    #[test]
     fn unknown_action_is_rejected() {
         let err = Keymap::parse(Path::new("x.toml"), "[keys]\nKEY_A = \"teleport\"\n").unwrap_err();
         assert!(err.message.contains("teleport"));
@@ -236,7 +251,7 @@ mod tests {
 
     #[test]
     fn display_policy_rejects_empty_ui() {
-        let text = "outputs = [\"HDMI-A\"]\nkeep_firmware_mode = true\nui = []\nplayback = []\n[refresh_matching]\ntolerance_hz = 0.01\nallow_multiples = true\nlinger_secs = 1\nvrr = false\n";
+        let text = "outputs = [\"HDMI-A\"]\nkeep_firmware_mode = true\nrenderer = \"gpu\"\nui = []\nplayback = []\n[refresh_matching]\ntolerance_hz = 0.01\nallow_multiples = true\nlinger_secs = 1\nvrr = false\n";
         assert!(DisplayPolicy::parse(Path::new("d.toml"), text).is_err());
     }
 

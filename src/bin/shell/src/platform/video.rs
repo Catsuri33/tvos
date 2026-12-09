@@ -421,6 +421,20 @@ impl VideoLayer {
         self.on_plane = false;
     }
 
+    /// A row of the UI drawn by the GPU and read back (premultiplied RGBA),
+    /// into the overlay from pixel `at` on. Then [`Self::ui_rendered`].
+    pub fn set_overlay_row(&mut self, at: usize, row: &[[u8; 4]]) {
+        let end = (at + row.len()).min(self.overlay.len());
+        for (o, p) in self.overlay[at.min(end)..end].iter_mut().zip(row) {
+            *o = PremultipliedRgbaColor {
+                red: p[0],
+                green: p[1],
+                blue: p[2],
+                alpha: p[3],
+            };
+        }
+    }
+
     /// Slint redrew these rectangles (x, y, w, h) of the overlay.
     pub fn ui_rendered(&mut self, region: &[(i32, i32, u32, u32)]) {
         for &(_, y, _, h) in region {

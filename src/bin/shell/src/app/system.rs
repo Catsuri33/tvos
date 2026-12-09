@@ -611,6 +611,7 @@ impl Shell {
             max_bpc: d.max_bpc,
             hdr_metadata: d.hdr_metadata,
             video_planes: d.video_planes,
+            ui_renderer: d.ui_renderer.clone(),
         })
     }
 
