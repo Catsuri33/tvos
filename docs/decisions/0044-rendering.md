@@ -118,9 +118,14 @@ Done:
   `display-modes.toml` `renderer` (`gpu`, `software`) and
   `tvos.renderer=` choose; the CPU draws when EGL, GBM, a context or a
   surface fails, or the only OpenGL runs on the CPU. Settings >
-  Diagnostics says which draws. Sync is the kernel's implicit fences
-  (every Mesa driver); explicit `IN_FENCE_FD` waits for a driver that
-  needs it (NVIDIA).
+  Diagnostics says which draws. Sync is explicit: each GPU frame (the
+  surface's, or the final pass's) ends with a `sync_file` fence
+  (`EGL_ANDROID_native_fence_sync`), which the display waits on: as the
+  plane's `IN_FENCE_FD` in an atomic commit where the driver takes it (the
+  primary plane, the UI plane over video), else the CPU waits on it before
+  the legacy flip. Without the EGL extension, the kernel's implicit fences
+  on the buffer do it, as every Mesa driver allows. A driver that refuses
+  the fenced commit gets the CPU's wait from then on.
 - **Video composed by the GPU** (`tvos_gl::compose`): frames no plane
   takes, under the UI, in the same frame (Slint's `BeforeRendering`):
   CPU frames uploaded, decoder surfaces imported plane by plane (R8/GR88,
