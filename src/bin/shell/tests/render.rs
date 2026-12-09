@@ -121,6 +121,21 @@ fn quick_settings_panel_slides_in() {
 }
 
 #[test]
+fn the_sleep_timer_tile_opens_its_list() {
+    // Under Network, its tile; OK opens its choices in the panel, on Off.
+    let p = render("timer-tile", "boot menu down wait:400");
+    assert_eq!(pixel(&p, 1560, 360), FOCUS, "the Sleep timer tile");
+    assert_eq!(
+        pixel(&p, 1560, 250),
+        [0x1E, 0x22, 0x28],
+        "Network, not focused"
+    );
+    let p = render("timer-list", "boot menu down ok wait:400");
+    assert_eq!(pixel(&p, 1700, 270), FOCUS, "Off, focused");
+    assert_eq!(pixel(&p, 1700, 380), [0x1E, 0x22, 0x28], "15 min under it");
+}
+
+#[test]
 fn holding_home_opens_quick_settings_and_tapping_it_goes_home() {
     // From All apps (the last tile on Home's row): Home held opens quick
     // settings over it.

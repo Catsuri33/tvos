@@ -99,12 +99,13 @@ export component AppWindow inherits Window {
     // The emptiest device, if one is low; no level: none is.
     in property <string> battery-low-icon;
     in property <string> battery-low-level; // "15%", "Low"
-    in property <bool> quick-audio-open;
+    in property <bool> quick-list-open;
+    in property <string> quick-list-title;
     in property <[NotificationRow]> notifications;
     in property <int> quick-notif-focus;
     in property <string> unread-notifications; // "" when none
-    in property <int> quick-audio-focus;
-    in property <[ChoiceRow]> quick-audio-options;
+    in property <int> quick-list-focus;
+    in property <[ChoiceRow]> quick-list-options;
 
     in property <string> player-title;
     in property <string> player-subtitle;
@@ -355,9 +356,10 @@ export component AppWindow inherits Window {
             open: root.quick-open;
             focus-index: root.quick-focus;
             tiles: root.quick-tiles;
-            audio-open: root.quick-audio-open;
-            audio-focus: root.quick-audio-focus;
-            audio-options: root.quick-audio-options;
+            list-open: root.quick-list-open;
+            list-title: root.quick-list-title;
+            list-focus: root.quick-list-focus;
+            list-options: root.quick-list-options;
             notifications: root.notifications;
             notif-focus: root.quick-notif-focus;
             clock: root.clock;

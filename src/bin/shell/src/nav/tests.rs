@@ -7,6 +7,7 @@ fn counts() -> Counts {
         home_rows: vec![3, 1],
         featured: 0,
         quick_audio: vec![true, true, false, true],
+        quick_timer: 8,
         notifications: 3,
         player_buttons: vec![
             PlayerButton::About,
@@ -152,7 +153,15 @@ fn quick_settings_layout() {
     n.handle(Action::Left, &c);
     assert_eq!(n.quick, QS_POWER_OFF);
     n.handle(Action::Up, &c);
+    assert_eq!(n.quick, QS_TIMER, "the sleep timer sits under Network");
+    n.handle(Action::Up, &c);
     assert_eq!(n.quick, QS_NETWORK);
+    n.handle(Action::Down, &c);
+    assert_eq!(n.quick, QS_TIMER);
+    n.handle(Action::Right, &c);
+    assert_eq!(n.quick, QS_AUDIO, "nothing beside it: Audio output");
+    n.quick = QS_TIMER;
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::QuickTimerOpen]);
     n.handle(Action::Down, &c);
     n.handle(Action::Right, &c);
     assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Restart]);
@@ -167,7 +176,12 @@ fn quick_notifications_sit_between_tiles_and_buttons() {
     let mut n = booted();
     n.handle(Action::Menu, &c);
     n.handle(Action::Down, &c);
+    assert_eq!(n.quick, QS_TIMER, "the tiles first");
+    n.handle(Action::Down, &c);
     assert_eq!(n.quick_notif, Some(0), "Clear all first");
+    n.handle(Action::Up, &c);
+    assert_eq!((n.quick_notif, n.quick), (None, QS_TIMER));
+    n.handle(Action::Down, &c);
     n.handle(Action::Down, &c);
     n.handle(Action::Down, &c);
     n.handle(Action::Down, &c);
@@ -185,7 +199,48 @@ fn quick_notifications_sit_between_tiles_and_buttons() {
         ..counts()
     };
     n.handle(Action::Down, &empty);
+    n.handle(Action::Down, &empty);
     assert_eq!((n.quick_notif, n.quick), (None, QS_POWER_OFF));
+}
+
+#[test]
+fn quick_timer_list_chooses_and_closes() {
+    let c = counts(); // 8 choices
+    let mut n = booted();
+    n.handle(Action::Menu, &c);
+    n.quick = QS_TIMER;
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::QuickTimerOpen]);
+    n.open_quick_timer(0);
+    assert!(n.handle(Action::Up, &c).is_empty(), "Off is the first");
+    n.handle(Action::Down, &c);
+    n.handle(Action::Down, &c);
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::QuickTimerChoose(2)]);
+    assert_eq!((n.quick_timer, n.quick), (None, QS_TIMER));
+    assert!(n.quick_open, "back on the tile");
+    // Back leaves the list without a choice; Menu closes quick settings.
+    n.open_quick_timer(7);
+    assert!(n.handle(Action::Down, &c).is_empty(), "the last");
+    assert_eq!(n.handle(Action::Back, &c), vec![Effect::Moved]);
+    assert_eq!(n.quick_timer, None);
+    n.open_quick_timer(3);
+    n.handle(Action::Menu, &c);
+    assert!(!n.quick_open && n.quick_timer.is_none());
+}
+
+#[test]
+fn sleep_soon_keeps_watching_by_default() {
+    let c = counts();
+    let mut n = booted();
+    n.open_quick();
+    n.open_sleep_soon();
+    assert!(!n.quick_open, "over everything");
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::SleepSoon(false)]);
+    assert!(n.dialog.is_none());
+    n.open_sleep_soon();
+    n.handle(Action::Down, &c);
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::SleepSoon(true)]);
+    n.open_sleep_soon();
+    assert_eq!(n.handle(Action::Back, &c), vec![Effect::SleepSoon(false)]);
 }
 
 #[test]

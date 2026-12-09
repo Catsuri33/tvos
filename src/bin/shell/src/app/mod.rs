@@ -34,6 +34,7 @@ mod live_view;
 mod player;
 mod preview;
 mod setup;
+mod sleep_timer;
 mod stats;
 mod system;
 mod tracks;
@@ -49,6 +50,7 @@ use keyboard_view::*;
 use live_view::*;
 use player::*;
 use preview::*;
+use sleep_timer::*;
 use stats::*;
 use system::*;
 use volume::*;
@@ -113,6 +115,8 @@ pub struct Shell {
     volume: VolumeView,
     /// The system stats overlay, while Settings turns it on.
     stats: StatsView,
+    /// The sleep timer, while one runs (decision 0049).
+    sleep_timer: Option<SleepTimer>,
     featured: FeaturedView,
     m_featured: Rc<VecModel<crate::FeaturedItem>>,
     /// The featured titles apps published, as last loaded.
@@ -190,7 +194,7 @@ pub struct Shell {
     /// `ViewCache`).
     cache: Option<ViewCache>,
     m_quick: Rc<VecModel<QuickTileData>>,
-    m_quick_audio: Rc<VecModel<ChoiceRow>>,
+    m_quick_list: Rc<VecModel<ChoiceRow>>,
     m_notifications: Rc<VecModel<NotificationRow>>,
     m_home_rows: Rc<VecModel<HomeRow>>,
     m_dialog: Rc<VecModel<DialogOption>>,
@@ -259,6 +263,7 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "search" => i.get_search(),
         "film" => i.get_film(),
         "grid" => i.get_grid(),
+        "moon" => i.get_moon(),
         _ => SharedString::new(),
     }
 }
@@ -286,6 +291,7 @@ impl Shell {
                 ..Default::default()
             },
             stats: StatsView::default(),
+            sleep_timer: None,
             featured: FeaturedView::default(),
             m_featured: Rc::new(VecModel::default()),
             apps_featured: Vec::new(),
@@ -327,7 +333,7 @@ impl Shell {
             last_input: Instant::now(),
             cache: None,
             m_quick: Rc::new(VecModel::default()),
-            m_quick_audio: Rc::new(VecModel::default()),
+            m_quick_list: Rc::new(VecModel::default()),
             m_notifications: Rc::new(VecModel::default()),
             m_home_rows: Rc::new(VecModel::default()),
             m_dialog: Rc::new(VecModel::default()),
@@ -348,7 +354,7 @@ impl Shell {
         ui.set_player_info_right(ModelRc::from(m.info_right.clone()));
         ui.set_player_about_credits(ModelRc::from(m.credits.clone()));
         ui.set_quick_tiles(ModelRc::from(s.m_quick.clone()));
-        ui.set_quick_audio_options(ModelRc::from(s.m_quick_audio.clone()));
+        ui.set_quick_list_options(ModelRc::from(s.m_quick_list.clone()));
         ui.set_notifications(ModelRc::from(s.m_notifications.clone()));
         ui.set_featured(ModelRc::from(s.m_featured.clone()));
         let mut s = s;
@@ -397,6 +403,7 @@ impl Shell {
                 },
                 None => vec![],
             },
+            quick_timer: self.sleep_timer_choices().0.len(),
             notifications: self.notifications.len(),
             player_buttons: self.player_buttons(),
             scrubbing: self.player.seeking.scrub.is_some(),
@@ -652,6 +659,12 @@ impl Shell {
                     }
                 }
             }
+            Effect::QuickTimerOpen => {
+                let (_, current) = self.sleep_timer_choices();
+                self.nav.open_quick_timer(current);
+            }
+            Effect::QuickTimerChoose(i) => self.set_sleep_timer(i),
+            Effect::SleepSoon(now) => self.sleep_soon(now),
             Effect::PlayPause => {
                 let cmd = if self.player.state == Some(PlaybackState::Playing) {
                     PlayerCommand::Pause
@@ -734,6 +747,14 @@ impl Shell {
                     vec![opt("Keep".into(), false), opt("Go back".into(), false)],
                 )
             }
+            DialogKind::SleepSoon => (
+                "Sleep timer".into(),
+                format!(
+                    "Going to sleep in {} s. The TV turns off too.",
+                    self.sleep_timer_seconds_left()
+                ),
+                vec![opt("Keep watching".into(), false), opt("Sleep now".into(), false)],
+            ),
         }
     }
 
@@ -751,6 +772,16 @@ impl Shell {
         if cec_standby {
             self.cec(CecRequest::Standby, "");
             self.tv_standby = true;
+            // Asleep for good: the sleep timer has nothing left to do (the
+            // screen saver leaves it running, the TV still on).
+            self.sleep_timer = None;
+            if self
+                .nav
+                .dialog
+                .is_some_and(|d| d.kind == DialogKind::SleepSoon)
+            {
+                self.nav.dialog = None;
+            }
         }
     }
 
@@ -1022,6 +1053,7 @@ impl Shell {
             self.home_held_since.map(|t| t + HOME_HOLD),
             self.live_next_tick(),
             self.stats.next_at,
+            self.sleep_timer_next(),
         ]
         .into_iter()
         .flatten()
@@ -1078,6 +1110,7 @@ impl Shell {
             changed = true;
         }
         changed |= self.live_tick(now);
+        changed |= self.sleep_timer_tick(now);
         self.stats_tick(now);
         let saver = self.store.get().screen_saver_minutes;
         let playing = self.watching();
@@ -1175,6 +1208,10 @@ impl Shell {
                 connected.is_some(),
             ),
             tile("Audio output", audio_value, "volume", false),
+            {
+                let (value, running) = self.sleep_timer_label();
+                tile("Sleep timer", value, "moon", running)
+            },
         ]
     }
 
@@ -1188,7 +1225,7 @@ impl Shell {
         if let Some(d) = self
             .nav
             .dialog
-            .filter(|d| d.kind == DialogKind::ConfirmMode)
+            .filter(|d| matches!(d.kind, DialogKind::ConfirmMode | DialogKind::SleepSoon))
         {
             let (_, body, _) = self.dialog_content(d.kind);
             ui.set_dialog_body(body.into());
@@ -1327,13 +1364,21 @@ impl Shell {
         } else {
             n.quick as i32
         });
-        ui.set_quick_audio_open(n.quick_audio.is_some());
-        ui.set_quick_audio_focus(n.quick_audio.map(|i| i as i32).unwrap_or(-1));
+        // The list open in the panel: the audio outputs or the sleep timer.
+        let list = (n.quick_audio.map(|f| (f, "Audio output")))
+            .or(n.quick_timer.map(|f| (f, "Sleep timer")));
+        ui.set_quick_list_open(list.is_some());
+        ui.set_quick_list_title(list.map_or("", |l| l.1).into());
+        ui.set_quick_list_focus(list.map_or(-1, |l| l.0 as i32));
         ui.set_quick_notif_focus(n.quick_notif.map(|i| i as i32).unwrap_or(-1));
         if n.quick_open {
             let page = cached_quick.unwrap_or_else(|| self.audio_page());
             update_model(&self.m_quick, self.quick_tiles(&ui, &page));
-            update_model(&self.m_quick_audio, page.rows());
+            let rows = match n.quick_timer {
+                Some(_) => self.sleep_timer_rows(),
+                None => page.rows(),
+            };
+            update_model(&self.m_quick_list, rows);
         }
         self.sync_low_battery(&ui);
         self.sync_volume(&ui);
