@@ -12,6 +12,12 @@ pub(super) struct Config {
     /// dirs on /data).
     #[serde(default)]
     pub(super) dir: Vec<DirSpec>,
+    /// Kernel modules loaded before the services (decision 0046).
+    #[serde(default)]
+    pub(super) module: Vec<ModuleSpec>,
+    /// Device files for drivers that make none (decision 0046).
+    #[serde(default)]
+    pub(super) node: Vec<NodeSpec>,
     #[serde(default)]
     pub(super) service: Vec<ServiceSpec>,
 }
@@ -23,6 +29,10 @@ pub(super) struct Config {
 pub(super) struct ExtraConfig {
     #[serde(default)]
     pub(super) dir: Vec<DirSpec>,
+    #[serde(default)]
+    pub(super) module: Vec<ModuleSpec>,
+    #[serde(default)]
+    pub(super) node: Vec<NodeSpec>,
     #[serde(default)]
     pub(super) service: Vec<ServiceSpec>,
 }
@@ -56,6 +66,8 @@ pub(super) fn load_config(path: &str) -> Result<Config, String> {
         let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         let x: ExtraConfig = toml::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
         cfg.dir.extend(x.dir);
+        cfg.module.extend(x.module);
+        cfg.node.extend(x.node);
         cfg.service.extend(x.service);
     }
     Ok(cfg)

@@ -2,7 +2,8 @@
 //!
 //! Does exactly this, in this order:
 //! 1. mounts the API filesystems and the data partition listed in the config,
-//! 2. sets the hostname,
+//! 2. sets the hostname, loads the board's kernel modules and makes the
+//!    device files their drivers don't (`[[module]]`, `[[node]]`),
 //! 3. starts the services listed in /etc/tvos/services.toml in file order,
 //!    the shell first, so the UI is on screen before anything else,
 //! 4. supervises them: restarts with backoff, captures their logs,
@@ -17,6 +18,7 @@ mod config;
 mod console;
 mod control;
 mod devlog;
+mod kmod;
 mod logs;
 mod mounts;
 mod services;
@@ -24,6 +26,7 @@ mod shutdown;
 
 use config::*;
 use control::*;
+use kmod::*;
 use logs::*;
 use mounts::*;
 use services::*;
@@ -121,6 +124,9 @@ fn main() {
             set_hostname(h);
         }
         log::info!("TV OS init {}", env!("CARGO_PKG_VERSION"));
+        // Before the shell: it needs the display the modules drive.
+        load_modules(&cfg.module);
+        make_nodes(&cfg.node);
     }
     // Development builds keep every boot's logs on the data partition.
     let dev_log = (is_pid1() && devlog::enabled())
