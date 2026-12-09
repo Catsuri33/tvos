@@ -135,10 +135,10 @@ box is selected. See [decision 0018](decisions/0018-input-devices.md).
 
 Stated plainly so nothing pretends otherwise:
 
-* **Other decoders** ([decision 0044](decisions/0044-rendering.md)):
-  NVIDIA GPUs and the Pi 4's H.264 decoder aren't used yet; the Pis' HEVC
-  decoder ([decision 0045](decisions/0045-raspberry-pi-decoding.md))
-  hasn't run on hardware.
+* **Hardware not yet seen** ([decision 0044](decisions/0044-rendering.md)):
+  the `nvidia` board ([decision 0046](decisions/0046-nvidia.md)) and the
+  Pis' HEVC decoder ([decision 0045](decisions/0045-raspberry-pi-decoding.md))
+  haven't run on their hardware; the Pi 4's H.264 decoder isn't used.
 
 * **Tone mapping on the GPU** needs the shell to draw with the GPU
   (decision 0044): with the software renderer, HDR other than HDR10 with

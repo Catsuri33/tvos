@@ -63,8 +63,9 @@ the player and the services.
    which it is. A box with two GPUs decodes on the one driving the screen.
 8. **One image per board, one GL userspace per image.** Mesa, built with
    only that board's drivers, on Intel, AMD, QEMU and the Pi; NVIDIA's own
-   libraries, without Mesa, on an NVIDIA board. No libglvnd. Whether one
-   x86 image should one day cover every vendor is left open.
+   libraries on the NVIDIA board (decision 0046: there through libglvnd,
+   which they need, with Mesa only for libgbm). No libglvnd elsewhere.
+   Whether one x86 image should one day cover every vendor is left open.
 
 ## How it lands
 
@@ -159,10 +160,8 @@ Not done, and why:
   patches ([decision 0045](0045-raspberry-pi-decoding.md)); the shader
   can't import its SAND frames yet (they go on a plane, or the CPU
   converts them). The Pi 4's H.264 decoder stays unused.
-- **NVIDIA.** Buildroot's `nvidia-driver` is 390.151: closed kernel
-  modules, no GBM backend. A board needs a new package (the open kernel
-  modules and matching libraries), loadable modules (this system has
-  none), and a decision on the libraries' licence.
+- **NVIDIA**: the `nvidia` board ([decision 0046](0046-nvidia.md)), not
+  yet run on an NVIDIA card.
 - **Hardware checks.** The GPU paths ran in QEMU (virgl) and on an Intel
   Meteor Lake host (rendering, decoding, tone mapping, buffer sharing);
   none ran on a box with a TV: planes, `present_gpu` on i915/amdgpu/vc4,
