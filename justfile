@@ -100,7 +100,8 @@ kernel-config board="qemu":
     [ -d "$src" ] || src=$(ls -d output/kernel-src/*-"${name#linux-}" | head -1)
     {{q}}tools/kernel-config.sh {{board}} "$src"
 
-# Boot the QEMU image in a window (`just run-qemu --cpus 4 --mem 4G`).
+# Boot the QEMU image in a window (`just run-qemu --cpus 4 --mem 4G`;
+# `--gpu virgl`: with 3D, the UI drawn by the GPU).
 run-qemu *args:
     output/qemu/images/run-qemu.sh {{args}}
 
@@ -138,9 +139,11 @@ hw-logs:
     echo "logs in $out, latest boot: $(cat "$out/latest" 2>/dev/null || echo '?')"
 
 # Options go to the test: `just smoke --jellyfin "address user password"`.
-# Boot headless, drive it with remote keys, check it, keep screenshots.
+# Boot headless, drive it with remote keys, check it, keep screenshots:
+# without 3D (the CPU draws the UI), then with virgl (the GPU does).
 smoke *args:
     {{q}}tools/qemu-smoke.py output/qemu/images shots/qemu {{args}}
+    {{q}}tools/qemu-smoke.py output/qemu/images shots/qemu-virgl --gpu virgl {{args}}
 
 # Options go to the test: `just efi-test intel --ovmf-code PATH`.
 # Boot a UEFI board image (amd, intel, intel-dev, ...) from an emulated USB

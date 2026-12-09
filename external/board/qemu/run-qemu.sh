@@ -47,6 +47,15 @@
 # tools/vm-top.py, in another terminal, shows the VM's CPU, memory and
 # disks live; the virtio-balloon (balloon0) only reports the guest's own
 # memory figures to it, it never takes memory back.
+#
+# --gpu picks the VM's graphics card (decision 0044):
+#   none    virtio-gpu without 3D: the shell draws the UI with the CPU. The
+#           default, so that the fallback every box has stays tested.
+#   virgl   virtio-gpu with 3D (virgl, drawn by the host's OpenGL): the
+#           shell draws the UI with the GPU, as on a box. The display must
+#           have OpenGL: a window gets it (GTK, gl=on); headless runs use
+#           egl-headless, and their screen is read over VNC on 127.0.0.1,
+#           display --vnc-display (default 47), as QMP screendump can't.
 set -eu
 # -h, --help: print the header above and exit.
 help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
@@ -62,10 +71,13 @@ DATA_DISK="$DIR/data.ext4"
 RTC=utc
 DISC=""
 QMP="$DIR/qmp.sock"
+GPU=none
+VNC_DISPLAY=47
 usage() {
     echo "usage: run-qemu.sh [headless] [-c|--cpus N] [-m|--mem SIZE] [--net user|bridge|host]" >&2
     echo "       [--audio DRIVER] [--bt-host VVVV:PPPP] [--data PATH] [--rtc TIME] [--disc PATH]" >&2
-    echo "       [--qmp PATH]   (the header of this script says what each does)" >&2
+    echo "       [--qmp PATH] [--gpu none|virgl] [--vnc-display N]" >&2
+    echo "       (the header of this script says what each does)" >&2
     exit 2
 }
 while [ $# -gt 0 ]; do
@@ -88,6 +100,8 @@ while [ $# -gt 0 ]; do
         --rtc)     RTC="$val" ;;
         --disc)    DISC="$val" ;;
         --qmp)     QMP="$val" ;;
+        --gpu)     GPU="$val" ;;
+        --vnc-display) VNC_DISPLAY="$val" ;;
         *) echo "run-qemu.sh: unknown option: $opt" >&2; usage ;;
     esac
     shift "$n"
@@ -99,6 +113,13 @@ esac
 case "$MODE" in
     headless) DISPLAY_OPTS="-display none"; AUDIO_DRV="${AUDIO_DRV:-none}" ;;
     *)        DISPLAY_OPTS="-display gtk,zoom-to-fit=on"; AUDIO_DRV="${AUDIO_DRV:-pipewire}" ;;
+esac
+
+case "$GPU/$MODE" in
+    none/*)          GPU_DEV="virtio-gpu-pci" ;;
+    virgl/headless)  GPU_DEV="virtio-gpu-gl-pci"; DISPLAY_OPTS="-display egl-headless -vnc 127.0.0.1:$VNC_DISPLAY" ;;
+    virgl/*)         GPU_DEV="virtio-gpu-gl-pci"; DISPLAY_OPTS="-display gtk,gl=on,zoom-to-fit=on" ;;
+    *)               echo "run-qemu.sh: --gpu is none or virgl, not $GPU" >&2; exit 2 ;;
 esac
 
 case "$NET" in
@@ -134,7 +155,7 @@ exec qemu-system-x86_64 \
     -append "root=/dev/vda ro rootfstype=squashfs console=ttyS0 quiet loglevel=3 init=/sbin/init tvos.console=all drm.edid_firmware=Virtual-1:edid/tvos-tv.bin" \
     -drive file="$DIR/rootfs.squashfs",if=virtio,format=raw,readonly=on \
     -drive file="$DATA_DISK",if=virtio,format=raw \
-    -vga none -device virtio-gpu-pci,xres=1920,yres=1080,edid=on \
+    -vga none -device $GPU_DEV,xres=1920,yres=1080,edid=on \
     $NET_OPTS -device virtio-net-pci,netdev=net0 \
     -device qemu-xhci \
     -device virtio-balloon-pci,id=balloon0 \

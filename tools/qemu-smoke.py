@@ -48,6 +48,10 @@ internet), then set up through the UI, its first film played, stopped
 and resumed.
 `search` (a word in lower case) must find exactly one title, a film other
 than the first: it is searched for and played from the results.
+--gpu virgl runs the VM with a 3D virtio-gpu (run-qemu.sh): the shell
+must then draw with the GPU (decision 0044), and screenshots are read
+over VNC. Without it (--gpu none), it must fall back to drawing with the
+CPU.
 The box boots on a fresh data disk in the output directory (the image's
 own data.ext4, which `just run-qemu` uses, is left alone). Screenshots of
 each step go to the output directory.
@@ -72,8 +76,13 @@ _ap.add_argument("images", help="the images directory (output/qemu/images)")
 _ap.add_argument("out", help="where screenshots and logs go")
 _ap.add_argument("--jellyfin", metavar='"ADDRESS USER PASSWORD [SEARCH]"',
                  help="also install Jellyfin and play from this server (see above)")
+_ap.add_argument("--gpu", choices=["none", "virgl"], default="none",
+                 help="the VM's graphics card: none (the CPU draws the UI) or virgl (the GPU does)")
+_ap.add_argument("--vnc-display", type=int, default=47,
+                 help="VNC display of a virgl run's screen on 127.0.0.1 (default 47)")
 ARGS = _ap.parse_args()
 IMAGES, OUT = ARGS.images, ARGS.out
+GPU = ARGS.gpu
 os.makedirs(OUT, exist_ok=True)
 QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "tvos-qmp.sock")
 SERIAL = os.path.join(OUT, "serial.log")
@@ -121,6 +130,13 @@ class Qmp:
         time.sleep(0.45)
 
     def shot(self, name):
+        if GPU == "virgl":
+            # egl-headless: the screen is only on VNC (run-qemu.sh).
+            png = os.path.join(OUT, name + ".png")
+            vnc = "127.0.0.1:" + str(ARGS.vnc_display)
+            subprocess.run(["gvnccapture", "--quiet", vnc, png], check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return png
         ppm = os.path.join(OUT, name + ".ppm")
         self.cmd("screendump", filename=ppm)
         time.sleep(0.3)
@@ -316,7 +332,8 @@ subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", "-b",
 if os.path.exists(QMP):
     os.remove(QMP)
 RUN = [os.path.join(IMAGES, "run-qemu.sh"), "headless",
-       "--qmp", QMP, "--data", DATA, "--rtc", "2001-01-01T00:00:00"]
+       "--qmp", QMP, "--data", DATA, "--rtc", "2001-01-01T00:00:00",
+       "--gpu", GPU, "--vnc-display", str(ARGS.vnc_display)]
 clock = TimeServer(11123)
 # Live TV's channels and guide, for the VM at 10.0.2.2:8099.
 testbed = subprocess.Popen(
@@ -343,6 +360,10 @@ qemu = subprocess.Popen(
 try:
     q = Qmp(QMP)
     check(wait_for("first frame on screen", 30), "shell drew its first frame")
+    if GPU == "virgl":
+        check(wait_for("renderer: the GPU draws the UI (virgl", 1), "the GPU (virgl) draws the UI")
+    else:
+        check(wait_for("renderer: the GPU can't draw the UI", 1), "without 3D, the CPU draws the UI")
     boot = time.time() - start
     print(f"     boot to first frame: {boot:.1f} s (wall clock, includes QEMU start)")
     q.shot("01-splash")
