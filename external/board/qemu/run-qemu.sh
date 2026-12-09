@@ -31,6 +31,10 @@
 #           it). The default, so a run never takes the host's ports or
 #           its bridge.
 #
+# tools/vm-top.py, in another terminal, shows the VM's CPU, memory and
+# disks live; the virtio-balloon (balloon0) only reports the guest's own
+# memory figures to it, it never takes memory back.
+#
 # QEMU_AUDIO=driver picks the host audio backend (qemu-system-x86_64
 # -audiodev help lists them): pipewire in a window, none when headless.
 # Use pa on a PulseAudio host, or none to keep the window silent.
@@ -80,6 +84,7 @@ exec qemu-system-x86_64 \
     -vga none -device virtio-gpu-pci,xres=1920,yres=1080,edid=on \
     $NET_OPTS -device virtio-net-pci,netdev=net0 \
     -device qemu-xhci \
+    -device virtio-balloon-pci,id=balloon0 \
     -audiodev "$AUDIO_DRV",id=snd0 \
     -device ich9-intel-hda -device hda-output,audiodev=snd0 \
     $BT_OPTS \

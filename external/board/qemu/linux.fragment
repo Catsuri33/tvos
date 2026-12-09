@@ -13,6 +13,9 @@ CONFIG_VIRTIO_MENU=y
 CONFIG_VIRTIO_PCI=y
 CONFIG_VIRTIO_BLK=y
 
+# --- memory figures for tools/vm-top.py (virtio-balloon stats) ---
+CONFIG_VIRTIO_BALLOON=y
+
 # --- display: virtio-gpu ---
 CONFIG_DRM_VIRTIO_GPU=y
 
