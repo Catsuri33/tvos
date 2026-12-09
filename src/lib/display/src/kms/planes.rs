@@ -30,6 +30,9 @@ struct PlaneProps {
     encoding: Option<(property::Handle, [Option<u64>; 3])>,
     /// COLOR_RANGE and its values for limited, full.
     range: Option<(property::Handle, [Option<u64>; 2])>,
+    /// IN_FENCE_FD: the fence the display waits on before it reads the
+    /// plane's new buffer (explicit sync).
+    in_fence: Option<property::Handle>,
 }
 
 impl PlaneProps {
@@ -54,6 +57,7 @@ impl PlaneProps {
             )
         });
         Some(Self {
+            in_fence: get("IN_FENCE_FD"),
             fb_id: get("FB_ID")?,
             crtc_id: get("CRTC_ID")?,
             src: [get("SRC_X")?, get("SRC_Y")?, get("SRC_W")?, get("SRC_H")?],
@@ -250,6 +254,63 @@ pub(super) fn find(card: &Card, crtc: crtc::Handle) -> Option<Planes> {
     Some(planes)
 }
 
+/// The primary plane, driven by atomic commits to show a buffer the GPU
+/// drew with the fence its drawing ends with (explicit sync, decision
+/// 0044): its framebuffer and fence properties.
+pub(super) struct Primary {
+    plane: plane::Handle,
+    fb_id: property::Handle,
+    in_fence: property::Handle,
+}
+
+impl Primary {
+    /// A commit putting `fb` on the plane once `fence` signals; the rest of
+    /// the plane (size, place, CRTC) as it is.
+    pub(super) fn flip(&self, fb: framebuffer::Handle, fence: BorrowedFd<'_>) -> AtomicModeReq {
+        use std::os::fd::AsRawFd;
+        let mut req = AtomicModeReq::new();
+        req.add_property(
+            self.plane,
+            self.fb_id,
+            property::Value::Framebuffer(Some(fb)),
+        );
+        req.add_raw_property(
+            self.plane.into(),
+            self.in_fence,
+            fence.as_raw_fd() as i64 as u64,
+        );
+        req
+    }
+}
+
+/// The primary plane of `crtc` for [`Primary::flip`], if the driver has the
+/// atomic API and takes fences on it.
+pub(super) fn primary(card: &Card, crtc: crtc::Handle) -> Option<Primary> {
+    use drm::ClientCapability;
+    use drm::Device;
+    card.set_client_capability(ClientCapability::Atomic, true)
+        .ok()?;
+    let res = card.resource_handles().ok()?;
+    card.plane_handles()
+        .ok()?
+        .into_iter()
+        .filter(|&h| {
+            card.get_plane(h)
+                .is_ok_and(|i| res.filter_crtcs(i.possible_crtcs()).contains(&crtc))
+        })
+        .filter(|&h| {
+            let v = prop_value(card, h, "type");
+            v.is_some() && v == enum_value(card, h, "type", "Primary")
+        })
+        .find_map(|h| {
+            Some(Primary {
+                plane: h,
+                fb_id: find_prop(card, h, "FB_ID")?,
+                in_fence: find_prop(card, h, "IN_FENCE_FD")?,
+            })
+        })
+}
+
 /// A DMA-BUF's layout, as the player's decoder made it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dmabuf {
@@ -391,14 +452,22 @@ fn set_plane(req: &mut AtomicModeReq, p: plane::Handle, pp: &PlaneProps, on: Opt
 }
 
 impl Planes {
+    /// Whether the UI plane takes a fence (IN_FENCE_FD).
+    pub(super) fn ui_takes_fence(&self) -> bool {
+        self.up.in_fence.is_some()
+    }
+
     /// A commit showing `video` with the UI framebuffer `ui` (full screen,
-    /// `size`) over it, or no UI. The primary plane, if neither, is off.
+    /// `size`) over it, or no UI; the display waits for `ui_fence` (the
+    /// GPU drawing it) first, if given. The primary plane, if neither, is
+    /// off.
     pub(super) fn request(
         &self,
         crtc: crtc::Handle,
         size: (u32, u32),
         video: &Placement,
         ui: Option<framebuffer::Handle>,
+        ui_fence: Option<BorrowedFd<'_>>,
     ) -> AtomicModeReq {
         let mut req = AtomicModeReq::new();
         if self.primary != self.video && self.primary != self.ui {
@@ -431,6 +500,10 @@ impl Planes {
             &self.up,
             ui.map(|fb| (fb, crtc, full, (0, 0, size.0, size.1))),
         );
+        if let (Some(_), Some(f), Some(h)) = (ui, ui_fence, self.up.in_fence) {
+            use std::os::fd::AsRawFd;
+            req.add_raw_property(self.ui.into(), h, f.as_raw_fd() as i64 as u64);
+        }
         req
     }
 

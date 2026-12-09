@@ -36,7 +36,7 @@
 //! UI until the player sends pixels again.
 
 use slint::platform::software_renderer::PremultipliedRgbaColor;
-use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tvos_display::hdr::{Eotf, SdrInHdr};
@@ -490,7 +490,7 @@ impl VideoLayer {
     /// the UI was drawn again since the last time), and wait for the
     /// screen. The frames shown before it are free for the player then.
     pub fn present_planes(&mut self, disp: &mut KmsDisplay, ui: bool) -> PlaneOutcome {
-        match self.plane_commit(disp, |v, disp| v.cpu_ui_plane(disp, ui)) {
+        match self.plane_commit(disp, None, |v, disp| v.cpu_ui_plane(disp, ui)) {
             Ok(Some(UiPlane::New)) => {
                 self.ui_parity ^= 1;
                 PlaneOutcome::Shown
@@ -501,15 +501,16 @@ impl VideoLayer {
     }
 
     /// The same with the UI plane's buffer drawn by the GPU: `ui`, a new
-    /// one, or the one shown (None). Whether `ui` went up: if not, the
-    /// caller has it back.
+    /// one, or the one shown (None), and the fence its drawing ends with.
+    /// Whether `ui` went up: if not, the caller has it back.
     pub fn present_planes_gpu(
         &mut self,
         disp: &mut KmsDisplay,
         ui: Option<GpuBuffer>,
+        fence: Option<BorrowedFd<'_>>,
     ) -> (PlaneOutcome, bool) {
         let plane = ui.map_or(UiPlane::Same, UiPlane::Gpu);
-        match self.plane_commit(disp, |_, _| Ok(plane)) {
+        match self.plane_commit(disp, fence, |_, _| Ok(plane)) {
             Ok(Some(_)) => (PlaneOutcome::Shown, ui.is_some()),
             Ok(None) => (PlaneOutcome::Shown, false),
             Err(why) => (self.refuse(why), false),
@@ -517,11 +518,13 @@ impl VideoLayer {
     }
 
     /// The current frame on the video plane, with what `ui` says of the
-    /// UI plane, and wait for the screen. None if there is no frame yet;
-    /// why the display refused, if it did.
+    /// UI plane (and the fence a new GPU buffer of it waits for), and wait
+    /// for the screen. None if there is no frame yet; why the display
+    /// refused, if it did.
     fn plane_commit(
         &mut self,
         disp: &mut KmsDisplay,
+        ui_fence: Option<BorrowedFd<'_>>,
         ui: impl FnOnce(&mut Self, &mut KmsDisplay) -> Result<UiPlane, String>,
     ) -> Result<Option<UiPlane>, String> {
         let Some(slot) = self.shown else {
@@ -565,7 +568,7 @@ impl VideoLayer {
             self.accepted.push(key);
         }
         let ui_plane = ui(self, disp)?;
-        disp.present_planes(&placement, ui_plane)
+        disp.present_planes(&placement, ui_plane, ui_fence)
             .map_err(|e| format!("commit: {e}"))?;
         self.on_plane = true;
         self.ring.release_shown_except(slot);

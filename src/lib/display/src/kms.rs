@@ -174,6 +174,9 @@ pub struct KmsDisplay {
     hdr_blob: Option<u64>,
     /// Video and UI planes, if the driver has them (see `planes`).
     planes: Option<planes::Planes>,
+    /// The primary plane through atomic commits, for GPU buffers shown
+    /// with their fence (`present_gpu`), if the driver can.
+    primary: Option<planes::Primary>,
     /// The video plane shows video now (not the UI buffers).
     in_planes: bool,
     ui_bufs: Option<UiBuffers>,
@@ -395,6 +398,11 @@ impl KmsDisplay {
         } else {
             None
         };
+        let primary = if present == Present::Flip {
+            planes::primary(&card, crtc)
+        } else {
+            None
+        };
 
         let mode = to_mode(&drm_mode);
         log::info!(
@@ -444,6 +452,7 @@ impl KmsDisplay {
             sdr_bpc: None,
             hdr_blob: None,
             planes,
+            primary,
             in_planes: false,
             ui_bufs: None,
             ui_front: 0,
@@ -697,11 +706,38 @@ impl KmsDisplay {
     /// until it is on screen. The one it replaces goes to
     /// [`Self::take_released`]. In damage mode (virtio-gpu) this is a flip
     /// too: the GPU's buffer lives on the host, there is nothing to copy.
-    pub fn present_gpu(&mut self, b: &GpuBuffer) -> io::Result<()> {
+    ///
+    /// `fence`: signals when the GPU is done drawing it (explicit sync,
+    /// decision 0044). The display waits for it itself where the driver
+    /// takes fences on the primary plane (an atomic commit); else the CPU
+    /// waits for it before the flip. Without one, the kernel's implicit
+    /// fences on the buffer do.
+    pub fn present_gpu(&mut self, b: &GpuBuffer, fence: Option<BorrowedFd<'_>>) -> io::Result<()> {
         let fb = self.gpu_fb(b, false)?;
-        let flipped = self
-            .flip_to(fb)
-            .map_err(|e| io::Error::new(e.kind(), format!("page flip: {e}")))?;
+        let atomic = match (fence, &self.primary) {
+            (Some(f), Some(p)) if !self.in_planes => Some(p.flip(fb, f)),
+            _ => None,
+        };
+        let flipped = match atomic {
+            Some(req) => match self.atomic_flip(req) {
+                Ok(()) => Ok(true),
+                Err(e) => {
+                    // A driver that refuses it: the CPU waits, then the
+                    // plain flip, from now on.
+                    log::warn!("display: an atomic flip with a fence failed ({e}); the CPU waits for fences");
+                    self.primary = None;
+                    wait_fence(fence.expect("atomic only with a fence"));
+                    self.flip_to(fb)
+                }
+            },
+            None => {
+                if let Some(f) = fence {
+                    wait_fence(f);
+                }
+                self.flip_to(fb)
+            }
+        }
+        .map_err(|e| io::Error::new(e.kind(), format!("page flip: {e}")))?;
         if !flipped {
             // Not shown: the caller takes it back now.
             self.released.push(b.key);
@@ -1268,6 +1304,7 @@ impl KmsDisplay {
         &self,
         video: &Placement,
         ui: UiPlane,
+        ui_fence: Option<BorrowedFd<'_>>,
     ) -> Option<drm::control::atomic::AtomicModeReq> {
         let planes = self.planes.as_ref()?;
         let gpu = |key: u64| {
@@ -1285,7 +1322,7 @@ impl KmsDisplay {
             (UiPlane::New, Some(b)) => Some(b.1[self.ui_front ^ 1]),
             (_, None) => None,
         };
-        Some(planes.request(self.crtc, self.size(), video, ui_fb))
+        Some(planes.request(self.crtc, self.size(), video, ui_fb, ui_fence))
     }
 
     /// Whether the display takes this frame on the video plane (the format,
@@ -1293,50 +1330,35 @@ impl KmsDisplay {
     pub fn test_planes(&self, video: &Placement) -> io::Result<()> {
         use drm::control::AtomicCommitFlags;
         let req = self
-            .plane_request(video, UiPlane::Off)
+            .plane_request(video, UiPlane::Off, None)
             .ok_or_else(|| io::Error::other("no video planes"))?;
         self.card.atomic_commit(AtomicCommitFlags::TEST_ONLY, req)
     }
 
     /// Show `video` on the video plane and the UI over it, and wait until
     /// it is on screen. Video framebuffers let go of are destroyed then.
-    pub fn present_planes(&mut self, video: &Placement, ui: UiPlane) -> io::Result<()> {
-        use drm::control::AtomicCommitFlags;
+    ///
+    /// `ui_fence` (with [`UiPlane::Gpu`]): signals when the GPU is done
+    /// drawing the UI buffer; the display waits for it where the UI plane
+    /// takes fences, else the CPU does first.
+    pub fn present_planes(
+        &mut self,
+        video: &Placement,
+        ui: UiPlane,
+        ui_fence: Option<BorrowedFd<'_>>,
+    ) -> io::Result<()> {
         if let UiPlane::Gpu(b) = ui {
             self.gpu_fb(&b, true)?;
         }
-        let period = Duration::from_secs_f64(1.0 / self.info.mode.refresh.max(1.0));
-        let deadline = Instant::now() + period.min(FLIP_WAIT);
-        loop {
-            // A late event still belongs to the previous flip. Drain it before
-            // submitting another one so wait_flip can't mistake it for ours.
-            let result = if self.flip_pending && !self.read_flip(Duration::ZERO)? {
-                Err(io::Error::from_raw_os_error(libc::EBUSY))
-            } else {
-                let req = self
-                    .plane_request(video, ui)
-                    .ok_or_else(|| io::Error::other("no video planes"))?;
-                self.card.atomic_commit(
-                    AtomicCommitFlags::PAGE_FLIP_EVENT | AtomicCommitFlags::NONBLOCK,
-                    req,
-                )
-            };
-            match result {
-                Ok(()) => break,
-                Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
-                    // The driver may still be finishing the previous commit,
-                    // even after its flip event. Give it one refresh to finish
-                    // before the shell falls back to CPU conversion.
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        return Err(e);
-                    }
-                    std::thread::sleep(left.min(Duration::from_millis(1)));
-                }
-                Err(e) => return Err(e),
-            }
+        let ui_fence = ui_fence.filter(|_| matches!(ui, UiPlane::Gpu(_)));
+        let fence_in_commit = self.planes.as_ref().is_some_and(|p| p.ui_takes_fence());
+        if let (Some(f), false) = (ui_fence, fence_in_commit) {
+            wait_fence(f);
         }
-        self.wait_flip()?;
+        let req = self
+            .plane_request(video, ui, ui_fence.filter(|_| fence_in_commit))
+            .ok_or_else(|| io::Error::other("no video planes"))?;
+        self.atomic_flip(req)?;
         self.in_planes = true;
         self.gpu_off_screen();
         match ui {
@@ -1361,6 +1383,40 @@ impl KmsDisplay {
             planes::release(&self.card, f);
         }
         Ok(())
+    }
+
+    /// Commit `req` as a page flip and wait until it is on screen.
+    fn atomic_flip(&mut self, req: drm::control::atomic::AtomicModeReq) -> io::Result<()> {
+        use drm::control::AtomicCommitFlags;
+        let period = Duration::from_secs_f64(1.0 / self.info.mode.refresh.max(1.0));
+        let deadline = Instant::now() + period.min(FLIP_WAIT);
+        loop {
+            // A late event still belongs to the previous flip. Drain it before
+            // submitting another one so wait_flip can't mistake it for ours.
+            let result = if self.flip_pending && !self.read_flip(Duration::ZERO)? {
+                Err(io::Error::from_raw_os_error(libc::EBUSY))
+            } else {
+                self.card.atomic_commit(
+                    AtomicCommitFlags::PAGE_FLIP_EVENT | AtomicCommitFlags::NONBLOCK,
+                    req.clone(),
+                )
+            };
+            match result {
+                Ok(()) => break,
+                Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
+                    // The driver may still be finishing the previous commit,
+                    // even after its flip event. Give it one refresh to finish
+                    // before the caller falls back.
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(e);
+                    }
+                    std::thread::sleep(left.min(Duration::from_millis(1)));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        self.wait_flip()
     }
 
     /// Back to the UI alone on the primary plane (black until the UI is
@@ -1426,6 +1482,32 @@ impl Drop for KmsDisplay {
         for (fb, db) in self.fbs.iter().zip(self.buffers.iter()) {
             let _ = self.card.destroy_framebuffer(*fb);
             let _ = self.card.destroy_dumb_buffer(*db);
+        }
+    }
+}
+
+/// Wait for a fence (a sync_file: readable once it signals), but not
+/// forever: a GPU that hangs must not freeze the screen (the kernel resets
+/// it and signals the fence with an error).
+fn wait_fence(fence: BorrowedFd<'_>) {
+    use std::os::fd::AsRawFd;
+    let mut pfd = libc::pollfd {
+        fd: fence.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let r = unsafe { libc::poll(&mut pfd, 1, left.as_millis() as i32) };
+        if r >= 0
+            || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted
+            || left.is_zero()
+        {
+            if r == 0 {
+                log::warn!("display: the GPU's fence didn't signal in a second; showing the frame");
+            }
+            return;
         }
     }
 }

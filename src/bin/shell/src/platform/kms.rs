@@ -591,7 +591,7 @@ impl Kms {
                 Under::With(&mut subtitles),
             );
             match r {
-                Ok(b) => Some(b),
+                Ok((b, fence)) => Some((b, fence)),
                 Err(e) => {
                     g.refuse_post(e);
                     v.fresh = true;
@@ -601,8 +601,13 @@ impl Kms {
         } else {
             None
         };
+        let (ui, fence) = match ui {
+            Some((b, f)) => (Some(b), f),
+            None => (None, None),
+        };
         let mut disp = self.display.borrow_mut();
-        let (outcome, up) = v.present_planes_gpu(&mut disp, ui);
+        let (outcome, up) =
+            v.present_planes_gpu(&mut disp, ui, fence.as_ref().map(std::os::fd::AsFd::as_fd));
         if let Some(b) = ui {
             g.post_done(b.key, up);
         }

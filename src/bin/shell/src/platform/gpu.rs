@@ -26,6 +26,7 @@ use slint::{PhysicalSize, Window};
 use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
 use std::num::NonZeroU32;
+use std::os::fd::{AsFd, OwnedFd};
 use std::rc::{Rc, Weak};
 use tvos_display::kms::{GpuBuffer, KmsDisplay};
 use tvos_gl::compose::Compositor;
@@ -303,10 +304,13 @@ impl GpuWindow {
     pub fn render_and_present(&self, display: &mut KmsDisplay) -> Result<(), String> {
         self.readback.set(false);
         self.renderer.render().map_err(|e| e.to_string())?;
+        // What the display waits for before it shows the frame (explicit
+        // sync; None: the buffer's implicit fences).
+        let fence = self.gl.borrow().fence();
         let b = self.gl.borrow().lock_front()?;
         let buffer = gpu_buffer(&b);
         self.held.borrow_mut().push(b.key);
-        let r = display.present_gpu(&buffer);
+        let r = display.present_gpu(&buffer, fence.as_ref().map(|f| f.as_fd()));
         self.give_back(display);
         r.map_err(|e| e.to_string())
     }
@@ -347,14 +351,15 @@ impl GpuWindow {
     }
 
     /// Draw the UI, then make with it the frame `post` says (what `under`
-    /// draws under it), into a buffer of the final pass for the display.
+    /// draws under it), into a buffer of the final pass for the display,
+    /// with the fence the GPU's drawing ends with (None: implicit sync).
     /// Then [`Self::post_done`] with whether the display took it.
     pub fn render_post(
         &self,
         display: &KmsDisplay,
         post: Post,
         under: Under<'_>,
-    ) -> Result<GpuBuffer, String> {
+    ) -> Result<(GpuBuffer, Option<OwnedFd>), String> {
         self.hold.set(true);
         let r = self.renderer.render().map_err(|e| e.to_string());
         self.hold.set(false);
@@ -394,7 +399,7 @@ impl GpuWindow {
             c.target_done(b.key, false);
             return Err(e);
         }
-        Ok(gpu_buffer(&b))
+        Ok((gpu_buffer(&b), gl.fence()))
     }
 
     /// A buffer of [`Self::render_post`] went to the display (`shown`), or
@@ -409,14 +414,14 @@ impl GpuWindow {
     /// Whether it was: if not, why is logged and the next frames go
     /// another way (read back).
     pub fn present_post(&self, display: &mut KmsDisplay, post: Post, under: Under<'_>) -> bool {
-        let b = match self.render_post(display, post, under) {
+        let (b, fence) = match self.render_post(display, post, under) {
             Ok(b) => b,
             Err(e) => {
                 self.refuse_post(e);
                 return false;
             }
         };
-        let r = display.present_gpu(&b);
+        let r = display.present_gpu(&b, fence.as_ref().map(|f| f.as_fd()));
         self.post_done(b.key, r.is_ok());
         self.give_back(display);
         match r {

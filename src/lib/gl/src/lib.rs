@@ -110,6 +110,9 @@ impl Libs {
             destroy_image: opt("eglDestroyImageKHR").map(|p| unsafe { fn_ptr(p) }),
             image_target_texture_2d: opt("glEGLImageTargetTexture2DOES")
                 .map(|p| unsafe { fn_ptr(p) }),
+            create_sync: opt("eglCreateSyncKHR").map(|p| unsafe { fn_ptr(p) }),
+            destroy_sync: opt("eglDestroySyncKHR").map(|p| unsafe { fn_ptr(p) }),
+            dup_native_fence_fd: opt("eglDupNativeFenceFDANDROID").map(|p| unsafe { fn_ptr(p) }),
         };
         let gl = Gl::load_with(proc)?;
         Ok(Self {
@@ -462,6 +465,43 @@ impl Gles {
                 0 => Ok(()),
                 e => Err(format!("glReadPixels failed (GL error {e:#x})")),
             }
+        }
+    }
+
+    /// A fence that signals once the GPU has done everything asked of this
+    /// context so far (what was just drawn), as a sync_file fd: for the
+    /// display to wait on before it shows the buffer (KMS `IN_FENCE_FD`).
+    /// None without EGL_ANDROID_native_fence_sync: the kernel's implicit
+    /// fences on the buffer do it then.
+    pub fn fence(&self) -> Option<OwnedFd> {
+        use std::os::fd::FromRawFd;
+        if !self
+            .egl_extensions
+            .contains("EGL_ANDROID_native_fence_sync")
+        {
+            return None;
+        }
+        let e = &self.l.ext;
+        let (create, destroy, dup) = (e.create_sync?, e.destroy_sync?, e.dup_native_fence_fd?);
+        let attribs = [
+            EGL_SYNC_NATIVE_FENCE_FD_ANDROID,
+            EGL_NO_NATIVE_FENCE_FD_ANDROID,
+            EGL_NONE,
+        ];
+        unsafe {
+            let sync = create(
+                self.display,
+                EGL_SYNC_NATIVE_FENCE_ANDROID,
+                attribs.as_ptr(),
+            );
+            if sync.is_null() {
+                return None;
+            }
+            // The fence exists once the commands before it are submitted.
+            (self.l.gl.glFlush)();
+            let fd = dup(self.display, sync);
+            destroy(self.display, sync);
+            (fd >= 0).then(|| OwnedFd::from_raw_fd(fd))
         }
     }
 

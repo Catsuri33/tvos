@@ -8,6 +8,7 @@ pub type EGLConfig = *mut c_void;
 pub type EGLContext = *mut c_void;
 pub type EGLSurface = *mut c_void;
 pub type EGLImage = *mut c_void;
+pub type EGLSync = *mut c_void;
 pub type EGLint = i32;
 pub type EGLBoolean = u32;
 pub type EGLenum = u32;
@@ -42,6 +43,11 @@ pub const EGL_DMA_BUF_PLANES: [[EGLint; 5]; 4] = [
     [0x3278, 0x3279, 0x327A, 0x3447, 0x3448],
     [0x3440, 0x3441, 0x3442, 0x3449, 0x344A],
 ];
+
+// EGL_ANDROID_native_fence_sync: a sync object as a sync_file fd.
+pub const EGL_SYNC_NATIVE_FENCE_ANDROID: EGLenum = 0x3144;
+pub const EGL_SYNC_NATIVE_FENCE_FD_ANDROID: EGLint = 0x3145;
+pub const EGL_NO_NATIVE_FENCE_FD_ANDROID: EGLint = -1;
 
 pub const GL_RENDERER: u32 = 0x1F01;
 pub const GL_VERSION: u32 = 0x1F02;
@@ -157,6 +163,11 @@ pub struct EglExt {
     >,
     pub destroy_image: Option<unsafe extern "C" fn(EGLDisplay, EGLImage) -> EGLBoolean>,
     pub image_target_texture_2d: Option<unsafe extern "C" fn(u32, EGLImage)>,
+    /// EGL_KHR_fence_sync with EGL_ANDROID_native_fence_sync (None
+    /// without them).
+    pub create_sync: Option<unsafe extern "C" fn(EGLDisplay, EGLenum, *const EGLint) -> EGLSync>,
+    pub destroy_sync: Option<unsafe extern "C" fn(EGLDisplay, EGLSync) -> EGLBoolean>,
+    pub dup_native_fence_fd: Option<unsafe extern "C" fn(EGLDisplay, EGLSync) -> EGLint>,
 }
 
 functions!(Gbm {
@@ -187,6 +198,7 @@ functions!(Gl {
     glPixelStorei: fn(u32, i32);
     glReadPixels: fn(i32, i32, i32, i32, u32, u32, *mut c_void);
     glFinish: fn();
+    glFlush: fn();
 });
 
 impl Gl {
@@ -208,6 +220,7 @@ impl Gl {
             glPixelStorei: f!(glPixelStorei),
             glReadPixels: f!(glReadPixels),
             glFinish: f!(glFinish),
+            glFlush: f!(glFlush),
         })
     }
 }
