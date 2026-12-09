@@ -1,0 +1,12 @@
+config BR2_PACKAGE_NVIDIA_VAAPI_DRIVER
+	bool "nvidia-vaapi-driver"
+	depends on BR2_PACKAGE_NVIDIA_GPU
+	select BR2_PACKAGE_LIBVA
+	select BR2_PACKAGE_LIBDRM
+	select BR2_PACKAGE_NV_CODEC_HEADERS
+	help
+	  A VA-API driver on NVIDIA's NVDEC (MIT): the player decodes on
+	  an NVIDIA GPU through libva like on the others, its frames
+	  exported as DMA-BUFs (decision 0046).
+
+	  https://github.com/elFarto/nvidia-vaapi-driver

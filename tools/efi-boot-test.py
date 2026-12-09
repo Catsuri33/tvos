@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot a UEFI board image (amd, intel, or their -dev variants) the way a
+"""Boot a UEFI board image (amd, intel, nvidia, or their -dev variants) the way a
 PC boots it from a USB stick: OVMF firmware, disk.img as a USB mass-storage
 device on xHCI, an Intel e1000e NIC, a plain framebuffer (the firmware's
 GOP). QEMU has no AMD or Intel GPU, so the shell can't start; everything
@@ -17,7 +17,7 @@ Arch's, Debian's and Fedora's usual paths that exists).
 import argparse, json, os, shutil, socket, subprocess, sys, time
 
 _ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-_ap.add_argument("board", help="amd, intel, or their -dev variants")
+_ap.add_argument("board", help="amd, intel, nvidia, or their -dev variants")
 _ap.add_argument("out", help="where screenshots and logs go")
 _ap.add_argument("--ovmf-code", metavar="PATH", help="the OVMF code firmware")
 _ap.add_argument("--ovmf-vars", metavar="PATH", help="the OVMF variables template")

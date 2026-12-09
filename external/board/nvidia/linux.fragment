@@ -1,0 +1,55 @@
+# TV OS kernel for PCs with an NVIDIA graphics card, Turing (GTX 16xx,
+# RTX 20xx) and newer (decision 0046), on an Intel or AMD CPU. On top of
+# board/common/linux.fragment, board/common/x86 and board/common/efi;
+# built-in firmware from firmware.list. `tools/kernel-config.sh nvidia
+# <kernel-src>` regenerates linux.config.
+
+# --- modules: NVIDIA's driver can't be built into the kernel (it is built
+# out of tree, package/nvidia-gpu). tvos-init loads it before the shell
+# (etc/tvos/services.d/nvidia.toml). Nothing else is a module. ---
+CONFIG_MODULES=y
+
+# --- core: either CPU vendor ---
+CONFIG_CPU_SUP_INTEL=y
+CONFIG_CPU_SUP_AMD=y
+CONFIG_HW_RANDOM_INTEL=y
+CONFIG_HW_RANDOM_AMD=y
+CONFIG_X86_AMD_PLATFORM_DEVICE=y
+
+# --- power, thermal, watchdog ---
+CONFIG_X86_INTEL_PSTATE=y
+CONFIG_X86_AMD_PSTATE=y
+CONFIG_INTEL_IDLE=y
+CONFIG_ITCO_WDT=y
+CONFIG_SP5100_TCO=y
+# The power button arrives as KEY_POWER: the shell's power dialog.
+CONFIG_ACPI_BUTTON=y
+
+# --- display: nvidia-drm (out of tree) uses the kernel's KMS helpers,
+# which only a driver built into the kernel can turn on. DisplayLink's
+# (USB display adapters) does, and binds to nothing else. Not simpledrm:
+# it would keep the firmware's framebuffer as a second card, since
+# nvidia-drm takes it over only with fbdev, which this kernel hasn't. ---
+CONFIG_DRM_UDL=y
+
+# --- sound: the HDMI codec of NVIDIA's cards ---
+CONFIG_SND_HDA_CODEC_HDMI_NVIDIA=y
+
+# --- network: Intel NICs (e1000e, igb), USB adapters ---
+CONFIG_E1000E=y
+CONFIG_IGB=y
+CONFIG_USB_NET_DRIVERS=y
+CONFIG_USB_USBNET=y
+CONFIG_USB_NET_CDCETHER=y
+CONFIG_USB_NET_CDC_NCM=y
+CONFIG_USB_RTL8152=y
+CONFIG_USB_NET_AX88179_178A=y
+
+# --- user drives ---
+CONFIG_FAT_FS=y
+
+# --- Wi-Fi: Intel Wi-Fi 6/6E, the usual desktop card (as the intel board;
+# firmware built in, firmware.list) ---
+CONFIG_WLAN_VENDOR_INTEL=y
+CONFIG_IWLWIFI=y
+CONFIG_IWLMVM=y

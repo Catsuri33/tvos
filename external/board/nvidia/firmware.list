@@ -1,0 +1,45 @@
+# Firmware built into the NVIDIA board's kernel: tools/kernel-config.sh turns
+# this list into CONFIG_EXTRA_FIRMWARE. The NVIDIA driver's own firmware
+# (GSP) isn't here: the module loads it from /lib/firmware/nvidia, which
+# this board's image keeps (decision 0046). The rest is the intel board's
+# Wi-Fi and Bluetooth (see there).
+
+# Wi-Fi (iwlwifi): the only firmware API version kernel 7.3 accepts for each
+# chip (IWL_*_UCODE_API_MIN = MAX), plus the PNVM files the 6E chips need.
+# AX200 (cc), AX201 on Tiger/Ice/Comet Lake (QuZ), AX210 (ty), AX211 on
+# Alder Lake and newer (so).
+iwlwifi-cc-a0-77.ucode
+iwlwifi-QuZ-a0-hr-b0-77.ucode
+iwlwifi-ty-a0-gf-a0-89.ucode
+iwlwifi-ty-a0-gf-a0.pnvm
+iwlwifi-so-a0-gf-a0-89.ucode
+iwlwifi-so-a0-gf-a0.pnvm
+# Regulatory database (wireless-regdb), so channels and power follow the
+# country the access point announces instead of the restrictive world rules.
+regulatory.db
+regulatory.db.p7s
+
+# Bluetooth (btintel), the radios above: AX200 (ibt-20-1-3/4), AX201 on
+# Comet/Ice Lake (ibt-19-0-4) and Tiger Lake (ibt-0040-1020), AX210
+# (ibt-0041-0041), AX211 on Alder/Raptor Lake (ibt-0040-0041,
+# ibt-1040-0041) and Meteor Lake (ibt-0180-0041). Each with its DDC
+# (default settings). Built in like the rest: nothing else is on the
+# image, and USB devices may probe before the root fs is mounted. linux-firmware's alias links
+# (ibt-0040-2120 -> ibt-0040-1020, ...) aren't installed, so chips that
+# ask for an alias aren't covered.
+intel/ibt-20-1-3.sfi
+intel/ibt-20-1-3.ddc
+intel/ibt-20-1-4.sfi
+intel/ibt-20-1-4.ddc
+intel/ibt-19-0-4.sfi
+intel/ibt-19-0-4.ddc
+intel/ibt-0040-1020.sfi
+intel/ibt-0040-1020.ddc
+intel/ibt-0041-0041.sfi
+intel/ibt-0041-0041.ddc
+intel/ibt-0040-0041.sfi
+intel/ibt-0040-0041.ddc
+intel/ibt-1040-0041.sfi
+intel/ibt-1040-0041.ddc
+intel/ibt-0180-0041.sfi
+intel/ibt-0180-0041.ddc

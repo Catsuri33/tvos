@@ -50,8 +50,9 @@ screenshots: build
     {{q}}src/target/debug/tvos-settings --headless --script \
       "tv net-demo audio-demo apps-demo shot:shots/settings-display.png left down down down down right shot:shots/settings-apps.png"
 
-# Configure a board's Buildroot output directory: qemu, amd, intel, rpi4,
-# rpi5, or a development variant (amd-dev, intel-dev, rpi4-dev, rpi5-dev).
+# Configure a board's Buildroot output directory: qemu, amd, intel, nvidia,
+# rpi4, rpi5, or a development variant (amd-dev, intel-dev, nvidia-dev,
+# rpi4-dev, rpi5-dev).
 configure board="qemu":
     {{q}}tools/configure.sh {{board}}
 
@@ -146,7 +147,7 @@ smoke *args:
     {{q}}tools/qemu-smoke.py output/qemu/images shots/qemu-virgl --gpu virgl {{args}}
 
 # Options go to the test: `just efi-test intel --ovmf-code PATH`.
-# Boot a UEFI board image (amd, intel, intel-dev, ...) from an emulated USB
+# Boot a UEFI board image (amd, intel, nvidia, intel-dev, ...) from an emulated USB
 # stick under OVMF and check it.
 efi-test board="intel" *args:
     {{q}}tools/efi-boot-test.py {{board}} shots/{{board}} {{args}}

@@ -10,7 +10,14 @@ TARGET_DIR="$1"
 # families (every iwlwifi API version, all of amdgpu, every Intel Bluetooth
 # chip): over 100 MB the image would carry for nothing. Firmware for a
 # device not in the lists can't load either way.
-rm -rf "$TARGET_DIR/lib/firmware"
+# NVIDIA's GSP firmware is the exception (the nvidia board, decision 0046):
+# its kernel module, loaded after boot, reads it from
+# /lib/firmware/nvidia/<driver version>/ (34 MB, too much to build in).
+if [ -d "$TARGET_DIR/lib/firmware/nvidia" ]; then
+	find "$TARGET_DIR/lib/firmware" -mindepth 1 -maxdepth 1 ! -name nvidia -exec rm -rf {} +
+else
+	rm -rf "$TARGET_DIR/lib/firmware"
+fi
 
 # Tools the box never runs, installed by the libraries we need (glib for
 # BlueZ and bluez-alsa, harfbuzz for libass, pcre2 for glib, dbus,

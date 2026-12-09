@@ -1,0 +1,7 @@
+config BR2_PACKAGE_NV_CODEC_HEADERS
+	bool "nv-codec-headers"
+	help
+	  FFmpeg's headers for NVIDIA's video codec and CUDA libraries,
+	  loaded at run time (MIT). nvidia-vaapi-driver builds with them.
+
+	  https://github.com/FFmpeg/nv-codec-headers

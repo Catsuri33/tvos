@@ -1,0 +1,43 @@
+# NVIDIA's driver (decision 0046): loaded by init before the shell, in this
+# order (each needs the one before). nvidia-drm with modeset: the shell
+# drives the TV through it like through any KMS driver. (Without fbdev in
+# the kernel, nvidia-drm has no fbdev parameter.)
+[[module]]
+name = "nvidia"
+[[module]]
+name = "nvidia-modeset"
+[[module]]
+name = "nvidia-drm"
+params = "modeset=1"
+# CUDA, which nvidia-vaapi-driver decodes with, needs UVM.
+[[module]]
+name = "nvidia-uvm"
+
+# The driver's device files: it registers their numbers but makes none
+# (nvidia-modprobe or udev would). One GPU: nvidia0. The player opens them
+# (CUDA, NVDEC), the shell's GL through NVIDIA's EGL.
+[[node]]
+path = "/dev/nvidiactl"
+driver = "nvidiactl"
+minor = 255
+mode = "0666"
+[[node]]
+path = "/dev/nvidia0"
+driver = "nvidia"
+minor = 0
+mode = "0666"
+[[node]]
+path = "/dev/nvidia-modeset"
+driver = "nvidia-modeset"
+minor = 254
+mode = "0666"
+[[node]]
+path = "/dev/nvidia-uvm"
+driver = "nvidia-uvm"
+minor = 0
+mode = "0666"
+[[node]]
+path = "/dev/nvidia-uvm-tools"
+driver = "nvidia-uvm"
+minor = 1
+mode = "0666"

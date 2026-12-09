@@ -1,0 +1,23 @@
+config BR2_PACKAGE_NVIDIA_GPU
+	bool "nvidia-gpu"
+	depends on BR2_x86_64
+	depends on BR2_LINUX_KERNEL
+	depends on !BR2_STATIC_LIBS
+	select BR2_PACKAGE_LIBGLVND
+	select BR2_PACKAGE_LIBGLVND_DISPATCH_EGL
+	select BR2_PACKAGE_LIBGLVND_DISPATCH_GLES
+	select BR2_PACKAGE_LIBDRM
+	help
+	  NVIDIA's driver for Turing and newer GPUs (decision 0046): its
+	  open kernel modules (nvidia, nvidia-modeset, nvidia-drm,
+	  nvidia-uvm), built against the board's kernel; the GSP firmware;
+	  and, unmodified (its licence asks that), the libraries the box
+	  uses: EGL and OpenGL ES (through libglvnd), the GBM backend,
+	  CUDA and NVDEC (for nvidia-vaapi-driver). Nothing for X11,
+	  Wayland, Vulkan, OpenCL or the command line tools.
+
+	  https://www.nvidia.com/en-us/drivers/unix/
+
+comment "nvidia-gpu needs a Linux kernel and a toolchain w/ dynamic library"
+	depends on BR2_x86_64
+	depends on !BR2_LINUX_KERNEL || BR2_STATIC_LIBS

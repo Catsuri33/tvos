@@ -46,7 +46,13 @@ make -s -C "$KSRC" O="$OUT/build" ARCH="$ARCH" tinyconfig >/dev/null
 "$KSRC/scripts/kconfig/merge_config.sh" -m -O "$OUT/build" "$OUT/build/.config" $FRAGS >/dev/null
 make -s -C "$KSRC" O="$OUT/build" ARCH="$ARCH" olddefconfig >/dev/null
 
-cat $FRAGS | grep -E '^(CONFIG_[A-Z0-9_]+=.*|# CONFIG_[A-Z0-9_]+ is not set)' > "$OUT/wanted"
+# What the fragments ask for: the last setting of each option (a board's
+# fragment may override a common one: the nvidia board turns modules on).
+# shellcheck disable=SC2086
+cat $FRAGS | grep -E '^(CONFIG_[A-Z0-9_]+=.*|# CONFIG_[A-Z0-9_]+ is not set)' |
+    awk '{ s = $0; sub(/^# /, "", s); sub(/[= ].*/, "", s); last[s] = $0; order[s] = NR }
+         END { for (s in last) print order[s] "\t" last[s] }' |
+    sort -n | cut -f2- > "$OUT/wanted"
 : > "$OUT/missing"
 while read -r line; do
     if ! grep -qxF "$line" "$OUT/build/.config"; then
