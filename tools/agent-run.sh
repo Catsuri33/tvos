@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run a command with compact output for coding agents (`just agent=true <recipe>`).
+# Run a command with compact output for coding agents (TVOS_AGENT=true just <recipe>).
 #   tools/agent-run.sh <command> [args...]   run it, print a summary
 #   tools/agent-run.sh log [name] [regex]    grep a log (default: the last one)
 # The full output goes to $TVOS_AGENT_LOGS (default $XDG_RUNTIME_DIR/tvos/agent-logs)

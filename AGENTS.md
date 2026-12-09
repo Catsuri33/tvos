@@ -40,22 +40,22 @@ Elsewhere:
 
 ## Commands
 
-Add `agent=true` to every `just` command: `just agent=true test`. The output then fits in a few lines: a status line, compiler errors, deduplicated warnings, each failing test's output and the names of the failing tests. The full output goes to a log whose path is printed. Claude Code sets `TVOS_AGENT=true` from `.claude/settings.json`, which does the same without `agent=true`.
+With `TVOS_AGENT=true` in the environment, `just` recipes print a compact summary: a status line, compiler errors, deduplicated warnings, each failing test's output and the names of the failing tests. The full output goes to a log whose path is printed. Claude Code gets the variable from `.claude/settings.json`; other agents prefix their commands with `TVOS_AGENT=true` or export it once.
 
 ```sh
-just agent=true test                      # whole workspace + EDID check
-just agent=true test -p tvos-playback     # one crate (packages are tvos-<dir>); args go to cargo test
-just agent=true build [-p tvos-<crate>]
-just agent=true screenshots               # render the UI into shots/
-just agent=true image [board]             # Buildroot image: slow, only when asked
-just agent=true smoke                     # headless QEMU smoke test of the image
+just test                      # whole workspace + EDID check
+just test -p tvos-playback     # one crate (packages are tvos-<dir>); args go to cargo test
+just build [-p tvos-<crate>]
+just screenshots               # render the UI into shots/
+just image [board]             # Buildroot image: slow, only when asked
+just smoke                     # headless QEMU smoke test of the image
 tools/agent-run.sh log [name] [regex]  # grep the last log (names: cargo-test, cargo-build, make...) instead of rerunning
 tools/agent-run.sh cargo clippy -p tvos-<crate>   # the same summary for any other command
 ```
 
 `just run-desktop` and `just run-qemu` are interactive: leave them to the user.
 
-Before a PR: `just agent=true test`, plus `just agent=true smoke` if boot or services changed. A change to a documented behaviour updates its decision record too.
+Before a PR: `just test`, plus `just smoke` if boot or services changed. A change to a documented behaviour updates its decision record too.
 
 ## Big files (read by range only)
 

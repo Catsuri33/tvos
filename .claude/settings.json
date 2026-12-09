@@ -7,10 +7,7 @@
     "allow": [
       "Bash(just test)",
       "Bash(just build)",
-      "Bash(just agent=true test)",
-      "Bash(just agent=true build)",
       "Bash(just test -p:*)",
-      "Bash(just agent=true test -p:*)",
       "Bash(tools/agent-run.sh log:*)"
     ],
     "deny": [
