@@ -3,7 +3,7 @@
 
 import { Theme, Icons } from "@tvos/theme.slint";
 import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow } from "types.slint";
-import { Icon, Toast, DialogButton, VolumeBar, ActivityIndicator, Glyph, Wordmark } from "@tvos/components.slint";
+import { Icon, Toast, DialogButton, VolumeBar, ActivityIndicator, Lockup } from "@tvos/components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
 import { QuickSettingsPanel } from "quick.slint";
@@ -490,18 +490,11 @@ export component AppWindow inherits Window {
             opacity: root.screen == 0 ? 1 : 0;
             visible: self.opacity > 0;
             animate opacity { duration: Theme.screen-in; easing: Theme.ease; }
-            // The lockup: the glyph as tall as the wordmark, then the word.
-            HorizontalLayout {
-                alignment: center;
-                spacing: 36px;
-                VerticalLayout {
-                    alignment: center;
-                    Glyph { size: 88px; }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Wordmark { size: 64px; }
-                }
+            // The lockup: the stone, then the word.
+            Lockup {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 64px;
             }
         }
 

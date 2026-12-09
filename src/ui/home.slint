@@ -1,6 +1,6 @@
 import { Theme, Icons } from "@tvos/theme.slint";
 import { AppEntry, FeaturedItem, HomeRow } from "types.slint";
-import { Icon, IconButton, AppTile, FocusRing, Glyph, Wordmark } from "@tvos/components.slint";
+import { Icon, IconButton, AppTile, FocusRing, Lockup } from "@tvos/components.slint";
 
 // Watch, under the featured title: white when focused, as every button.
 component WatchButton {
@@ -216,20 +216,11 @@ export component HomeScreen {
         height: 64px;
 
         // The glyph and the wordmark, quiet, where the eye starts.
-        HorizontalLayout {
+        Lockup {
             x: 0;
-            width: self.preferred-width;
-            spacing: 14px;
-            Glyph {
-                y: (parent.height - self.height) / 2;
-                size: 30px;
-                color: Theme.text-2;
-            }
-            Wordmark {
-                y: (parent.height - self.height) / 2;
-                size: 18px;
-                color: Theme.text-2;
-            }
+            y: (parent.height - self.height) / 2;
+            size: 18px;
+            color: Theme.text-2;
         }
 
         HorizontalLayout {
