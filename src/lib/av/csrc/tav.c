@@ -199,6 +199,14 @@ struct tav {
     int64_t ass_sig;
     int ass_key[6]; /* geometry the renderer is set up for */
     char font[512];
+    /* The viewer's look for text subtitles (decision 0050): a factor on
+     * their size (0: as given), and for plain text (not authored ASS) a
+     * colour and a background (TAV_SUB_*). */
+    double style_scale;
+    uint32_t style_rgb;
+    int style_background;
+    /* The shown track is authored ASS/SSA: only the size is the viewer's. */
+    int sub_authored;
     struct ext_sub *ext;
     int next;
     /* For the information panel. */
@@ -2440,6 +2448,69 @@ void tav_set_subtitle_font(tav *t, const char *path) {
     snprintf(t->font, sizeof t->font, "%s", path ? path : "");
 }
 
+/* The viewer's look on the renderer, for the track shown. libass's style
+ * values are in a 288-line script's units, as FFmpeg's plain text headers
+ * are; its colours are 0xRRGGBBAA with AA the transparency. */
+static void apply_style(tav *t) {
+    if (!t->assr)
+        return;
+    ass_set_font_scale(t->assr, t->style_scale > 0 ? t->style_scale : 1.0);
+    if (t->sub_authored || !t->style_scale) {
+        ass_set_selective_style_override_enabled(t->assr, 0);
+    } else {
+        /* A whole style, as libass copies and reads it (its strings too),
+         * though only the colours and the border are taken. */
+        ASS_Style s;
+        memset(&s, 0, sizeof s);
+        s.Name = (char *)"Default";
+        s.FontName = (char *)"sans-serif";
+        s.FontSize = 16;
+        s.ScaleX = 1.0;
+        s.ScaleY = 1.0;
+        s.Alignment = 2;
+        s.Encoding = 1;
+        s.PrimaryColour = t->style_rgb << 8;
+        s.SecondaryColour = t->style_rgb << 8;
+        switch (t->style_background) {
+        case TAV_SUB_SHADOW:
+            s.BorderStyle = 1;
+            s.Outline = 0;
+            s.Shadow = 2;
+            s.OutlineColour = 0x000000ff;
+            s.BackColour = 0x00000060;
+            break;
+        case TAV_SUB_BOX_SEMI:
+        case TAV_SUB_BOX:
+            /* An opaque box drawn in the outline's colour, `Outline` around
+             * the text. */
+            s.BorderStyle = 3;
+            s.Outline = 3;
+            s.Shadow = 0;
+            s.OutlineColour = t->style_background == TAV_SUB_BOX ? 0x00000000 : 0x00000060;
+            s.BackColour = 0x000000ff;
+            break;
+        default:
+            s.BorderStyle = 1;
+            s.Outline = 1.5;
+            s.Shadow = 0;
+            s.OutlineColour = 0x00000000;
+            s.BackColour = 0x000000ff;
+            break;
+        }
+        ass_set_selective_style_override(t->assr, &s);
+        ass_set_selective_style_override_enabled(t->assr, ASS_OVERRIDE_BIT_COLORS | ASS_OVERRIDE_BIT_BORDER);
+    }
+    /* What was drawn is redrawn. */
+    t->ass_sig++;
+}
+
+void tav_set_subtitle_style(tav *t, double scale, uint32_t rgb, int background) {
+    t->style_scale = scale;
+    t->style_rgb = rgb & 0xffffff;
+    t->style_background = background;
+    apply_style(t);
+}
+
 void tav_set_stream_language(tav *t, int id, const char *lang) {
     for (unsigned i = 0; i < t->fmt->nb_streams; i++)
         if (t->fmt->streams[i]->id == id)
@@ -2584,6 +2655,8 @@ int tav_select_subtitle(tav *t, int id) {
             ass_process_codec_private(t->asst, x->header, x->header_size);
         for (int e = 0; e < x->nev; e++)
             ass_process_chunk(t->asst, x->ev[e].line, (int)strlen(x->ev[e].line), x->ev[e].start_ms, x->ev[e].dur_ms);
+        t->sub_authored = !strcmp(x->codec, "ass") || !strcmp(x->codec, "ssa");
+        apply_style(t);
         t->si = id;
         return 0;
     }
@@ -2614,6 +2687,8 @@ int tav_select_subtitle(tav *t, int id) {
         }
         if (c->subtitle_header)
             ass_process_codec_private(t->asst, (const char *)c->subtitle_header, c->subtitle_header_size);
+        t->sub_authored = c->codec_id == AV_CODEC_ID_ASS || c->codec_id == AV_CODEC_ID_SSA;
+        apply_style(t);
     }
     st->discard = AVDISCARD_DEFAULT;
     t->si = id;

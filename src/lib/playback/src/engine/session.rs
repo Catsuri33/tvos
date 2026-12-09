@@ -365,6 +365,9 @@ impl Session {
         if let Some(font) = subtitle_font() {
             media.set_subtitle_font(&font);
         }
+        // The viewer's look for text subtitles, as set when it opens
+        // (decision 0050).
+        media.set_subtitle_style(&subtitle_style(tvos_settings::Reader::new().get()));
         let tracks = media.tracks();
         // Subtitles start off, except forced ones (foreign-language parts)
         // in the language of the sound.
@@ -889,6 +892,22 @@ impl Drop for Session {
 pub(super) fn gpu_kernel_driver() -> String {
     let node = tvos_av::hw_device().unwrap_or_else(|| "/dev/dri/renderD128".into());
     tvos_display::gpu::node_driver(std::path::Path::new(&node))
+}
+
+/// The viewer's look for text subtitles, from the settings.
+pub(super) fn subtitle_style(s: &tvos_settings::Settings) -> tvos_av::SubtitleStyle {
+    use tvos_av::SubtitleBackground as B;
+    use tvos_settings::SubtitleBackground as S;
+    tvos_av::SubtitleStyle {
+        scale: s.subtitle_size.scale(),
+        rgb: s.subtitle_colour.rgb(),
+        background: match s.subtitle_background {
+            S::Outline => B::Outline,
+            S::Shadow => B::Shadow,
+            S::SemiTransparent => B::SemiTransparentBox,
+            S::Black => B::Box,
+        },
+    }
 }
 
 /// The font for text subtitles: the UI's (Inter), installed with the

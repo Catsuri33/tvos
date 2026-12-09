@@ -667,7 +667,28 @@ impl Settings {
             },
             CAT_ACCESSIBILITY => {
                 let mut rows = Rows::default();
+                // Subtitles (decision 0050); the sample shows above Size.
+                let s = self.store.get();
+                let (size, colour, background) = (
+                    s.subtitle_size.label(),
+                    s.subtitle_colour.label(),
+                    s.subtitle_background.label(),
+                );
+                let r = rows.push(RowId::Choice(ChoiceKind::SubtitleSize), "Size", size);
+                r.header = "SUBTITLES".into();
+                rows.push(
+                    RowId::Choice(ChoiceKind::SubtitleColour),
+                    "Text colour",
+                    colour,
+                );
+                let r = rows.push(
+                    RowId::Choice(ChoiceKind::SubtitleBackground),
+                    "Background",
+                    background,
+                );
+                r.description = "Text subtitles, from the next title you play. Picture subtitles (DVDs, Blu-rays) keep their own look.".into();
                 let r = rows.push(RowId::ReduceMotion, "Reduce motion", "");
+                r.header = "MOTION".into();
                 r.kind = kind::SWITCH;
                 r.on = self.store.get().reduce_motion;
                 r.description = "Crossfades only: no scaling or sliding.".into();

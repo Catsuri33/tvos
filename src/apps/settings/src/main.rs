@@ -39,7 +39,8 @@ use tvos_display::Mode;
 use tvos_ipc::*;
 use tvos_policy::DisplayPolicy;
 use tvos_settings::{
-    FrameRateMatching, HdrMode, KeyboardLayout, PowerButton, Store, SurroundMode, ToneMapping,
+    FrameRateMatching, HdrMode, KeyboardLayout, PowerButton, Store, SubtitleBackground,
+    SubtitleColour, SubtitleSize, SurroundMode, ToneMapping,
 };
 
 /// The Bluetooth scan's lease (btd stops it after two minutes) is renewed
@@ -759,6 +760,22 @@ impl Settings {
         }
         ui.set_detail_title(title.into());
         update_model(&self.m_rows, rows);
+        // The subtitles' sample, above their first row (Accessibility).
+        let s = self.store.get();
+        ui.set_preview_row(
+            ids.iter()
+                .position(|id| *id == RowId::Choice(ChoiceKind::SubtitleSize))
+                .map_or(-1, |i| i as i32),
+        );
+        ui.set_preview_scale(s.subtitle_size.scale());
+        let [r, g, b] = s.subtitle_colour.rgb();
+        ui.set_preview_colour(slint::Color::from_rgb_u8(r, g, b));
+        ui.set_preview_background(match s.subtitle_background {
+            SubtitleBackground::Outline => 0,
+            SubtitleBackground::Shadow => 1,
+            SubtitleBackground::SemiTransparent => 2,
+            SubtitleBackground::Black => 3,
+        });
         self.rows = ids;
         if self.nav.screen == Screen::Choice {
             self.sync_choice(&ui);

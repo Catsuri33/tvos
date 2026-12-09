@@ -12,7 +12,8 @@ place. In order, most used first:
 4. **Remotes & devices**: Bluetooth (switch, paired devices, pairing),
    every input device read and its profile, the remote and controller
    maps, Keyboard layout last.
-5. **Accessibility**: Reduce motion.
+5. **Accessibility**: Subtitles (size, colour, background; decision 0050),
+   Reduce motion.
 6. **System**: About, Clock (Time zone), Standby (Screen saver), Power (Power button, Restart,
    Power off), then Advanced, a page for what hardly anyone changes (Time
    server, decision 0035). Power button: Sleep (default), Power off or Show

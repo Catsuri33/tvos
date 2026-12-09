@@ -224,6 +224,11 @@ int tav_remove_subtitle(tav *t, int id);
 int tav_no_timestamps(tav *t);
 /* Font for text subtitles that name none the file carries. */
 void tav_set_subtitle_font(tav *t, const char *path);
+/* The viewer's look for text subtitles (decision 0050): `scale` on their
+ * size, authored ASS included; for plain text (SRT, WebVTT, ...) the text's
+ * colour (0xRRGGBB) and what is behind it. Picture subtitles keep theirs. */
+enum { TAV_SUB_OUTLINE, TAV_SUB_SHADOW, TAV_SUB_BOX_SEMI, TAV_SUB_BOX };
+void tav_set_subtitle_style(tav *t, double scale, uint32_t rgb, int background);
 /* What the source knows that the container doesn't say (a disc's
  * playlist or IFO), right after opening. The stream whose AVStream.id is
  * `id` (an MPEG-TS PID, an MPEG-PS sub-stream) is in language `lang`. */

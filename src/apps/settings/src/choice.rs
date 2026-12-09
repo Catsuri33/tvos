@@ -18,6 +18,10 @@ pub(super) enum ChoiceKind {
     AudioOutput,
     ScreenSaver,
     PowerButton,
+    /// The look of text subtitles (decision 0050).
+    SubtitleSize,
+    SubtitleColour,
+    SubtitleBackground,
     KeyboardLayout,
     Resolution,
     RefreshRate,
@@ -44,6 +48,9 @@ pub(super) enum ChoiceValue {
     AudioOutput(Option<usize>),
     ScreenSaver(u32),
     PowerButton(PowerButton),
+    SubtitleSize(SubtitleSize),
+    SubtitleColour(SubtitleColour),
+    SubtitleBackground(SubtitleBackground),
     KeyboardLayout(KeyboardLayout),
     /// The UI mode: the settings to save (None = Auto) and the TV's mode
     /// they give.
@@ -466,6 +473,38 @@ impl Settings {
                     })
                     .collect(),
             ),
+            ChoiceKind::SubtitleSize => (
+                "Subtitle size",
+                "For text subtitles, styled ones included, from the next title you play.",
+                SubtitleSize::ALL
+                    .into_iter()
+                    .map(|v| opt(v.label(), String::new(), None, ChoiceValue::SubtitleSize(v)))
+                    .collect(),
+            ),
+            ChoiceKind::SubtitleColour => (
+                "Subtitle colour",
+                "For plain text subtitles, from the next title you play. Styled subtitles keep their own colours.",
+                SubtitleColour::ALL
+                    .into_iter()
+                    .map(|v| opt(v.label(), String::new(), None, ChoiceValue::SubtitleColour(v)))
+                    .collect(),
+            ),
+            ChoiceKind::SubtitleBackground => (
+                "Subtitle background",
+                "What is behind plain text subtitles, to read them over any picture. From the next title you play.",
+                SubtitleBackground::ALL
+                    .into_iter()
+                    .map(|v| {
+                        let description = match v {
+                            SubtitleBackground::Outline => "A thin black edge around the letters.",
+                            SubtitleBackground::Shadow => "A soft shadow under the letters.",
+                            SubtitleBackground::SemiTransparent => "A dark box; the picture shows through.",
+                            SubtitleBackground::Black => "Easiest to read; covers more of the picture.",
+                        };
+                        opt(v.label(), description.into(), None, ChoiceValue::SubtitleBackground(v))
+                    })
+                    .collect(),
+            ),
             ChoiceKind::KeyboardLayout => (
                 "Keyboard layout",
                 "Layout for physical USB and Bluetooth keyboards.",
@@ -524,6 +563,11 @@ impl Settings {
             )),
             ChoiceKind::ScreenSaver => Some(ChoiceValue::ScreenSaver(s.screen_saver_minutes)),
             ChoiceKind::PowerButton => Some(ChoiceValue::PowerButton(s.power_button)),
+            ChoiceKind::SubtitleSize => Some(ChoiceValue::SubtitleSize(s.subtitle_size)),
+            ChoiceKind::SubtitleColour => Some(ChoiceValue::SubtitleColour(s.subtitle_colour)),
+            ChoiceKind::SubtitleBackground => {
+                Some(ChoiceValue::SubtitleBackground(s.subtitle_background))
+            }
             ChoiceKind::KeyboardLayout => Some(ChoiceValue::KeyboardLayout(s.keyboard_layout)),
             ChoiceKind::Resolution
             | ChoiceKind::RefreshRate
@@ -622,6 +666,11 @@ impl Settings {
             ChoiceValue::AudioOutput(dev) => self.set_audio_output(dev),
             ChoiceValue::ScreenSaver(v) => self.store.update(move |s| s.screen_saver_minutes = v),
             ChoiceValue::PowerButton(v) => self.store.update(move |s| s.power_button = v),
+            ChoiceValue::SubtitleSize(v) => self.store.update(move |s| s.subtitle_size = v),
+            ChoiceValue::SubtitleColour(v) => self.store.update(move |s| s.subtitle_colour = v),
+            ChoiceValue::SubtitleBackground(v) => {
+                self.store.update(move |s| s.subtitle_background = v)
+            }
             ChoiceValue::KeyboardLayout(v) => self.store.update(move |s| s.keyboard_layout = v),
             ChoiceValue::UiMode { size, hz, .. } => {
                 if i != page.current {
