@@ -99,7 +99,7 @@ pub struct DisplayInfo {
     /// The driver can send HDR metadata to the TV (`HDR_OUTPUT_METADATA`).
     pub hdr_metadata: bool,
     /// Video can go on a display plane under a UI plane (atomic API, a
-    /// primary plane that takes YCbCr, an overlay above it).
+    /// plane that takes YCbCr, one taking ARGB8888 above it).
     pub video_planes: bool,
 }
 

@@ -2,9 +2,9 @@
 //!
 //! The player's frames, decoded on the GPU, are shown as they are: each
 //! decoder surface, a DMA-BUF, becomes a framebuffer once, and goes on the
-//! video plane (the primary plane, the bottom one), which scales it and
-//! converts it from YCbCr. The UI goes on an overlay plane above it, with
-//! its own alpha. One atomic commit per refresh changes both together.
+//! video plane (the primary plane when it takes YCbCr, else an overlay:
+//! decision 0044), which scales it and converts it from YCbCr. The UI goes
+//! on a plane above it, with its own alpha. One atomic commit per refresh changes both together.
 //! Nothing of the picture passes through the CPU.
 
 use super::{enum_value, find_prop, prop_value, Card};
@@ -69,19 +69,133 @@ impl PlaneProps {
     }
 }
 
-/// The two planes video playback uses on our CRTC.
+/// The planes video playback uses on our CRTC.
 pub(super) struct Planes {
+    /// The primary plane: the UI alone outside playback.
+    primary: plane::Handle,
+    pp: PlaneProps,
     pub(super) video: plane::Handle,
     vp: PlaneProps,
     pub(super) ui: plane::Handle,
     up: PlaneProps,
-    /// Formats the video plane takes.
-    pub(super) formats: Vec<u32>,
+    /// The zpos of the video and UI planes, when they must be set to put
+    /// the UI above (both mutable).
+    zpos: Option<(property::Handle, u64, property::Handle, u64)>,
 }
 
-/// The planes for video and UI on `crtc`: the primary plane if it takes
-/// YCbCr (NV12), and an overlay plane above it that takes ARGB8888. Needs
-/// the atomic API (asked for here). None if the driver has no such pair.
+/// What the choice needs to know of a plane.
+#[derive(Debug, Clone)]
+struct PlaneDesc {
+    primary: bool,
+    overlay: bool,
+    formats: Vec<u32>,
+    /// zpos: its value, whether it can be set, and its range.
+    zpos: Option<Zpos>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Zpos {
+    value: u64,
+    mutable: bool,
+    range: (u64, u64),
+}
+
+/// The chosen planes, as indexes of the list: video, UI, and the zpos to
+/// set on each if the UI is only above once they are set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Choice {
+    video: usize,
+    ui: usize,
+    zpos: Option<(u64, u64)>,
+}
+
+/// `upper` is drawn above `lower` as they are. Without zpos, the primary
+/// plane is the bottom one; two overlays without zpos are taken as stacked
+/// in the right order (the atomic test says otherwise).
+fn above(upper: &PlaneDesc, lower: &PlaneDesc) -> bool {
+    match (upper.zpos, lower.zpos) {
+        (Some(u), Some(l)) => u.value > l.value,
+        _ if upper.primary => false,
+        _ => true,
+    }
+}
+
+/// Video on a plane taking YCbCr (NV12), the UI on one taking ARGB8888 above
+/// it. The video plane is the primary when it can be (the UI then needs one
+/// overlay), else the lowest overlay that can; the UI plane the lowest one
+/// above it, or one whose zpos can be set so.
+fn choose(planes: &[PlaneDesc]) -> Option<Choice> {
+    let z = |p: &PlaneDesc| p.zpos.map_or(0, |z| z.value);
+    let mut video: Vec<usize> = (0..planes.len())
+        .filter(|&i| (planes[i].primary || planes[i].overlay) && planes[i].formats.contains(&NV12))
+        .collect();
+    video.sort_by_key(|&i| (!planes[i].primary, z(&planes[i]), i));
+    let mut ui: Vec<usize> = (0..planes.len())
+        .filter(|&i| {
+            (planes[i].primary || planes[i].overlay) && planes[i].formats.contains(&ARGB8888)
+        })
+        .collect();
+    ui.sort_by_key(|&i| (z(&planes[i]), i));
+    for &v in &video {
+        let vd = &planes[v];
+        for &u in ui.iter().filter(|&&u| u != v) {
+            let ud = &planes[u];
+            if above(ud, vd) {
+                return Some(Choice {
+                    video: v,
+                    ui: u,
+                    zpos: None,
+                });
+            }
+        }
+        // None is above as things are: one whose zpos can be set.
+        for &u in ui.iter().filter(|&&u| u != v) {
+            if let (Some(vz), Some(uz)) = (vd.zpos, planes[u].zpos) {
+                if !(vz.mutable && uz.mutable) {
+                    continue;
+                }
+                let vset = vz.range.0;
+                let uset = (vset + 1).max(uz.range.0);
+                if uset <= uz.range.1 {
+                    return Some(Choice {
+                        video: v,
+                        ui: u,
+                        zpos: Some((vset, uset)),
+                    });
+                }
+            }
+        }
+    }
+    None
+}
+
+fn describe(card: &Card, h: plane::Handle, info: &plane::Info) -> PlaneDesc {
+    let kind = |name: &str| {
+        let v = prop_value(card, h, "type");
+        v.is_some() && v == enum_value(card, h, "type", name)
+    };
+    let zpos = find_prop(card, h, "zpos").and_then(|p| {
+        let i = card.get_property(p).ok()?;
+        let range = match i.value_type() {
+            property::ValueType::UnsignedRange(a, b) => (*a, *b),
+            _ => (0, u64::MAX),
+        };
+        Some(Zpos {
+            value: prop_value(card, h, "zpos")?,
+            mutable: i.mutable(),
+            range,
+        })
+    });
+    PlaneDesc {
+        primary: kind("Primary"),
+        overlay: kind("Overlay"),
+        formats: info.formats().to_vec(),
+        zpos,
+    }
+}
+
+/// The planes for video and UI on `crtc` (see `choose`). Needs the atomic
+/// API (asked for here). None if the driver has no such pair.
 pub(super) fn find(card: &Card, crtc: crtc::Handle) -> Option<Planes> {
     use drm::ClientCapability;
     use drm::Device;
@@ -90,42 +204,48 @@ pub(super) fn find(card: &Card, crtc: crtc::Handle) -> Option<Planes> {
         return None;
     }
     let res = card.resource_handles().ok()?;
-    let ours: Vec<(plane::Handle, plane::Info)> = card
+    let ours: Vec<(plane::Handle, PlaneDesc)> = card
         .plane_handles()
         .ok()?
         .into_iter()
         .filter_map(|h| card.get_plane(h).ok().map(|i| (h, i)))
         .filter(|(_, i)| res.filter_crtcs(i.possible_crtcs()).contains(&crtc))
+        .map(|(h, i)| (h, describe(card, h, &i)))
         .collect();
-    let kind = |h: plane::Handle, name: &str| {
-        let v = prop_value(card, h, "type");
-        v.is_some() && v == enum_value(card, h, "type", name)
+    let descs: Vec<PlaneDesc> = ours.iter().map(|(_, d)| d.clone()).collect();
+    let primary = ours.iter().find(|(_, d)| d.primary)?.0;
+    let Some(c) = choose(&descs) else {
+        log::info!(
+            "display: no plane for YCbCr video under one for the UI ({} planes): video is composed",
+            ours.len()
+        );
+        return None;
     };
-    let zpos = |h: plane::Handle| prop_value(card, h, "zpos");
-    let (video, vinfo) = ours
-        .iter()
-        .find(|(h, i)| kind(*h, "Primary") && i.formats().contains(&NV12))?;
-    let vz = zpos(*video);
-    let (ui, _) = ours
-        .iter()
-        .filter(|(h, i)| kind(*h, "Overlay") && i.formats().contains(&ARGB8888))
-        .filter(|(h, _)| match (vz, zpos(*h)) {
-            (Some(v), Some(u)) => u > v,
-            _ => true,
-        })
-        .min_by_key(|(h, _)| zpos(*h).unwrap_or(0))?;
+    let (video, ui) = (ours[c.video].0, ours[c.ui].0);
+    let zpos = match c.zpos {
+        Some((v, u)) => Some((
+            find_prop(card, video, "zpos")?,
+            v,
+            find_prop(card, ui, "zpos")?,
+            u,
+        )),
+        None => None,
+    };
     let planes = Planes {
-        video: *video,
-        vp: PlaneProps::read(card, *video)?,
-        ui: *ui,
-        up: PlaneProps::read(card, *ui)?,
-        formats: vinfo.formats().to_vec(),
+        primary,
+        pp: PlaneProps::read(card, primary)?,
+        video,
+        vp: PlaneProps::read(card, video)?,
+        ui,
+        up: PlaneProps::read(card, ui)?,
+        zpos,
     };
     log::info!(
-        "display: video plane {} ({} formats), UI plane {} above it",
-        u32::from(planes.video),
-        planes.formats.len(),
-        u32::from(planes.ui)
+        "display: video plane {}{}, UI plane {} above it{}",
+        u32::from(video),
+        if video == primary { " (primary)" } else { "" },
+        u32::from(ui),
+        if zpos.is_some() { " (zpos set)" } else { "" }
     );
     Some(planes)
 }
@@ -281,7 +401,7 @@ fn set_plane(req: &mut AtomicModeReq, p: plane::Handle, pp: &PlaneProps, on: Opt
 
 impl Planes {
     /// A commit showing `video` with the UI framebuffer `ui` (full screen,
-    /// `size`) over it, or no UI.
+    /// `size`) over it, or no UI. The primary plane, if neither, is off.
     pub(super) fn request(
         &self,
         crtc: crtc::Handle,
@@ -290,6 +410,9 @@ impl Planes {
         ui: Option<framebuffer::Handle>,
     ) -> AtomicModeReq {
         let mut req = AtomicModeReq::new();
+        if self.primary != self.video && self.primary != self.ui {
+            set_plane(&mut req, self.primary, &self.pp, None);
+        }
         set_plane(
             &mut req,
             self.video,
@@ -306,6 +429,10 @@ impl Planes {
                 req.add_raw_property(self.video.into(), *h, v);
             }
         }
+        if let Some((vh, v, uh, u)) = self.zpos {
+            req.add_raw_property(self.video.into(), vh, v);
+            req.add_raw_property(self.ui.into(), uh, u);
+        }
         let full = [0, 0, size.0, size.1];
         set_plane(
             &mut req,
@@ -316,8 +443,8 @@ impl Planes {
         req
     }
 
-    /// A commit putting the UI back on the video plane alone (`fb`, full
-    /// screen), the UI plane off: how the screen is outside playback.
+    /// A commit putting the UI back on the primary plane alone (`fb`, full
+    /// screen), the others off: how the screen is outside playback.
     pub(super) fn request_ui_only(
         &self,
         crtc: crtc::Handle,
@@ -328,11 +455,123 @@ impl Planes {
         let full = [0, 0, size.0, size.1];
         set_plane(
             &mut req,
-            self.video,
-            &self.vp,
+            self.primary,
+            &self.pp,
             Some((fb, crtc, full, (0, 0, size.0, size.1))),
         );
-        set_plane(&mut req, self.ui, &self.up, None);
+        for (p, pp) in [(self.video, &self.vp), (self.ui, &self.up)] {
+            if p != self.primary {
+                set_plane(&mut req, p, pp, None);
+            }
+        }
         req
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
+
+    fn plane(primary: bool, formats: &[u32], zpos: Option<(u64, bool)>) -> PlaneDesc {
+        PlaneDesc {
+            primary,
+            overlay: !primary,
+            formats: formats.to_vec(),
+            zpos: zpos.map(|(value, mutable)| Zpos {
+                value,
+                mutable,
+                range: (0, 7),
+            }),
+        }
+    }
+
+    #[test]
+    fn nv12_on_the_primary_goes_under_an_overlay() {
+        // Intel: every plane takes NV12; video on the primary.
+        let planes = [
+            plane(true, &[XRGB8888, ARGB8888, NV12], Some((0, false))),
+            plane(false, &[XRGB8888, ARGB8888, NV12], Some((1, false))),
+            plane(false, &[XRGB8888, ARGB8888, NV12], Some((2, false))),
+        ];
+        assert_eq!(
+            choose(&planes),
+            Some(Choice {
+                video: 0,
+                ui: 1,
+                zpos: None
+            })
+        );
+    }
+
+    #[test]
+    fn nv12_on_an_overlay_only_with_another_overlay_above() {
+        let planes = [
+            plane(true, &[XRGB8888, ARGB8888], Some((0, false))),
+            plane(false, &[ARGB8888, NV12], Some((1, false))),
+            plane(false, &[ARGB8888], Some((2, false))),
+        ];
+        assert_eq!(
+            choose(&planes),
+            Some(Choice {
+                video: 1,
+                ui: 2,
+                zpos: None
+            })
+        );
+    }
+
+    #[test]
+    fn nv12_on_the_only_overlay_above_the_primary_is_no_use() {
+        // AMD-like: the UI can't go under the video.
+        let planes = [
+            plane(true, &[XRGB8888, ARGB8888], Some((2, false))),
+            plane(false, &[ARGB8888, NV12], Some((3, false))),
+        ];
+        assert_eq!(choose(&planes), None);
+    }
+
+    #[test]
+    fn a_mutable_zpos_puts_the_ui_above_the_video() {
+        let planes = [
+            plane(true, &[XRGB8888, ARGB8888], Some((0, true))),
+            plane(false, &[ARGB8888, NV12], Some((1, true))),
+        ];
+        assert_eq!(
+            choose(&planes),
+            Some(Choice {
+                video: 1,
+                ui: 0,
+                zpos: Some((0, 1))
+            })
+        );
+    }
+
+    #[test]
+    fn without_zpos_the_primary_is_the_bottom() {
+        let planes = [
+            plane(true, &[XRGB8888, ARGB8888, NV12], None),
+            plane(false, &[ARGB8888], None),
+        ];
+        assert_eq!(
+            choose(&planes),
+            Some(Choice {
+                video: 0,
+                ui: 1,
+                zpos: None
+            })
+        );
+        let planes = [plane(true, &[ARGB8888], None), plane(false, &[NV12], None)];
+        assert_eq!(choose(&planes), None, "the primary can't be above");
+    }
+
+    #[test]
+    fn no_plane_takes_ycbcr() {
+        let planes = [
+            plane(true, &[XRGB8888, ARGB8888], Some((0, false))),
+            plane(false, &[ARGB8888], Some((1, false))),
+        ];
+        assert_eq!(choose(&planes), None);
     }
 }
