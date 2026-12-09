@@ -102,7 +102,7 @@ jobs:
         if: steps.exact.outputs.cache-hit != 'true'
         run: |
           set -eu
-          for board in intel amd rpi4 rpi5 qemu; do
+          for board in intel amd nvidia rpi4 rpi5 qemu; do
             tools/configure.sh "$board"
             make -C "output/$board" source
           done
@@ -140,7 +140,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [intel, amd, rpi4, rpi5, qemu]
+        board: [intel, amd, nvidia, rpi4, rpi5, qemu]
     env:
       BR2_DL_DIR: ${{ github.workspace }}/dl
       BR2_CCACHE_DIR: ${{ github.workspace }}/ccache
@@ -236,6 +236,12 @@ jobs:
           else
             name="tvos-$tag-$board.img.xz"
             xz -T0 -9 -c "$images/disk.img" > "dist/$name"
+          fi
+          if [ "$board" = nvidia ]; then
+            # NVIDIA's licence goes to everyone who gets its libraries
+            # (decision 0046): next to the image, as in it.
+            cp output/nvidia/target/usr/share/licenses/nvidia-gpu/LICENSE \
+              "dist/tvos-$tag-nvidia-NVIDIA-LICENSE.txt"
           fi
           (cd dist && sha256sum "$name" > "$name.sha256")
           ls -lh dist
