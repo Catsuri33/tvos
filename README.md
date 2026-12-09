@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="brand/wordmark-chalk.svg">
-  <img src="brand/wordmark.svg" width="280" alt="Matte">
+  <source media="(prefers-color-scheme: dark)" srcset="brand/lockup-chalk.svg">
+  <img src="brand/lockup.svg" width="340" alt="Matte">
 </picture>
 
 **A small Linux operating system that turns a mini PC into a TV box, and decides for itself what every part of it does.**
