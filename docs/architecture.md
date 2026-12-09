@@ -66,7 +66,8 @@ settings we control; own the code wherever policy lives.
 3. `tvos-init` starts the shell before anything else.
 4. The shell keeps the firmware's display mode if `display-modes.toml`
    accepts it (no blanking), draws the splash as its first frame, then fades
-   into Home after 1.2 s.
+   into Home after 1.2 s. A box never set up shows setup first: Settings,
+   a step at a time, Home kept away until it is done (decision 0045).
 5. Panics are drawn by the kernel's DRM panic handler instead of a frozen
    frame.
 

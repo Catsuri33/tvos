@@ -33,6 +33,7 @@ mod keyboard_view;
 mod live_view;
 mod player;
 mod preview;
+mod setup;
 mod stats;
 mod system;
 mod tracks;
@@ -137,6 +138,8 @@ pub struct Shell {
     /// Home went down then: released soon, it goes Home; held, quick
     /// settings open (decision 0025).
     home_held_since: Option<Instant>,
+    /// The first setup, shown before Home (decision 0045).
+    setup: setup::SetupGate,
     /// The app whose options are open.
     app_menu: Option<String>,
     /// A tile is being moved along Home's row.
@@ -298,6 +301,7 @@ impl Shell {
             ok_held_since: None,
             home_held_since: None,
             app_menu: None,
+            setup: Default::default(),
             home_move: None,
             input_devices: None,
             player: PlayerView::default(),
@@ -447,8 +451,25 @@ impl Shell {
         self.host.set_vrr(on)
     }
 
+    /// Another process (Settings) may have changed settings.toml: read it
+    /// again.
+    pub(super) fn settings_file_changed(&mut self) {
+        let zone = self.store.get().time_zone.clone();
+        if !self.store.refresh() {
+            return;
+        }
+        if self.store.get().time_zone != zone {
+            tvos_settings::zones::apply(self.store.get().time_zone.as_deref());
+            // Their times too.
+            self.notifications_shown = None;
+        }
+        self.home_changed();
+        self.setup_check();
+    }
+
     pub fn splash_done(&mut self) {
         self.nav.splash_done();
+        self.setup_check();
         self.sync();
     }
 
@@ -896,19 +917,7 @@ impl Shell {
                 self.app_exited(generation, ok, how)
             }
             Update::AppsInstalled => self.apps_reload(),
-            Update::SettingsFile => {
-                // Another process (Settings) changed them.
-                let zone = self.store.get().time_zone.clone();
-                if !self.store.refresh() {
-                    return;
-                }
-                if self.store.get().time_zone != zone {
-                    tvos_settings::zones::apply(self.store.get().time_zone.as_deref());
-                    // Their times too.
-                    self.notifications_shown = None;
-                }
-                self.home_changed();
-            }
+            Update::SettingsFile => self.settings_file_changed(),
             Update::Dev(ev) => match ev {
                 DevEvent::Connected { name, .. } => self.flash(format!("{name} connected"), 0),
                 DevEvent::Removed { .. } | DevEvent::Ejected { error: None, .. } => {}

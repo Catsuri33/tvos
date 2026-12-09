@@ -91,6 +91,8 @@ impl Settings {
             if used.is_none() {
                 r.value = "In use".into();
                 r.tone = tone::SUCCESS;
+                // Nothing to open: no chevron.
+                r.kind = kind::INFO;
             }
             let mut regions: Vec<&str> = all.iter().map(|z| z.region()).collect();
             regions.dedup();
@@ -238,6 +240,12 @@ impl Settings {
     /// Remotes & devices, after Bluetooth: every input device read with
     /// the profile it uses, the profiles, and the keyboard layout.
     pub(super) fn input_rows(&self, rows: &mut Rows) {
+        self.input_device_rows(rows);
+        self.input_map_rows(rows);
+    }
+
+    /// Every remote, keyboard and controller read, and the TV's remote.
+    pub(super) fn input_device_rows(&self, rows: &mut Rows) {
         use tvos_input::{Bus, DeviceKind};
         let layout = self.keyboard_layout().label();
 
@@ -289,7 +297,11 @@ impl Settings {
                 }
             }
         }
+    }
 
+    /// What their buttons do, and the keyboard layout.
+    pub(super) fn input_map_rows(&self, rows: &mut Rows) {
+        let layout = self.keyboard_layout().label();
         let r = rows.info("Remotes", "Remote buttons");
         r.header = "BUTTONS".into();
         r.description = "Navigation and media buttons, from policy/keymaps/evdev.toml. USB remotes work as soon as they're plugged in.".into();

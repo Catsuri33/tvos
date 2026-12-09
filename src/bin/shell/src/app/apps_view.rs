@@ -484,6 +484,9 @@ impl Shell {
         self.nav.back_to_app(self.apps.running.len());
         self.nav.close_app();
         self.after_apps_changed();
+        // Setup said it was done, or it goes again.
+        self.settings_file_changed();
+        self.setup_check();
     }
 
     /// The app on top changed: show its last frame.
@@ -533,6 +536,8 @@ impl Shell {
             log::info!("apps: {name} exited by itself");
         }
         self.after_apps_changed();
+        self.settings_file_changed();
+        self.setup_check();
     }
 
     /// A frame from an app.

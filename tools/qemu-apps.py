@@ -122,6 +122,10 @@ try:
     passes = len(re.findall(r"^PASS ", text, re.M))
     check("escape: 0 failures" in text, f"escape probes: all {passes} pass in the real sandbox")
 
+    # A new data partition opens setup (decision 0045); qemu-smoke.py
+    # goes through it, here it is marked done and Home comes back.
+    ok, at = sh("echo 'setup_version = 1' >> /data/settings.toml; echo 'set''up-done'", "setup-done", 10)
+    check(ok and wait_for("setup: done", 5, at), "setup marked done from the shell")
     # 4. The shell follows appd's changes: no restart.
     check("apps: dev.tvos.ocihello changed (appd)" in serial_text(), "the shell saw the install (appd's Changes)")
     time.sleep(1)

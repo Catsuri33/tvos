@@ -4,6 +4,16 @@ use super::*;
 
 impl Settings {
     pub(crate) fn net_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
+        self.net_rows_with(ui, true)
+    }
+
+    /// The Network page; without `with_ethernet`, Wi-Fi only (setup: the
+    /// cable needs nothing, Continue says it is connected).
+    pub(crate) fn net_rows_with(
+        &self,
+        ui: &SettingsWindow,
+        with_ethernet: bool,
+    ) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
         let Some(net) = &self.net else {
             let r = rows.info("Network service", "Not running");
@@ -158,7 +168,8 @@ impl Settings {
         }
 
         // Ethernet: each port's status, and its connection under it.
-        for (n, iface) in ethernet.iter().enumerate() {
+        let shown = if with_ethernet { &ethernet[..] } else { &[] };
+        for (n, iface) in shown.iter().enumerate() {
             let (status, t) = match iface.state {
                 LinkState::Connected => (
                     format!(

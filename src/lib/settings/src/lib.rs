@@ -341,6 +341,12 @@ pub struct Settings {
     /// Apps the viewer removed from Home (ids): only in All apps.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub home_hidden: Vec<String>,
+    /// The first setup's steps the viewer went through (decision 0045):
+    /// below [`SETUP_VERSION`], the shell shows setup before Home. A box
+    /// with no settings file has none; a file written before this key
+    /// existed is a box already in use (1).
+    #[serde(default = "setup_before_the_key")]
+    pub setup_version: u32,
     /// Keys this build doesn't know (written by a newer one, before a
     /// rollback): kept as they are and written back, never a reason to
     /// throw the file away.
@@ -378,12 +384,28 @@ impl Default for Settings {
             bt_profiles_off: Default::default(),
             home_order: Vec::new(),
             home_hidden: Vec::new(),
+            setup_version: 0,
             unknown: toml::Table::new(),
         }
     }
 }
 
+/// The first setup's version: raised when a step is added that boxes
+/// already set up should go through too (decision 0045).
+pub const SETUP_VERSION: u32 = 1;
+
+/// A settings file without `setup_version` was written before setup
+/// existed: by a box in use, set up already.
+fn setup_before_the_key() -> u32 {
+    1
+}
+
 impl Settings {
+    /// Whether the first setup is done (the shell shows Home).
+    pub fn setup_done(&self) -> bool {
+        self.setup_version >= SETUP_VERSION
+    }
+
     /// A device's settings: what is saved for it, else the defaults for a
     /// device never seen before.
     pub fn audio_device(&self, id: &str) -> AudioDevice {
@@ -774,6 +796,22 @@ mod tests {
         let d = std::env::temp_dir().join(format!("tvos-settings-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d.join("settings.toml")
+    }
+
+    #[test]
+    fn setup_shows_on_a_new_box_only() {
+        // No file: a new box, setup comes first.
+        let path = tmp("setup-new");
+        let mut store = Store::open_at(path.clone());
+        assert!(!store.get().setup_done());
+        // Something else saved before setup ended: still not done.
+        store.update(|s| s.reduce_motion = true).unwrap();
+        assert!(!Store::open_at(path.clone()).get().setup_done());
+        store.update(|s| s.setup_version = SETUP_VERSION).unwrap();
+        assert!(Store::open_at(path).get().setup_done());
+        // A file from before setup existed: a box in use.
+        let old: Settings = toml::from_str("reduce_motion = true\n").unwrap();
+        assert!(old.setup_done());
     }
 
     #[test]

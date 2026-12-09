@@ -4,7 +4,9 @@
 Checks, in order:
   1. tvos-init starts and the shell puts its first frame on screen; netd
      gets an address over DHCP (QEMU user networking: 10.0.2.15) and the
-     time from a server here (the box starts in 2001),
+     time from a server here (the box starts in 2001); the data partition
+     is new, so setup comes before Home: Home does nothing there, the
+     steps are gone through with OK and setup ends on Home,
   2. Settings > Display: Resolution and Refresh rate switch the output
      (720p and 640x480 tried and not kept, 50 Hz kept, a change left
      unanswered goes back by itself), Match content frame rate set to Off,
@@ -370,6 +372,46 @@ try:
     time.sleep(1.5)
     check(wait_for("eth0: 10.0.2.15", 20), "netd configured eth0 over DHCP")
     check(wait_re(r"clock: set by 10\.0\.2\.2:11123, it was \d{9} s off", 15), "the clock, in 2001, was set from the network")
+    time.sleep(1)
+    # A new box: setup (decision 0045) instead of Home, Home held away.
+    check(wait_for("setup: starting (try 1)", 5), "a new box opens setup before Home")
+    check(wait_for("apps: tvos.settings drew its first frame", 15), "setup drew")
+    time.sleep(0.6)
+    q.shot("02s-setup-welcome")
+    # Home does nothing here: were Home on screen, the OKs below would
+    # open apps and setup would never end.
+    at = mark()
+    q.key("home")
+    time.sleep(0.5)
+    # Start, then Continue (eth0 is up); the time zone step starts on the
+    # regions: up to Continue, no zone chosen (Settings > System does it
+    # below). Every other step starts on Continue.
+    q.key("ret")
+    time.sleep(0.4)
+    # The keyboard layout comes first when QEMU's keyboard counts as one:
+    # Continue (US).
+    if wait_for("setup: step Keyboard", 1, at):
+        q.shot("02k-setup-keyboard")
+        q.key("ret")
+        time.sleep(0.4)
+    check(wait_for("setup: step Network", 3, at), "setup asks for the network")
+    # On Ethernet (eth0 is up, Wi-Fi not joined), setup switches Wi-Fi off;
+    # the switch, under Continue, turns it on again (the Wi-Fi checks below
+    # need it), then Continue.
+    check(wait_for("setup: on Ethernet, Wi-Fi off", 5, at), "on Ethernet, setup switched Wi-Fi off")
+    q.shot("02t-setup-network")
+    q.key("down", "ret")
+    time.sleep(0.4)
+    q.shot("02u-setup-wifi-on")
+    q.key("up", "ret")
+    # Time zone: focus on the regions, up to Continue, none chosen.
+    q.key("up", "up", "ret")
+    for _ in range(6):
+        if "setup: done" in serial_text()[at:]:
+            break
+        time.sleep(0.4)
+        q.key("ret")
+    check(wait_for("setup: done", 5, at), "setup went through to the end")
     time.sleep(1)
     q.shot("02-home")
 
@@ -1008,6 +1050,7 @@ try:
     check(wait_for("display: Virtual-1 1080p 50 Hz", 30), "next boot starts at 50 Hz")
     check(wait_for("wlan0: 192.168.77.10", 40), "next boot rejoins the saved Wi-Fi network by itself")
     check(wait_re(r"vpn: [0-9a-f]{8} connected", 40), "next boot connects the VPN by itself")
+    check("setup: starting" not in serial_text(), "next boot goes to Home, setup done")
 finally:
     qemu.kill()
     qemu.wait()

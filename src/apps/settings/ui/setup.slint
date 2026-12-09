@@ -1,0 +1,137 @@
+// The first setup (decision 0045): one question per screen. On the left
+// the step's icon, its question and what it is for; on the right the
+// choices, focus always in them; the progress under the text.
+
+import { Theme } from "@tvos/theme.slint";
+import { SettingRow } from "@tvos/types.slint";
+import { Icon, ListRow, SectionHeader } from "@tvos/components.slint";
+
+export component SetupScreen {
+    in property <bool> active;
+    in property <string> icon;
+    in property <string> title;
+    in property <string> intro;
+    in property <[SettingRow]> rows;
+    in property <int> row-index;
+    // Step `step` (from 0) of `steps`.
+    in property <int> steps;
+    in property <int> step;
+    // Bottom of the focused row in the list, reported by the row itself.
+    property <length> focus-bottom;
+    width: 1920px;
+    height: 1080px;
+
+    // A light from the upper left, over the ground.
+    Rectangle {
+        background: @radial-gradient(circle, #1B2633 0%, Theme.ground 70%);
+        width: 2400px;
+        height: 2400px;
+        x: -900px;
+        y: -1100px;
+    }
+
+    // The question
+    VerticalLayout {
+        x: Theme.margin-x + 48px;
+        y: 0;
+        width: 680px;
+        height: root.height;
+        alignment: center;
+        spacing: 28px;
+        Rectangle {
+            width: 112px;
+            height: 112px;
+            border-radius: 56px;
+            background: Theme.surface-2;
+            Icon {
+                data: root.icon;
+                size: 56px;
+                color: Theme.accent;
+            }
+        }
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: 64px;
+            font-weight: 600;
+            letter-spacing: -0.5px;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.intro;
+            visible: root.intro != "";
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 28px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 12px;
+            padding-top: 20px;
+            for i in root.steps: Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: i == root.step ? 36px : 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: i <= root.step ? Theme.accent : Theme.surface-3;
+                animate width { duration: Theme.focus-move; easing: Theme.ease; }
+            }
+        }
+    }
+
+    // The choices
+    list := Rectangle {
+        x: 880px;
+        y: 0;
+        width: root.width - self.x - Theme.margin-x;
+        height: root.height;
+        clip: true;
+        property <length> content: lay.preferred-height;
+        // Short lists sit in the middle, like the question; long ones start
+        // near the top and scroll to keep the focused row 120px above the
+        // edge.
+        property <length> top: max(Theme.margin-y + 40px, (self.height - self.content) / 2);
+        property <length> scroll: max(0px, root.focus-bottom + self.top + 120px - self.height);
+        lay := VerticalLayout {
+            y: list.top - list.scroll;
+            height: self.preferred-height;
+            alignment: start;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 64px;
+            spacing: 8px;
+            animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+            for r[i] in root.rows: item := VerticalLayout {
+                property <bool> f: root.active && root.row-index == i;
+                init => { if (self.f) { root.focus-bottom = self.y + self.height; } }
+                changed f => { if (self.f) { root.focus-bottom = self.y + self.height; } }
+                changed y => { if (self.f) { root.focus-bottom = self.y + self.height; } }
+                changed height => { if (self.f) { root.focus-bottom = self.y + self.height; } }
+                spacing: 8px;
+                if r.header != "": HorizontalLayout {
+                    padding-left: 28px;
+                    SectionHeader {
+                        height: 52px;
+                        vertical-alignment: bottom;
+                        text: r.header;
+                    }
+                }
+                ListRow {
+                    label: r.label;
+                    value: r.value;
+                    description: r.description;
+                    icon: r.icon;
+                    has-picture: r.has-picture;
+                    picture: r.picture;
+                    kind: r.kind;
+                    on: r.on;
+                    tone: r.tone;
+                    busy: r.busy;
+                    focused: item.f;
+                }
+            }
+        }
+    }
+}

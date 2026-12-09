@@ -333,6 +333,35 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
             }),
         };
         s.update(Update::Net(Some(status)));
+    } else if step == "ethernet-demo" {
+        // On a cable, Wi-Fi in range but not joined (setup turns it off).
+        use tvos_ipc::*;
+        let status = NetStatus {
+            interfaces: vec![Interface {
+                name: "eth0".into(),
+                kind: LinkKind::Ethernet,
+                mac: "52:54:00:12:34:56".into(),
+                state: LinkState::Connected,
+                ipv4: Some(Ipv4Config {
+                    address: "192.168.1.20".into(),
+                    prefix_len: 24,
+                    gateway: Some("192.168.1.1".into()),
+                    dns: vec!["192.168.1.1".into()],
+                    lease_secs: 86_400,
+                }),
+            }],
+            wifi: Some(WifiStatus {
+                device: "wlan0".into(),
+                enabled: true,
+                state: WifiState::Disconnected,
+                scanning: false,
+                networks: vec![],
+                last_error: None,
+            }),
+            vpn: None,
+            clock: None,
+        };
+        s.update(Update::Net(Some(status)));
     } else if step == "input-demo" {
         // What Settings > Remotes & devices lists on a box with a few devices.
         use tvos_input::{Bus, DeviceKind, InputDevice};

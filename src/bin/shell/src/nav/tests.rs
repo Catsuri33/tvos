@@ -741,3 +741,26 @@ fn app_options_and_moving_on_home() {
     n.handle(Action::Home, &c);
     assert!(!n.home_moving);
 }
+
+#[test]
+fn setup_keeps_home_and_quick_settings_away() {
+    let c = counts();
+    let mut n = booted();
+    n.setup = true;
+    n.open_app();
+    assert!(n.handle(Action::Home, &c).is_empty());
+    assert!(n.handle(Action::Menu, &c).is_empty());
+    assert!(n.home_held().is_empty());
+    assert!(!n.quick_open);
+    assert_eq!(n.screen, Screen::App);
+    // The rest goes to setup, volume and power stay the system's.
+    assert_eq!(
+        n.handle(Action::Back, &c),
+        vec![Effect::AppAction(Action::Back)]
+    );
+    assert_eq!(n.handle(Action::VolumeUp, &c), vec![Effect::Volume(1)]);
+    assert_eq!(n.handle(Action::Power, &c), vec![Effect::PowerButton]);
+    // Done: Home again.
+    n.setup = false;
+    assert_eq!(n.handle(Action::Home, &c), vec![Effect::WentHome]);
+}

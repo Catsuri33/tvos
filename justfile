@@ -49,6 +49,9 @@ screenshots: build
     TVOS_POLICY_DIR=policy TVOS_DATA_DIR=target-data \
     {{q}}src/target/debug/tvos-settings --headless --script \
       "tv net-demo audio-demo apps-demo shot:shots/settings-display.png left down down down down right shot:shots/settings-apps.png"
+    TVOS_POLICY_DIR=policy TVOS_DATA_DIR=target-data \
+    {{q}}src/target/debug/tvos-settings --headless --script \
+      "tv net-demo input-demo audio-demo open:settings:setup shot:shots/setup-welcome.png ok ok ok shot:shots/setup-time-zone.png"
 
 # Configure a board's Buildroot output directory: qemu, amd, intel, nvidia,
 # rpi4, rpi5, or a development variant (amd-dev, intel-dev, nvidia-dev,

@@ -295,6 +295,9 @@ pub struct Nav {
     /// Screens to return to: Back out of an app, the player or the
     /// keyboard. One `App` here (and on screen) per app on the stack.
     back_stack: Vec<Screen>,
+    /// The first setup is on screen (decision 0045): Home, Menu and a held
+    /// Home do nothing until it is done.
+    pub setup: bool,
 }
 
 impl Default for Nav {
@@ -324,6 +327,7 @@ impl Nav {
             live_guide: None,
             keyboard_focus: (1, 0),
             back_stack: Vec::new(),
+            setup: false,
         }
     }
 
@@ -456,7 +460,7 @@ impl Nav {
     /// screen, the player and apps included. A dialog closes, a tile being
     /// moved goes back to its place.
     pub fn home_held(&mut self) -> Vec<Effect> {
-        if self.screen == Screen::Splash {
+        if self.screen == Screen::Splash || self.setup {
             return vec![];
         }
         self.dialog = None;
@@ -526,6 +530,8 @@ impl Nav {
     pub fn handle(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
         // Global keys first.
         match action {
+            // Setup stays until it is done: no Home, no quick settings.
+            Action::Home | Action::Menu if self.setup => return vec![],
             Action::Home => {
                 // Leaving the player stops what plays, as Back does; the
                 // apps are left too.

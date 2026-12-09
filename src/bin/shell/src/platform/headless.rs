@@ -386,6 +386,8 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
         services::Services::disconnected()
     };
     crate::start(&ui, svc, Rc::new(app::NoHost), None);
+    // Renders start on Home: Settings' own renders show setup.
+    with_shell(|s| s.set_setup_gate(false));
     // Home's pictures, before the first frame.
     if let Some(t) = with_shell(|s| s.featured_loading()).flatten() {
         let _ = t.join();

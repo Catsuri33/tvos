@@ -52,6 +52,8 @@ pub enum Effect {
     Choose(usize),
     /// Back from the categories: the viewer leaves Settings.
     Close,
+    /// Back on a setup step's own rows: the step before (decision 0045).
+    SetupBack,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +68,9 @@ pub struct Nav {
     pub settings_sub: Vec<usize>,
     /// Focused option on the Choice screen.
     pub choice_focus: usize,
+    /// Setup's steps are shown instead of the categories (decision 0045):
+    /// focus stays in the rows, Back goes to the step before.
+    pub setup: bool,
 }
 
 impl Default for Nav {
@@ -83,6 +88,7 @@ impl Nav {
             settings_in_detail: false,
             settings_sub: Vec::new(),
             choice_focus: 0,
+            setup: false,
         }
     }
 
@@ -94,6 +100,12 @@ impl Nav {
         self.settings_row = 0;
         self.settings_sub.clear();
         self.settings_in_detail = true;
+    }
+
+    /// Show a setup step's own rows, on its first one.
+    pub fn open_setup_step(&mut self, category: usize) {
+        self.open_settings(category);
+        self.setup = true;
     }
 
     /// Open a sub-page from the focused settings row; its rows are counted
@@ -122,7 +134,7 @@ impl Nav {
     /// Keep focus valid after list sizes change (e.g. a network disappears).
     pub fn clamp(&mut self, c: &Counts) {
         self.settings_row = self.settings_row.min(c.setting_rows.saturating_sub(1));
-        if self.settings_in_detail && c.setting_rows == 0 {
+        if self.settings_in_detail && c.setting_rows == 0 && !self.setup {
             self.settings_in_detail = false;
         }
     }
@@ -165,6 +177,13 @@ impl Nav {
 
     fn handle_settings(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
         let moved = vec![Effect::Moved];
+        if self.setup && self.settings_sub.is_empty() {
+            match action {
+                Action::Back => return vec![Effect::SetupBack],
+                Action::Left => return vec![],
+                _ => {}
+            }
+        }
         if !self.settings_in_detail {
             return match action {
                 Action::Up | Action::Down => {
@@ -313,6 +332,27 @@ mod tests {
         n.open_choice(0);
         n.handle(Action::Back, &c);
         assert_eq!(n.screen, Screen::Settings);
+    }
+
+    #[test]
+    fn setup_back_goes_a_step_back_after_its_pages() {
+        let c = counts();
+        let mut n = Nav::new();
+        n.open_setup_step(CAT_SYSTEM);
+        assert!(
+            n.handle(Action::Left, &c).is_empty(),
+            "no categories to go to"
+        );
+        assert!(n.settings_in_detail);
+        n.handle(Action::Down, &c);
+        n.open_sub_page();
+        // A page opened from the step closes first.
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::CloseSubPage]);
+        assert_eq!(n.settings_row, 1);
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::SetupBack]);
+        // Never left for the categories, even without rows.
+        n.clamp(&Counts::default());
+        assert!(n.settings_in_detail);
     }
 
     #[test]

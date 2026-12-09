@@ -5,6 +5,7 @@ import { Theme, Icons } from "@tvos/theme.slint";
 import { NavEntry, SettingRow, ChoiceRow } from "@tvos/types.slint";
 import { ChoiceScreen } from "@tvos/choice.slint";
 import { SettingsScreen } from "screen.slint";
+import { SetupScreen } from "setup.slint";
 
 export { Icons, NavEntry, SettingRow, ChoiceRow }
 
@@ -24,6 +25,12 @@ export component SettingsWindow inherits Window {
     in property <string> detail-title;
     in property <[SettingRow]> detail-rows;
     in property <string> version;
+    // The first setup (decision 0045): its own screen, the rows above.
+    in property <bool> setup;
+    in property <string> setup-icon;
+    in property <string> setup-intro;
+    in property <int> setup-steps;
+    in property <int> setup-step;
 
     in property <string> choice-parent;
     in property <string> choice-title;
@@ -44,8 +51,20 @@ export component SettingsWindow inherits Window {
         opacity: root.screen == 0 ? 1 : 0;
         visible: self.opacity > 0;
         animate opacity { duration: root.screen == 0 ? Theme.screen-in : Theme.screen-out; easing: Theme.ease; }
+        SetupScreen {
+            visible: root.setup;
+            active: root.screen == 0 && root.setup;
+            icon: root.setup-icon;
+            title: root.detail-title;
+            intro: root.setup-intro;
+            rows: root.detail-rows;
+            row-index: root.settings-row;
+            steps: root.setup-steps;
+            step: root.setup-step;
+        }
         SettingsScreen {
-            active: root.screen == 0;
+            visible: !root.setup;
+            active: root.screen == 0 && !root.setup;
             categories: root.categories;
             category: root.settings-category;
             in-detail: root.settings-in-detail;

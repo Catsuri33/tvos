@@ -3,6 +3,7 @@
 mod devices;
 mod display;
 mod network;
+mod setup;
 mod sound;
 mod system;
 
@@ -108,6 +109,8 @@ pub(super) enum RowId {
     AppClearLocal,
     /// On a sandboxed app's page: back to the version before.
     AppRollBack,
+    /// Setup's Continue: the next step (decision 0045).
+    SetupNext,
 }
 
 /// A Bluetooth device's icon, by what it is.
@@ -444,7 +447,11 @@ impl Settings {
                 .store
                 .update(|s| s.show_system_stats = !s.show_system_stats),
             // netd applies it at its next poll (within a second).
-            RowId::WifiEnabled => self.store.update(move |s| s.wifi_enabled = !s.wifi_enabled),
+            RowId::WifiEnabled => {
+                // The viewer's choice: setup leaves it alone from now on.
+                self.setup_wifi_decided = true;
+                self.store.update(move |s| s.wifi_enabled = !s.wifi_enabled)
+            }
             // btd applies it at its next poll (within a second).
             RowId::BtEnabled => self
                 .store
@@ -499,6 +506,10 @@ impl Settings {
                 // Chosen: back to System.
                 while self.nav.sub_depth() > 0 {
                     self.nav.close_sub_page();
+                }
+                // In setup: on Continue, the question answered.
+                if self.setup.is_some() {
+                    self.nav.settings_row = 0;
                 }
                 self.store.update(move |s| s.time_zone = zone.clone())
             }
@@ -577,6 +588,10 @@ impl Settings {
                 self.roll_back_app();
                 Ok(())
             }
+            RowId::SetupNext => {
+                self.setup_next();
+                Ok(())
+            }
             // The first OK: the row asks for another (see `action`).
             RowId::AppClearLocal => {
                 self.clear_armed = self.app_sub_page();
@@ -589,6 +604,15 @@ impl Settings {
     }
 
     // ------------------------------------------------------------ rows ----
+
+    /// Title, rows and row actions of the page on screen: a setup step's
+    /// own, else the open category's.
+    pub(super) fn page_rows(&self) -> (String, Vec<SettingRow>, Vec<RowId>) {
+        match self.setup {
+            Some(step) if self.nav.sub_depth() == 0 => self.setup_rows(step),
+            _ => self.build_rows(self.nav.settings_cat),
+        }
+    }
 
     /// Title, rows and row actions for a category.
     pub(super) fn build_rows(&self, cat: usize) -> (String, Vec<SettingRow>, Vec<RowId>) {

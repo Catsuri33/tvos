@@ -21,6 +21,7 @@ mod nav;
 mod net;
 mod rows;
 mod services;
+mod setup;
 mod vpn;
 
 slint::include_modules!();
@@ -233,6 +234,11 @@ pub struct Settings {
     kernel: String,
     /// Text asked of the system keyboard: its id and what it is for.
     text: Option<(u32, TextFor)>,
+    /// The setup step on screen, while setup is (decision 0045).
+    setup: Option<setup::Step>,
+    /// Setup decided Wi-Fi's switch already (off on Ethernet), or the
+    /// viewer did: it isn't touched again.
+    setup_wifi_decided: bool,
     m_rows: Rc<VecModel<SettingRow>>,
     m_choice: Rc<VecModel<ChoiceRow>>,
 }
@@ -283,6 +289,7 @@ pub fn icon(name: &str, ui: &SettingsWindow) -> SharedString {
         "grid" => i.get_grid(),
         "lock" => i.get_lock(),
         "plus" => i.get_plus(),
+        "check-circle" => i.get_check_circle(),
         _ => SharedString::new(),
     }
 }
@@ -372,6 +379,8 @@ fn main() {
         rows: Vec::new(),
         kernel: kernel_version(),
         text: None,
+        setup: None,
+        setup_wifi_decided: false,
         m_rows,
         m_choice,
     };
@@ -409,7 +418,12 @@ fn main() {
 impl Settings {
     fn event(&mut self, e: Event) {
         match e {
+            Event::Open(uri) if uri.as_deref() == Some(setup::URI) => {
+                self.setup_go(setup::Step::Welcome)
+            }
             Event::Open(uri) => {
+                self.setup = None;
+                self.nav.setup = false;
                 self.nav
                     .open_settings(uri.as_deref().map_or(CAT_DISPLAY, category_of));
                 self.audio_page = None;
@@ -476,7 +490,7 @@ impl Settings {
 
     fn counts(&self) -> Counts {
         Counts {
-            setting_rows: self.build_rows(self.nav.settings_cat).2.len(),
+            setting_rows: self.page_rows().2.len(),
             choice_enabled: match self.choice.clone() {
                 Some(k) if self.nav.screen == Screen::Choice => self
                     .choice_page(k)
@@ -522,6 +536,7 @@ impl Settings {
                 }
                 nav::Effect::Choose(i) => self.choose(i),
                 nav::Effect::Close => self.app.close(),
+                nav::Effect::SetupBack => self.setup_back(),
             }
         }
         let c = self.counts();
@@ -562,7 +577,7 @@ impl Settings {
             .filter(|id| *id != RowId::Info);
         f(self);
         if let Some(id) = focused {
-            let ids = self.build_rows(self.nav.settings_cat).2;
+            let ids = self.page_rows().2;
             if let Some(i) = ids.iter().position(|x| *x == id) {
                 self.nav.settings_row = i;
             }
@@ -727,16 +742,21 @@ impl Settings {
 
     /// Push the state to the window.
     fn sync(&mut self) {
+        self.setup_wifi_check();
         self.bt_scan_check(Instant::now());
         self.want_app_icons();
         self.vpn_stats_check();
         let Some(ui) = self.ui.upgrade() else { return };
         let n = &self.nav;
         ui.set_screen(if n.screen == Screen::Choice { 1 } else { 0 });
+        ui.set_setup(self.setup.is_some());
         ui.set_settings_category(n.settings_cat as i32);
         ui.set_settings_in_detail(n.settings_in_detail);
         ui.set_settings_row(n.settings_row as i32);
-        let (title, rows, ids) = self.build_rows(self.nav.settings_cat);
+        let (title, mut rows, ids) = self.page_rows();
+        if let Some(step) = self.setup {
+            self.sync_setup(&ui, step, &mut rows);
+        }
         ui.set_detail_title(title.into());
         update_model(&self.m_rows, rows);
         self.rows = ids;
@@ -767,9 +787,10 @@ impl Settings {
             + page.options.get(focus).map_or(0.0, choice_row_height);
         let scroll =
             (bottom + 120.0 - CHOICE_VIEWPORT).clamp(0.0, (content - CHOICE_VIEWPORT).max(0.0));
-        let parent = match self.sub_page_device() {
-            Some(id) => self.store.get().audio_name(&id, ""),
-            None => CATEGORIES[self.nav.settings_cat].0.to_string(),
+        let parent = match (self.sub_page_device(), self.setup) {
+            (Some(id), _) => self.store.get().audio_name(&id, ""),
+            (None, Some(step)) => step.label().to_string(),
+            (None, None) => CATEGORIES[self.nav.settings_cat].0.to_string(),
         };
         ui.set_choice_parent(parent.into());
         ui.set_choice_focus(focus as i32);
