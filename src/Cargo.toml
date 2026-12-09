@@ -6,6 +6,7 @@ members = [
     "lib/settings",
     "lib/input",
     "lib/display",
+    "lib/gl",
     "lib/media",
     "lib/alsa",
     "lib/av",
@@ -59,6 +60,7 @@ tvos-policy = { path = "lib/policy" }
 tvos-settings = { path = "lib/settings" }
 tvos-input = { path = "lib/input" }
 tvos-display = { path = "lib/display" }
+tvos-gl = { path = "lib/gl" }
 tvos-media = { path = "lib/media" }
 tvos-alsa = { path = "lib/alsa" }
 tvos-av = { path = "lib/av" }

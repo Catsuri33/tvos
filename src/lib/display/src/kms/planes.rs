@@ -18,7 +18,7 @@ use std::os::fd::BorrowedFd;
 const NV12: u32 = u32::from_le_bytes(*b"NV12");
 const ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
 /// DRM_FORMAT_MOD_INVALID: the buffer's layout is implicit.
-const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
+pub(super) const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 
 /// The properties a plane is driven with.
 struct PlaneProps {

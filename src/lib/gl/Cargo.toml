@@ -1,0 +1,11 @@
+[package]
+name = "tvos-gl"
+description = "OpenGL ES on EGL and GBM, opened at run time: the GPU drawing of the shell and the apps"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+log.workspace = true

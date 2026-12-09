@@ -180,6 +180,32 @@ pub struct KmsDisplay {
     /// Video framebuffers let go of: destroyed after the next flip (taking
     /// one away while the screen shows it would turn its plane off).
     retired: Vec<VideoFb>,
+    /// Buffers the GPU drew the UI into, made framebuffers once (by their
+    /// key), the one on screen, and those the screen left since the caller
+    /// last took them back ([`Self::take_released`]).
+    gpu_fbs: Vec<(u64, framebuffer::Handle)>,
+    gpu_front: Option<u64>,
+    released: Vec<u64>,
+    /// The dumb buffers missed what the GPU drew: the next CPU frame is
+    /// copied whole, and shown with a flip even in damage mode.
+    dumb_stale: bool,
+}
+
+/// A buffer the GPU drew the UI into, as the display takes it: its planes'
+/// GEM handles on the display's own card fd (a GBM device made on
+/// [`KmsDisplay::card_fd`]), pitches and offsets, format and modifier.
+/// `key` names it among the buffers the caller reuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GpuBuffer {
+    pub key: u64,
+    pub width: u32,
+    pub height: u32,
+    pub fourcc: u32,
+    pub modifier: u64,
+    pub planes: u32,
+    pub handles: [u32; 4],
+    pub pitches: [u32; 4],
+    pub offsets: [u32; 4],
 }
 
 /// How long one wait for a page flip event lasts, and how many are made
@@ -417,6 +443,10 @@ impl KmsDisplay {
             ui_front: 0,
             ui_on: false,
             retired: Vec::new(),
+            gpu_fbs: Vec::new(),
+            gpu_front: None,
+            released: Vec::new(),
+            dumb_stale: false,
         })
     }
 
@@ -500,7 +530,10 @@ impl KmsDisplay {
         let full = damage.iter().any(|&(x, y, dw, dh)| {
             x <= 0 && y <= 0 && x + dw as i32 >= w as i32 && y + dh as i32 >= h as i32
         });
-        let older = if self.present == Present::Flip && !full {
+        // After GPU frames, the buffer is all stale.
+        let whole = [(0, 0, w, h)];
+        let damage = if self.dumb_stale { &whole[..] } else { damage };
+        let older = if self.present == Present::Flip && !full && !self.dumb_stale {
             self.prev_damage.as_slice()
         } else {
             &[]
@@ -532,7 +565,9 @@ impl KmsDisplay {
     /// the rectangles that changed (x, y, w, h); only [`Present::Damage`]
     /// uses it.
     pub fn present(&mut self, damage: &[(i32, i32, u32, u32)]) -> io::Result<()> {
-        if self.present == Present::Damage {
+        // From a GPU frame back to our buffers: a flip, whatever the mode.
+        let back_from_gpu = self.gpu_front.is_some();
+        if self.present == Present::Damage && !back_from_gpu {
             let (w, h) = self.size();
             let clips: Vec<ClipRect> = damage
                 .iter()
@@ -550,8 +585,22 @@ impl KmsDisplay {
             // A blocking commit: returns once the frame is on screen.
             return self.card.dirty_framebuffer(self.fbs[self.back], &clips);
         }
-        self.settle_flip();
         let fb = self.fbs[self.back];
+        if !self.flip_to(fb)? {
+            return Ok(());
+        }
+        self.gpu_off_screen();
+        self.dumb_stale = false;
+        if self.present == Present::Flip {
+            self.back ^= 1;
+        }
+        Ok(())
+    }
+
+    /// Flip to `fb` and wait for it (vblank-paced). False if the frame was
+    /// skipped: the flip before it still hasn't happened.
+    fn flip_to(&mut self, fb: framebuffer::Handle) -> io::Result<bool> {
+        self.settle_flip();
         match self
             .card
             .page_flip(self.crtc, fb, PageFlipFlags::EVENT, None)
@@ -559,7 +608,9 @@ impl KmsDisplay {
             Ok(()) => self.wait_flip()?,
             // The late flip still hasn't happened: skip this frame rather
             // than wait (the UI keeps running; the next frame tries again).
-            Err(e) if self.flip_pending && e.raw_os_error() == Some(libc::EBUSY) => return Ok(()),
+            Err(e) if self.flip_pending && e.raw_os_error() == Some(libc::EBUSY) => {
+                return Ok(false)
+            }
             // Drivers without page flip support: fall back to a mode set.
             Err(_) => {
                 let mode = self.card.get_crtc(self.crtc)?.mode();
@@ -567,8 +618,114 @@ impl KmsDisplay {
                     .set_crtc(self.crtc, Some(fb), (0, 0), &[self.connector], mode)?;
             }
         }
-        self.back ^= 1;
+        Ok(true)
+    }
+
+    /// The GPU's buffer left the screen (our own buffers, or video, took
+    /// its place): it goes back to the caller, our buffers are stale.
+    fn gpu_off_screen(&mut self) {
+        if let Some(k) = self.gpu_front.take() {
+            self.released.push(k);
+            self.dumb_stale = true;
+            self.prev_damage.clear();
+        }
+    }
+
+    /// The display's card, for a GBM device whose buffers it can show as
+    /// they are ([`Self::present_gpu`]).
+    pub fn card_fd(&self) -> BorrowedFd<'_> {
+        self.card.as_fd()
+    }
+
+    /// The modifiers the primary plane takes `fourcc` in (its IN_FORMATS),
+    /// for buffers the GPU draws to be scanned out. Empty if the driver
+    /// doesn't say (then the GPU's own layout).
+    pub fn primary_modifiers(&self, fourcc: u32) -> Vec<u64> {
+        use drm::ClientCapability;
+        let _ = self
+            .card
+            .set_client_capability(ClientCapability::UniversalPlanes, true);
+        let Ok(res) = self.card.resource_handles() else {
+            return Vec::new();
+        };
+        let Ok(handles) = self.card.plane_handles() else {
+            return Vec::new();
+        };
+        for h in handles {
+            let Ok(info) = self.card.get_plane(h) else {
+                continue;
+            };
+            if !res.filter_crtcs(info.possible_crtcs()).contains(&self.crtc) {
+                continue;
+            }
+            let primary = prop_value(&self.card, h, "type")
+                .is_some_and(|v| Some(v) == enum_value(&self.card, h, "type", "Primary"));
+            if !primary {
+                continue;
+            }
+            let Some(blob) = prop_value(&self.card, h, "IN_FORMATS").filter(|&b| b != 0) else {
+                return Vec::new();
+            };
+            return self
+                .card
+                .get_property_blob(blob)
+                .map(|b| in_formats_modifiers(&b, fourcc))
+                .unwrap_or_default();
+        }
+        Vec::new()
+    }
+
+    /// Show a buffer the GPU drew the UI into (the whole frame) and wait
+    /// until it is on screen. The one it replaces goes to
+    /// [`Self::take_released`]. In damage mode (virtio-gpu) this is a flip
+    /// too: the GPU's buffer lives on the host, there is nothing to copy.
+    pub fn present_gpu(&mut self, b: &GpuBuffer) -> io::Result<()> {
+        let fb = match self.gpu_fbs.iter().find(|(k, _)| *k == b.key) {
+            Some((_, fb)) => *fb,
+            None => {
+                let fb = gpu_framebuffer(&self.card, b)?;
+                self.gpu_fbs.push((b.key, fb));
+                fb
+            }
+        };
+        if !self.flip_to(fb)? {
+            // Not shown: the caller takes it back now.
+            self.released.push(b.key);
+            return Ok(());
+        }
+        if let Some(old) = self.gpu_front.replace(b.key) {
+            self.released.push(old);
+        }
+        self.dumb_stale = true;
+        self.prev_damage.clear();
         Ok(())
+    }
+
+    /// GPU buffers no longer on screen since the last call: the caller may
+    /// draw into them again.
+    pub fn take_released(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.released)
+    }
+
+    /// The caller let go of its GPU buffers (a new size): their
+    /// framebuffers go, but for the one on screen, if any.
+    pub fn forget_gpu_buffers(&mut self) {
+        let front = self.gpu_front;
+        self.gpu_fbs.retain(|(k, fb)| {
+            if Some(*k) == front {
+                return true;
+            }
+            let _ = self.card.destroy_framebuffer(*fb);
+            false
+        });
+        self.released.clear();
+    }
+
+    /// The framebuffer on screen now.
+    fn front_fb(&self) -> framebuffer::Handle {
+        self.gpu_front
+            .and_then(|k| self.gpu_fbs.iter().find(|(g, _)| *g == k))
+            .map_or(self.fbs[self.front()], |(_, fb)| *fb)
     }
 
     /// Wait for the flip event (vblank-paced), but not forever: a driver or
@@ -650,7 +807,7 @@ impl KmsDisplay {
 
     /// Light the screen again with the last presented frame.
     pub fn unblank(&mut self) -> io::Result<()> {
-        let front = self.fbs[self.front()];
+        let front = self.front_fb();
         self.card.set_crtc(
             self.crtc,
             Some(front),
@@ -710,7 +867,7 @@ impl KmsDisplay {
             log::info!("display: now {}", mode.label());
             return Ok(());
         }
-        let front = self.fbs[self.front()];
+        let front = self.front_fb();
         self.card
             .set_crtc(self.crtc, Some(front), (0, 0), &[self.connector], Some(m))?;
         self.current = m;
@@ -764,6 +921,9 @@ impl KmsDisplay {
         );
         self.destroy_buffers(old);
         self.back = if self.present == Present::Flip { 1 } else { 0 };
+        self.gpu_off_screen();
+        // New and black: not stale, the caller draws everything again.
+        self.dumb_stale = false;
         self.prev_damage.clear();
         self.last_flip = None;
         self.current = mode;
@@ -897,6 +1057,8 @@ impl KmsDisplay {
         );
         self.destroy_buffers(old);
         self.back = if self.present == Present::Flip { 1 } else { 0 };
+        self.gpu_off_screen();
+        self.dumb_stale = false;
         self.prev_damage.clear();
         self.last_flip = None;
         self.current = m;
@@ -1110,6 +1272,7 @@ impl KmsDisplay {
         }
         self.wait_flip()?;
         self.in_planes = true;
+        self.gpu_off_screen();
         match ui {
             UiPlane::Off => self.ui_on = false,
             UiPlane::New if self.ui_bufs.is_some() => {
@@ -1144,6 +1307,8 @@ impl KmsDisplay {
         self.card
             .atomic_commit(drm::control::AtomicCommitFlags::empty(), req)?;
         self.in_planes = false;
+        self.gpu_off_screen();
+        self.dumb_stale = false;
         self.ui_on = false;
         if self.present == Present::Flip {
             self.back ^= 1;
@@ -1171,6 +1336,9 @@ impl KmsDisplay {
 impl Drop for KmsDisplay {
     fn drop(&mut self) {
         let _ = self.leave_planes();
+        for (_, fb) in self.gpu_fbs.drain(..) {
+            let _ = self.card.destroy_framebuffer(fb);
+        }
         for (fb, db) in self.fbs.iter().zip(self.buffers.iter()) {
             let _ = self.card.destroy_framebuffer(*fb);
             let _ = self.card.destroy_dumb_buffer(*db);
@@ -1215,6 +1383,84 @@ fn scanout_buffer(
         }
     };
     Ok((db, fb, mapping))
+}
+
+/// A framebuffer for a buffer the GPU drew: its handles are the card's
+/// (not closed here: the GPU's allocator owns them). ARGB is shown as XRGB:
+/// the UI is opaque, the primary plane may not blend.
+fn gpu_framebuffer(card: &Card, b: &GpuBuffer) -> io::Result<framebuffer::Handle> {
+    use drm::buffer::{DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
+    struct Planar<'a>(&'a GpuBuffer, DrmFourcc);
+    impl PlanarBuffer for Planar<'_> {
+        fn size(&self) -> (u32, u32) {
+            (self.0.width, self.0.height)
+        }
+        fn format(&self) -> DrmFourcc {
+            self.1
+        }
+        fn modifier(&self) -> Option<DrmModifier> {
+            (self.0.modifier != planes::MOD_INVALID).then(|| DrmModifier::from(self.0.modifier))
+        }
+        fn pitches(&self) -> [u32; 4] {
+            self.0.pitches
+        }
+        fn handles(&self) -> [Option<BufferHandle>; 4] {
+            std::array::from_fn(|i| {
+                (i < self.0.planes as usize)
+                    .then(|| std::num::NonZeroU32::new(self.0.handles[i]))
+                    .flatten()
+                    .map(BufferHandle::from)
+            })
+        }
+        fn offsets(&self) -> [u32; 4] {
+            self.0.offsets
+        }
+    }
+    let fourcc = match b.fourcc {
+        f if f == u32::from_le_bytes(*b"AR24") => u32::from_le_bytes(*b"XR24"),
+        f if f == u32::from_le_bytes(*b"AR30") => u32::from_le_bytes(*b"XR30"),
+        f => f,
+    };
+    let format = DrmFourcc::try_from(fourcc)
+        .map_err(|_| io::Error::other(format!("unknown DRM format {fourcc:#x}")))?;
+    let flags = if b.modifier != planes::MOD_INVALID {
+        drm::control::FbCmd2Flags::MODIFIERS
+    } else {
+        drm::control::FbCmd2Flags::empty()
+    };
+    card.add_planar_framebuffer(&Planar(b, format), flags)
+}
+
+/// The modifiers an IN_FORMATS blob (struct drm_format_modifier_blob)
+/// lists for `fourcc`.
+fn in_formats_modifiers(blob: &[u8], fourcc: u32) -> Vec<u64> {
+    let u32_at = |o: usize| {
+        blob.get(o..o + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+    };
+    let u64_at = |o: usize| {
+        blob.get(o..o + 8)
+            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+    };
+    let (Some(nf), Some(fo), Some(nm), Some(mo)) = (u32_at(8), u32_at(12), u32_at(16), u32_at(20))
+    else {
+        return Vec::new();
+    };
+    let Some(index) = (0..nf as usize).find(|&i| u32_at(fo as usize + i * 4) == Some(fourcc))
+    else {
+        return Vec::new();
+    };
+    // struct drm_format_modifier: u64 formats (a bitmask of the formats
+    // from `offset` on), u32 offset, u32 pad, u64 modifier.
+    (0..nm as usize)
+        .filter_map(|i| {
+            let at = mo as usize + i * 24;
+            let (mask, offset, modifier) =
+                (u64_at(at)?, u32_at(at + 8)? as usize, u64_at(at + 16)?);
+            (index >= offset && index < offset + 64 && mask & (1 << (index - offset)) != 0)
+                .then_some(modifier)
+        })
+        .collect()
 }
 
 /// A clear ARGB8888 buffer for the UI plane, its framebuffer, its mapping.
@@ -1396,6 +1642,34 @@ pub fn find_card(policy: &DisplayPolicy) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_formats_lists_a_formats_modifiers() {
+        // Two formats (XR24, NV12), three modifiers: linear for both,
+        // X-tiled for XR24 only, Y-tiled for NV12 only.
+        let xr24 = u32::from_le_bytes(*b"XR24");
+        let nv12 = u32::from_le_bytes(*b"NV12");
+        let mut b = Vec::new();
+        for v in [1u32, 0, 2, 24, 3, 32] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.extend_from_slice(&xr24.to_le_bytes());
+        b.extend_from_slice(&nv12.to_le_bytes());
+        for (mask, modifier) in [
+            (0b11u64, 0u64),
+            (0b01, 0x0100000000000001),
+            (0b10, 0x0100000000000002),
+        ] {
+            b.extend_from_slice(&mask.to_le_bytes());
+            b.extend_from_slice(&0u32.to_le_bytes());
+            b.extend_from_slice(&0u32.to_le_bytes());
+            b.extend_from_slice(&modifier.to_le_bytes());
+        }
+        assert_eq!(in_formats_modifiers(&b, xr24), vec![0, 0x0100000000000001]);
+        assert_eq!(in_formats_modifiers(&b, nv12), vec![0, 0x0100000000000002]);
+        assert!(in_formats_modifiers(&b, 0x1234).is_empty());
+        assert!(in_formats_modifiers(&b[..10], xr24).is_empty());
+    }
 
     #[test]
     fn flip_time_comes_from_the_kernel_timestamp() {
