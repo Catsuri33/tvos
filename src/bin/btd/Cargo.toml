@@ -14,4 +14,4 @@ tvos-settings.workspace = true
 tvos-dbus.workspace = true
 tvos-policy.workspace = true
 # BlueZ is only reachable over D-Bus (zbus for its agent macros).
-zbus = "5"
+zbus.workspace = true

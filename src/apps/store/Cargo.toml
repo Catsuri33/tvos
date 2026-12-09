@@ -7,7 +7,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+slint.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,12 +21,12 @@ tvos-policy.workspace = true
 tvos-settings.workspace = true
 tvos-storage.workspace = true
 # Packages: tar.gz, checked with SHA-256 (ring is already there for TLS).
-tar = { version = "0.4", default-features = false }
-flate2 = "1"
+tar.workspace = true
+flate2.workspace = true
 ring = { version = "0.17", default-features = false }
 
 [build-dependencies]
 tvos-app-build.workspace = true
 
 [dev-dependencies]
-png = "0.17"
+png.workspace = true

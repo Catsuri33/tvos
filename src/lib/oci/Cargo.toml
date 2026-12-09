@@ -10,7 +10,7 @@ license.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 log.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 # The registry protocol and its token auth: not ours to write (the plan).
 # Async; driven from a current-thread runtime of its own, so the rest of
 # TV OS stays blocking (decision 0020).

@@ -7,5 +7,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-path"] }
+image.workspace = true
+slint = { workspace = true, features = ["renderer-software", "software-renderer-path"] }

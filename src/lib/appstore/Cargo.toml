@@ -21,7 +21,7 @@ tvos-oci.workspace = true
 # The payload: zstd in pure Rust (untrusted input), tar entries checked
 # one by one before mkfs.erofs sees them.
 ruzstd = "0.9"
-tar = { version = "0.4", default-features = false }
+tar.workspace = true
 
 [dev-dependencies]
 tvos-app-trust = { workspace = true, features = ["signing"] }

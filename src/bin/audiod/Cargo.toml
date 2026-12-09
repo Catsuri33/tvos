@@ -16,4 +16,4 @@ tvos-dbus.workspace = true
 tvos-watch.workspace = true
 libc.workspace = true
 # Bluetooth outputs: bluez-alsa and BlueZ are only reachable over D-Bus.
-zbus = "5"
+zbus.workspace = true

@@ -7,7 +7,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+slint.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -17,10 +17,10 @@ tvos-live.workspace = true
 tvos-http.workspace = true
 tvos-picture.workspace = true
 quick-xml = "0.41"
-flate2 = "1"
+flate2.workspace = true
 
 [build-dependencies]
 tvos-app-build.workspace = true
 
 [dev-dependencies]
-png = "0.17"
+png.workspace = true

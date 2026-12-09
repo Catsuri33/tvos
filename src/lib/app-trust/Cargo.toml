@@ -13,11 +13,11 @@ signing = ["p256/arithmetic", "p256/getrandom"]
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "std"] }
-sha2 = "0.10"
+p256.workspace = true
+sha2.workspace = true
 base64 = "0.22"
 subtle = "2"
 toml.workspace = true
 
 [dev-dependencies]
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "std", "arithmetic", "getrandom"] }
+p256 = { workspace = true, features = ["arithmetic", "getrandom"] }

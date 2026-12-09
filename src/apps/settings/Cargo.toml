@@ -11,7 +11,7 @@ name = "tvos-settings"
 path = "src/main.rs"
 
 [dependencies]
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+slint.workspace = true
 serde.workspace = true
 libc.workspace = true
 log.workspace = true
@@ -31,4 +31,4 @@ tvos-wireguard.workspace = true
 tvos-app-build.workspace = true
 
 [dev-dependencies]
-png = "0.17"
+png.workspace = true

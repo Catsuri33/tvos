@@ -8,5 +8,5 @@ license.workspace = true
 
 [dependencies]
 log.workspace = true
-zbus = "5"
+zbus.workspace = true
 tvos-watch.workspace = true
