@@ -4,19 +4,28 @@ export BR2_DL_DIR := justfile_directory() / "dl"
 br := "make -C buildroot BR2_EXTERNAL=" + justfile_directory() / "external"
 run_dir := env_var_or_default("XDG_RUNTIME_DIR", "/tmp") / "tvos"
 
+# Compact output for coding agents: `just agent=1 <recipe>`, or TVOS_AGENT=1 in
+# the environment. Builds, tests, images and boot tests then print a summary
+# (errors, failing tests, warnings) and keep their full output in a log: see
+# tools/agent-run.sh. Exported so that a recipe calling `just` keeps it.
+agent := env_var_or_default("TVOS_AGENT", "")
+export TVOS_AGENT := agent
+q := if agent =~ '^(0?|false)$' { "" } else { justfile_directory() / "tools/agent-run.sh " }
+
 default:
     @just --list
 
 # Unit tests for the whole Rust workspace, and the committed EDID of the
 # QEMU board's simulated TV still matches tools/make-edid.py.
-test:
-    cd src && cargo test --workspace
+# Arguments go to cargo test instead of --workspace: `just test -p tvos-ipc`.
+test *args:
+    cd src && {{q}}cargo test {{ if args == "" { "--workspace" } else { args } }}
     mkdir -p {{run_dir}}
     tools/make-edid.py {{run_dir}}/tvos-tv.bin && cmp {{run_dir}}/tvos-tv.bin external/board/qemu/firmware/edid/tvos-tv.bin
 
 # Build the userspace for this PC (desktop backend included).
-build:
-    cd src && cargo build --workspace
+build *args:
+    cd src && {{q}}cargo build {{ if args == "" { "--workspace" } else { args } }}
 
 # Run every service on this PC: shell in a window, daemons observe-only.
 # Apps installed from the App Store go to target-data/apps.
@@ -34,17 +43,17 @@ screenshots: build
     mkdir -p shots
     TVOS_POLICY_DIR={{justfile_directory()}}/policy TVOS_DATA_DIR={{justfile_directory()}}/target-data TVOS_RUN_DIR={{run_dir}} \
     TVOS_FEATURED_DIR=assets/featured TVOS_APPS_DIRS={{justfile_directory()}}/src/apps \
-    src/target/debug/tvos-shell --backend headless --script \
+    {{q}}src/target/debug/tvos-shell --backend headless --script \
       "shot:shots/splash.png boot shot:shots/home.png menu shot:shots/quick.png back \
        up right ok wait:1500 shot:shots/settings.png"
     TVOS_POLICY_DIR=policy TVOS_DATA_DIR=target-data \
-    src/target/debug/tvos-settings --headless --script \
+    {{q}}src/target/debug/tvos-settings --headless --script \
       "tv net-demo audio-demo apps-demo shot:shots/settings-display.png left down down down down right shot:shots/settings-apps.png"
 
 # Configure a board's Buildroot output directory: qemu, amd, intel, rpi4,
 # rpi5, or a development variant (amd-dev, intel-dev, rpi4-dev, rpi5-dev).
 configure board="qemu":
-    tools/configure.sh {{board}}
+    {{q}}tools/configure.sh {{board}}
 
 # Build a board image. Configures it first if it never was, or if the
 # config fragments, the board's defconfig, one of our packages' Config.in
@@ -64,11 +73,11 @@ image board="qemu":
                external/package/*/Config.in buildroot/Makefile -newer "$cfg" 2>/dev/null)" ]; then
         just configure {{board}}
     fi
-    make -C output/{{board}}
+    {{q}}make -C output/{{board}}
 
 # Rebuild only the TV OS userspace into an existing image.
 image-userspace board="qemu":
-    make -C output/{{board}} tvos-rebuild all
+    {{q}}make -C output/{{board}} tvos-rebuild all
 
 # Regenerate a board's full kernel config from its fragments, with a clean
 # copy of the kernel Buildroot downloaded (its build trees aren't clean):
@@ -89,7 +98,7 @@ kernel-config board="qemu":
     [ -d "$src" ] || { mkdir -p output/kernel-src; tar -xf "$tarball" -C output/kernel-src; }
     # A GitHub tarball unpacks to <repo>-<commit>, not to its own name.
     [ -d "$src" ] || src=$(ls -d output/kernel-src/*-"${name#linux-}" | head -1)
-    tools/kernel-config.sh {{board}} "$src"
+    {{q}}tools/kernel-config.sh {{board}} "$src"
 
 # Boot the QEMU image in a window (`just run-qemu --cpus 4 --mem 4G`).
 run-qemu *args:
@@ -131,13 +140,13 @@ hw-logs:
 # Options go to the test: `just smoke --jellyfin "address user password"`.
 # Boot headless, drive it with remote keys, check it, keep screenshots.
 smoke *args:
-    tools/qemu-smoke.py output/qemu/images shots/qemu {{args}}
+    {{q}}tools/qemu-smoke.py output/qemu/images shots/qemu {{args}}
 
 # Options go to the test: `just efi-test intel --ovmf-code PATH`.
 # Boot a UEFI board image (amd, intel, intel-dev, ...) from an emulated USB
 # stick under OVMF and check it.
 efi-test board="intel" *args:
-    tools/efi-boot-test.py {{board}} shots/{{board}} {{args}}
+    {{q}}tools/efi-boot-test.py {{board}} shots/{{board}} {{args}}
 
 # Development images (logs on screen and saved on the data partition):
 # `just image intel-dev`, `just flash intel-dev /dev/sdX`.
