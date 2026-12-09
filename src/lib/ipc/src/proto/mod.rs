@@ -1,0 +1,131 @@
+//! The message types every TV OS process agrees on.
+//!
+//! One module per service; all of them are re-exported here, so every
+//! type is `tvos_ipc::<Type>` whichever service it belongs to.
+
+mod audio;
+mod bluetooth;
+mod cec;
+mod devd;
+mod init;
+mod input;
+mod net;
+mod player;
+
+pub use audio::*;
+pub use bluetooth::*;
+pub use cec::*;
+pub use devd::*;
+pub use init::*;
+pub use input::*;
+pub use net::*;
+pub use player::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_names_round_trip() {
+        for a in Action::ALL {
+            assert_eq!(Action::from_name(a.name()), Some(a));
+            let json = serde_json::to_string(&a).unwrap();
+            assert_eq!(json, format!("\"{}\"", a.name()));
+        }
+    }
+
+    #[test]
+    fn wire_format_is_tagged() {
+        let json = serde_json::to_string(&PlayerCommand::Seek { position_ms: 5 }).unwrap();
+        assert_eq!(json, r#"{"type":"seek","position_ms":5}"#);
+    }
+
+    #[test]
+    fn open_takes_a_container_or_a_custom_input() {
+        let c = PlayerCommand::Open {
+            input: PlayerInput::container("https://x/a.mkv", vec![("A".into(), "b".into())]),
+            start_ms: 0,
+            title: 0,
+            muted: false,
+        };
+        let json = serde_json::to_string(&c).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"open","input":{"kind":"container","uri":"https://x/a.mkv","headers":[["A","b"]]}}"#
+        );
+        assert!(matches!(
+            serde_json::from_str::<PlayerCommand>(&json).unwrap(),
+            PlayerCommand::Open { start_ms: 0, .. }
+        ));
+        // The title's id goes there and comes back with its events.
+        let json = serde_json::to_string(&PlayerCommand::Open {
+            input: PlayerInput::container("/a.mkv", vec![]),
+            start_ms: 0,
+            title: 7,
+            muted: false,
+        })
+        .unwrap();
+        assert!(json.ends_with(r#""title":7}"#), "{json}");
+        let json = serde_json::to_string(&PlayerCommand::Open {
+            input: PlayerInput::live("http://x/live.ts", vec![]),
+            start_ms: 0,
+            title: 8,
+            muted: true,
+        })
+        .unwrap();
+        assert!(json.ends_with(r#""title":8,"muted":true}"#), "{json}");
+        let ev: PlayerEvent = serde_json::from_str(
+            r#"{"type":"progress","position_ms":1,"duration_ms":2,"paused":true,"title":7}"#,
+        )
+        .unwrap();
+        assert!(matches!(ev, PlayerEvent::Progress { title: 7, .. }));
+        let ev: PlayerEvent =
+            serde_json::from_str(r#"{"type":"display-plan","plan":{},"title":7}"#).unwrap();
+        assert!(matches!(ev, PlayerEvent::DisplayPlan { title: 7, .. }));
+        // Everything but the sources' places is optional.
+        let json = r#"{"type":"open","start_ms":5,"input":{"kind":"custom","video":{"uri":"/v.hevc","format":"hevc","frame_rate":[24000,1001]},
+            "audio":[{"source":{"uri":"/a.ac3","offset_ms":-40},"language":"eng","default":true}],
+            "subtitles":[{"source":{"uri":"/a.srt"},"audio":[0]}]}}"#;
+        let PlayerCommand::Open {
+            input: PlayerInput::Custom(c),
+            start_ms: 5,
+            ..
+        } = serde_json::from_str(json).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            c.video.as_ref().and_then(|v| v.frame_rate),
+            Some((24000, 1001))
+        );
+        assert_eq!(
+            (c.audio[0].source.offset_ms, c.audio[0].default),
+            (-40, true)
+        );
+        assert_eq!(
+            (c.subtitles[0].audio.clone(), c.subtitles[0].forced),
+            (vec![0], false)
+        );
+        assert_eq!(PlayerInput::Custom(c).uri(), "/v.hevc");
+        let set: PlayerCommand =
+            serde_json::from_str(r#"{"type":"set-subtitles","subtitles":[]}"#).unwrap();
+        assert!(matches!(set, PlayerCommand::SetSubtitles { .. }));
+    }
+
+    #[test]
+    fn live_custom_audio_is_opt_in() {
+        let normal: PlayerInput = serde_json::from_str(r#"{"kind":"custom","audio":[]}"#).unwrap();
+        let PlayerInput::Custom(normal) = normal else {
+            panic!()
+        };
+        assert!(!normal.live);
+
+        let live: PlayerInput =
+            serde_json::from_str(r#"{"kind":"custom","live":true,"audio":[]}"#).unwrap();
+        let PlayerInput::Custom(live) = live else {
+            panic!()
+        };
+        assert!(live.live);
+        assert!(!serde_json::to_string(&normal).unwrap().contains("\"live\""));
+    }
+}
