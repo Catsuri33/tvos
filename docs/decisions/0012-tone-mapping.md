@@ -4,8 +4,10 @@
 (HDR Off, or a TV or GPU that can't take it, decision 0013) is
 tone-mapped into SDR by the player, with a curve the user picks: Settings
 > Display > Tone mapping. HDR10 decoded on the GPU with the Natural curve
-is tone-mapped by the GPU and stays there (see *On the GPU*); everything
-else by the CPU, in `src/lib/av/csrc/tonemap.c`.
+is tone-mapped by the GPU and stays there (see *On the GPU*). Where the
+shell draws with the GPU (decision 0044), the rest is tone-mapped by its
+shader with the same curves, whether the frame was decoded on the GPU or
+not; else by the CPU, in `src/lib/av/csrc/tonemap.c`.
 
 **The curves.** Each maps the content's brightness, up to its peak, onto
 the SDR screen, whose 100% stands for diffuse white (203 nits, ITU-R
@@ -68,7 +70,11 @@ The panel shows "Natural · PQ peak N nits, on the GPU". The driver's curve
 hasn't been compared against the CPU's yet.
 
 **Not done.** Dolby Vision's dynamic metadata is ignored (its HDR10 base
-layer is what plays). The CPU's other curves on the GPU: they become a
-shader when video is composed with OpenGL ES ([decision
-0044](0044-rendering.md)), which makes tone mapping independent of the
-VA-API driver.
+layer is what plays).
+
+**Since.** [Decision 0044](0044-rendering.md): where the shell composes
+video with OpenGL ES, the other curves, HLG, and drivers without the
+filter are tone-mapped by its shader. Frames made by the CPU (decoded in
+software, or copied out of a decoder whose surfaces the shader can't
+import: the Pis') go to it too, in Y'CbCr: the CPU only scales them. The
+CPU tone-maps only where the shell draws without the GPU.

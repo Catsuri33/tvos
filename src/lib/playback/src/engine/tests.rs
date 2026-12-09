@@ -1,7 +1,7 @@
 use super::{
     audio_ahead_us, hw_device, output_bits, output_rate, passthrough_mode, scale, summary,
     take_back, timeshift, volume_now, AudioFormat, Merger, SentVolume, Session, Sink,
-    AUDIO_AHEAD_US, LIVE_AUDIO_AHEAD_US,
+    AUDIO_AHEAD_US, LIVE_AUDIO_AHEAD_US, OutSize,
 };
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -301,6 +301,14 @@ fn rate_follows_content_policy_and_device() {
 /// Plays a clip made by the ffmpeg CLI (`args`) into ALSA's null device,
 /// with a thread showing frames as the shell does. None without the CLI.
 fn play_clip(name: &str, args: &[&str]) -> Option<(Session, Showing)> {
+    play_clip_on(name, args, OUT)
+}
+
+/// A 320x240 SDR screen, no planes, the CPU composing.
+const OUT: OutSize = (320, 240, DynamicRange::Sdr, false, false);
+
+/// As [`play_clip`], for the screen `out`.
+fn play_clip_on(name: &str, args: &[&str], out: OutSize) -> Option<(Session, Showing)> {
     let dir = std::env::temp_dir().join(format!("tvos-player-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
@@ -322,18 +330,24 @@ fn play_clip(name: &str, args: &[&str]) -> Option<(Session, Showing)> {
     )
     .unwrap();
     let _ = std::fs::remove_file(&path);
-    Some(start(s))
+    Some(start_on(s, out))
 }
 
 /// Sound into ALSA's null device, a thread showing frames as the shell
 /// does, and play.
-fn start(mut s: Session) -> (Session, Showing) {
+fn start(s: Session) -> (Session, Showing) {
+    start_on(s, OUT)
+}
+
+/// As [`start`], for the screen `out`. The shell's thread counts the frames
+/// it shows, and those in Y'CbCr for its GPU among them.
+fn start_on(mut s: Session, out: OutSize) -> (Session, Showing) {
     let sh = s.sh.clone();
     *sh.sink.lock().unwrap() = Some(Sink {
         pcm: "null".into(),
         delay_ms: 0,
     });
-    *sh.out_size.lock().unwrap() = Some((320, 240, DynamicRange::Sdr, false, false));
+    *sh.out_size.lock().unwrap() = Some(out);
     // A device for the sound, if there is any.
     assert!(wait(|| (sh.pcm_open.load(Ordering::Relaxed)
         || sh.fmt().channels == 0)
@@ -341,25 +355,30 @@ fn start(mut s: Session) -> (Session, Showing) {
     // The ring and the sound queue fill before Play.
     std::thread::sleep(Duration::from_millis(300));
     let shown = Arc::new(AtomicU64::new(0));
+    let yuv = Arc::new(AtomicU64::new(0));
     let thread = {
-        let shown = shown.clone();
+        let (shown, yuv) = (shown.clone(), yuv.clone());
         std::thread::spawn(move || {
             while !sh.stop.load(Ordering::Relaxed) {
                 let ring = sh.ring.lock().unwrap().clone().unwrap();
                 let c = ring.clock();
-                if let Pick::Show { .. } = ring.pick(c.at(mono_ns()), c.rate == 0) {
+                if let Pick::Show { slot, .. } = ring.pick(c.at(mono_ns()), c.rate == 0) {
                     shown.fetch_add(1, Ordering::Relaxed);
+                    if ring.yuv_pixels(slot).is_some() {
+                        yuv.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
         })
     };
     s.play();
-    (s, Showing { shown, thread })
+    (s, Showing { shown, yuv, thread })
 }
 
 struct Showing {
     shown: Arc<AtomicU64>,
+    yuv: Arc<AtomicU64>,
     thread: std::thread::JoinHandle<()>,
 }
 
@@ -380,6 +399,41 @@ fn wait(mut done: impl FnMut() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(2));
     }
     false
+}
+
+/// HDR10 for an SDR screen whose GPU composes (decision 0044): frames not
+/// on a plane are left in Y'CbCr for its shader to tone-map, whether
+/// decoded in software or copied out of the GPU.
+#[test]
+fn hdr_for_a_gpu_composing_shell_is_left_in_ycbcr() {
+    let args = [
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x240:rate=24:duration=2",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-c:v",
+        "libx265",
+        "-x265-params",
+        "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+        "-preset",
+        "ultrafast",
+    ];
+    let out = (320, 240, DynamicRange::Sdr, false, true);
+    let Some((s, showing)) = play_clip_on("hdr10.mkv", &args, out) else {
+        return;
+    };
+    assert!(wait(|| showing.shown.load(Ordering::Relaxed) >= 10));
+    let (shown, yuv) = (
+        showing.shown.load(Ordering::Relaxed),
+        showing.yuv.load(Ordering::Relaxed),
+    );
+    assert_eq!(yuv, shown, "every frame for the shell's GPU");
+    // The information panel says so (its details are refreshed each 0.9 s).
+    let tone = || s.sh.details.lock().unwrap().clone().unwrap().details.tone_map;
+    assert!(wait(|| tone().ends_with("by the shell's GPU")), "{}", tone());
+    showing.stop(s);
 }
 
 const LATE: [&str; 14] = [

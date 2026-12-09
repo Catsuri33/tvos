@@ -274,11 +274,52 @@ impl VideoLayer {
         let Some(slot) = self.shown else {
             return Ok(());
         };
+        let encoding = |e| match e {
+            Encoding::Bt601 => 0,
+            Encoding::Bt709 => 1,
+            Encoding::Bt2020 => 2,
+        };
         if self.pidfd.is_none() {
             let pts = self.ring.pts_ns(slot);
             let new = self.gl_pixels != Some((slot, pts));
             self.gl_pixels = Some((slot, pts));
             let (w, h) = self.ring.size();
+            if let Some(f) = self.ring.yuv_pixels(slot) {
+                // HDR for the shader to convert and tone-map, the
+                // subtitles a layer over it.
+                let (transfer, tone, peak) = f.hdr;
+                let draw = YuvDraw {
+                    src: [0, 0, w, h],
+                    dst: (0, 0, w, h),
+                    encoding: encoding(f.encoding),
+                    full_range: f.full_range,
+                    transfer,
+                    tone,
+                    peak_nits: peak as f32,
+                };
+                let subs = f.subtitles.map(|l| Subtitles {
+                    pixels: self.ring.subtitle_buffer(l.buffer as usize),
+                    stride: self.ring.stride(),
+                    rows: l.rows,
+                    new: new || self.gl_subs != Some(l),
+                });
+                self.gl_subs = f.subtitles;
+                let r = c.draw(
+                    screen,
+                    Some(&Frame::Packed {
+                        size: (w, h),
+                        stride: self.ring.stride(),
+                        pixels: self.ring.frame(slot),
+                        new,
+                        draw,
+                    }),
+                    subs,
+                );
+                if let Err(e) = &r {
+                    self.gl_refused.get_or_insert_with(|| e.clone());
+                }
+                return r;
+            }
             return c.draw(
                 screen,
                 Some(&Frame::Bgrx {
@@ -301,11 +342,7 @@ impl VideoLayer {
         let draw = YuvDraw {
             src: f.src,
             dst: f.dst,
-            encoding: match f.encoding {
-                Encoding::Bt601 => 0,
-                Encoding::Bt709 => 1,
-                Encoding::Bt2020 => 2,
-            },
+            encoding: encoding(f.encoding),
             full_range: f.full_range,
             transfer: f.hdr.map_or(0, |h| h.0),
             tone: f.hdr.map_or(0, |h| h.1),
@@ -757,10 +794,12 @@ impl VideoLayer {
         let (vw, vh) = self.ring.size();
         let (vw, vh) = (vw as usize, vh as usize);
         let src_stride = self.ring.stride();
-        // A plane ring has no pixels: black under the UI.
+        // A plane ring has no pixels: black under the UI. Nor has a frame
+        // in Y'CbCr for the GPU (the GPU stopped composing for this title:
+        // the player sends RGB from the next frame on).
         let frame = self
             .shown
-            .filter(|_| self.ring.kind() == Kind::Pixels)
+            .filter(|&i| self.ring.kind() == Kind::Pixels && self.ring.yuv_pixels(i).is_none())
             .map(|i| self.ring.frame(i));
         let w = self.width.min(stride);
         let rows = self.height.min(dst.len() / stride.max(1));

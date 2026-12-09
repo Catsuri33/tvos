@@ -54,7 +54,9 @@ pub enum PlayerCommand {
         planes: bool,
         /// The shell composes GPU frames on its GPU and tone-maps HDR ones
         /// for an SDR screen there (decision 0044): HDR frames the
-        /// decoder's GPU can't tone-map go to the shell as they are.
+        /// decoder's GPU can't tone-map go to the shell as they are, and
+        /// HDR made into pixels by the CPU (software decoding, frames
+        /// copied out) goes in Y'CbCr for it to tone-map.
         #[serde(default)]
         gpu_compose: bool,
     },

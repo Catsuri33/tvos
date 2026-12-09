@@ -133,7 +133,13 @@ Done:
   `tonemap.c` (decision 0012). VA-API's own tone mapping still goes first
   where it can (Intel, Natural, PQ): its frames can go on a plane. Measured
   against the CPU on Meteor Lake: the same frame within 3 levels on flat
-  colours (`src/lib/gl/tests/tonemap.rs`).
+  colours (`src/lib/gl/tests/tonemap.rs`). HDR the CPU has to make into
+  pixels (decoded in software; the Pis' SAND frames, copied out) isn't
+  tone-mapped by it either: scaled into XV30 (10-bit Y'CbCr 4:4:4, the
+  ring's pixel slot marked so, subtitles a layer as for plane frames),
+  uploaded as an RGB10_A2 texture and converted by the same shader
+  (`tav_video_ex`). If the GPU can't draw the player's frames, the shell
+  stops offering GPU composition for the title and the player sends RGB.
 - **Apps on the GPU**: `tvos-app` draws with FemtoVG on the render node
   into GBM buffers, sent as DMA-BUFs (`gpu-frame`, `release`; the shell
   takes them with `pidfd_getfd`) and shown by the shell as textures, no

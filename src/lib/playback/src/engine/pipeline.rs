@@ -719,8 +719,14 @@ impl Pipeline {
         }
     }
 
-    pub(super) fn video(&mut self, dst: &mut [u8], stride: usize) -> Result<(), String> {
-        self.v().ok_or("no video")?.video(dst, stride)
+    /// The frame converted into `dst`; Some: left in Y'CbCr for the shell
+    /// to tone-map (see [`tvos_av::Media::video_for_shell`]).
+    pub(super) fn video(
+        &mut self,
+        dst: &mut [u8],
+        stride: usize,
+    ) -> Result<Option<tvos_av::ShellPixels>, String> {
+        self.v().ok_or("no video")?.video_for_shell(dst, stride)
     }
 
     pub(super) fn video_plane(

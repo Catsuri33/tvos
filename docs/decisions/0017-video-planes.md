@@ -55,7 +55,9 @@ tone mapping on the CPU: SDR video, HDR video in the TV's own HDR signal,
 or HDR10 the GPU tone-maps for an SDR screen (decision 0012; it goes up as
 the NV12 surface the GPU made). Otherwise the CPU, and the information
 panel says why ("Filmic tone mapping is done by the CPU", "decoded in
-software", or what the display refused).
+software", or what the display refused). Where the shell composes with
+the GPU (decision 0044), the CPU then only scales HDR for an SDR screen:
+its shader tone-maps it.
 On the CPU path, the UI is converted into the HDR signal once when it is
 drawn, not on every frame: a 4K HDR frame under a large panel went from
 70 ms of blending to 14 ms for the whole frame.

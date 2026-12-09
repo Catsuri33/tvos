@@ -137,6 +137,61 @@ pub(super) fn make_ring(
     }
 }
 
+/// The ring's matrix for a frame's.
+fn encoding(e: tvos_av::YcbcrEncoding) -> Encoding {
+    match e {
+        tvos_av::YcbcrEncoding::Bt601 => Encoding::Bt601,
+        tvos_av::YcbcrEncoding::Bt709 => Encoding::Bt709,
+        tvos_av::YcbcrEncoding::Bt2020 => Encoding::Bt2020,
+    }
+}
+
+/// HDR for the shell to tone-map, as the ring says it: transfer (1 PQ, 2
+/// HLG), curve, peak.
+fn ring_hdr((t, c, peak): (tvos_av::Transfer, tvos_av::ToneMapping, u32)) -> (u8, u8, u32) {
+    let t = match t {
+        tvos_av::Transfer::Hlg => 2,
+        _ => 1,
+    };
+    (t, c as u8, peak)
+}
+
+/// The subtitles of the last frame as a layer of their own (for frames
+/// they can't be drawn into: on a plane, or Y'CbCr for the shell), drawn
+/// again only when they change, into a buffer no frame names; else the
+/// frames before carry on. `subs`: what was last drawn (the layout's value
+/// and where); `sub_rows`: the rows drawn in each buffer, to clear.
+fn subtitle_layer(
+    media: &mut Pipeline,
+    ring: &Ring,
+    subs: &mut Option<(i64, Option<SubtitleLayer>)>,
+    sub_rows: &mut [(u32, u32)],
+) -> Option<SubtitleLayer> {
+    let sig = media.subtitle_sig();
+    if sig == 0 {
+        *subs = None;
+        return None;
+    }
+    match *subs {
+        Some((s, layer)) if s == sig => layer,
+        _ => match ring.free_subtitle_buffer(None) {
+            Some(b) => {
+                let buf = ring.subtitle_buffer_mut(b as usize);
+                let stride = ring.stride();
+                let (y0, y1) = sub_rows[b as usize];
+                buf[y0 as usize * stride..y1 as usize * stride].fill(0);
+                let layer = media
+                    .draw_subtitles(buf, stride)
+                    .map(|rows| SubtitleLayer { buffer: b, rows });
+                sub_rows[b as usize] = layer.map_or((0, 0), |l| l.rows);
+                *subs = Some((sig, layer));
+                layer
+            }
+            None => subs.and_then(|s| s.1),
+        },
+    }
+}
+
 pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
     let mut out_size: Option<OutSize> = None;
     let mut preroll_us = i64::MIN;
@@ -488,50 +543,16 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                                 })
                                 .collect();
                             ring.set_surfaces(table_gen, &table);
-                            // Subtitles: a layer of their own, drawn again
-                            // only when they change, into a buffer no frame
-                            // names; else the frames before carry on.
-                            let sig = media.subtitle_sig();
-                            let subtitles = match subs {
-                                _ if sig == 0 => None,
-                                Some((s, layer)) if s == sig => layer,
-                                _ => match ring.free_subtitle_buffer(None) {
-                                    Some(b) => {
-                                        let buf = ring.subtitle_buffer_mut(b as usize);
-                                        let stride = ring.stride();
-                                        let (y0, y1) = sub_rows[b as usize];
-                                        buf[y0 as usize * stride..y1 as usize * stride].fill(0);
-                                        let layer = media
-                                            .draw_subtitles(buf, stride)
-                                            .map(|rows| SubtitleLayer { buffer: b, rows });
-                                        sub_rows[b as usize] = layer.map_or((0, 0), |l| l.rows);
-                                        subs = Some((sig, layer));
-                                        layer
-                                    }
-                                    None => subs.and_then(|s| s.1),
-                                },
-                            };
-                            if sig == 0 {
-                                subs = None;
-                            }
+                            let subtitles =
+                                subtitle_layer(&mut media, &ring, &mut subs, &mut sub_rows);
                             let f = RingPlaneFrame {
                                 surface: pf.surface as u32,
                                 src: pf.src,
                                 dst: pf.dst,
-                                encoding: match pf.encoding {
-                                    tvos_av::YcbcrEncoding::Bt601 => Encoding::Bt601,
-                                    tvos_av::YcbcrEncoding::Bt709 => Encoding::Bt709,
-                                    tvos_av::YcbcrEncoding::Bt2020 => Encoding::Bt2020,
-                                },
+                                encoding: encoding(pf.encoding),
                                 full_range: pf.full_range,
                                 subtitles,
-                                hdr: pf.hdr.map(|(t, c, peak)| {
-                                    let t = match t {
-                                        tvos_av::Transfer::Hlg => 2,
-                                        _ => 1,
-                                    };
-                                    (t, c as u8, peak)
-                                }),
+                                hdr: pf.hdr.map(ring_hdr),
                             };
                             ring.publish_plane(slot, &f, pts * 1000, gen);
                             sh.last_video_pts.store(pts, Ordering::Relaxed);
@@ -555,8 +576,27 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 }
                 let stride = ring.stride();
                 match media.video(ring.frame_mut(slot), stride) {
-                    Ok(()) => {
-                        ring.publish(slot, pts * 1000, gen);
+                    Ok(yuv) => {
+                        match yuv {
+                            // HDR left for the shell's GPU to tone-map: its
+                            // subtitles a layer, as a plane frame's.
+                            Some(p) => {
+                                let f = YuvPixels {
+                                    dst: p.dst,
+                                    encoding: encoding(p.encoding),
+                                    full_range: p.full_range,
+                                    subtitles: subtitle_layer(
+                                        &mut media,
+                                        &ring,
+                                        &mut subs,
+                                        &mut sub_rows,
+                                    ),
+                                    hdr: ring_hdr(p.hdr),
+                                };
+                                ring.publish_yuv(slot, &f, pts * 1000, gen);
+                            }
+                            None => ring.publish(slot, pts * 1000, gen),
+                        }
                         sh.last_video_pts.store(pts, Ordering::Relaxed);
                         stats.0 += 1;
                         if ring.clock().rate == 0 {

@@ -49,7 +49,7 @@ use tvos_http::timeshift::{self, Buffer as Timeshift};
 use tvos_ipc::*;
 use tvos_media::video::{
     mono_ns, ClockPoint, Encoding, Kind, PlaneFrame as RingPlaneFrame, Ring, SubtitleLayer,
-    Surface as RingSurface,
+    Surface as RingSurface, YuvPixels,
 };
 
 /// Video frames buffered ahead, in memory: frames at the screen's size.

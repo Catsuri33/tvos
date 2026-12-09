@@ -181,6 +181,7 @@ extern "C" {
     fn tav_set_audio_output(t: *mut tav, rate: c_int, channels: c_int, bits: c_int) -> c_int;
     fn tav_next(t: *mut tav, pts_us: *mut i64) -> c_int;
     fn tav_video(t: *mut tav, dst: *mut u8, stride: c_int) -> c_int;
+    fn tav_video_ex(t: *mut tav, dst: *mut u8, stride: c_int, pf: *mut RawPlaneFrame) -> c_int;
     fn tav_audio(t: *mut tav, data: *mut *const u8) -> c_int;
     fn tav_seek(t: *mut tav, us: i64) -> c_int;
     fn tav_seek_byte(t: *mut tav, pos: i64) -> c_int;
@@ -306,6 +307,48 @@ pub struct PlaneFrame {
     /// ([`Media::set_shell_tone_map`]): its transfer, the curve, the
     /// content's peak (nits). None: show as it is.
     pub hdr: Option<(Transfer, ToneMapping, u32)>,
+}
+
+/// A frame [`Media::video_for_shell`] left in Y'CbCr for the shell to
+/// convert and tone-map: XV30 (packed 10-bit 4:4:4: Cb in the low bits,
+/// then Y, then Cr) at the screen's size, the picture at `dst` (x, y, w, h),
+/// the bars black. Its subtitles aren't in it: they are a layer
+/// ([`Media::subtitle_sig`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShellPixels {
+    pub dst: (i32, i32, u32, u32),
+    pub encoding: YcbcrEncoding,
+    pub full_range: bool,
+    /// Transfer, curve, the content's peak (nits).
+    pub hdr: (Transfer, ToneMapping, u32),
+}
+
+impl RawPlaneFrame {
+    fn dst(&self) -> (i32, i32, u32, u32) {
+        (
+            self.dst[0],
+            self.dst[1],
+            self.dst[2].max(0) as u32,
+            self.dst[3].max(0) as u32,
+        )
+    }
+
+    fn encoding(&self) -> YcbcrEncoding {
+        match self.encoding {
+            2 => YcbcrEncoding::Bt2020,
+            1 => YcbcrEncoding::Bt709,
+            _ => YcbcrEncoding::Bt601,
+        }
+    }
+
+    fn hdr(&self) -> Option<(Transfer, ToneMapping, u32)> {
+        let t = match self.transfer {
+            1 => Transfer::Pq,
+            2 => Transfer::Hlg,
+            _ => return None,
+        };
+        Some((t, tone_mapping_from(self.tone), self.peak.round() as u32))
+    }
 }
 
 fn tone_mapping_from(v: c_int) -> ToneMapping {
@@ -818,6 +861,28 @@ impl Media {
         }
     }
 
+    /// As [`Media::video`], except for HDR the shell tone-maps for an SDR
+    /// screen ([`Media::set_shell_tone_map`]): left in Y'CbCr for it, and
+    /// how to convert it returned. `dst` is as large either way (4 bytes a
+    /// pixel).
+    pub fn video_for_shell(
+        &mut self,
+        dst: &mut [u8],
+        stride: usize,
+    ) -> Result<Option<ShellPixels>, String> {
+        let mut pf = RawPlaneFrame::default();
+        let r = unsafe { tav_video_ex(self.t, dst.as_mut_ptr(), stride as c_int, &mut pf) };
+        if r < 0 {
+            return Err("can't convert the video frame".into());
+        }
+        Ok(pf.hdr().map(|hdr| ShellPixels {
+            dst: pf.dst(),
+            encoding: pf.encoding(),
+            full_range: pf.full_range != 0,
+            hdr,
+        }))
+    }
+
     /// The last video frame for a display plane, kept alive in `hold`
     /// (letting go of the one held there before): `Ok(Err(why))` if it
     /// can't go on one (then [`Media::video`] converts it). HDR for an SDR
@@ -838,31 +903,10 @@ impl Media {
             1 => Ok(Ok(PlaneFrame {
                 surface: pf.surface as usize,
                 src: pf.src.map(|v| v.max(0) as u32),
-                dst: (
-                    pf.dst[0],
-                    pf.dst[1],
-                    pf.dst[2].max(0) as u32,
-                    pf.dst[3].max(0) as u32,
-                ),
-                encoding: match pf.encoding {
-                    2 => YcbcrEncoding::Bt2020,
-                    1 => YcbcrEncoding::Bt709,
-                    _ => YcbcrEncoding::Bt601,
-                },
+                dst: pf.dst(),
+                encoding: pf.encoding(),
                 full_range: pf.full_range != 0,
-                hdr: match pf.transfer {
-                    1 => Some((
-                        Transfer::Pq,
-                        tone_mapping_from(pf.tone),
-                        pf.peak.round() as u32,
-                    )),
-                    2 => Some((
-                        Transfer::Hlg,
-                        tone_mapping_from(pf.tone),
-                        pf.peak.round() as u32,
-                    )),
-                    _ => None,
-                },
+                hdr: pf.hdr(),
             })),
             0 => Ok(Err(unsafe { CStr::from_ptr(why.as_ptr()) }
                 .to_string_lossy()
@@ -1686,6 +1730,61 @@ mod tests {
             .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
     }
 
+    /// Over HDR tone-mapped for an SDR screen (by the GPU), the subtitle
+    /// layer is SDR as the picture is; with the TV in HDR, in its signal.
+    #[test]
+    fn subtitle_layer_over_hdr_is_in_the_screens_signal() {
+        let Some(path) = clip(
+            "layer-hdr.mkv",
+            &["color=black:size=320x240:rate=25:duration=2"],
+            &[
+                "-pix_fmt",
+                "yuv420p10le",
+                "-c:v",
+                "libx265",
+                "-x265-params",
+                "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+                "-preset",
+                "ultrafast",
+            ],
+        ) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        m.set_subtitle_font(FONT);
+        let id = m
+            .add_subtitle_file(srt("layer-hdr.srt").to_str().unwrap(), None, None)
+            .unwrap();
+        m.select_subtitle(Some(id)).unwrap();
+        let (w, h) = (640usize, 360usize);
+        m.set_video_output(w as u32, h as u32);
+        m.seek(0).unwrap();
+        loop {
+            if let Frame::Video(Some(p)) = m.next_frame().unwrap() {
+                if p >= 1_000_000 {
+                    break;
+                }
+            }
+        }
+        assert_ne!(m.subtitle_sig(), 0);
+        // The brightest opaque pixel: the text's white.
+        let white = |m: &mut Media| {
+            let mut layer = vec![0u8; w * h * 4];
+            m.draw_subtitles(&mut layer, w * 4).expect("drawn");
+            layer
+                .chunks(4)
+                .filter(|p| p[3] == 255)
+                .map(|p| p[0].max(p[1]).max(p[2]))
+                .max()
+                .unwrap()
+        };
+        assert!(white(&mut m) >= 250, "SDR white over tone-mapped HDR");
+        m.set_hdr_output(Transfer::Pq);
+        let pq = white(&mut m);
+        // 203 nits in PQ: 58% of the signal.
+        assert!((140..=156).contains(&pq), "white in the PQ signal: {pq}");
+    }
+
     #[test]
     fn audio_and_subtitle_tracks() {
         let sub = srt("in.srt");
@@ -2182,6 +2281,66 @@ mod gpu {
             "to {w}x{h} BGRX: {:.1} ms a frame",
             convert.as_secs_f64() * 1000.0 / videos as f64
         );
+    }
+
+    /// HDR decoded in software for an SDR screen: tone-mapped by the CPU,
+    /// unless the shell tone-maps it on its GPU (decision 0044); then left
+    /// in Y'CbCr (XV30) with black bars, and what the shell needs said.
+    /// SDR, and HDR in the TV's own signal, are converted as before.
+    #[test]
+    fn software_hdr_is_left_in_ycbcr_for_the_shell() {
+        let Some(path) = clip(
+            "sw-hdr10.mkv",
+            &["testsrc2=size=1280x536:rate=24:duration=1"],
+            &[
+                "-pix_fmt",
+                "yuv420p10le",
+                "-c:v",
+                "libx265",
+                "-x265-params",
+                "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+                "-preset",
+                "ultrafast",
+            ],
+        ) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        m.set_video_output(1280, 720);
+        while !matches!(m.next_frame().unwrap(), Frame::Video(_)) {}
+        let mut px = vec![0u8; 1280 * 720 * 4];
+        let at = |px: &[u8], x: usize, y: usize| {
+            u32::from_le_bytes(px[(y * 1280 + x) * 4..][..4].try_into().unwrap())
+        };
+        // Not for the shell: BGRX, tone-mapped (the bars black: 0).
+        assert_eq!(m.video_for_shell(&mut px, 1280 * 4).unwrap(), None);
+        assert_eq!(at(&px, 0, 0), 0);
+        assert!(!m.info().details.tone_map.contains("shell"));
+        m.set_shell_tone_map(true);
+        m.set_tone_mapping(ToneMapping::Filmic);
+        let p = m
+            .video_for_shell(&mut px, 1280 * 4)
+            .unwrap()
+            .expect("left for the shell");
+        assert_eq!(p.dst, (0, 92, 1280, 536));
+        assert_eq!((p.encoding, p.full_range), (YcbcrEncoding::Bt2020, false));
+        assert_eq!((p.hdr.0, p.hdr.1), (Transfer::Pq, ToneMapping::Filmic));
+        assert!(p.hdr.2 >= 203);
+        let ycbcr = |v: u32| (v >> 10 & 1023, v & 1023, v >> 20 & 1023);
+        assert_eq!(ycbcr(at(&px, 0, 0)), (64, 512, 512), "black bars");
+        assert_eq!(ycbcr(at(&px, 640, 719)), (64, 512, 512), "black bars");
+        let (y, _, _) = ycbcr(at(&px, 640, 92 + 268));
+        assert!((64..=940).contains(&y), "a picture in limited range: {y}");
+        assert!(m.info().details.tone_map.ends_with("by the shell's GPU"));
+        assert_eq!(
+            m.plane_blocker().as_deref(),
+            Some("decoded in software"),
+            "not a GPU surface: pixels"
+        );
+        // The TV in HDR10: as it is, 10-bit RGB, nobody tone-maps.
+        m.set_hdr_output(Transfer::Pq);
+        assert_eq!(m.video_for_shell(&mut px, 1280 * 4).unwrap(), None);
+        assert_eq!(m.info().details.tone_map, "");
     }
 
     /// A GPU-decoded frame goes to a display plane as the decoder's own

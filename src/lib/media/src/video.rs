@@ -24,6 +24,11 @@
 //! their own: one of the ring's subtitle buffers (screen-sized, premultiplied
 //! ARGB8888), named by the frame with the rows they cover. A buffer is only
 //! drawn into while no frame names it.
+//!
+//! A pixel frame may instead be left in Y'CbCr for the shell's GPU to
+//! convert and tone-map ([`YuvPixels`], decision 0044): HDR for an SDR
+//! screen decoded in software, or copied out of a decoder the GPU can't
+//! import from. Its subtitles are a layer then, as a plane frame's.
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -31,7 +36,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 
-const MAGIC: u32 = 0x7476_6634; // "tvf4"
+const MAGIC: u32 = 0x7476_6635; // "tvf5"
 pub const MAX_SLOTS: usize = 16;
 /// Surfaces a plane ring can list (the decoder's pool).
 pub const MAX_SURFACES: usize = 64;
@@ -39,7 +44,8 @@ pub const MAX_SURFACES: usize = 64;
 /// What a ring's slots hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// The picture at the screen's size, BGRX (XRGB2101010 in HDR).
+    /// The picture at the screen's size, BGRX (XRGB2101010 in HDR), or
+    /// XV30 Y'CbCr for the shell's GPU ([`Ring::yuv_pixels`]).
     Pixels,
     /// A GPU surface for a display plane, and where it goes.
     Planes,
@@ -87,6 +93,20 @@ pub struct PlaneFrame {
     pub hdr: Option<(u8, u8, u32)>,
 }
 
+/// A pixel frame left in Y'CbCr for the shell's GPU: XV30 (packed 10-bit
+/// 4:4:4; Cb in the low bits, then Y, then Cr) at the screen's size, the
+/// picture at `dst` (x, y, w, h), the bars black; its matrix and range, the
+/// HDR to tone-map (transfer, curve, peak as [`PlaneFrame::hdr`]) and its
+/// subtitles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct YuvPixels {
+    pub dst: (i32, i32, u32, u32),
+    pub encoding: Encoding,
+    pub full_range: bool,
+    pub subtitles: Option<SubtitleLayer>,
+    pub hdr: (u8, u8, u32),
+}
+
 /// Subtitles shown with a plane frame: which subtitle buffer, which rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SubtitleLayer {
@@ -117,7 +137,8 @@ struct Slot {
     sub_rows: [u32; 2],
     /// HDR for the shell to tone-map: transfer (0 none), curve, peak.
     hdr: [u32; 3],
-    _pad3: u32,
+    /// Pixel rings: 1 if the slot's pixels are Y'CbCr ([`YuvPixels`]).
+    yuv: u32,
 }
 
 #[repr(C)]
@@ -145,7 +166,7 @@ struct Header {
     table_len: AtomicU32,
     _pad3: u32,
     table: [Surface; MAX_SURFACES],
-    /// Plane rings: subtitle buffers (after the header, `frame_size` 0).
+    /// Subtitle buffers (after the frames).
     subs: u32,
     _pad4: u32,
     sub_size: u64,
@@ -240,12 +261,9 @@ impl Ring {
             0
         };
         // One subtitle buffer more than frames can name: one is always free.
-        // Pages are only used where something is drawn.
-        let (subs, sub_size) = if kind == Kind::Planes {
-            (slots + 1, (stride * height as usize).next_multiple_of(4096))
-        } else {
-            (0, 0)
-        };
+        // Pages are only used where something is drawn (in a pixel ring,
+        // only for Y'CbCr frames).
+        let (subs, sub_size) = (slots + 1, (stride * height as usize).next_multiple_of(4096));
         let data_offset = std::mem::size_of::<Header>().next_multiple_of(4096);
         let len = data_offset + frame_size * slots + sub_size * subs;
         let fd = unsafe { libc::memfd_create(c"tvos-video".as_ptr(), libc::MFD_CLOEXEC) };
@@ -336,11 +354,17 @@ impl Ring {
             .ok()
     }
 
-    /// Subtitle buffer `i` (plane rings), screen-sized ARGB8888.
-    pub fn subtitle_buffer(&self, i: usize) -> &[u8] {
+    /// Where subtitle buffer `i` starts.
+    fn subtitle_offset(&self, i: usize) -> usize {
         let h = self.header();
         assert!(i < h.subs as usize);
-        let off = h.data_offset as usize + i * h.sub_size as usize;
+        h.data_offset as usize + h.frame_size as usize * h.slots as usize + i * h.sub_size as usize
+    }
+
+    /// Subtitle buffer `i`, screen-sized ARGB8888.
+    pub fn subtitle_buffer(&self, i: usize) -> &[u8] {
+        let h = self.header();
+        let off = self.subtitle_offset(i);
         unsafe { std::slice::from_raw_parts(self.ptr.add(off), h.sub_size as usize) }
     }
 
@@ -348,8 +372,7 @@ impl Ring {
     #[allow(clippy::mut_from_ref)]
     pub fn subtitle_buffer_mut(&self, i: usize) -> &mut [u8] {
         let h = self.header();
-        assert!(i < h.subs as usize);
-        let off = h.data_offset as usize + i * h.sub_size as usize;
+        let off = self.subtitle_offset(i);
         unsafe { std::slice::from_raw_parts_mut(self.ptr.add(off), h.sub_size as usize) }
     }
 
@@ -388,6 +411,23 @@ impl Ring {
             }),
             hdr: (s.hdr[0] != 0).then_some((s.hdr[0] as u8, s.hdr[1] as u8, s.hdr[2])),
         }
+    }
+
+    /// Slot `i`'s pixels as Y'CbCr for the GPU, if they are (pixel rings,
+    /// while the slot is the shell's); None: BGRX (XRGB2101010 in HDR).
+    pub fn yuv_pixels(&self, i: usize) -> Option<YuvPixels> {
+        let s = self.slot(i);
+        if s.yuv == 0 {
+            return None;
+        }
+        let f = self.plane_frame(i);
+        Some(YuvPixels {
+            dst: f.dst,
+            encoding: f.encoding,
+            full_range: f.full_range,
+            subtitles: f.subtitles,
+            hdr: f.hdr.unwrap_or((s.hdr[0] as u8, s.hdr[1] as u8, s.hdr[2])),
+        })
     }
 
     /// The surface table: its generation and entries.
@@ -467,8 +507,30 @@ impl Ring {
 
     /// Hand a filled plane slot to the shell, due at `pts_ns`.
     pub fn publish_plane(&self, i: usize, f: &PlaneFrame, pts_ns: i64, generation: u64) {
+        self.describe(i, f, false);
+        self.publish_described(i, pts_ns, generation);
+    }
+
+    /// Hand a slot of Y'CbCr pixels to the shell, due at `pts_ns`.
+    pub fn publish_yuv(&self, i: usize, f: &YuvPixels, pts_ns: i64, generation: u64) {
+        let p = PlaneFrame {
+            surface: 0,
+            src: [0, 0, f.dst.2, f.dst.3],
+            dst: f.dst,
+            encoding: f.encoding,
+            full_range: f.full_range,
+            subtitles: f.subtitles,
+            hdr: Some(f.hdr),
+        };
+        self.describe(i, &p, true);
+        self.publish_described(i, pts_ns, generation);
+    }
+
+    /// Write slot `i`'s description (the player holds it: WRITING).
+    fn describe(&self, i: usize, f: &PlaneFrame, yuv: bool) {
         let s = self.slot(i) as *const Slot as *mut Slot;
         unsafe {
+            (*s).yuv = yuv as u32;
             (*s).surface = f.surface;
             (*s).src = f.src;
             (*s).dst = [f.dst.0, f.dst.1, f.dst.2 as i32, f.dst.3 as i32];
@@ -482,11 +544,20 @@ impl Ring {
             (*s).sub_rows = f.subtitles.map_or([0, 0], |l| [l.rows.0, l.rows.1]);
             (*s).hdr = f.hdr.map_or([0; 3], |(t, c, p)| [t as u32, c as u32, p]);
         }
-        self.publish(i, pts_ns, generation);
     }
 
-    /// Hand a filled slot to the shell, due at `pts_ns`.
+    /// Hand a filled slot of pixels (BGRX) to the shell, due at `pts_ns`.
     pub fn publish(&self, i: usize, pts_ns: i64, generation: u64) {
+        let s = self.slot(i) as *const Slot as *mut Slot;
+        unsafe {
+            (*s).yuv = 0;
+            (*s).sub = 0;
+            (*s).hdr = [0; 3];
+        }
+        self.publish_described(i, pts_ns, generation);
+    }
+
+    fn publish_described(&self, i: usize, pts_ns: i64, generation: u64) {
         let s = self.slot(i);
         s.pts_ns.store(pts_ns, Ordering::Relaxed);
         s.generation.store(generation, Ordering::Relaxed);
@@ -708,6 +779,40 @@ mod tests {
         // Shown and dropped slots are free again for the player.
         assert_eq!(w.queued(), 1);
         assert!(w.acquire().is_some() && w.acquire().is_some());
+    }
+
+    #[test]
+    fn pixel_frames_may_be_ycbcr_with_subtitles_as_a_layer() {
+        let (w, r) = ring();
+        // Subtitle buffers come after the frames: neither overwrites the other.
+        let b = w.free_subtitle_buffer(None).unwrap();
+        w.subtitle_buffer_mut(b as usize).fill(0xab);
+        let i = w.acquire().unwrap();
+        w.frame_mut(i).fill(0x11);
+        let f = YuvPixels {
+            dst: (0, 1, 8, 2),
+            encoding: Encoding::Bt2020,
+            full_range: false,
+            subtitles: Some(SubtitleLayer {
+                buffer: b,
+                rows: (1, 3),
+            }),
+            hdr: (1, 2, 1000),
+        };
+        w.publish_yuv(i, &f, 0, 0);
+        assert_eq!(w.free_subtitle_buffer(None).map(|n| n != b), Some(true), "named");
+        let Pick::Show { slot, .. } = r.pick(0, false) else {
+            panic!()
+        };
+        assert_eq!(r.yuv_pixels(slot), Some(f));
+        assert!(r.frame(slot).iter().all(|&v| v == 0x11));
+        assert!(r.subtitle_buffer(b as usize).iter().all(|&v| v == 0xab));
+        // The slot used again for BGRX: nothing of the Y'CbCr frame stays.
+        let j = put(&w, 40, 0);
+        let Pick::Show { slot, .. } = r.pick(40_000_000, false) else {
+            panic!()
+        };
+        assert_eq!((slot, r.yuv_pixels(slot)), (j, None));
     }
 
     #[test]

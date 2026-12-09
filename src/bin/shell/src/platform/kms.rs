@@ -138,6 +138,8 @@ struct Kms {
     redraw_all: Rc<Cell<bool>>,
     /// The display refused the video plane for this title.
     planes_refused: Rc<Cell<bool>>,
+    /// The GPU can't draw this title's frames: it doesn't compose them.
+    gl_refused: Rc<Cell<bool>>,
     layouts: [Option<TextMap>; 3],
     shortcuts: Keymap,
     /// GPU frames: none shown yet; frames, their time and the worst,
@@ -472,9 +474,10 @@ impl Kms {
                         v.fresh = true;
                     }
                     if let Some(why) = v.take_gl_refused() {
-                        // Pixels from the player, as when no plane takes
-                        // its frames and the GPU can't either.
+                        // RGB pixels from the player, as when no plane
+                        // takes its frames and the GPU can't either.
                         self.planes_refused.set(true);
+                        self.gl_refused.set(true);
                         let _ = slint::invoke_from_event_loop(move || {
                             with_shell(|s| s.video_planes_refused(why));
                         });
@@ -664,6 +667,7 @@ struct KmsHost {
     video: Rc<RefCell<Option<VideoLayer>>>,
     redraw_all: Rc<Cell<bool>>,
     planes_refused: Rc<Cell<bool>>,
+    gl_refused: Rc<Cell<bool>>,
     blanked: Rc<Cell<bool>>,
     ui: Ui,
     /// What draws the UI, said in Settings > Diagnostics.
@@ -706,7 +710,8 @@ impl Host for KmsHost {
             driver: d.info.driver.clone(),
             render_node: d.info.render_node.clone(),
             ui_renderer: self.renderer.clone(),
-            gpu_compose: matches!(&self.ui, Ui::Gpu(g) if g.can_compose() && g.no_scanout().is_none()),
+            gpu_compose: !self.gl_refused.get()
+                && matches!(&self.ui, Ui::Gpu(g) if g.can_compose() && g.no_scanout().is_none()),
             max_bpc: d.info.max_bpc,
             hdr_metadata: d.info.hdr_metadata,
             video_planes: d.info.video_planes && !self.planes_refused.get(),
@@ -905,6 +910,7 @@ impl Host for KmsHost {
         if path.is_none() {
             // The next title may well take the plane.
             self.planes_refused.set(false);
+            self.gl_refused.set(false);
         }
         self.ui.window().request_redraw();
     }
@@ -980,6 +986,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let video: Rc<RefCell<Option<VideoLayer>>> = Rc::new(RefCell::new(None));
     let redraw_all = Rc::new(Cell::new(false));
     let planes_refused = Rc::new(Cell::new(false));
+    let gl_refused = Rc::new(Cell::new(false));
     let layouts = ["text", "text-fr", "text-de"].map(|name| match TextMap::load(name) {
         Ok(map) => Some(map),
         Err(e) => {
@@ -999,6 +1006,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         video: video.clone(),
         redraw_all: redraw_all.clone(),
         planes_refused: planes_refused.clone(),
+        gl_refused: gl_refused.clone(),
         layouts,
         shortcuts,
         gpu_first: Cell::new(true),
@@ -1052,6 +1060,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         video,
         redraw_all,
         planes_refused,
+        gl_refused,
         blanked,
         ui,
         renderer,

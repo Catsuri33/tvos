@@ -1,9 +1,13 @@
 //! Video composed by the GPU (decision 0044): a frame the display's planes
 //! won't take, drawn into the frame the UI is drawn over.
 //!
-//! Two kinds of frames:
+//! Three kinds of frames:
 //! - pixels made by the CPU (BGRX, the screen's size): uploaded into a
 //!   texture and drawn as they are;
+//! - Y'CbCr made by the CPU (XV30, the screen's size: HDR decoded in
+//!   software, or copied out of a decoder whose surfaces can't be
+//!   imported): uploaded into a 10-bit texture and converted by the
+//!   shader below, as the decoder's surfaces are;
 //! - surfaces of the GPU's decoder (DMA-BUFs, NV12 or P010): each plane
 //!   imported as an EGLImage (R8 and GR88, or R16 and GR1616), and
 //!   converted by a shader: YCbCr to RGB with the frame's matrix and range,
@@ -116,6 +120,17 @@ pub enum Frame<'a> {
         deep: bool,
     },
     Yuv(&'a Surface, YuvDraw),
+    /// The CPU's picture at the screen's size in Y'CbCr: XV30 (packed
+    /// 10-bit 4:4:4; Cb in the low bits, then Y, then Cr), the bars black
+    /// in it, converted as [`Frame::Yuv`] is with `draw`'s matrix, range
+    /// and HDR (its `src` and `dst` aren't used: the whole buffer is drawn).
+    Packed {
+        size: (u32, u32),
+        stride: usize,
+        pixels: &'a [u8],
+        new: bool,
+        draw: YuvDraw,
+    },
 }
 
 /// Subtitles over the picture: premultiplied BGRA rows of the screen's
@@ -228,6 +243,7 @@ uniform int profile;       // tone mapping curve
 uniform float peak;        // content's peak (nits)
 uniform int bt2020;        // primaries to convert to BT.709
 uniform float chroma_shift; // left-sited chroma: half a luma pixel, in uv
+uniform int xv30;          // tex_y holds Cb, Y, Cr (XV30 as RGB10_A2)
 in vec2 uv;
 out vec4 color;
 
@@ -286,11 +302,19 @@ float curve(float l, float pk) {
 }
 
 void main() {
-    float y = texture(tex_y, uv).r * code_scale;
-    // 4:2:0 chroma of MPEG codecs sits on the even luma columns, not
-    // between two: where bilinear sampling assumes it, half a luma pixel
-    // to the right.
-    vec2 c = texture(tex_uv, uv + vec2(chroma_shift, 0.0)).rg * code_scale;
+    float y;
+    vec2 c;
+    if (xv30 != 0) {
+        vec3 t = texture(tex_y, uv).rgb * code_scale;
+        y = t.g;
+        c = t.rb;
+    } else {
+        y = texture(tex_y, uv).r * code_scale;
+        // 4:2:0 chroma of MPEG codecs sits on the even luma columns, not
+        // between two: where bilinear sampling assumes it, half a luma
+        // pixel to the right.
+        c = texture(tex_uv, uv + vec2(chroma_shift, 0.0)).rg * code_scale;
+    }
     vec3 ycc = (vec3(y, c) - offsets) / ranges;
     vec3 rgb = clamp(to_rgb * ycc, 0.0, 1.0);
     if (transfer != 0) {
@@ -384,6 +408,7 @@ const YUV_UNIFORMS: &[&str] = &[
     "peak",
     "bt2020",
     "chroma_shift",
+    "xv30",
 ];
 
 unsafe fn program(
@@ -1139,6 +1164,24 @@ impl Compositor {
         gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
     }
 
+    /// The YUV program's conversion: code range, matrix, transfer, curve,
+    /// peak, primaries.
+    unsafe fn yuv_uniforms(gl: &glow::Context, p: &Program, d: &YuvDraw, bits: u32) {
+        let (off, span) = code_range(bits, d.full_range);
+        gl.uniform_3_f32(p.loc[6].as_ref(), off[0], off[1], off[2]);
+        gl.uniform_3_f32(p.loc[7].as_ref(), span[0], span[1], span[2]);
+        gl.uniform_matrix_3_f32_slice(p.loc[8].as_ref(), false, &ycbcr_matrix(d.encoding));
+        gl.uniform_1_i32(p.loc[9].as_ref(), d.transfer as i32);
+        gl.uniform_1_i32(p.loc[10].as_ref(), d.tone as i32);
+        let peak = if d.transfer == 2 {
+            1000.0
+        } else {
+            d.peak_nits.clamp(203.0, 10000.0)
+        };
+        gl.uniform_1_f32(p.loc[11].as_ref(), peak);
+        gl.uniform_1_i32(p.loc[12].as_ref(), (d.encoding == 2) as i32);
+    }
+
     /// Draw `frame` (if any) onto a `screen`-sized target (what was there
     /// stays where it doesn't cover), then `subtitles` over it.
     pub fn draw(
@@ -1195,6 +1238,34 @@ impl Compositor {
                 gl.uniform_1_f32(p.loc[4].as_ref(), 1.0);
                 gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             }
+            Some(Frame::Packed {
+                size,
+                stride,
+                pixels,
+                new,
+                draw,
+            }) => {
+                gl.active_texture(glow::TEXTURE0);
+                let created = self.frame.is_none_or(|(_, s, d)| s != *size || !d);
+                let t = Self::screen_texture(gl, &mut self.frame, *size, true)?;
+                gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                if *new || created {
+                    Self::upload(gl, size.0, pixels, *stride, (0, size.1), true);
+                }
+                let p = &self.yuv;
+                gl.use_program(Some(p.program));
+                gl.uniform_1_f32(p.y_dir.as_ref(), self.y_dir);
+                gl.uniform_2_f32(p.loc[0].as_ref(), screen.0 as f32, screen.1 as f32);
+                gl.uniform_4_f32(p.loc[1].as_ref(), 0.0, 0.0, size.0 as f32, size.1 as f32);
+                gl.uniform_4_f32(p.loc[2].as_ref(), 0.0, 0.0, 1.0, 1.0);
+                gl.uniform_1_i32(p.loc[3].as_ref(), 0);
+                gl.uniform_1_i32(p.loc[4].as_ref(), 0);
+                gl.uniform_1_f32(p.loc[5].as_ref(), 1023.0);
+                Self::yuv_uniforms(gl, p, draw, 10);
+                gl.uniform_1_f32(p.loc[13].as_ref(), 0.0);
+                gl.uniform_1_i32(p.loc[14].as_ref(), 1);
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
             Some(Frame::Yuv(s, d)) => {
                 let p = &self.yuv;
                 gl.use_program(Some(p.program));
@@ -1228,20 +1299,9 @@ impl Compositor {
                     (8, 255.0)
                 };
                 gl.uniform_1_f32(p.loc[5].as_ref(), scale);
-                let (off, span) = code_range(bits, d.full_range);
-                gl.uniform_3_f32(p.loc[6].as_ref(), off[0], off[1], off[2]);
-                gl.uniform_3_f32(p.loc[7].as_ref(), span[0], span[1], span[2]);
-                gl.uniform_matrix_3_f32_slice(p.loc[8].as_ref(), false, &ycbcr_matrix(d.encoding));
-                gl.uniform_1_i32(p.loc[9].as_ref(), d.transfer as i32);
-                gl.uniform_1_i32(p.loc[10].as_ref(), d.tone as i32);
-                let peak = if d.transfer == 2 {
-                    1000.0
-                } else {
-                    d.peak_nits.clamp(203.0, 10000.0)
-                };
-                gl.uniform_1_f32(p.loc[11].as_ref(), peak);
-                gl.uniform_1_i32(p.loc[12].as_ref(), (d.encoding == 2) as i32);
+                Self::yuv_uniforms(gl, p, d, bits);
                 gl.uniform_1_f32(p.loc[13].as_ref(), 0.5 / sw);
+                gl.uniform_1_i32(p.loc[14].as_ref(), 0);
                 gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             }
         }

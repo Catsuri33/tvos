@@ -160,6 +160,7 @@ struct tav {
      * picture geometry (the bars never change while it stays the same). */
     uint8_t *barred[16];
     int nbarred, bar_key[3];
+    uint32_t bar_black; /* their colour (XV30 black differs from RGB's) */
     /* audio output */
     SwrContext *swr;
     int out_rate, out_ch, out_bits;
@@ -1136,7 +1137,11 @@ static struct SwsContext *scaler(tav *t, const AVFrame *f, int w, int h, enum AV
         return NULL;
     }
     const int *coefs = sws_getCoefficients(key[3]);
-    sws_setColorspaceDetails(c, coefs, full, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
+    /* Y'CbCr out (XV30, for the shell's shader): the source's matrix and
+     * range kept, only scaled. */
+    int yuv_out = dst == AV_PIX_FMT_XV30LE;
+    sws_setColorspaceDetails(c, coefs, full, yuv_out ? coefs : sws_getCoefficients(SWS_CS_DEFAULT), yuv_out ? full : 1,
+                             0, 1 << 16, 1 << 16);
     memcpy(t->sws_key, key, sizeof key);
     return c;
 }
@@ -1556,6 +1561,31 @@ static int shell_can_tone_map(const tav *t) {
     return t->shell_tone_map && !t->out_transfer && t->be && t->be->shader_imports;
 }
 
+/* The shell's shader can tone-map frames made by the CPU (tav_video_ex):
+ * decoded in software, or copied out of the decoder's memory. */
+static int shell_tone_maps_pixels(const tav *t) {
+    static int xv30 = -1;
+    if (xv30 < 0)
+        xv30 = sws_isSupportedOutput(AV_PIX_FMT_XV30LE) > 0;
+    return t->shell_tone_map && !t->out_transfer && xv30;
+}
+
+/* A frame's YCbCr matrix as tav_plane_frame.encoding. */
+static int frame_encoding(const AVFrame *f, int transfer) {
+    switch (f->colorspace) {
+    case AVCOL_SPC_BT2020_NCL:
+    case AVCOL_SPC_BT2020_CL:
+        return 2;
+    case AVCOL_SPC_BT709:
+        return 1;
+    case AVCOL_SPC_SMPTE170M:
+    case AVCOL_SPC_BT470BG:
+        return 0;
+    default:
+        return transfer ? 2 : f->height >= 720 ? 1 : 0;
+    }
+}
+
 /* ------------------------------------------ tone mapping on the GPU ---- */
 
 static const char *tone_names[] = {"Natural", "Bright", "Filmic", "Reference"};
@@ -1932,6 +1962,10 @@ int tav_plane_blocker(tav *t, char *why, int whylen) {
             why[0] = 0;
             return 0;
         }
+        /* The shader can't import these surfaces (the Pis' SAND layout):
+         * copied out, they still go to it (tav_video_ex). */
+        if (shell_tone_maps_pixels(t))
+            snprintf(why, whylen, "copied out of the decoder for the shell's GPU to tone-map (it can't import its frames)");
         return 1;
     }
     return 0;
@@ -1998,21 +2032,7 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
     pf->src_w = f->width - (int)(f->crop_left + f->crop_right);
     pf->src_h = f->height - (int)(f->crop_top + f->crop_bottom);
     fit_picture(t, f, &pf->dst_x, &pf->dst_y, &pf->dst_w, &pf->dst_h);
-    switch (f->colorspace) {
-    case AVCOL_SPC_BT2020_NCL:
-    case AVCOL_SPC_BT2020_CL:
-        pf->encoding = 2;
-        break;
-    case AVCOL_SPC_BT709:
-        pf->encoding = 1;
-        break;
-    case AVCOL_SPC_SMPTE170M:
-    case AVCOL_SPC_BT470BG:
-        pf->encoding = 0;
-        break;
-    default:
-        pf->encoding = transfer ? 2 : f->height >= 720 ? 1 : 0;
-    }
+    pf->encoding = frame_encoding(f, transfer);
     pf->full_range = f->color_range == AVCOL_RANGE_JPEG;
     t->last_sw_format = ((AVHWFramesContext *)dec->hw_frames_ctx->data)->sw_format;
     if (to_shell) {
@@ -2075,7 +2095,12 @@ int64_t tav_subtitle_sig(tav *t) {
 int tav_subtitle_draw(tav *t, uint8_t *dst, int stride, int *y0, int *y1) {
     drawn_y0 = t->out_h;
     drawn_y1 = 0;
+    /* In the HDR signal only while frames go in it as they are; over HDR
+     * tone-mapped for an SDR screen (by the GPU's video processing or the
+     * shell's shader), SDR as the picture. */
     int transfer = frame_transfer(t, t->vlast);
+    if (transfer != t->out_transfer)
+        transfer = 0;
     int drew = 0;
     if (t->sbitmap && t->sdec) {
         int x0, py0, w, h;
@@ -2099,7 +2124,21 @@ int tav_plane_surfaces(tav *t, const tav_surface **list, uint64_t *generation) {
     return t->ngsurf;
 }
 
-int tav_video(tav *t, uint8_t *dst, int stride) {
+/* `n` pixels of `v` from `row` on. */
+static void fill_px(uint32_t *row, int n, uint32_t v) {
+    if (!v) {
+        memset(row, 0, (size_t)n * 4);
+        return;
+    }
+    for (int i = 0; i < n; i++)
+        row[i] = v;
+}
+
+int tav_video(tav *t, uint8_t *dst, int stride) { return tav_video_ex(t, dst, stride, NULL); }
+
+int tav_video_ex(tav *t, uint8_t *dst, int stride, tav_plane_frame *pf) {
+    if (pf)
+        memset(pf, 0, sizeof *pf);
     if (!t->vlast->width || !t->out_w)
         return -1;
     AVFrame *f = shown_frame(t);
@@ -2109,17 +2148,26 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     fit_picture(t, f, &x0, &y0, &w, &h);
     int transfer = frame_transfer(t, f);
     /* In the TV's own HDR signal: as it is, 10-bit, straight from swscale.
-     * Other HDR: RGB48 for the tone mapper. SDR: BGRX. */
+     * HDR the shell tone-maps: Y'CbCr as it is, 10-bit (XV30). Other HDR:
+     * RGB48 for the tone mapper. SDR: BGRX. */
     int deep = transfer && transfer == t->out_transfer;
-    enum AVPixelFormat fmt = deep ? AV_PIX_FMT_X2RGB10LE : transfer ? AV_PIX_FMT_RGB48LE : AV_PIX_FMT_BGR0;
+    int packed = pf && transfer && !deep && shell_tone_maps_pixels(t);
+    enum AVPixelFormat fmt = deep     ? AV_PIX_FMT_X2RGB10LE
+                             : packed ? AV_PIX_FMT_XV30LE
+                             : transfer ? AV_PIX_FMT_RGB48LE
+                                        : AV_PIX_FMT_BGR0;
     struct SwsContext *sws = scaler(t, f, w, h, fmt);
     if (!sws)
         return -1;
+    int full = f->color_range == AVCOL_RANGE_JPEG;
+    /* Black: 0 in RGB; in XV30, Y at the range's black, Cb and Cr at 512. */
+    uint32_t black = packed ? 512u | (full ? 0u : 64u) << 10 | 512u << 20 : 0;
     /* Black bars (top/bottom, left/right), once per output buffer while
-     * the geometry stays the same. */
+     * the geometry and the bars' colour stay the same. */
     int bar_key[3] = {w, h, stride};
-    if (memcmp(bar_key, t->bar_key, sizeof bar_key)) {
+    if (memcmp(bar_key, t->bar_key, sizeof bar_key) || black != t->bar_black) {
         memcpy(t->bar_key, bar_key, sizeof bar_key);
+        t->bar_black = black;
         t->nbarred = 0;
     }
     int barred = 0;
@@ -2129,10 +2177,10 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
         for (int y = 0; y < t->out_h; y++) {
             uint32_t *row = (uint32_t *)(dst + (size_t)y * stride);
             if (y < y0 || y >= y0 + h) {
-                memset(row, 0, (size_t)t->out_w * 4);
+                fill_px(row, t->out_w, black);
             } else {
-                memset(row, 0, (size_t)x0 * 4);
-                memset(row + x0 + w, 0, (size_t)(t->out_w - x0 - w) * 4);
+                fill_px(row, x0, black);
+                fill_px(row + x0 + w, t->out_w - x0 - w, black);
             }
         }
         if (t->nbarred < (int)(sizeof t->barred / sizeof t->barred[0]))
@@ -2146,7 +2194,7 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     uint8_t *pic = dst + (size_t)y0 * stride + (size_t)x0 * 4;
     out->width = w;
     out->height = h;
-    if (transfer && !deep) {
+    if (transfer && !deep && !packed) {
         /* HDR on an SDR screen: RGB48 first, tone-mapped into `dst` below. */
         size_t need = (size_t)w * h * 6;
         if (need > t->hdr_size) {
@@ -2173,6 +2221,21 @@ int tav_video(tav *t, uint8_t *dst, int stride) {
     av_frame_free(&out);
     if (r < 0)
         return r;
+    if (packed) {
+        /* The shell converts and tone-maps it; subtitles are its layer. */
+        pf->dst_x = x0;
+        pf->dst_y = y0;
+        pf->dst_w = w;
+        pf->dst_h = h;
+        pf->encoding = frame_encoding(f, transfer);
+        pf->full_range = full;
+        pf->transfer = transfer;
+        pf->tone = tone_profile(t);
+        pf->peak = transfer == TONE_HLG ? 1000 : content_peak(t, f);
+        snprintf(t->tone_desc, sizeof t->tone_desc, "%s · %s peak %.0f nits, by the shell's GPU",
+                 tone_names[pf->tone], transfer == TONE_HLG ? "HLG" : "PQ", pf->peak);
+        return 0;
+    }
     if (deep) {
         t->tone_desc[0] = 0;
     } else if (transfer) {

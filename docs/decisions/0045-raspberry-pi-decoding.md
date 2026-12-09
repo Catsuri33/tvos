@@ -59,8 +59,10 @@ The Pis' FFmpeg then differs from the PCs' by these patches only.
 - **Elsewhere**: the shell's shader imports frames plane by plane, which
   SAND frames aren't. If no plane takes them, the shell asks the player
   for pixels (as when a plane is refused), and FFmpeg converts SAND to
-  planar YUV as it copies a frame out. HDR for an SDR screen is
-  tone-mapped by the CPU (the decoder has no video processing).
+  planar YUV as it copies a frame out. HDR for an SDR screen is then
+  scaled by the CPU into Y'CbCr (XV30) and tone-mapped by the shell's
+  shader (decision 0044); by the CPU only where the shell draws without
+  the GPU (the decoder has no video processing).
 
 ## Not done, and what to check on a Pi
 
@@ -73,8 +75,9 @@ software), and the player's code builds with and without VA-API. On a Pi:
   and 4K, 8 and 10-bit;
 - that the CMA pool (`vc4-kms-v3d` overlay's default) holds a 4K 10-bit
   stream's buffers; if not, `cma-512` on the overlay;
-- HDR10 to an HDR TV (P030 on the plane) and to an SDR TV (the CPU
-  tone-maps: is it fast enough at 4K?).
+- HDR10 to an HDR TV (P030 on the plane) and to an SDR TV (copied out
+  and scaled by the CPU, tone-mapped by the shader: is the copy fast
+  enough at 4K, and does V3D upload a 10-bit texture a frame in time?).
 
 Later: drawing SAND frames with the GPU (Mesa's v3d can import them as a
 whole picture, not plane by plane), and H.264 on the Pi 4 if the CPU
