@@ -1,0 +1,3 @@
+# Build trees and downloads that .gitignore does not cover, kept out of
+# ripgrep and the tools built on it (`rg -u` searches them anyway).
+/buildroot/
