@@ -24,7 +24,7 @@ slint::include_modules!();
 
 use fetch::Cache;
 use repo::{Index, Source, StoreApp};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -261,20 +261,7 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
         .expect("spawn");
 }
 
-fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
-    for (i, item) in items.iter().enumerate() {
-        if i < model.row_count() {
-            if model.row_data(i).as_ref() != Some(item) {
-                model.set_row_data(i, item.clone());
-            }
-        } else {
-            model.push(item.clone());
-        }
-    }
-    while model.row_count() > items.len() {
-        model.remove(model.row_count() - 1);
-    }
-}
+use tvos_app::update_model;
 
 fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
     match std::fs::read(path) {

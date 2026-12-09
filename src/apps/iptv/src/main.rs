@@ -16,7 +16,7 @@ mod m3u;
 mod sources;
 mod xmltv;
 
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use sources::Source;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -87,20 +87,7 @@ fn later(f: impl FnOnce(&mut Iptv) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with(f));
 }
 
-fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
-    for (i, item) in items.iter().enumerate() {
-        if i < model.row_count() {
-            if model.row_data(i).as_ref() != Some(item) {
-                model.set_row_data(i, item.clone());
-            }
-        } else {
-            model.push(item.clone());
-        }
-    }
-    while model.row_count() > items.len() {
-        model.remove(model.row_count() - 1);
-    }
-}
+use tvos_app::update_model;
 
 fn main() {
     let app = match tvos_app::start() {

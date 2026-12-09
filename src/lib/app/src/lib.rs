@@ -418,6 +418,25 @@ pub fn step(index: usize, len: usize, delta: i32) -> Option<usize> {
     (next >= 0 && (next as usize) < len).then_some(next as usize)
 }
 
+/// Make `model` hold `items`, touching only the rows that changed: Slint
+/// redraws (and repeaters rebuild) only those, and focus and scroll stay
+/// where they are when a list is refreshed with the same rows.
+pub fn update_model<T: Clone + PartialEq + 'static>(model: &slint::VecModel<T>, items: Vec<T>) {
+    use slint::Model;
+    for (i, item) in items.iter().enumerate() {
+        if i < model.row_count() {
+            if model.row_data(i).as_ref() != Some(item) {
+                model.set_row_data(i, item.clone());
+            }
+        } else {
+            model.push(item.clone());
+        }
+    }
+    while model.row_count() > items.len() {
+        model.remove(model.row_count() - 1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

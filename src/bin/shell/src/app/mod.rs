@@ -324,20 +324,7 @@ struct ViewCache {
     quick_audio: Option<AudioPage>,
 }
 
-fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
-    for (i, item) in items.iter().enumerate() {
-        if i < model.row_count() {
-            if model.row_data(i).as_ref() != Some(item) {
-                model.set_row_data(i, item.clone());
-            }
-        } else {
-            model.push(item.clone());
-        }
-    }
-    while model.row_count() > items.len() {
-        model.remove(model.row_count() - 1);
-    }
-}
+use tvos_app::update_model;
 
 /// Run `f` on the shell from any thread (on the UI thread, later), then
 /// push the result to the window.
