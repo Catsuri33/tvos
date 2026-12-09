@@ -140,6 +140,10 @@ struct Kms {
     planes_refused: Rc<Cell<bool>>,
     layouts: [Option<TextMap>; 3],
     shortcuts: Keymap,
+    /// GPU frames: none shown yet; frames, their time and the worst,
+    /// since the last report.
+    gpu_first: Cell<bool>,
+    gpu_stats: Cell<(u32, Duration, Duration)>,
     start: Instant,
     tx: Sender<Event>,
     rx: RefCell<Option<Receiver<Event>>>,
@@ -471,9 +475,29 @@ impl Kms {
         }
     }
 
+    /// A GPU frame (drawn at `t`) is on screen: the first one, slow ones
+    /// and, every 120, their times are logged.
     fn log_frame(&self, t: Instant) {
-        if t.elapsed() > Duration::from_millis(17) {
-            log::debug!("slow GPU frame: {:?}", t.elapsed());
+        let took = t.elapsed();
+        if self.gpu_first.replace(false) {
+            log::info!(
+                "first frame on screen after {:?} (drawn by the GPU in {took:?})",
+                self.start.elapsed()
+            );
+        }
+        if took > Duration::from_millis(17) {
+            log::debug!("slow GPU frame: {took:?}");
+        }
+        let (n, total, worst) = self.gpu_stats.get();
+        let (n, total, worst) = (n + 1, total + took, worst.max(took));
+        if n == 120 {
+            log::info!(
+                "frames: drawn and shown by the GPU in {:?} on average, worst {worst:?}",
+                total / n
+            );
+            self.gpu_stats.set((0, Duration::ZERO, Duration::ZERO));
+        } else {
+            self.gpu_stats.set((n, total, worst));
         }
     }
 }
@@ -723,6 +747,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         planes_refused: planes_refused.clone(),
         layouts,
         shortcuts,
+        gpu_first: Cell::new(true),
+        gpu_stats: Cell::new((0, Duration::ZERO, Duration::ZERO)),
         start: Instant::now(),
         tx: tx.clone(),
         rx: RefCell::new(Some(rx)),

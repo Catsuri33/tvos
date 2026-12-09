@@ -683,12 +683,30 @@ impl KmsDisplay {
         let fb = match self.gpu_fbs.iter().find(|(k, _)| *k == b.key) {
             Some((_, fb)) => *fb,
             None => {
-                let fb = gpu_framebuffer(&self.card, b)?;
+                let modifiers = self
+                    .card
+                    .get_driver_capability(drm::DriverCapability::AddFB2Modifiers)
+                    .is_ok_and(|v| v != 0);
+                let fb = gpu_framebuffer(&self.card, b, modifiers).map_err(|e| {
+                    io::Error::new(
+                        e.kind(),
+                        format!(
+                            "framebuffer of {}x{} {} modifier {:#x}: {e}",
+                            b.width,
+                            b.height,
+                            fourcc_name(b.fourcc),
+                            b.modifier
+                        ),
+                    )
+                })?;
                 self.gpu_fbs.push((b.key, fb));
                 fb
             }
         };
-        if !self.flip_to(fb)? {
+        let flipped = self
+            .flip_to(fb)
+            .map_err(|e| io::Error::new(e.kind(), format!("page flip: {e}")))?;
+        if !flipped {
             // Not shown: the caller takes it back now.
             self.released.push(b.key);
             return Ok(());
@@ -1388,9 +1406,11 @@ fn scanout_buffer(
 /// A framebuffer for a buffer the GPU drew: its handles are the card's
 /// (not closed here: the GPU's allocator owns them). ARGB is shown as XRGB:
 /// the UI is opaque, the primary plane may not blend.
-fn gpu_framebuffer(card: &Card, b: &GpuBuffer) -> io::Result<framebuffer::Handle> {
+/// `modifiers`: the driver takes framebuffer modifiers (DRM_CAP_ADDFB2_MODIFIERS;
+/// virtio-gpu doesn't): without, only a linear or implicit layout can be shown.
+fn gpu_framebuffer(card: &Card, b: &GpuBuffer, modifiers: bool) -> io::Result<framebuffer::Handle> {
     use drm::buffer::{DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
-    struct Planar<'a>(&'a GpuBuffer, DrmFourcc);
+    struct Planar<'a>(&'a GpuBuffer, DrmFourcc, bool);
     impl PlanarBuffer for Planar<'_> {
         fn size(&self) -> (u32, u32) {
             (self.0.width, self.0.height)
@@ -1399,7 +1419,8 @@ fn gpu_framebuffer(card: &Card, b: &GpuBuffer) -> io::Result<framebuffer::Handle
             self.1
         }
         fn modifier(&self) -> Option<DrmModifier> {
-            (self.0.modifier != planes::MOD_INVALID).then(|| DrmModifier::from(self.0.modifier))
+            (self.2 && self.0.modifier != planes::MOD_INVALID)
+                .then(|| DrmModifier::from(self.0.modifier))
         }
         fn pitches(&self) -> [u32; 4] {
             self.0.pitches
@@ -1423,12 +1444,30 @@ fn gpu_framebuffer(card: &Card, b: &GpuBuffer) -> io::Result<framebuffer::Handle
     };
     let format = DrmFourcc::try_from(fourcc)
         .map_err(|_| io::Error::other(format!("unknown DRM format {fourcc:#x}")))?;
-    let flags = if b.modifier != planes::MOD_INVALID {
+    // Linear (0) or implicit: fine without saying so.
+    if !modifiers && b.modifier != 0 && b.modifier != planes::MOD_INVALID {
+        return Err(io::Error::other("the driver takes no modifiers"));
+    }
+    let flags = if modifiers && b.modifier != planes::MOD_INVALID {
         drm::control::FbCmd2Flags::MODIFIERS
     } else {
         drm::control::FbCmd2Flags::empty()
     };
-    card.add_planar_framebuffer(&Planar(b, format), flags)
+    card.add_planar_framebuffer(&Planar(b, format, modifiers), flags)
+}
+
+/// "XR24", "NV12": a DRM format's name.
+fn fourcc_name(f: u32) -> String {
+    f.to_le_bytes()
+        .iter()
+        .map(|&b| {
+            if b.is_ascii_graphic() || b == b' ' {
+                b as char
+            } else {
+                '?'
+            }
+        })
+        .collect()
 }
 
 /// The modifiers an IN_FORMATS blob (struct drm_format_modifier_blob)
