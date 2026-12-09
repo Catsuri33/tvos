@@ -128,3 +128,29 @@ fn batteries_are_listed_without_bluetooth() {
         std::fs::read(without).unwrap()
     );
 }
+
+/// The Accessibility page's subtitle sample takes what is chosen (decision
+/// 0050): Extra large, Yellow, Black box.
+#[test]
+fn the_subtitle_sample_shows_the_chosen_style() {
+    let p = render(
+        "subtitles",
+        "open:settings:accessibility ok down down ok down ok down ok down ok down down down ok wait:300",
+    );
+    let decoder = png::Decoder::new(std::fs::File::open(&p).unwrap());
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size()];
+    reader.next_frame(&mut buf).unwrap();
+    // The sample's band, under the SUBTITLES header.
+    let (mut yellow, mut black) = (0, 0);
+    for y in 250..480u32 {
+        for x in 720..1800u32 {
+            let i = ((y * 1920 + x) * 3) as usize;
+            let (r, g, b) = (buf[i], buf[i + 1], buf[i + 2]);
+            yellow += (r > 220 && g > 190 && b < 100) as u32;
+            black += (r < 10 && g < 10 && b < 10) as u32;
+        }
+    }
+    assert!(yellow > 2000, "yellow text: {yellow} px");
+    assert!(black > 20000, "a black box: {black} px");
+}

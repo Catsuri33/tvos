@@ -719,6 +719,12 @@ impl Pipeline {
         }
     }
 
+    pub(super) fn set_subtitle_style(&mut self, s: &tvos_av::SubtitleStyle) {
+        if let Some(m) = self.v() {
+            m.set_subtitle_style(s);
+        }
+    }
+
     /// The frame converted into `dst`; Some: left in Y'CbCr for the shell
     /// to tone-map (see [`tvos_av::Media::video_for_shell`]).
     pub(super) fn video(

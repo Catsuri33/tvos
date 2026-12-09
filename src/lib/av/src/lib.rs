@@ -213,6 +213,7 @@ extern "C" {
     fn tav_remove_subtitle(t: *mut tav, id: c_int) -> c_int;
     fn tav_no_timestamps(t: *mut tav) -> c_int;
     fn tav_set_subtitle_font(t: *mut tav, path: *const c_char);
+    fn tav_set_subtitle_style(t: *mut tav, scale: f64, rgb: u32, background: c_int);
     fn tav_set_stream_language(t: *mut tav, id: c_int, lang: *const c_char);
     fn tav_set_duration(t: *mut tav, us: i64);
     fn tav_set_dvd_palette(t: *mut tav, palette: *const u32);
@@ -410,6 +411,37 @@ pub struct Mastering {
     pub min_nits: f64,
     pub max_cll: u32,
     pub max_fall: u32,
+}
+
+/// What is behind plain text subtitles (decision 0050).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SubtitleBackground {
+    /// A thin black outline, as subtitles always had.
+    #[default]
+    Outline,
+    Shadow,
+    /// A black box, the picture showing through.
+    SemiTransparentBox,
+    Box,
+}
+
+/// The viewer's look for text subtitles (decision 0050): the size for all
+/// of them, the colour and background for plain text (not authored ASS).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SubtitleStyle {
+    pub scale: f32,
+    pub rgb: [u8; 3],
+    pub background: SubtitleBackground,
+}
+
+impl Default for SubtitleStyle {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            rgb: [0xFF; 3],
+            background: SubtitleBackground::Outline,
+        }
+    }
 }
 
 /// Tone mapping curves for HDR video on an SDR screen (csrc/tonemap.c).
@@ -1154,6 +1186,19 @@ impl Media {
         }
     }
 
+    /// The viewer's look for text subtitles, from now on.
+    pub fn set_subtitle_style(&mut self, s: &SubtitleStyle) {
+        let rgb = (s.rgb[0] as u32) << 16 | (s.rgb[1] as u32) << 8 | s.rgb[2] as u32;
+        // csrc/tav.h: TAV_SUB_*.
+        let background = match s.background {
+            SubtitleBackground::Outline => 0,
+            SubtitleBackground::Shadow => 1,
+            SubtitleBackground::SemiTransparentBox => 2,
+            SubtitleBackground::Box => 3,
+        };
+        unsafe { tav_set_subtitle_style(self.t, s.scale as f64, rgb, background) };
+    }
+
     pub fn seek(&mut self, us: i64) -> Result<(), String> {
         let r = unsafe { tav_seek(self.t, us) };
         if r < 0 {
@@ -1728,6 +1773,132 @@ mod tests {
         assert!(px
             .iter()
             .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
+    }
+
+    /// The subtitle layer at 1 s (its BGRA bytes, premultiplied) and the
+    /// rows drawn, for the file `sub` in `style`.
+    fn styled_layer(sub: &std::path::Path, style: SubtitleStyle) -> Option<(Vec<u8>, u32, u32)> {
+        let path = clip(
+            "layer.mkv",
+            &["color=black:size=320x240:rate=25:duration=3"],
+            &["-c:v", "ffv1"],
+        )?;
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        m.set_subtitle_font(FONT);
+        m.set_subtitle_style(&style);
+        let id = m
+            .add_subtitle_file(sub.to_str().unwrap(), None, None)
+            .unwrap();
+        m.select_subtitle(Some(id)).unwrap();
+        let (w, h) = (640usize, 360usize);
+        m.set_video_output(w as u32, h as u32);
+        m.seek(0).unwrap();
+        let mut layer = vec![0u8; w * h * 4];
+        loop {
+            match m.next_frame().unwrap() {
+                Frame::Video(Some(p)) if p >= 1_000_000 => {
+                    // libass renders for the signature, then it's drawn.
+                    assert_ne!(m.subtitle_sig(), 0, "showing at {p}");
+                    let (y0, y1) = m.draw_subtitles(&mut layer, w * 4).expect("drawn");
+                    return Some((layer, y0, y1));
+                }
+                Frame::End => panic!("no subtitle at 1 s"),
+                _ => {}
+            }
+        }
+    }
+
+    /// Opaque pixels of the layer for which `f(r, g, b)` holds.
+    fn count(layer: &[u8], f: impl Fn(u8, u8, u8) -> bool) -> usize {
+        layer
+            .chunks(4)
+            .filter(|p| p[3] == 255 && f(p[2], p[1], p[0]))
+            .count()
+    }
+
+    /// The viewer's look (decision 0050) on plain text: colour, box, size.
+    #[test]
+    fn plain_text_subtitles_take_the_viewers_style() {
+        let sub = srt("style.srt");
+        let Some((plain, y0, y1)) = styled_layer(&sub, SubtitleStyle::default()) else {
+            return;
+        };
+        let yellow = |r: u8, g: u8, b: u8| r > 200 && g > 180 && b < 100;
+        assert_eq!(count(&plain, yellow), 0, "white by default");
+        let black = |r: u8, g: u8, b: u8| r < 30 && g < 30 && b < 30;
+        let outline = count(&plain, black);
+
+        let (layer, ..) = styled_layer(
+            &sub,
+            SubtitleStyle {
+                rgb: [0xFF, 0xE0, 0x30],
+                ..SubtitleStyle::default()
+            },
+        )
+        .unwrap();
+        assert!(count(&layer, yellow) > 50, "yellow text");
+
+        let (layer, ..) = styled_layer(
+            &sub,
+            SubtitleStyle {
+                background: SubtitleBackground::Box,
+                ..SubtitleStyle::default()
+            },
+        )
+        .unwrap();
+        let boxed = count(&layer, black);
+        assert!(boxed > outline * 3, "a black box: {boxed} vs {outline}");
+
+        let (_, b0, b1) = styled_layer(
+            &sub,
+            SubtitleStyle {
+                scale: 1.6,
+                ..SubtitleStyle::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            (b1 - b0) as f32 > (y1 - y0) as f32 * 1.4,
+            "taller: {}..{} vs {y0}..{y1}",
+            b0,
+            b1
+        );
+    }
+
+    /// Authored ASS keeps its own colours; only the size is the viewer's.
+    #[test]
+    fn authored_ass_keeps_its_style_but_not_its_size() {
+        let dir = std::env::temp_dir().join(format!("tvos-av-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sub = dir.join("authored.ass");
+        // Red text (&HBBGGRR), no outline.
+        std::fs::write(
+            &sub,
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: 384\nPlayResY: 288\n\n\
+             [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
+             OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, \
+             Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+             Style: Default,Inter,16,&H000000FF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1\n\n\
+             [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+             Dialogue: 0,0:00:00.50,0:00:02.50,Default,,0,0,0,,HELLO THERE\n",
+        )
+        .unwrap();
+        let red = |r: u8, g: u8, b: u8| r > 200 && g < 80 && b < 80;
+        let Some((own, y0, y1)) = styled_layer(&sub, SubtitleStyle::default()) else {
+            return;
+        };
+        assert!(count(&own, red) > 50, "its red");
+        let (layer, b0, b1) = styled_layer(
+            &sub,
+            SubtitleStyle {
+                scale: 1.6,
+                rgb: [0xFF, 0xE0, 0x30],
+                background: SubtitleBackground::Box,
+            },
+        )
+        .unwrap();
+        assert!(count(&layer, red) > 50, "still red");
+        assert!((b1 - b0) as f32 > (y1 - y0) as f32 * 1.4, "but larger");
     }
 
     /// Over HDR tone-mapped for an SDR screen (by the GPU), the subtitle

@@ -256,6 +256,107 @@ impl PowerButton {
     }
 }
 
+/// The size of text subtitles (decision 0050): a factor on the size the
+/// subtitle gives, authored ASS included.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SubtitleSize {
+    Small,
+    #[default]
+    Default,
+    Large,
+    ExtraLarge,
+}
+
+impl SubtitleSize {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Default, Self::Large, Self::ExtraLarge];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Default => "Default",
+            Self::Large => "Large",
+            Self::ExtraLarge => "Extra large",
+        }
+    }
+
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Small => 0.75,
+            Self::Default => 1.0,
+            Self::Large => 1.3,
+            Self::ExtraLarge => 1.6,
+        }
+    }
+}
+
+/// The colour of plain text subtitles (decision 0050).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SubtitleColour {
+    #[default]
+    White,
+    Yellow,
+    Cyan,
+    Green,
+}
+
+impl SubtitleColour {
+    pub const ALL: [Self; 4] = [Self::White, Self::Yellow, Self::Cyan, Self::Green];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::White => "White",
+            Self::Yellow => "Yellow",
+            Self::Cyan => "Cyan",
+            Self::Green => "Green",
+        }
+    }
+
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Self::White => [0xFF, 0xFF, 0xFF],
+            Self::Yellow => [0xFF, 0xE0, 0x30],
+            Self::Cyan => [0x40, 0xE0, 0xFF],
+            Self::Green => [0x60, 0xF0, 0x60],
+        }
+    }
+}
+
+/// What is behind plain text subtitles, to read them over any picture
+/// (decision 0050).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SubtitleBackground {
+    /// A thin black outline: the look subtitles always had.
+    #[default]
+    Outline,
+    /// A soft black shadow, down and to the right.
+    Shadow,
+    /// A black box, the picture showing through.
+    SemiTransparent,
+    /// An opaque black box.
+    Black,
+}
+
+impl SubtitleBackground {
+    pub const ALL: [Self; 4] = [
+        Self::Outline,
+        Self::Shadow,
+        Self::SemiTransparent,
+        Self::Black,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Outline => "Outline",
+            Self::Shadow => "Drop shadow",
+            Self::SemiTransparent => "Semi-transparent box",
+            Self::Black => "Black box",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -280,6 +381,11 @@ pub struct Settings {
     #[serde(rename = "audio_delay_ms", skip_serializing)]
     pub legacy_audio_delay_ms: std::collections::BTreeMap<String, i32>,
     pub reduce_motion: bool,
+    /// The look of text subtitles (decision 0050), read by the player when
+    /// a title opens.
+    pub subtitle_size: SubtitleSize,
+    pub subtitle_colour: SubtitleColour,
+    pub subtitle_background: SubtitleBackground,
     /// Show the shell's measured UI rendering rate on screen.
     pub show_ui_fps: bool,
     /// Show the box's CPU, memory, load and temperature on screen.
@@ -367,6 +473,9 @@ impl Default for Settings {
             legacy_surround: None,
             legacy_audio_delay_ms: Default::default(),
             reduce_motion: false,
+            subtitle_size: SubtitleSize::Default,
+            subtitle_colour: SubtitleColour::White,
+            subtitle_background: SubtitleBackground::Outline,
             show_ui_fps: false,
             show_system_stats: false,
             keyboard_layout: KeyboardLayout::default(),
@@ -812,6 +921,46 @@ mod tests {
         // A file from before setup existed: a box in use.
         let old: Settings = toml::from_str("reduce_motion = true\n").unwrap();
         assert!(old.setup_done());
+    }
+
+    #[test]
+    fn subtitle_style_defaults_and_round_trips() {
+        let old: Settings = toml::from_str("screen_saver_minutes = 5").unwrap();
+        assert_eq!(
+            (
+                old.subtitle_size,
+                old.subtitle_colour,
+                old.subtitle_background
+            ),
+            (
+                SubtitleSize::Default,
+                SubtitleColour::White,
+                SubtitleBackground::Outline
+            ),
+            "files from before the settings: the look subtitles had"
+        );
+        let s = Settings {
+            subtitle_size: SubtitleSize::ExtraLarge,
+            subtitle_colour: SubtitleColour::Yellow,
+            subtitle_background: SubtitleBackground::SemiTransparent,
+            ..Settings::default()
+        };
+        let text = toml::to_string(&s).unwrap();
+        assert!(text.contains("subtitle_size = \"extra-large\""), "{text}");
+        assert!(text.contains("subtitle_background = \"semi-transparent\""));
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(
+            (
+                back.subtitle_size,
+                back.subtitle_colour,
+                back.subtitle_background
+            ),
+            (
+                SubtitleSize::ExtraLarge,
+                SubtitleColour::Yellow,
+                SubtitleBackground::SemiTransparent
+            )
+        );
     }
 
     #[test]

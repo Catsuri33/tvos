@@ -2,6 +2,50 @@ import { Theme, Icons } from "@tvos/theme.slint";
 import { NavEntry, SettingRow } from "@tvos/types.slint";
 import { Icon, NavItem, ListRow, SectionHeader } from "@tvos/components.slint";
 
+// Text subtitles in the viewer's look (decision 0050), over a stand-in for
+// a picture. Drawn here, not by libass: close, not exact. The player draws
+// plain text 1/18 of the screen's height (a 288-line script's 16), times
+// `scale`; the sample is at the same size.
+component SubtitlePreview {
+    in property <float> scale: 1;
+    in property <color> colour: white;
+    // 0 outline, 1 shadow, 2 semi-transparent box, 3 black box.
+    in property <int> background;
+    property <length> size: 60px * root.scale;
+    property <string> sample: "Subtitles look like this.";
+    height: 240px;
+    Rectangle {
+        border-radius: Theme.radius-tile;
+        clip: true;
+        // A picture's colours, light enough that an outline matters.
+        background: @linear-gradient(110deg, #6E8FA8 0%, #C9B48A 55%, #E8DCC0 100%);
+        Rectangle {
+            y: parent.height - self.height - 24px;
+            height: text.preferred-height + (root.background >= 2 ? 12px : 0);
+            width: text.preferred-width + (root.background >= 2 ? 24px : 0);
+            x: (parent.width - self.width) / 2;
+            background: root.background == 3 ? #000000 : root.background == 2 ? #000000A0 : transparent;
+            // Outline: the text in black around it; shadow: below right.
+            for d in (root.background == 0 ? [[-2, 0], [2, 0], [0, -2], [0, 2], [-2, -2], [2, 2], [-2, 2], [2, -2]] : root.background == 1 ? [[3, 3]] : []): Text {
+                x: (parent.width - self.width) / 2 + d[0] * 1px;
+                y: (parent.height - self.height) / 2 + d[1] * 1px;
+                text: root.sample;
+                font-size: root.size;
+                font-weight: 500;
+                color: root.background == 1 ? #000000A0 : #000000;
+            }
+            text := Text {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                text: root.sample;
+                font-size: root.size;
+                font-weight: 500;
+                color: root.colour;
+            }
+        }
+    }
+}
+
 export component SettingsScreen {
     in property <[NavEntry]> categories;
     in property <int> category;
@@ -11,6 +55,10 @@ export component SettingsScreen {
     in property <string> detail-title;
     in property <[SettingRow]> rows;
     in property <string> version;
+    in property <int> preview-row: -1;
+    in property <float> preview-scale: 1;
+    in property <color> preview-colour: white;
+    in property <int> preview-background;
     // Bottom of the focused row in the list, reported by the row itself
     // (rows wrap their descriptions, so only the layout knows heights).
     property <length> focus-bottom;
@@ -124,6 +172,11 @@ export component SettingsScreen {
                             vertical-alignment: bottom;
                             text: r.header;
                         }
+                    }
+                    if i == root.preview-row: SubtitlePreview {
+                        scale: root.preview-scale;
+                        colour: root.preview-colour;
+                        background: root.preview-background;
                     }
                     ListRow {
                         label: r.label;
