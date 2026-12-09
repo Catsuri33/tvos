@@ -213,6 +213,17 @@ just efi-test intel     # boot it under UEFI in QEMU (no GPU there)
 just flash intel /dev/sdX
 ```
 
+Every script and recipe takes options, not environment variables, and
+`--help` says which: `just run-qemu --cpus 4 --mem 4G`, `--net bridge`,
+`--audio pa`, `--data other.ext4`... While the VM runs,
+`tools/vm-top.py` in another terminal shows its CPU, memory and disks
+live. On the box itself, Settings > Diagnostics > Show system stats puts
+CPU, memory, load and temperature in a corner of the screen:
+
+![Settings, Diagnostics: Show system stats on, its figures in the top left corner](docs/diagnostics.png)
+
+![Home with Show UI frame rate and Show system stats on, both in the top left corner](docs/system-stats.png)
+
 `just image intel-dev`, `amd-dev`, `rpi4-dev` and `rpi5-dev` build development variants,
 with logs on screen and kept on the stick. They and the QEMU image have a
 root shell on the serial port; the release images have no shell at all.
