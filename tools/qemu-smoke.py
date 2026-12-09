@@ -40,7 +40,7 @@ Checks, in order:
      the box down cleanly; settings, the audio device's setting and the
      Wi-Fi network are on the data partition, and the next boot starts at
      50 Hz, rejoins the network and connects the VPN by itself.
-With JELLYFIN="address user password [search]" in the environment (a server whose
+With --jellyfin "address user password [search]" (a server whose
 first film lasts 6 to 8 minutes, so that Jellyfin keeps a position 25 s in
 and hasn't marked it watched; 10.0.2.2 is the host), Jellyfin is first
 installed from the App Store (its latest release, so the VM needs the
@@ -65,7 +65,15 @@ import sys
 import threading
 import time
 
-IMAGES, OUT = sys.argv[1], sys.argv[2]
+import argparse
+
+_ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+_ap.add_argument("images", help="the images directory (output/qemu/images)")
+_ap.add_argument("out", help="where screenshots and logs go")
+_ap.add_argument("--jellyfin", metavar='"ADDRESS USER PASSWORD [SEARCH]"',
+                 help="also install Jellyfin and play from this server (see above)")
+ARGS = _ap.parse_args()
+IMAGES, OUT = ARGS.images, ARGS.out
 os.makedirs(OUT, exist_ok=True)
 QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "tvos-qmp.sock")
 SERIAL = os.path.join(OUT, "serial.log")
@@ -307,7 +315,8 @@ subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", "-b",
 
 if os.path.exists(QMP):
     os.remove(QMP)
-env = dict(os.environ, QMP_SOCKET=QMP, DATA_DISK=DATA, RTC="2001-01-01T00:00:00")
+RUN = [os.path.join(IMAGES, "run-qemu.sh"), "headless",
+       "--qmp", QMP, "--data", DATA, "--rtc", "2001-01-01T00:00:00"]
 clock = TimeServer(11123)
 # Live TV's channels and guide, for the VM at 10.0.2.2:8099.
 testbed = subprocess.Popen(
@@ -326,11 +335,10 @@ for _ in range(600):
         time.sleep(0.2)
 start = time.time()
 qemu = subprocess.Popen(
-    [os.path.join(IMAGES, "run-qemu.sh"), "headless"],
+    RUN,
     stdin=subprocess.PIPE,
     stdout=open(SERIAL, "w"),
     stderr=subprocess.STDOUT,
-    env=env,
 )
 try:
     q = Qmp(QMP)
@@ -506,11 +514,11 @@ try:
     q.shot("07c-diagnostics-scrolled")
     q.key("esc", "esc")
 
-    if os.environ.get("JELLYFIN"):
+    if ARGS.jellyfin:
         install_jellyfin(q)
-        jellyfin(q, *os.environ["JELLYFIN"].split())
+        jellyfin(q, *ARGS.jellyfin.split())
     else:
-        print("SKIP Jellyfin: set JELLYFIN=\"address user password [search]\"", flush=True)
+        print("SKIP Jellyfin: pass --jellyfin \"address user password [search]\"", flush=True)
 
     q.key("home")
     q.key("compose")
@@ -974,8 +982,7 @@ check(re.search(r"100600 .*[0-9a-f]{8}\.conf", r.stdout) is not None, "the VPN i
 # Second boot: the box must start at the kept refresh rate. The first
 # boot's log is kept as serial-boot1.log.
 os.replace(SERIAL, os.path.join(OUT, "serial-boot1.log"))
-qemu = subprocess.Popen([os.path.join(IMAGES, "run-qemu.sh"), "headless"],
-                        stdout=open(SERIAL, "a"), stderr=subprocess.STDOUT, env=env)
+qemu = subprocess.Popen(RUN, stdout=open(SERIAL, "a"), stderr=subprocess.STDOUT)
 try:
     check(wait_for("display: Virtual-1 1080p 50 Hz", 30), "next boot starts at 50 Hz")
     check(wait_for("wlan0: 192.168.77.10", 40), "next boot rejoins the saved Wi-Fi network by itself")

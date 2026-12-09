@@ -10,13 +10,20 @@ Development images (-dev): their logs go to the screen and to the data
 partition, so the test also screenshots the framebuffer and reads
 /data/log back from the stick afterwards.
 
-usage: tools/efi-boot-test.py <board> <out-dir>
-OVMF_CODE / OVMF_VARS select the firmware files (default: the first of
+usage: tools/efi-boot-test.py <board> <out-dir> [--ovmf-code PATH] [--ovmf-vars PATH]
+--ovmf-code / --ovmf-vars select the firmware files (default: the first of
 Arch's, Debian's and Fedora's usual paths that exists).
 """
-import json, os, shutil, socket, subprocess, sys, time
+import argparse, json, os, shutil, socket, subprocess, sys, time
 
-BOARD, OUT = sys.argv[1], sys.argv[2]
+_ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+_ap.add_argument("board", help="amd, intel, or their -dev variants")
+_ap.add_argument("out", help="where screenshots and logs go")
+_ap.add_argument("--ovmf-code", metavar="PATH", help="the OVMF code firmware")
+_ap.add_argument("--ovmf-vars", metavar="PATH", help="the OVMF variables template")
+ARGS = _ap.parse_args()
+
+BOARD, OUT = ARGS.board, ARGS.out
 IMAGES = os.path.join("output", BOARD, "images")
 HOST = os.path.join("output", BOARD, "host", "sbin")
 DEV = BOARD.endswith("-dev")
@@ -27,19 +34,21 @@ QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"tvos-efi-{BOARD}
 shutil.copy(os.path.join(IMAGES, "disk.img"), DISK)
 
 
-def ovmf(env, candidates):
-    path = os.environ.get(env) or next((c for c in candidates if os.path.exists(c)), None)
+def ovmf(given, option, candidates):
+    path = given or next((c for c in candidates if os.path.exists(c)), None)
     if not path:
-        sys.exit(f"no OVMF firmware found; set {env} (tried {', '.join(candidates)})")
+        sys.exit(f"no OVMF firmware found; pass {option} (tried {', '.join(candidates)})")
     return path
 
 
-OVMF_CODE = ovmf("OVMF_CODE", ["/usr/share/edk2/x64/OVMF_CODE.4m.fd",       # Arch
-                               "/usr/share/OVMF/OVMF_CODE_4M.fd",           # Debian, Ubuntu
-                               "/usr/share/edk2/ovmf/OVMF_CODE.fd"])        # Fedora
-OVMF_VARS = ovmf("OVMF_VARS", ["/usr/share/edk2/x64/OVMF_VARS.4m.fd",
-                               "/usr/share/OVMF/OVMF_VARS_4M.fd",
-                               "/usr/share/edk2/ovmf/OVMF_VARS.fd"])
+OVMF_CODE = ovmf(ARGS.ovmf_code, "--ovmf-code",
+                 ["/usr/share/edk2/x64/OVMF_CODE.4m.fd",       # Arch
+                  "/usr/share/OVMF/OVMF_CODE_4M.fd",           # Debian, Ubuntu
+                  "/usr/share/edk2/ovmf/OVMF_CODE.fd"])        # Fedora
+OVMF_VARS = ovmf(ARGS.ovmf_vars, "--ovmf-vars",
+                 ["/usr/share/edk2/x64/OVMF_VARS.4m.fd",
+                  "/usr/share/OVMF/OVMF_VARS_4M.fd",
+                  "/usr/share/edk2/ovmf/OVMF_VARS.fd"])
 shutil.copy(OVMF_VARS, os.path.join(OUT, "vars.fd"))
 failures = []
 

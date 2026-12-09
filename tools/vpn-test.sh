@@ -8,6 +8,9 @@
 # sends while the server vanishes, the cable is pulled and netd restarts.
 # Needs wg, ip and ping, and a kernel with WireGuard and user namespaces.
 set -eu
+# -h, --help: print the header above and exit.
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
+case "${1:-}" in -h|--help) help ;; esac
 if [ "${1:-}" != inside ]; then
     cd "$(dirname "$0")/../src"
     BIN=$(cargo test -p tvos-netd --no-run 2>&1 | sed -n 's/.*(\(target[^)]*\)).*/\1/p')

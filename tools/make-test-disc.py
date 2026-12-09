@@ -15,6 +15,12 @@ What is on it:
     transport stream has none);
   - a trailer, playlist 00001 -> clip 00002: 8 s.
 """
+import sys
+
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip())
+    sys.exit(0)
+
 import os
 import shutil
 import struct

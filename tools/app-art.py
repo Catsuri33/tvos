@@ -9,6 +9,12 @@ size / 12 on the 24-unit grid).
 
 Writes banner.svg/png and icon.svg/png next to each app's app.toml.
 """
+import sys
+
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip())
+    sys.exit(0)
+
 import colorsys
 import os
 import subprocess

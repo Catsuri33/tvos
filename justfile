@@ -91,9 +91,9 @@ kernel-config board="qemu":
     [ -d "$src" ] || src=$(ls -d output/kernel-src/*-"${name#linux-}" | head -1)
     tools/kernel-config.sh {{board}} "$src"
 
-# Boot the QEMU image in a window.
-run-qemu:
-    output/qemu/images/run-qemu.sh
+# Boot the QEMU image in a window (`just run-qemu --cpus 4 --mem 4G`).
+run-qemu *args:
+    output/qemu/images/run-qemu.sh {{args}}
 
 # Press keys in the running `just run-qemu` VM, for those the host keeps
 # (volumeup, volumedown, audiomute...): QEMU qcodes, one press each.
@@ -128,14 +128,16 @@ hw-logs:
     [ $mounted_here = no ] || udisksctl unmount -b "$dev" >/dev/null
     echo "logs in $out, latest boot: $(cat "$out/latest" 2>/dev/null || echo '?')"
 
+# Options go to the test: `just smoke --jellyfin "address user password"`.
 # Boot headless, drive it with remote keys, check it, keep screenshots.
-smoke:
-    tools/qemu-smoke.py output/qemu/images shots/qemu
+smoke *args:
+    tools/qemu-smoke.py output/qemu/images shots/qemu {{args}}
 
+# Options go to the test: `just efi-test intel --ovmf-code PATH`.
 # Boot a UEFI board image (amd, intel, intel-dev, ...) from an emulated USB
 # stick under OVMF and check it.
-efi-test board="intel":
-    tools/efi-boot-test.py {{board}} shots/{{board}}
+efi-test board="intel" *args:
+    tools/efi-boot-test.py {{board}} shots/{{board}} {{args}}
 
 # Development images (logs on screen and saved on the data partition):
 # `just image intel-dev`, `just flash intel-dev /dev/sdX`.

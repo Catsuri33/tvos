@@ -35,7 +35,7 @@ CONFIG_FAT_FS=y
 # QEMU's 60 Hz monitor (drm.edid_firmware= on the command line), so the
 # refresh-rate and HDR decisions see what a real TV offers. Built in
 # (firmware.list), with Intel's Bluetooth firmware so the host's own
-# adapter can be passed to the VM (run-qemu.sh BT_HOST=...). ---
+# adapter can be passed to the VM (run-qemu.sh --bt-host ...). ---
 CONFIG_DRM_LOAD_EDID_FIRMWARE=y
 
 # --- Wi-Fi testbed: two simulated radios (wlan0, wlan1); the smoke test

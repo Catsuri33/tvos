@@ -5,6 +5,9 @@
 # The copy keeps libvirt from chowning files in the build tree. The data
 # partition is kept across reinstalls; delete it to reset settings.
 set -eu
+# -h, --help: print the header above and exit.
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
+case "${1:-}" in -h|--help) help ;; esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="${1:-$ROOT/output/qemu/images}"
 DST=/var/lib/libvirt/images/tvos

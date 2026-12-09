@@ -48,7 +48,7 @@ cd tvos-*-qemu/
 
 Use the arrows, Enter and Esc ([all keys](#controls)). The virtual machine
 has no GPU decoding, so judge playback on a real PC. Its sound goes through
-PipeWire (`QEMU_AUDIO=pa ./run-qemu.sh` for PulseAudio). Release images
+PipeWire (`./run-qemu.sh --audio pa` for PulseAudio). Release images
 don't include the artwork shown above: Home has a plain background.
 
 ## Install it on a PC

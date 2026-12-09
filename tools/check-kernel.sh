@@ -4,6 +4,9 @@
 # Fails, listing them, when a required option is missing; prints the
 # optional ones that are missing and what is lost without them.
 set -eu
+# -h, --help: print the header above and exit.
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
+case "${1:-}" in -h|--help) help ;; esac
 CONFIG="${1:-/proc/config.gz}"
 case "$CONFIG" in
     *.gz) TEXT="$(zcat "$CONFIG")" ;;

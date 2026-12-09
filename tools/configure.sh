@@ -7,15 +7,38 @@
 # variant: the same plus external/configs/dev.fragment (boot logs on screen
 # and on the data partition, a root shell on the serial port) and the
 # board's own tvos_<board>_dev.fragment if it has one, built in its own
-# output/<board>-dev. TVOS_OUT overrides the output directory.
-# TVOS_FRAGMENTS adds fragments of its own, last (space-separated paths,
-# relative to the repository): CI sets external/configs/ccache.fragment.
-#   tools/configure.sh <board>
+# output/<board>-dev.
+#   tools/configure.sh [--out DIR] [--fragment PATH]... <board>
+#   --out DIR         the output directory instead of output/<board>
+#   --fragment PATH   adds a fragment of its own, last (relative to the
+#                     repository; repeat for more): CI passes
+#                     external/configs/ccache.fragment
 set -eu
+# -h, --help: print the header above and exit.
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
+case "${1:-}" in -h|--help) help ;; esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BOARD="$1"
+usage() {
+    echo "usage: tools/configure.sh [--out DIR] [--fragment PATH]... <board>" >&2
+    exit 2
+}
+BOARD=""
+OUT=""
+FRAGMENTS=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --out)        [ $# -ge 2 ] || usage; OUT="$2"; shift 2 ;;
+        --out=*)      OUT="${1#*=}"; shift ;;
+        --fragment)   [ $# -ge 2 ] || usage; FRAGMENTS="$FRAGMENTS $2"; shift 2 ;;
+        --fragment=*) FRAGMENTS="$FRAGMENTS ${1#*=}"; shift ;;
+        -h|--help)    help ;;
+        -*)           echo "tools/configure.sh: unknown option: $1" >&2; usage ;;
+        *)            [ -z "$BOARD" ] || usage; BOARD="$1"; shift ;;
+    esac
+done
+[ -n "$BOARD" ] || usage
 BASE="${BOARD%-dev}"
-OUT="${TVOS_OUT:-$ROOT/output/$BOARD}"
+OUT="${OUT:-$ROOT/output/$BOARD}"
 CONFIGS="$ROOT/external/configs"
 DEFCONFIG="$CONFIGS/tvos_${BASE}_defconfig"
 [ -f "$DEFCONFIG" ] || { echo "no board '$BASE' (external/configs/tvos_${BASE}_defconfig)"; exit 1; }
@@ -30,7 +53,7 @@ if [ "$BOARD" != "$BASE" ]; then
     fi
 fi
 EXTRA=""
-for f in ${TVOS_FRAGMENTS:-}; do
+for f in $FRAGMENTS; do
     [ -f "$ROOT/$f" ] || { echo "no fragment '$f'"; exit 1; }
     EXTRA="$EXTRA $ROOT/$f"
 done

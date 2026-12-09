@@ -1,6 +1,6 @@
 # Compiler cache, for builds that come back often (CI, or a PC that builds
-# several boards): `TVOS_FRAGMENTS=external/configs/ccache.fragment
-# tools/configure.sh <board>`. The toolchain wrapper calls ccache for every
+# several boards): `tools/configure.sh --fragment
+# external/configs/ccache.fragment <board>`. The toolchain wrapper calls ccache for every
 # C and C++ compile, the kernel's included; Rust isn't cached. The cache
 # goes to $BR2_CCACHE_DIR if it is set, ~/.buildroot-ccache otherwise.
 # Images are the same with or without it.

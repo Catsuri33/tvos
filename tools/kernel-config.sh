@@ -15,6 +15,9 @@
 #
 # usage: tools/kernel-config.sh <board> <clean-kernel-source-dir> [arch]
 set -eu
+# -h, --help: print the header above and exit.
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
+case "${1:-}" in -h|--help) help ;; esac
 BOARD="$1"
 KSRC="$2"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

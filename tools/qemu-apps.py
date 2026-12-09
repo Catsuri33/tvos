@@ -12,6 +12,12 @@ to 0039) on the real thing: kernel, crun, cgroups, Landlock, fs-verity.
 
 usage: tools/qemu-apps.py <images-dir> <out-dir>
 """
+import sys
+
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip())
+    sys.exit(0)
+
 
 import os
 import re
@@ -59,9 +65,8 @@ with open(DATA, "wb") as f:
 subprocess.run([os.path.join(HOST, "mkfs.ext4"), "-F", "-q", "-L", "data", DATA], check=True)
 if os.path.exists(QMP):
     os.remove(QMP)
-env = dict(os.environ, QMP_SOCKET=QMP, DATA_DISK=DATA)
-qemu = subprocess.Popen([os.path.join(IMAGES, "run-qemu.sh"), "headless"],
-                        stdin=subprocess.PIPE, stdout=open(SERIAL, "w"), stderr=subprocess.STDOUT, env=env)
+qemu = subprocess.Popen([os.path.join(IMAGES, "run-qemu.sh"), "headless", "--qmp", QMP, "--data", DATA],
+                        stdin=subprocess.PIPE, stdout=open(SERIAL, "w"), stderr=subprocess.STDOUT)
 
 
 def sh(cmd, done, timeout=60):
@@ -164,7 +169,7 @@ try:
     q.shot("apps-05-home-row")
 
     # 5. Sockets an app on the host network could reach.
-    ok, at = sh("ALLOWED_UDP=67 sh /run/apps/audit-sockets.sh; echo 'aud''it-rc-'$?", "audit-rc-", 10)
+    ok, at = sh("sh /run/apps/audit-sockets.sh --allow-udp 67; echo 'aud''it-rc-'$?", "audit-rc-", 10)
     text = serial_text()[at:]
     for line in text.splitlines():
         if line.startswith("FAIL"):

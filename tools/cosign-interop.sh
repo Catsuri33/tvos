@@ -9,6 +9,9 @@
 # Needs docker (or podman), oras and cosign on the host. Passed on
 # 2026-12-08 with cosign 3.1.3 and oras 1.4.0.
 set -eu
+# -h, --help: print the header above and exit.
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
+case "${1:-}" in -h|--help) help ;; esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 for t in oras cosign; do command -v "$t" >/dev/null || { echo "needs $t"; exit 1; }; done
 RUNTIME="$(command -v docker || command -v podman)"

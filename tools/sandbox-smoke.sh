@@ -10,6 +10,9 @@
 # uid is yours. Everything else is the spec appd writes. On the box itself
 # the same probes run as tests/apps/escape.sh.
 set -eu
+# -h, --help: print the header above and exit.
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
+case "${1:-}" in -h|--help) help ;; esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUNTIME="${1:-$(command -v crun || command -v runc)}"
 TARGET="$ROOT/output/qemu/target"

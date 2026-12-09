@@ -12,6 +12,9 @@
 # The key is a development key made here (key.pem stays in <out>); real
 # releases are signed by CI with cosign (docs/apps/oci-publishing.md).
 set -eu
+# -h, --help: print the header above and exit.
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
+case "${1:-}" in -h|--help) help ;; esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/output/oci-sample}"
 mkdir -p "$OUT"

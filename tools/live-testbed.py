@@ -13,6 +13,12 @@ sent as a file. tools/make-test-drive.sh's Channels.m3u lists them.
 
 Needs ffmpeg with libx264.
 """
+import sys
+
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip())
+    sys.exit(0)
+
 import http.server
 import os
 import subprocess

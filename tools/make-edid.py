@@ -24,6 +24,12 @@ usage: tools/make-edid.py <out.bin>
 """
 import sys
 
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip())
+    sys.exit(0)
+
+import sys
+
 
 def dtd(clock_khz, ha, hb, hso, hsw, va, vb, vso, vsw, w_mm, h_mm):
     c = clock_khz // 10

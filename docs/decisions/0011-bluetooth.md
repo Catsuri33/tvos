@@ -86,7 +86,7 @@ off (off and on again no longer brings it back, Connect does) and on, and
 plays a video to it.
 
 Controllers can't be emulated that way. `run-qemu.sh` takes
-`BT_HOST=vvvv:pppp` to pass the host's USB adapter to the VM (the QEMU
+`--bt-host vvvv:pppp` to pass the host's USB adapter to the VM (the QEMU
 kernel has the Intel firmware too), to pair real controllers and
 headphones. The headless renders use a simulated `BtStatus` (`bt-demo`).
 

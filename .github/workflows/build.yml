@@ -144,7 +144,6 @@ jobs:
     env:
       BR2_DL_DIR: ${{ github.workspace }}/dl
       BR2_CCACHE_DIR: ${{ github.workspace }}/ccache
-      TVOS_FRAGMENTS: external/configs/ccache.fragment
     steps:
       # A Buildroot output is ~12 GB plus the downloads and the compiler
       # cache; the runner's preinstalled SDKs take most of its disk.
@@ -186,7 +185,7 @@ jobs:
       - name: Configure
         run: |
           mkdir -p "$BR2_CCACHE_DIR"
-          tools/configure.sh ${{ matrix.board }}
+          tools/configure.sh --fragment external/configs/ccache.fragment ${{ matrix.board }}
 
       - name: Build
         run: make -C output/${{ matrix.board }}

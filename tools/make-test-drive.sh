@@ -5,6 +5,9 @@
 # the image).
 #   tools/make-test-drive.sh <out.img>
 set -eu
+# -h, --help: print the header above and exit.
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }
+case "${1:-}" in -h|--help) help ;; esac
 OUT="$1"
 rm -f "$OUT"
 truncate -s 240M "$OUT"

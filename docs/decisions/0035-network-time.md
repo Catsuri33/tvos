@@ -52,7 +52,7 @@ shell follows at once, and an app from its next start. Only a box has that
 link: on a PC, the shell keeps the PC's own zone.
 
 **Testing.** Unit tests ask servers on the PC itself, and never set its
-clock. The smoke test's box starts in 2001 (`RTC=` in `run-qemu.sh`) with a
+clock. The smoke test's box starts in 2001 (`run-qemu.sh --rtc`) with a
 server on the host, first in the QEMU board's `time.toml`.
 `tools/vpn-test.sh` asks for the time all along its kill switch test.
 

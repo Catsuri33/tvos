@@ -4,7 +4,7 @@
 # The simulated TV's EDID (tools/make-edid.py; board/qemu/firmware/).
 edid/tvos-tv.bin
 # Intel Bluetooth, as on the Intel board (see board/intel/firmware.list), so
-# the host's adapter can be passed to the VM (run-qemu.sh BT_HOST=...).
+# the host's adapter can be passed to the VM (run-qemu.sh --bt-host ...).
 intel/ibt-20-1-3.sfi
 intel/ibt-20-1-3.ddc
 intel/ibt-20-1-4.sfi
