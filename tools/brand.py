@@ -6,8 +6,8 @@ The glyph and the wordmark are geometry, not type (docs/brand.md):
 - the wordmark: every letter a solid block with windows cut into it, on
   one grid (x-height 24 units, stems 5.25, horizontals 4.5, outer corners
   6.5, square terminals), the two t's sharing one crossbar;
-- the glyph: a cabochon, a polished stone with no facets, and the one
-  highlight the light leaves on it.
+- the glyph: the cascade, three slanted panels one in front of the other,
+  the blue one at the back.
 
 Rerun it after changing a parameter; the files it writes are committed.
 
@@ -41,16 +41,19 @@ E_WIDTH, E_EYE = 22, 6
 GAPS = [3.6, 2.6, 0, 3.2]  # after m, a, t, t: by eye, 0 joins the t's
 DOT, DOT_GAP = 5.25, 2.6   # the full stop: one stem square
 
-# The glyph, on a 48-unit square: the stone is a pill G_W by G_H, centred;
-# the highlight is a band G_BAND thick, an arc of the ellipse G_RX by G_RY
-# centred on the stone, from G_FROM to G_TO degrees (0 is right, 90 down).
-G_W, G_H = 38, 30
-G_RX, G_RY, G_BAND = 11.5, 8.5, 4.2
-G_FROM, G_TO = 196, 262
+# The glyph: three panels, back to front, each (x, y, width, height, corner
+# radii from the top left, clockwise), every top and bottom edge rising by
+# G_SLANT per unit. A groove G_GAP wide, in the ground, parts each panel from
+# the one behind. The drawing is scaled by G_SCALE and centred on the
+# 48-unit square.
+G_PANELS = [(0, 0, 26, 19, (5.5, 6, 2, 1.4)),
+            (12, 4.5, 21.5, 15, (4.5, 4.5, 2, 1.4)),
+            (24.5, 8.5, 14.5, 12, (3.5, 2, 2.4, 1.4))]
+G_SLANT, G_GAP, G_SCALE = 0.42, 0.9, 1.05
 
-# The lockup, in wordmark units: the stone is LOCK_STONE tall, centred on
-# the x-height, LOCK_GAP before the m.
-LOCK_STONE, LOCK_GAP = 28, 9
+# The lockup, in wordmark units: the glyph is LOCK_HEIGHT tall, centred
+# LOCK_CENTRE below the top of the x-height, LOCK_GAP before the m.
+LOCK_HEIGHT, LOCK_CENTRE, LOCK_GAP = 33, 8.2, 10
 
 
 def f(v):
@@ -111,33 +114,61 @@ def letters():
     return out, x + DOT_GAP
 
 
-def glyph_paths():
-    """(stone, highlight) of the glyph, on 0..48, both filled shapes."""
+def rounded(pts, radii):
+    """A closed path through `pts`, each corner rounded by its radius."""
     import math
-    x0, y0, r = 24 - G_W / 2, 24 - G_H / 2, G_H / 2
-    stone = p("M", x0 + r, y0, "H", x0 + G_W - r, "A", r, r, "0 0 1", x0 + G_W - r, y0 + G_H,
-              "H", x0 + r, "A", r, r, "0 0 1", x0 + r, y0, "Z")
-    h = G_BAND / 2
 
-    def pt(rx, ry, a):
-        return 24 + rx * math.cos(math.radians(a)), 24 + ry * math.sin(math.radians(a))
+    def towards(a, b, r):
+        t = min(r / math.dist(a, b), 0.5)
+        return a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
 
-    (ox0, oy0), (ox1, oy1) = pt(G_RX + h, G_RY + h, G_FROM), pt(G_RX + h, G_RY + h, G_TO)
-    (ix0, iy0), (ix1, iy1) = pt(G_RX - h, G_RY - h, G_FROM), pt(G_RX - h, G_RY - h, G_TO)
-    c0 = math.dist((ox0, oy0), (ix0, iy0)) / 2
-    c1 = math.dist((ox1, oy1), (ix1, iy1)) / 2
-    light = p("M", ox0, oy0, "A", G_RX + h, G_RY + h, "0 0 1", ox1, oy1, "A", c1, c1, "0 0 1", ix1, iy1,
-              "A", G_RX - h, G_RY - h, "0 0 0", ix0, iy0, "A", c0, c0, "0 0 1", ox0, oy0, "Z")
-    return stone, light
+    n, k = len(pts), 0.55  # k: a cubic close to a quarter circle
+    ends = [(towards(pts[i], pts[i - 1], radii[i]), towards(pts[i], pts[(i + 1) % n], radii[i]))
+            for i in range(n)]
+    d = p("M", *ends[-1][1])
+    for (a, b), c in zip(ends, pts):
+        d += " " + p("L", *a, "C", a[0] + (c[0] - a[0]) * k, a[1] + (c[1] - a[1]) * k,
+                     b[0] + (c[0] - b[0]) * k, b[1] + (c[1] - b[1]) * k, *b)
+    return d + " Z"
+
+
+def glyph_paths():
+    """The three panels' paths, back to front, on the 48-unit square."""
+    quads = [[(x, y), (x + w, y - G_SLANT * w), (x + w, y - G_SLANT * w + h), (x, y + h)]
+             for x, y, w, h, _ in G_PANELS]
+    xs = [x for q in quads for x, _ in q]
+    ys = [y for q in quads for _, y in q]
+    ox = 24 - (min(xs) + max(xs)) / 2 * G_SCALE
+    oy = 24 - (min(ys) + max(ys)) / 2 * G_SCALE
+    return [rounded([(ox + x * G_SCALE, oy + y * G_SCALE) for x, y in q], [r * G_SCALE for r in radii])
+            for q, (*_, radii) in zip(quads, G_PANELS)]
+
+
+def glyph_box():
+    """(x, y, width, height) of the drawing inside the 48-unit square."""
+    quads = [[(x, y), (x + w, y - G_SLANT * w), (x + w, y - G_SLANT * w + h), (x, y + h)]
+             for x, y, w, h, _ in G_PANELS]
+    xs = [x for q in quads for x, _ in q]
+    ys = [y for q in quads for _, y in q]
+    w, h = (max(xs) - min(xs)) * G_SCALE, (max(ys) - min(ys)) * G_SCALE
+    return 24 - w / 2, 24 - h / 2, w, h
+
+
+def mix(a, b, t):
+    """The colour t of the way from a to b."""
+    ca = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
+    cb = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(ca, cb))
 
 
 def lock_geometry():
     """(scale of the glyph, its box's x and y, the wordmark's x), in wordmark
     units, y from the top of the ascender."""
-    k = LOCK_STONE / G_H
-    gx = -(24 - G_W / 2) * k
-    gy = ASCENDER + 12 - 24 * k
-    return k, gx, gy, G_W * k + LOCK_GAP
+    bx, by, bw, bh = glyph_box()
+    k = LOCK_HEIGHT / bh
+    gx = -bx * k
+    gy = ASCENDER + LOCK_CENTRE - 24 * k
+    return k, gx, gy, bw * k + LOCK_GAP
 
 
 # ---- SVG files -------------------------------------------------------------
@@ -156,12 +187,24 @@ def word_body(ink, accent, dot=True):
     return body, end + (DOT if dot else -DOT_GAP)
 
 
-def glyph_body(ink, accent):
-    stone, light = glyph_paths()
-    if accent == ink:
-        # One colour: the highlight is cut out of the stone.
-        return f'<path fill="{ink}" fill-rule="evenodd" d="{stone}{light}"/>'
-    return f'<path fill="{ink}" d="{stone}"/><path fill="{accent}" d="{light}"/>'
+def glyph_body(ink, accent, uid="g"):
+    """The panels: the back one in the accent, the middle one halfway, the
+    front one in the ink. The grooves are cut out with masks, so the glyph
+    stays transparent between its panels on any ground."""
+    paths = glyph_paths()
+    fills = [accent, mix(ink, accent, 0.5), ink]
+    out = ""
+    for i, (d, fill) in enumerate(zip(paths, fills)):
+        front = paths[i + 1:]
+        if front:
+            cuts = "".join(f'<path d="{c}" fill="#000" stroke="#000" stroke-width="{f(2 * G_GAP * G_SCALE)}" '
+                           f'stroke-linejoin="round"/>' for c in front)
+            out += (f'<mask id="{uid}{i}" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="48">'
+                    f'<rect width="48" height="48" fill="#fff"/>{cuts}</mask>'
+                    f'<path d="{d}" fill="{fill}" mask="url(#{uid}{i})"/>')
+        else:
+            out += f'<path d="{d}" fill="{fill}"/>'
+    return out
 
 
 def files():
@@ -172,7 +215,7 @@ def files():
         out[f"{name}.svg"] = svg((-8, -8, 64, 64), glyph_body(ink, acc))
     # The app icon: the glyph on a Graphite tile.
     out["icon.svg"] = svg((0, 0, 48, 48), f'<rect width="48" height="48" rx="11" fill="{GRAPHITE}"/>'
-                          f'<g transform="translate(9.6 9.6) scale(0.6)">{glyph_body(CHALK, SKY)}</g>')
+                          f'<g transform="translate(7.2 7.2) scale(0.7)">{glyph_body(CHALK, SKY)}</g>')
     # The wordmark.
     pad = 8
     for name, ink, acc, dot in [("wordmark", GRAPHITE, COBALT, True), ("wordmark-chalk", CHALK, SKY, True),
@@ -200,7 +243,10 @@ def files():
 
 def slint():
     ls, end = letters()
-    stone, light = glyph_paths()
+    panels = glyph_paths()
+    order = [panels[0], panels[1], panels[1], panels[2], panels[2]]
+    parts = "\n".join(f'        {{ d: "{d}" }},' for d in order)
+    groove = f(2 * G_GAP * G_SCALE)
     k, gx, gy, wx = lock_geometry()
     rows = ",\n".join(f'        {{ x: {f(x)}, w: {f(w)}, d: "{d}" }}' for x, w, d in ls)
     return f'''// Generated by tools/brand.py: edit the parameters there, not this file.
@@ -208,17 +254,19 @@ def slint():
 
 import {{ Theme }} from "theme.slint";
 
-// The glyph: a cabochon in `color`, its highlight in `accent`.
-// `size` is the side of its square; the stone is centred in it.
+// The glyph: three panels, the back one in `accent`, the middle one
+// halfway between, the front one in `color`. The grooves between them are
+// drawn in `ground`, so set it to whatever the glyph sits on.
+// `size` is the side of its square; the drawing is centred in it.
 export component Glyph {{
     in property <length> size: 48px;
     in property <color> color: Theme.text;
     in property <color> accent: Theme.accent;
+    in property <color> ground: Theme.ground;
     width: root.size;
     height: root.size;
     for part[k] in [
-        {{ d: "{stone}" }},
-        {{ d: "{light}" }},
+{parts}
     ]: Path {{
         width: 100%;
         height: 100%;
@@ -227,7 +275,11 @@ export component Glyph {{
         viewbox-width: 48;
         viewbox-height: 48;
         commands: part.d;
-        fill: k == 0 ? root.color : root.accent;
+        // Even parts are a panel; odd parts are the groove around the
+        // panel after them, filled and stroked in the ground.
+        fill: Math.mod(k, 2) == 1 ? root.ground : k == 0 ? root.accent : k == 2 ? root.color.mix(root.accent, 0.5) : root.color;
+        stroke: Math.mod(k, 2) == 1 ? root.ground : transparent;
+        stroke-width: Math.mod(k, 2) == 1 ? {groove} * root.size / 48 : 0;
     }}
 }}
 
@@ -265,12 +317,14 @@ export component Wordmark {{
     }}
 }}
 
-// The glyph and the wordmark side by side, the stone centred on the
+// The glyph and the wordmark side by side, the glyph centred on the
 // x-height. `size` is the wordmark's x-height.
 export component Lockup {{
     in property <length> size: 24px;
     in property <color> color: Theme.text;
     in property <color> accent: Theme.accent;
+    // What the lockup sits on: the glyph's grooves are drawn in it.
+    in property <color> ground: Theme.ground;
     property <length> u: root.size / 24;
     width: {f(wx + end + DOT)} * root.u;
     height: {f(24 + ASCENDER)} * root.u;
@@ -280,6 +334,7 @@ export component Lockup {{
         size: {f(48 * k)} * root.u;
         color: root.color;
         accent: root.accent;
+        ground: root.ground;
     }}
     Wordmark {{
         x: {f(wx)} * root.u;
