@@ -56,7 +56,7 @@ don't include the artwork shown above: Home has a plain background.
 | Board | Hardware | Video decoding |
 | --- | --- | --- |
 | `intel` | Intel integrated graphics, Skylake (2015) to Meteor Lake / Arrow Lake | GPU (VA-API) |
-| `amd` | Ryzen with a Radeon 780M; other GPUs need their firmware added | CPU |
+| `amd` | Ryzen with a Radeon 780M; other GPUs need their firmware added | GPU (VA-API, Mesa); not tried on hardware yet |
 | `rpi4` | Raspberry Pi 4, Pi 400, Compute Module 4 (SD card or USB drive) | CPU for now |
 | `rpi5` | Raspberry Pi 5, Pi 500, Compute Module 5 (SD card, USB or NVMe drive) | CPU for now |
 | `qemu` | Virtual machine | CPU |

@@ -19,3 +19,10 @@ BR2_PACKAGE_LINUX_FIRMWARE_AMDGPU=y
 # The UI drawn by the GPU (decision 0044): Mesa's radeonsi (GCN and newer),
 # without LLVM (its shader compiler is ACO).
 BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_RADEONSI=y
+
+# Video decoded by the GPU (decision 0044): Mesa's VA-API driver for
+# radeonsi (VCN), FFmpeg uses it through libva like Intel's. H.264 and
+# HEVC are behind Mesa's "patented codecs" switch; FFmpeg's software
+# decoders for them are in every image already.
+BR2_PACKAGE_MESA3D_GALLIUM_VA=y
+BR2_PACKAGE_MESA3D_PATENTED_VIDEO_CODECS=y
