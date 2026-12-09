@@ -61,7 +61,7 @@ don't include the artwork shown above: Home has a plain background.
 | `amd` | Ryzen with a Radeon 780M; other GPUs need their firmware added | GPU (Mesa radeonsi) | GPU (VA-API, Mesa) |
 | `rpi4` | Raspberry Pi 4, Pi 400, Compute Module 4 (SD card or USB drive) | GPU (Mesa v3d) | CPU for now |
 | `rpi5` | Raspberry Pi 5, Pi 500, Compute Module 5 (SD card, USB or NVMe drive) | GPU (Mesa v3d) | CPU for now |
-| `qemu` | Virtual machine | GPU with `GPU=virgl` (Mesa virgl), else CPU | CPU |
+| `qemu` | Virtual machine | GPU with `--gpu virgl` (Mesa virgl), else CPU | CPU |
 
 The UI is drawn by the GPU with OpenGL ES wherever it can, and by the CPU
 when it can't (no driver, EGL failing): `renderer` in
@@ -217,7 +217,7 @@ and 15 to 20 GB of disk per board. The first build is long.
 
 ```sh
 just image              # QEMU image
-just run-qemu           # boot it in a window (GPU=virgl: with a 3D GPU)
+just run-qemu           # boot it in a window (--gpu virgl: with a 3D GPU)
 just smoke              # boot it headless, drive it with keys, check it,
                         # without 3D and with virgl
 just libvirt            # install it as a VM in virt-manager

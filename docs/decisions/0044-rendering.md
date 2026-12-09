@@ -128,7 +128,7 @@ Done:
 - **Images**: Mesa with EGL, GLES and GBM on every board: iris (Intel),
   radeonsi with VA-API (AMD), virgl (QEMU), v3d and vc4 (Pi, with v3d in
   their kernels). virgl alone adds 18.8 MB uncompressed to the QEMU image.
-  QEMU runs with 3D (`GPU=virgl`) or without (the default); the smoke test
+  QEMU runs with 3D (`--gpu virgl`) or without (the default); the smoke test
   runs both.
 
 - **A final pass on the GPU** (`Compositor::begin_target`, `GpuWindow::render_post`)
