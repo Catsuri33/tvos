@@ -34,6 +34,13 @@ pub enum Update {
         generation: u64,
         frame: slint::SharedPixelBuffer<slint::Rgba8Pixel>,
     },
+    /// A frame an app's GPU drew, in its buffer `buffer`; the buffer's
+    /// DMA-BUFs the first time it comes (decision 0044).
+    AppGpuFrame {
+        generation: u64,
+        buffer: u32,
+        import: Option<std::sync::Arc<crate::app::AppBuffer>>,
+    },
     /// An app's process ended: on its own (`ok`) or not (`how`).
     AppExited {
         generation: u64,

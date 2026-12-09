@@ -17,6 +17,9 @@ pub enum AppEvent {
     Action { action: Action, repeat: bool },
     /// The shell has the last frame: the surface is the app's again.
     FrameDone,
+    /// The shell no longer reads this GPU buffer (`AppRequest::GpuFrame`):
+    /// the app may draw into it again.
+    Release { buffer: u32 },
     /// The scale changed (the screen's resolution did): frames are drawn
     /// at `width` x `height` from now on.
     Resize { width: u32, height: u32, scale: f32 },
@@ -74,6 +77,11 @@ pub struct Welcome {
     /// ([`FEATURE_AUDIO_STREAM`]). Empty from an older shell.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
+    /// The GPU to draw with (its render node), with
+    /// [`FEATURE_GPU_SURFACE`] in `features` (decision 0044). None: draw
+    /// into the surface with the CPU.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render_node: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

@@ -57,6 +57,11 @@ pub(super) struct AppsView {
     /// The window's scale the pictures were made for (`tvos_picture`):
     /// another, and they are made again.
     pictures_scale: f32,
+    /// Apps the policy has draw with the CPU (decision 0044).
+    software_renderer: Vec<String>,
+    /// GPU frames put up since the last present: the run, and the buffer
+    /// it replaced (given back once the screen no longer shows it).
+    gpu_pending: Vec<(u64, Option<u32>)>,
 }
 
 pub(super) type SystemNews = (
@@ -79,6 +84,10 @@ impl Shell {
         self.apps.registry = policy.as_ref().map(Registry::load).unwrap_or_default();
         self.apps.stop_timeout =
             Duration::from_millis(policy.as_ref().map_or(1000, |p| p.stop_timeout_ms));
+        self.apps.software_renderer = policy
+            .as_ref()
+            .map(|p| p.software_renderer.clone())
+            .unwrap_or_default();
         // Their caches, emptied when the disk needs the room.
         crate::apps::cache::start(policy.map(|p| p.cache).unwrap_or_default());
         self.apps.content = Content::load(&Content::dir());
@@ -227,7 +236,9 @@ impl Shell {
     }
 
     /// What a new run is told when it says hello.
-    pub(super) fn app_start(&mut self) -> Start {
+    /// App `id` draws with the GPU when the shell does, unless the policy
+    /// says the CPU for it.
+    pub(super) fn app_start(&mut self, id: &str) -> Start {
         self.apps.next_generation += 1;
         let (width, height, scale) = self.app_size();
         Start {
@@ -236,6 +247,10 @@ impl Shell {
             height,
             scale,
             preferences: self.preferences(),
+            render_node: self
+                .host
+                .app_render_node()
+                .filter(|_| !self.apps.software_renderer.iter().any(|a| a == id)),
         }
     }
 
@@ -353,7 +368,7 @@ impl Shell {
                 Ok(r)
             }
             None => {
-                let start = self.app_start();
+                let start = self.app_start(id);
                 Running::spawn(&entry, start, crate::service_sink())
             }
         };
@@ -549,6 +564,75 @@ impl Shell {
         }
     }
 
+    /// A frame an app's GPU drew (decision 0044): its buffer as an image
+    /// (imported the first time). The buffer it replaces goes back to the
+    /// app, and the next frame is asked for, once the screen shows this
+    /// one ([`Self::apps_presented`]); at once when it isn't on screen.
+    pub(super) fn app_gpu_frame(
+        &mut self,
+        generation: u64,
+        buffer: u32,
+        import: Option<std::sync::Arc<crate::app::AppBuffer>>,
+    ) {
+        let top = self.apps.running.last().map(|r| r.generation);
+        let image = self.host.app_buffer(generation, buffer, import.as_deref());
+        let Some(r) = self
+            .apps
+            .running
+            .iter_mut()
+            .chain(self.live.background.iter_mut())
+            .find(|r| r.generation == generation)
+        else {
+            return;
+        };
+        let image = match image {
+            Ok(i) => i,
+            Err(e) => {
+                log::warn!("apps: {}: its GPU frame can't be shown: {e}", r.id);
+                r.send(&AppEvent::Release { buffer });
+                r.send(&AppEvent::FrameDone);
+                return;
+            }
+        };
+        if r.frame.is_none() {
+            log::info!("apps: {} drew its first frame (on the GPU)", r.id);
+        }
+        r.frame = Some(image.clone());
+        let old = r.gpu_buffer.replace(buffer).filter(|&b| b != buffer);
+        if top == Some(generation) {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.set_app_frame(image);
+                ui.set_app_has_frame(true);
+            }
+            self.apps.gpu_pending.push((generation, old));
+        } else {
+            if let Some(b) = old {
+                r.send(&AppEvent::Release { buffer: b });
+            }
+            r.send(&AppEvent::FrameDone);
+        }
+    }
+
+    /// A frame is on screen: GPU frames put up before it are shown, the
+    /// buffers they replaced are the apps' again, and their next frame is
+    /// due.
+    pub fn apps_presented(&mut self) {
+        for (generation, old) in std::mem::take(&mut self.apps.gpu_pending) {
+            if let Some(r) = self
+                .apps
+                .running
+                .iter()
+                .chain(self.live.background.iter())
+                .find(|r| r.generation == generation)
+            {
+                if let Some(b) = old {
+                    r.send(&AppEvent::Release { buffer: b });
+                }
+                r.send(&AppEvent::FrameDone);
+            }
+        }
+    }
+
     /// What an app asks.
     pub(super) fn app_request(&mut self, generation: u64, req: AppRequest) {
         let Some(r) = self.running(generation) else {
@@ -587,7 +671,7 @@ impl Shell {
             return;
         }
         match req {
-            AppRequest::Hello { .. } | AppRequest::Frame { .. } => {}
+            AppRequest::Hello { .. } | AppRequest::Frame { .. } | AppRequest::GpuFrame { .. } => {}
             AppRequest::Close if top => self.close_top(),
             AppRequest::Close => log::info!("apps: {id} asked to close while not on top; ignored"),
             AppRequest::OpenUri { uri } => self.open_uri(&uri),

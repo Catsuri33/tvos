@@ -17,6 +17,27 @@ pub enum AppRequest {
         stride: u32,
         damage: Vec<Rect>,
     },
+    /// A new frame drawn by the GPU (decision 0044), in buffer `buffer` of
+    /// the app's own (one of a few it draws into in turn): premultiplied
+    /// ARGB8888 (`fourcc`) with `modifier`, its planes in the app's
+    /// DMA-BUFs `fds` (its own fd numbers: the shell takes them from the
+    /// app's process, the first time it sees the buffer), at `offsets`,
+    /// `pitches` bytes a row. Only when `Welcome::features` has
+    /// [`FEATURE_GPU_SURFACE`]. The buffer is the shell's until
+    /// `AppEvent::Release` names it; `FrameDone` says when to draw the next
+    /// frame, as for `Frame`. The GPU's work on it is done when the shell
+    /// reads it (the kernel's implicit fences, as Wayland's linux-dmabuf).
+    GpuFrame {
+        buffer: u32,
+        fds: [i32; 4],
+        width: u32,
+        height: u32,
+        fourcc: u32,
+        modifier: u64,
+        planes: u32,
+        offsets: [u32; 4],
+        pitches: [u32; 4],
+    },
     /// The viewer is done with the app (Back on its first screen): the
     /// shell shows what was on screen before and stops the app.
     Close,
@@ -80,6 +101,10 @@ pub enum AppRequest {
 /// `Welcome::features`: the shell plays an app's own sound
 /// ([`AppRequest::Audio`]).
 pub const FEATURE_AUDIO_STREAM: &str = "audio-stream";
+
+/// `Welcome::features`: the shell takes frames the app's GPU drew
+/// ([`AppRequest::GpuFrame`]), on `Welcome::render_node`.
+pub const FEATURE_GPU_SURFACE: &str = "gpu-surface";
 
 /// An app's audio stream (decision 0041). Tagged `call`: it travels inside
 /// an `AppRequest`, whose tag is `type`.

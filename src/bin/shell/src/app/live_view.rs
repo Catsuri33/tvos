@@ -273,7 +273,7 @@ impl Shell {
             return false;
         };
         if self.provider_run(id).is_none() {
-            let start = self.app_start();
+            let start = self.app_start(id);
             match Running::spawn(&entry, start, crate::service_sink()) {
                 Ok(r) => {
                     log::info!("live: {id} started without a screen");

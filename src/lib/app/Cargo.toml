@@ -7,7 +7,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-slint = { workspace = true, features = ["renderer-software", "software-renderer-path"] }
+slint = { workspace = true, features = ["renderer-software", "software-renderer-path", "renderer-femtovg"] }
 # Not used directly: loads fontconfig at run time in Slint's font stack
 # instead of linking it. The box ships no fontconfig, so an app linked to
 # it wouldn't start; within this workspace the shell turned it on for
@@ -19,5 +19,6 @@ serde_json.workspace = true
 toml.workspace = true
 libc.workspace = true
 log.workspace = true
+tvos-gl.workspace = true
 tvos-ipc.workspace = true
 tvos-storage.workspace = true

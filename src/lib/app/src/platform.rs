@@ -1,5 +1,6 @@
-//! The Slint platform an app runs on: frames drawn by Slint's software
-//! renderer straight into the surface the shell gave the app, the shell's
+//! The Slint platform an app runs on: frames drawn by the GPU when the
+//! shell takes them (`gpu`, decision 0044), else by Slint's software
+//! renderer straight into the surface the shell gave the app; the shell's
 //! events in the event loop. Or, with `--headless`, a scripted run with
 //! simulated time that writes PNGs, for tests.
 
@@ -125,8 +126,23 @@ enum Run {
     },
 }
 
+/// What draws the app's UI.
+enum Drawer {
+    Software(Rc<MinimalSoftwareWindow>),
+    Gpu(Rc<crate::gpu::GpuWindow>),
+}
+
+impl Drawer {
+    fn window(&self) -> &slint::Window {
+        match self {
+            Drawer::Software(w) => w,
+            Drawer::Gpu(g) => g.window(),
+        }
+    }
+}
+
 struct AppPlatform {
-    window: Rc<MinimalSoftwareWindow>,
+    window: Drawer,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     size: Cell<(u32, u32)>,
@@ -136,7 +152,10 @@ struct AppPlatform {
 
 impl Platform for AppPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
-        Ok(self.window.clone())
+        Ok(match &self.window {
+            Drawer::Software(w) => w.clone(),
+            Drawer::Gpu(g) => g.clone(),
+        })
     }
 
     fn duration_since_start(&self) -> Duration {
@@ -159,7 +178,7 @@ impl Platform for AppPlatform {
     }
 }
 
-fn set_scale(window: &MinimalSoftwareWindow, (w, h): (u32, u32), scale: f32) {
+fn set_scale(window: &slint::Window, (w, h): (u32, u32), scale: f32) {
     window.dispatch_event(WindowEvent::ScaleFactorChanged {
         scale_factor: scale,
     });
@@ -173,12 +192,17 @@ impl AppPlatform {
         let mut free = true;
         loop {
             slint::platform::update_timers_and_animations();
-            if free {
+            if let (true, Drawer::Gpu(g)) = (free, &self.window) {
+                if let Some(frame) = g.draw_if_needed() {
+                    link.send(&frame);
+                    free = false;
+                }
+            } else if let (true, Drawer::Software(window)) = (free, &self.window) {
                 let (w, h) = self.size.get();
                 let mut damage = Vec::new();
                 let mut surface = surface.borrow_mut();
                 if let Some(pixels) = surface.pixels((w * h) as usize) {
-                    self.window.draw_if_needed(|r| {
+                    window.draw_if_needed(|r| {
                         let region = r.render(pixels, w as usize);
                         damage = region
                             .iter()
@@ -222,6 +246,11 @@ impl AppPlatform {
             while let Some(msg) = next {
                 match msg {
                     Msg::Event(AppEvent::FrameDone) => free = true,
+                    Msg::Event(AppEvent::Release { buffer }) => {
+                        if let Drawer::Gpu(g) = &self.window {
+                            g.release(buffer);
+                        }
+                    }
                     Msg::Event(AppEvent::Resize {
                         width,
                         height,
@@ -242,7 +271,10 @@ impl AppPlatform {
 
     fn resize(&self, width: u32, height: u32, scale: f32) {
         self.size.set((width, height));
-        set_scale(&self.window, (width, height), scale);
+        if let Drawer::Gpu(g) = &self.window {
+            g.resize((width, height));
+        }
+        set_scale(self.window.window(), (width, height), scale);
     }
 
     /// Run the steps with simulated time.
@@ -280,8 +312,11 @@ impl AppPlatform {
             if let Some(path) = step.strip_prefix("shot:") {
                 // Animations end before a picture is taken.
                 settle(1000);
-                self.window.request_redraw();
-                self.window.draw_if_needed(|r| {
+                let Drawer::Software(window) = &self.window else {
+                    unreachable!("scripted runs draw with the CPU")
+                };
+                window.request_redraw();
+                window.draw_if_needed(|r| {
                     r.render(&mut buf, w as usize);
                 });
                 if let Err(e) = write_png(path, &buf, w, h) {
@@ -336,7 +371,10 @@ fn event(e: AppEvent) {
         AppEvent::Stop => Event::Stop,
         AppEvent::ResolveChannel { id, channel } => Event::ResolveChannel { id, channel },
         AppEvent::RefreshLineup { id } => Event::RefreshLineup { id },
-        AppEvent::Welcome(_) | AppEvent::FrameDone | AppEvent::Resize { .. } => return,
+        AppEvent::Welcome(_)
+        | AppEvent::FrameDone
+        | AppEvent::Release { .. }
+        | AppEvent::Resize { .. } => return,
     };
     deliver(e);
 }
@@ -377,7 +415,6 @@ fn script_args() -> Option<(Vec<String>, Option<String>, Option<String>)> {
 /// Connect to the shell (or set up a scripted run) and install the
 /// platform.
 pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
     let (tx, rx) = mpsc::channel();
     let (link, welcome, run) = match script_args() {
         Some((steps, data, id)) => {
@@ -401,6 +438,8 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
                 // What this SDK's shell offers: a scripted run logs the
                 // requests instead.
                 features: vec![FEATURE_AUDIO_STREAM.to_string()],
+                // Pictures are taken of the CPU's frames.
+                render_node: None,
             };
             let link = Link(Rc::new(None));
             (
@@ -484,8 +523,28 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
         }
     };
     let size = (welcome.width, welcome.height);
+    // The GPU when the shell takes its frames (and it works), else the CPU,
+    // into the surface.
+    let window = match welcome
+        .render_node
+        .as_deref()
+        .filter(|_| welcome.features.iter().any(|f| f == FEATURE_GPU_SURFACE))
+    {
+        Some(node) => match crate::gpu::GpuWindow::new(node, size) {
+            Ok(g) => Drawer::Gpu(g),
+            Err(e) => {
+                log::warn!("gpu: can't draw with {node} ({e}): the CPU draws");
+                Drawer::Software(MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer))
+            }
+        },
+        None => Drawer::Software(MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer)),
+    };
+    let scale_window: Rc<dyn WindowAdapter> = match &window {
+        Drawer::Software(w) => w.clone(),
+        Drawer::Gpu(g) => g.clone(),
+    };
     let platform = AppPlatform {
-        window: window.clone(),
+        window,
         tx,
         rx,
         size: Cell::new(size),
@@ -494,7 +553,7 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
     };
     slint::platform::set_platform(Box::new(platform))
         .map_err(|e| Error::Platform(e.to_string()))?;
-    set_scale(&window, size, welcome.scale);
+    set_scale(scale_window.window(), size, welcome.scale);
     Ok((link, welcome))
 }
 

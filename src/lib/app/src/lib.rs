@@ -30,6 +30,7 @@
 //! installs the platform that draws for the shell.
 
 pub mod audio;
+mod gpu;
 pub mod manifest;
 mod platform;
 pub mod uri;
@@ -460,6 +461,7 @@ mod tests {
             cache_dir: cache_dir.into(),
             preferences: Default::default(),
             features: vec![],
+            render_node: None,
         };
         let p = |s: &str| std::path::PathBuf::from(s);
         assert_eq!(

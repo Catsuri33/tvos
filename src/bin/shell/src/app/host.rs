@@ -2,6 +2,19 @@
 
 use tvos_display::Mode;
 
+/// A buffer an app's GPU draws into: its DMA-BUFs (taken from the app's
+/// process, one per plane) and their layout.
+#[derive(Debug)]
+pub struct AppBuffer {
+    pub fds: Vec<std::os::fd::OwnedFd>,
+    pub width: u32,
+    pub height: u32,
+    pub fourcc: u32,
+    pub modifier: u64,
+    pub offsets: [u32; 4],
+    pub pitches: [u32; 4],
+}
+
 /// What the platform backend lets the shell do with the display.
 pub trait Host {
     /// Current output, if this backend owns a real display.
@@ -42,6 +55,23 @@ pub trait Host {
         };
         (m, h)
     }
+    /// The render node apps draw with, when the shell takes the frames
+    /// their GPU draws (decision 0044); None: apps draw with the CPU.
+    fn app_render_node(&self) -> Option<String> {
+        None
+    }
+    /// Buffer `buffer` of the app of run `generation` as an image, imported
+    /// from `import` the first time.
+    fn app_buffer(
+        &self,
+        _generation: u64,
+        _buffer: u32,
+        _import: Option<&AppBuffer>,
+    ) -> Result<slint::Image, String> {
+        Err("this backend draws with the CPU".into())
+    }
+    /// The app of run `generation` is gone: its buffers too.
+    fn forget_app_buffers(&self, _generation: u64) {}
     /// Show the player's video frames (the ring at `path`) under the UI, or
     /// stop (None). Backends without a display of their own ignore it.
     fn video(&self, _path: Option<&str>) {}

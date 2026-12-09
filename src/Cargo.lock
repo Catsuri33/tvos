@@ -5613,6 +5613,7 @@ dependencies = [
  "serde_json",
  "slint",
  "toml 0.8.23",
+ "tvos-gl",
  "tvos-ipc",
  "tvos-storage",
 ]

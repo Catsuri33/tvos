@@ -17,6 +17,12 @@ order = ["tvos.files", "tvos.tv", "tvos.discs", "tvos.iptv", "tvos.settings", "t
 # it is killed, in ms.
 stop_timeout_ms = 1000
 
+# Apps that draw with the CPU even where the shell draws with the GPU
+# (docs/decisions/0044-rendering.md): an OpenGL context costs each app
+# memory, which a box with little of it may rather keep. Any other app is
+# offered the GPU, and uses the CPU only if the GPU fails it.
+software_renderer = []
+
 # When several apps open the same links: which one does. The key is a
 # pattern, `scheme` or `scheme://host` or `scheme://host/path`; the most
 # specific pattern that matches a link decides. Without an entry here, the

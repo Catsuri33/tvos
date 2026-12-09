@@ -23,6 +23,10 @@ pub struct AppsPolicy {
     pub uri: std::collections::BTreeMap<String, String>,
     /// How long a stopped app has to exit before it is killed, in ms.
     pub stop_timeout_ms: u64,
+    /// Apps that draw with the CPU even when the shell draws with the GPU
+    /// (decision 0044): an OpenGL context costs each app memory.
+    #[serde(default)]
+    pub software_renderer: Vec<String>,
     /// When the system empties the apps' caches (decision 0031).
     #[serde(default)]
     pub cache: CachePolicy,

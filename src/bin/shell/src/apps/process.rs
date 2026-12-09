@@ -45,6 +45,8 @@ pub struct Running {
     exited: Arc<AtomicBool>,
     /// The last frame, for the window; `None` until the first one.
     pub frame: Option<slint::Image>,
+    /// The GPU buffer that frame is in (decision 0044).
+    pub gpu_buffer: Option<u32>,
     /// Asked to stop: what it says from now on is ignored.
     pub stopping: bool,
     /// It subscribed to the system API's events.
@@ -58,6 +60,26 @@ pub struct Start {
     pub height: u32,
     pub scale: f32,
     pub preferences: Preferences,
+    /// The GPU the app draws with, its frames taken as they are (decision
+    /// 0044); None: it draws with the CPU, into the surface.
+    pub render_node: Option<String>,
+}
+
+/// The app's fds `remote` (one per plane; planes of one buffer may name
+/// the same fd) in this process, with `pidfd_getfd`: the shell started the
+/// app, so it may (Yama allows a parent).
+fn take_fds(pidfd: &OwnedFd, remote: &[i32]) -> Result<Vec<OwnedFd>, String> {
+    remote
+        .iter()
+        .map(|&r| {
+            let fd = unsafe { libc::syscall(libc::SYS_pidfd_getfd, pidfd.as_raw_fd(), r, 0) };
+            if fd < 0 {
+                Err(std::io::Error::last_os_error().to_string())
+            } else {
+                Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) })
+            }
+        })
+        .collect()
 }
 
 fn memfd(name: &str, bytes: u64) -> std::io::Result<OwnedFd> {
@@ -205,6 +227,7 @@ impl Running {
                 sandbox: Some(link),
                 exited: Arc::new(AtomicBool::new(false)),
                 frame: None,
+                gpu_buffer: None,
                 stopping: false,
                 system_events: false,
             });
@@ -286,7 +309,16 @@ impl Running {
             data_dir: data.to_string_lossy().into_owned(),
             cache_dir: cache.to_string_lossy().into_owned(),
             preferences: start.preferences,
-            features: vec![tvos_ipc::app::FEATURE_AUDIO_STREAM.to_string()],
+            features: std::iter::once(tvos_ipc::app::FEATURE_AUDIO_STREAM)
+                .chain(
+                    start
+                        .render_node
+                        .is_some()
+                        .then_some(tvos_ipc::app::FEATURE_GPU_SURFACE),
+                )
+                .map(String::from)
+                .collect(),
+            render_node: start.render_node,
         };
         let (acks, id) = (writer.clone(), m.id.clone());
         std::thread::Builder::new().name(format!("app {id}")).spawn(move || {
@@ -310,8 +342,38 @@ impl Running {
                 }
             }
             let mut current = None;
+            // GPU buffers seen: their DMA-BUFs are taken from the app once.
+            let mut seen: Vec<u32> = Vec::new();
+            let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+            let pidfd = (pidfd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(pidfd as i32) });
             loop {
                 match reader.recv::<AppRequest>() {
+                    Ok(Some(AppRequest::GpuFrame { buffer, fds, width, height, fourcc, modifier, planes, offsets, pitches })) => {
+                        let import = if seen.contains(&buffer) {
+                            None
+                        } else {
+                            let n = (planes as usize).clamp(1, 4);
+                            match pidfd.as_ref().map(|p| take_fds(p, &fds[..n])) {
+                                Some(Ok(fds)) => {
+                                    seen.push(buffer);
+                                    Some(Arc::new(crate::app::AppBuffer { fds, width, height, fourcc, modifier, offsets, pitches }))
+                                }
+                                other => {
+                                    let why = match other {
+                                        Some(Err(e)) => e,
+                                        _ => "no pidfd".into(),
+                                    };
+                                    log::warn!("apps: {id}: can't take its GPU buffer: {why}");
+                                    // It goes on: the buffer is its again.
+                                    let out = &mut acks.lock().unwrap().conn;
+                                    let _ = out.send(&AppEvent::Release { buffer });
+                                    let _ = out.send(&AppEvent::FrameDone);
+                                    continue;
+                                }
+                            }
+                        };
+                        sink(Update::AppGpuFrame { generation, buffer, import });
+                    }
                     Ok(Some(AppRequest::Frame { width, height, stride, damage })) => {
                         let copied = copy_frame(mapping.bytes(), &mut current, (width, height, stride), &damage);
                         let _ = acks.lock().unwrap().conn.send(&AppEvent::FrameDone);
@@ -337,6 +399,7 @@ impl Running {
             sandbox: None,
             exited,
             frame: None,
+            gpu_buffer: None,
             stopping: false,
             system_events: false,
         })

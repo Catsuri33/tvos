@@ -858,6 +858,14 @@ impl Shell {
         if let Update::AppFrame { generation, frame } = u {
             return self.app_frame(generation, frame);
         }
+        if let Update::AppGpuFrame {
+            generation,
+            buffer,
+            import,
+        } = u
+        {
+            return self.app_gpu_frame(generation, buffer, import);
+        }
         self.update_inner(u);
     }
 
@@ -874,11 +882,19 @@ impl Shell {
             }
             Update::App { generation, req } => self.app_request(generation, *req),
             Update::AppFrame { generation, frame } => self.app_frame(generation, frame),
+            Update::AppGpuFrame {
+                generation,
+                buffer,
+                import,
+            } => self.app_gpu_frame(generation, buffer, import),
             Update::AppExited {
                 generation,
                 ok,
                 how,
-            } => self.app_exited(generation, ok, how),
+            } => {
+                self.host.forget_app_buffers(generation);
+                self.app_exited(generation, ok, how)
+            }
             Update::AppsInstalled => self.apps_reload(),
             Update::SettingsFile => {
                 // Another process (Settings) changed them.

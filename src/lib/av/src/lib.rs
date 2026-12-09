@@ -2294,7 +2294,10 @@ mod gpu {
         let (t, curve, peak) = pf.hdr.expect("HDR to tone-map");
         assert_eq!((t, curve), (Transfer::Pq, ToneMapping::Filmic));
         assert!(peak >= 203, "{peak}");
-        assert_eq!(m.plane_surfaces().0[pf.surface].fourcc, u32::from_le_bytes(*b"P010"));
+        assert_eq!(
+            m.plane_surfaces().0[pf.surface].fourcc,
+            u32::from_le_bytes(*b"P010")
+        );
         assert!(m.info().details.tone_map.ends_with("by the shell's GPU"));
         m.set_shell_tone_map(false);
         m.set_tone_mapping(ToneMapping::Natural);

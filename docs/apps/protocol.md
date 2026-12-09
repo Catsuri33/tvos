@@ -30,6 +30,32 @@ with the rectangles that changed (everything, the first time). It
 doesn't touch the surface again until `{"type":"frame-done"}`. On
 `{"type":"resize",...}` it draws at the new size from the next frame on.
 
+### Frames drawn by the GPU
+
+When the shell itself draws with the GPU ([decision
+0044](../decisions/0044-rendering.md)), `Welcome::features` has
+`"gpu-surface"` and `Welcome::render_node` names the GPU
+(`/dev/dri/renderD128`). The app may then draw with that GPU (OpenGL ES on
+a GBM device made on the render node; `tvos-app` does it with Slint's
+FemtoVG) into a few buffers of its own, in turn, and send each frame as
+
+```json
+{"type":"gpu-frame","buffer":0,"fds":[12,-1,-1,-1],"width":1920,"height":1080,
+ "fourcc":875713089,"modifier":0,"planes":1,"offsets":[0,0,0,0],"pitches":[7680,0,0,0]}
+```
+
+premultiplied ARGB8888 (`fourcc`, a DRM format) with its modifier, each
+plane in one of the app's DMA-BUFs: `fds` are the app's own fd numbers,
+kept open as long as the buffer exists. The shell takes them from the
+app's process (`pidfd_getfd`) the first time it sees `buffer`, and shows
+the buffer as it is (no copy). The buffer is the shell's until
+`{"type":"release","buffer":0}`; `frame-done` says when the next frame is
+due, as for the surface. The GPU's work on the buffer is finished when the
+shell reads it through the kernel's implicit fences, as with Wayland's
+`linux-dmabuf`. An app that can't draw with the GPU uses the surface, which
+always works. `policy/apps.toml`'s `software_renderer` lists apps that are
+never offered the GPU (an OpenGL context costs each app memory).
+
 ## The rest
 
 Requests: `close`, `open-uri`, `play`, `publish`, `unpublish`, `notify`,

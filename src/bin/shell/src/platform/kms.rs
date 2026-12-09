@@ -288,8 +288,10 @@ impl Platform for Kms {
 
             if drew_ui {
                 // On screen (presenting waits for the flip): sandboxed apps
-                // may draw their next frame.
+                // may draw their next frame, apps drawing with the GPU get
+                // back the buffers no longer shown.
                 crate::apps::sandbox::presented();
+                with_shell(|s| s.apps_presented());
             }
 
             let fps_update = if show_ui_fps {
@@ -565,6 +567,8 @@ struct KmsHost {
     ui: Ui,
     /// What draws the UI, said in Settings > Diagnostics.
     renderer: String,
+    /// Apps' GPU buffers imported, by run and buffer (decision 0044).
+    app_images: RefCell<Vec<(u64, u32, tvos_gl::compose::RgbaImage)>>,
     /// The last title's video buffers, for the next one.
     spare: RefCell<Option<crate::platform::video::Spare>>,
 }
@@ -665,6 +669,83 @@ impl Host for KmsHost {
         }
         self.ui.window().request_redraw();
         (m.map_err(|e| e.to_string()), h.map_err(|e| e.to_string()))
+    }
+
+    fn app_render_node(&self) -> Option<String> {
+        match &self.ui {
+            Ui::Gpu(g) if g.can_compose() && g.no_scanout().is_none() => self
+                .display
+                .borrow()
+                .info
+                .render_node
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            _ => None,
+        }
+    }
+
+    fn app_buffer(
+        &self,
+        generation: u64,
+        buffer: u32,
+        import: Option<&crate::app::AppBuffer>,
+    ) -> Result<slint::Image, String> {
+        let Ui::Gpu(g) = &self.ui else {
+            return Err("the CPU draws the UI".into());
+        };
+        let mut images = self.app_images.borrow_mut();
+        if let Some(b) = import {
+            use std::os::fd::AsFd;
+            let planes: Vec<tvos_gl::compose::DmabufPlane> = b
+                .fds
+                .iter()
+                .enumerate()
+                .map(|(i, fd)| tvos_gl::compose::DmabufPlane {
+                    fd: fd.as_fd(),
+                    offset: b.offsets[i],
+                    pitch: b.pitches[i],
+                })
+                .collect();
+            let image = g
+                .with_compositor(|c| {
+                    c.import_rgba((b.width, b.height), b.fourcc, b.modifier, &planes)
+                })
+                .ok_or("no compositor")??;
+            if let Some(i) = images
+                .iter()
+                .position(|(gen, buf, _)| (*gen, *buf) == (generation, buffer))
+            {
+                let (_, _, old) = images.swap_remove(i);
+                g.with_compositor(|c| c.release_rgba(old));
+            }
+            images.push((generation, buffer, image));
+        }
+        let (_, _, image) = images
+            .iter()
+            .find(|(gen, buf, _)| (*gen, *buf) == (generation, buffer))
+            .ok_or_else(|| format!("buffer {buffer} was never given"))?;
+        let size = (image.size.0, image.size.1).into();
+        // Safety: the texture lives until the app is gone
+        // (forget_app_buffers), and is only drawn by this context.
+        Ok(unsafe {
+            slint::BorrowedOpenGLTextureBuilder::new_gl_2d_rgba_texture(image.texture(), size)
+        }
+        .build())
+    }
+
+    fn forget_app_buffers(&self, generation: u64) {
+        let Ui::Gpu(g) = &self.ui else {
+            return;
+        };
+        let mut images = self.app_images.borrow_mut();
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            images.drain(..).partition(|(gen, _, _)| *gen == generation);
+        *images = kept;
+        g.with_compositor(|c| {
+            for (_, _, i) in gone {
+                c.release_rgba(i);
+            }
+        });
     }
 
     fn video_totals(&self) -> Option<crate::platform::video::FrameTotals> {
@@ -859,6 +940,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         blanked,
         ui,
         renderer,
+        app_images: RefCell::new(Vec::new()),
         spare: RefCell::new(None),
     });
     crate::start(
