@@ -90,7 +90,8 @@ Backends (`src/bin/shell/src/platform/`):
 
 * `kms`: the device. Opens `/dev/dri/card*`, picks the mode, presents dumb
   buffers (page flips on real GPUs, damage copies on virtual ones; decision
-  0007), reads `/dev/input/event*` directly with key repeat at the design
+  0007; the move of drawing to the GPU is [decision
+  0044](decisions/0044-rendering.md)), reads `/dev/input/event*` directly with key repeat at the design
   system's 8 steps/s. `video.rs` puts the player's frames under the UI,
   on a display plane when it can (decision 0017).
 * desktop (in `main.rs`): a Slint window on a development PC; keyboard =
@@ -128,6 +129,10 @@ box is selected. See [decision 0018](decisions/0018-input-devices.md).
 ## What this build does not do yet
 
 Stated plainly so nothing pretends otherwise:
+
+* **Drawing on the GPU** ([decision 0044](decisions/0044-rendering.md)):
+  the shell and the apps draw the UI with the CPU, and the CPU composes it
+  over video that isn't on a display plane.
 
 * **Tone mapping on the GPU** beyond HDR10 with the Natural curve: other
   curves, HLG, drivers without the VA-API filter (AMD) and frames that

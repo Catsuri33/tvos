@@ -32,3 +32,9 @@ commit, so a driver or TV that never completes a flip can't freeze the UI.
 A next flip refused as busy meanwhile skips that frame. Frame pacing
 (`next_vblank`) uses the event's kernel timestamp (CLOCK_MONOTONIC, the
 clock of `Instant`), not the time the event was read.
+
+## The GPU path
+
+This is the path of Slint's software renderer. Where the UI is drawn on
+the GPU, FemtoVG draws into GBM buffers that are flipped as they are, and
+this path is the fallback: see [decision 0044](0044-rendering.md).

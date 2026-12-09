@@ -70,3 +70,7 @@ subtitles onto the UI plane and the UI conversion out of the frame loop.
 drawn at the screen's size (4K) by the CPU, which an animation over video
 still feels. The QEMU board has neither VA-API nor planes and stays on the
 CPU path.
+
+**Since.** [Decision 0044](0044-rendering.md): YCbCr may go on any plane
+under the UI plane whose `IN_FORMATS` take it, not only the primary, and a
+frame the planes refuse is composed by the GPU before the CPU is tried.

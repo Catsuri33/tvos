@@ -1,0 +1,116 @@
+# 0044: The UI and video are drawn on the GPU, on every board
+
+**Decision.** On every board (Intel, AMD, QEMU, Raspberry Pi 4 and 5, and
+later NVIDIA), the shell and the apps draw their Slint UI on the GPU, with
+OpenGL ES through EGL on GBM, and video is decoded on the GPU wherever the
+hardware can. The CPU paths of today stay, as fallbacks chosen at run
+time: Slint's software renderer, CPU composition (decisions 0003, 0007)
+and software decoding. Diagram: `0044-rendering.excalidraw`.
+
+```
+apps:    Slint ─► FemtoVG ─► EGL on GBM (render node) ─► DMA-BUF + fence + damage ─┐
+         (fallback: software renderer ─► memfd)                                     │ app protocol
+shell:   Slint ─► FemtoVG ─► EGL on GBM scanout buffers                             │
+         app surfaces ◄─ EGLImage import ◄──────────────────────────────────────────┘
+         composition: KMS planes (TEST_ONLY) ─► else GL (shaders) ─► else CPU
+         (fallback: software renderer + shadow buffer)
+player:  decoder backend: VA-API | V4L2 | NVDEC | FFmpeg on the CPU
+         ─► frame { DMA-BUF planes, fourcc, modifier, colorimetry } or CPU pixels
+kernel:  atomic KMS (IN_FORMATS, IN_FENCE_FD, HDR metadata, VRR), one GPU for all
+```
+
+**Why.** The software renderer's cost grows with the screen and with what
+the UI draws: 4K is four times the pixels of 1080p, and every fade, scrim
+and scroll is redrawn by the CPU, then copied into scanout memory
+(decision 0007). Over video it is worse: the UI is blended into frames by
+the CPU (decision 0017's "Not done yet"). The Pi's four small cores feel
+it first. The GPU does that work for little power and leaves the CPU to
+the player and the services.
+
+## What was chosen
+
+1. **OpenGL ES 3 through EGL on GBM is the one GPU API** (ES 2 accepted:
+   FemtoVG needs no more). Every target has it: Mesa's iris (Intel),
+   radeonsi (AMD), v3d with vc4 (Pi), virgl (QEMU), nouveau, and NVIDIA's
+   own EGL with its GBM backend (driver 495 and later). Not Vulkan:
+   virtio-gpu (Venus) and nouveau support it poorly.
+2. **Slint's FemtoVG renderer inside our own platform**
+   (`slint::platform::femtovg_renderer::FemtoVGRenderer`, given our
+   EGL context through `OpenGLInterface`). Not Slint's `linuxkms` backend:
+   the shell keeps KMS for HDR, VRR, planes and composition (decision
+   0002). Skia could replace FemtoVG later behind the same interface.
+3. **The software renderer stays, chosen at run time.** Order: GLES, then
+   software. Software when EGL, GBM or a context can't be made, when the
+   only OpenGL is a CPU one (llvmpipe, softpipe: Slint's renderer, which
+   redraws only what changed, is better), or when policy or the kernel
+   command line (`tvos.renderer=software`) says so.
+4. **GBM buffers replace dumb buffers for scanout on the GPU path**, in a
+   format and modifier the plane's `IN_FORMATS` lists. The GPU's fence goes
+   to KMS (`sync_file`, `IN_FENCE_FD`) where EGL can make one.
+5. **Composition: planes, then GL, then CPU.** Video goes on a KMS plane
+   whenever an atomic test takes it; otherwise the shell imports the frame
+   as an EGLImage and draws it with shaders (YCbCr to RGB, HDR to SDR tone
+   mapping) under the UI; the CPU composes only when the renderer is
+   software or the import fails.
+6. **Decoding behind one interface.** VA-API, V4L2, NVDEC and the CPU each
+   hand out the same frame: DMA-BUF planes (up to four, in up to four
+   buffers), fourcc, modifier, colorimetry; or CPU pixels. Nothing after
+   the decoder knows the vendor.
+7. **One GPU, chosen in one place.** The shell picks the card that drives
+   the TV (`find_card`); its render node (from sysfs: the same device, or
+   on a display-only device like the Pi's vc4 the one render-only GPU next
+   to it) draws and decodes, and the shell tells the player and the apps
+   which it is. A box with two GPUs decodes on the one driving the screen.
+8. **One image per board, one GL userspace per image.** Mesa, built with
+   only that board's drivers, on Intel, AMD, QEMU and the Pi; NVIDIA's own
+   libraries, without Mesa, on an NVIDIA board. No libglvnd. Whether one
+   x86 image should one day cover every vendor is left open.
+
+## How it lands
+
+In order, each step leaving every board building and working:
+
+- **Groundwork.** The `Gpu` type and its render node; a decoder frame
+  with several buffers; video on any plane whose `IN_FORMATS` take the
+  frame (not only the primary).
+- **The shell on GLES.** Mesa with EGL, GLES and GBM in the images; our
+  EGL/GBM platform and FemtoVG; the renderer chosen at run time; QEMU with
+  virgl (`virtio-gpu-gl-pci`) next to plain QEMU, which keeps the
+  software fallback tested.
+- **GL composition of video.** Frames the planes refuse are imported as
+  EGLImages and drawn under the UI; HDR to SDR tone mapping as a shader
+  (the curves of `tonemap.c`, decision 0012) on every vendor.
+- **Apps on the GPU.** A DMA-BUF surface in the app protocol, beside the
+  memfd one, modelled on Wayland's `linux-dmabuf` and explicit sync; apps
+  render with FemtoVG on the render node; a per-app setting forces
+  software (memory on the Pi).
+- **New platforms.** AMD's VA-API; the Pi's V4L2 decoders through FFmpeg
+  (`DRM_FORMAT_MOD_BROADCOM_SAND128` frames: fine for planes and EGL, the
+  CPU path needs untiling); an NVIDIA board (open kernel modules, loaded by
+  tvos-init without udev; NVDEC).
+
+This record is updated as each step lands; what is done is in
+`docs/architecture.md`.
+
+## Relation to other decisions
+
+- **0007** (present path) still describes the software path: shadow
+  buffer, flips or damage. On the GPU path FemtoVG draws into GBM buffers
+  that are flipped as they are.
+- **0012** (tone mapping): the curves stay; on the GPU path they become a
+  shader, so tone mapping no longer depends on the VA-API driver.
+- **0017** (video planes): YCbCr may be on any plane under the UI plane,
+  not only the primary, and a frame the planes refuse is composed by the
+  GPU before the CPU is tried.
+- **0022** (apps): the memfd surface stays; the DMA-BUF one is added.
+
+## Risks
+
+- FemtoVG's text and anti-aliasing differ from the software renderer's:
+  check the UI on a TV, at three metres, before trusting it.
+- Nothing in CI has a real GPU: virgl and llvmpipe cover the GL code, not
+  planes or vendor drivers.
+- Mesa grows the images (and LLVM, for drivers that need it at run time).
+- A GL context per app process costs memory: measure on the Pi.
+- NVIDIA is the most expensive target: kernel modules, a pinned kernel,
+  closed libraries and their licence.

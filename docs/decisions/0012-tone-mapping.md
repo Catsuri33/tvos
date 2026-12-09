@@ -68,5 +68,7 @@ The panel shows "Natural · PQ peak N nits, on the GPU". The driver's curve
 hasn't been compared against the CPU's yet.
 
 **Not done.** Dolby Vision's dynamic metadata is ignored (its HDR10 base
-layer is what plays). The CPU's other curves on the GPU (a VA-API 3D LUT,
-or shaders).
+layer is what plays). The CPU's other curves on the GPU: they become a
+shader when video is composed with OpenGL ES ([decision
+0044](0044-rendering.md)), which makes tone mapping independent of the
+VA-API driver.
