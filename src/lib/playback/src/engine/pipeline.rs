@@ -701,6 +701,12 @@ impl Pipeline {
         }
     }
 
+    pub(super) fn set_shell_tone_map(&mut self, on: bool) {
+        if let Some(m) = self.v() {
+            m.set_shell_tone_map(on);
+        }
+    }
+
     pub(super) fn set_tone_mapping(&mut self, t: tvos_av::ToneMapping) {
         if let Some(m) = self.v() {
             m.set_tone_mapping(t);

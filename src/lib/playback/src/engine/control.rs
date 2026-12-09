@@ -251,10 +251,12 @@ fn command_loop(
                 height,
                 signal,
                 planes,
+                gpu_compose,
             } => {
-                *inner.out_size.lock().unwrap() = Some((width, height, signal, planes));
+                let out = (width, height, signal, planes, gpu_compose);
+                *inner.out_size.lock().unwrap() = Some(out);
                 if let Some(s) = inner.session.lock().unwrap().as_ref() {
-                    *s.sh.out_size.lock().unwrap() = Some((width, height, signal, planes));
+                    *s.sh.out_size.lock().unwrap() = Some(out);
                 }
             }
             PlayerCommand::DisplayCaps { caps } => {

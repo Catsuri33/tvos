@@ -47,10 +47,16 @@ pub enum PlayerCommand {
         height: u32,
         #[serde(default)]
         signal: DynamicRange,
-        /// The shell can show frames decoded on the GPU on a display
-        /// plane, as they are (no copy): the player then sends those.
+        /// The shell can show frames decoded on the GPU as they are (no
+        /// copy), on a display plane or composed by its own GPU: the
+        /// player then sends those.
         #[serde(default)]
         planes: bool,
+        /// The shell composes GPU frames on its GPU and tone-maps HDR ones
+        /// for an SDR screen there (decision 0044): HDR frames the
+        /// decoder's GPU can't tone-map go to the shell as they are.
+        #[serde(default)]
+        gpu_compose: bool,
     },
     Play,
     Pause,

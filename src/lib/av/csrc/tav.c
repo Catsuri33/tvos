@@ -145,6 +145,8 @@ struct tav {
      * 1 ready for `vpp_w` x `vpp_h`, -1 the GPU can't (`vpp_why`). The
      * HDR10 metadata the driver reads while processing is `vpp_md`. */
     int vpp_state, vpp_w, vpp_h;
+    /* The shell tone-maps (tav_set_shell_tone_map). */
+    int shell_tone_map;
     unsigned int vpp_config, vpp_context; /* VAConfigID, VAContextID */
     AVBufferRef *vpp_frames;
     char vpp_why[96];
@@ -1674,6 +1676,8 @@ static int gpu_tone_blocker(tav *t, const AVFrame *f, int transfer, char *why, i
     return 0;
 }
 
+void tav_set_shell_tone_map(tav *t, int on) { t->shell_tone_map = on; }
+
 int tav_plane_blocker(tav *t, char *why, int whylen) {
     const AVFrame *f = t->vlast;
 #ifndef TAV_VAAPI
@@ -1686,8 +1690,17 @@ int tav_plane_blocker(tav *t, char *why, int whylen) {
         return 1;
     }
     int transfer = frame_transfer(t, f);
-    if (transfer && transfer != t->out_transfer)
-        return gpu_tone_blocker(t, f, transfer, why, whylen);
+    if (transfer && transfer != t->out_transfer) {
+        /* The GPU's video processing first (its frames can go on a
+         * plane); else the shell's shader, on an SDR screen. */
+        if (gpu_tone_blocker(t, f, transfer, why, whylen) == 0)
+            return 0;
+        if (t->shell_tone_map && !t->out_transfer) {
+            why[0] = 0;
+            return 0;
+        }
+        return 1;
+    }
     return 0;
 }
 
@@ -1714,11 +1727,20 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
     const AVFrame *dec = f;
     AVFrame *mapped = NULL;
     double peak = 0;
+    /* HDR the shell tone-maps: the frame as it is. */
+    int to_shell = 0;
     if (transfer && transfer != t->out_transfer) {
         peak = content_peak(t, f);
-        if (!(mapped = vpp_tone_map(t, f, peak, why, whylen)))
+        char vwhy[96];
+        if (gpu_tone_blocker(t, f, transfer, vwhy, sizeof vwhy) == 0 &&
+            (mapped = vpp_tone_map(t, f, peak, vwhy, sizeof vwhy)))
+            f = mapped;
+        else if (t->shell_tone_map && !t->out_transfer)
+            to_shell = 1;
+        else {
+            snprintf(why, whylen, "%s", vwhy);
             return 0;
-        f = mapped;
+        }
     }
     int i = plane_surface(t, f, why, whylen);
     if (i < 0) {
@@ -1765,7 +1787,13 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
     }
     pf->full_range = f->color_range == AVCOL_RANGE_JPEG;
     t->last_sw_format = ((AVHWFramesContext *)dec->hw_frames_ctx->data)->sw_format;
-    if (peak > 0)
+    if (to_shell) {
+        pf->transfer = transfer;
+        pf->tone = tone_profile(t);
+        pf->peak = transfer == TONE_HLG ? 1000 : peak;
+        snprintf(t->tone_desc, sizeof t->tone_desc, "%s · %s peak %.0f nits, by the shell's GPU",
+                 tone_names[tone_profile(t)], transfer == TONE_HLG ? "HLG" : "PQ", pf->peak);
+    } else if (peak > 0)
         snprintf(t->tone_desc, sizeof t->tone_desc, "%s · PQ peak %.0f nits, on the GPU", tone_names[TONE_NATURAL], peak);
     else
         /* As it is: no tone mapping (the frames before may have had some,

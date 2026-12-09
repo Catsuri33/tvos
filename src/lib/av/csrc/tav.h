@@ -84,12 +84,17 @@ typedef struct tav_surface {
 
 /* Where a frame goes: the picture inside surface `surface`, onto the
  * screen (letterboxed), with its YCbCr matrix (0 BT.601, 1 BT.709, 2
- * BT.2020) and range. */
+ * BT.2020) and range. `transfer` 0: SDR, or in the screen's own HDR
+ * signal; else (TONE_PQ, TONE_HLG) HDR the shell tone-maps for an SDR
+ * screen (tav_set_shell_tone_map) with curve `tone` and the content's
+ * `peak` (nits). */
 typedef struct tav_plane_frame {
     int surface;
     int src_x, src_y, src_w, src_h;
     int dst_x, dst_y, dst_w, dst_h;
     int encoding, full_range;
+    int transfer, tone;
+    double peak;
 } tav_plane_frame;
 
 /* The last video frame for a plane: 1 and `pf` filled, the frame kept
@@ -101,6 +106,10 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
 /* The surfaces exported so far; `generation` changes when the decoder's
  * surfaces do (the fds of the older ones are closed). */
 int tav_plane_surfaces(tav *t, const tav_surface **list, uint64_t *generation);
+/* The shell tone-maps HDR frames for an SDR screen itself (on its GPU,
+ * decision 0044): HDR frames the GPU's video processing can't tone-map go
+ * to tav_video_plane as they are, with what the shell needs to. */
+void tav_set_shell_tone_map(tav *t, int on);
 /* Let every held frame go (no frame is on a plane any more). */
 void tav_plane_release(tav *t);
 /* Let the frame held in `hold` go. */

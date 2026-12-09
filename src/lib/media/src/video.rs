@@ -31,7 +31,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 
-const MAGIC: u32 = 0x7476_6633; // "tvf3"
+const MAGIC: u32 = 0x7476_6634; // "tvf4"
 pub const MAX_SLOTS: usize = 16;
 /// Surfaces a plane ring can list (the decoder's pool).
 pub const MAX_SURFACES: usize = 64;
@@ -81,6 +81,10 @@ pub struct PlaneFrame {
     pub encoding: Encoding,
     pub full_range: bool,
     pub subtitles: Option<SubtitleLayer>,
+    /// HDR the shell tone-maps for an SDR screen (decision 0044): transfer
+    /// (1 PQ, 2 HLG), curve (0 Natural, 1 Bright, 2 Filmic, 3 Reference)
+    /// and the content's peak in nits. None: shown as it is.
+    pub hdr: Option<(u8, u8, u32)>,
 }
 
 /// Subtitles shown with a plane frame: which subtitle buffer, which rows.
@@ -111,6 +115,8 @@ struct Slot {
     /// Subtitle buffer + 1 (0: none) and the rows it covers.
     sub: u32,
     sub_rows: [u32; 2],
+    /// HDR for the shell to tone-map: transfer (0 none), curve, peak.
+    hdr: [u32; 3],
     _pad3: u32,
 }
 
@@ -380,6 +386,7 @@ impl Ring {
                 buffer,
                 rows: (s.sub_rows[0], s.sub_rows[1]),
             }),
+            hdr: (s.hdr[0] != 0).then_some((s.hdr[0] as u8, s.hdr[1] as u8, s.hdr[2])),
         }
     }
 
@@ -473,6 +480,7 @@ impl Ring {
             (*s).full_range = f.full_range as u32;
             (*s).sub = f.subtitles.map_or(0, |l| l.buffer + 1);
             (*s).sub_rows = f.subtitles.map_or([0, 0], |l| [l.rows.0, l.rows.1]);
+            (*s).hdr = f.hdr.map_or([0; 3], |(t, c, p)| [t as u32, c as u32, p]);
         }
         self.publish(i, pts_ns, generation);
     }
@@ -768,6 +776,7 @@ mod tests {
             encoding: Encoding::Bt2020,
             full_range: false,
             subtitles: None,
+            hdr: None,
         };
         for ms in [0, 40] {
             let i = w.acquire().unwrap();
@@ -824,6 +833,7 @@ mod tests {
             encoding: Encoding::Bt709,
             full_range: false,
             subtitles: None,
+            hdr: None,
         };
         // Four buffers for three frames: one is always free.
         let b = w.free_subtitle_buffer(None).unwrap();

@@ -333,7 +333,7 @@ fn start(mut s: Session) -> (Session, Showing) {
         pcm: "null".into(),
         delay_ms: 0,
     });
-    *sh.out_size.lock().unwrap() = Some((320, 240, DynamicRange::Sdr, false));
+    *sh.out_size.lock().unwrap() = Some((320, 240, DynamicRange::Sdr, false, false));
     // A device for the sound, if there is any.
     assert!(wait(|| (sh.pcm_open.load(Ordering::Relaxed)
         || sh.fmt().channels == 0)

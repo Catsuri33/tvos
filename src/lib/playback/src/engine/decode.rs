@@ -90,7 +90,7 @@ pub(super) fn make_ring(
     gen: u64,
     frame_us: i64,
 ) -> bool {
-    let (w, h, signal, _) = out;
+    let (w, h, signal, _, shell_tone_map) = out;
     let slots = match kind {
         Kind::Planes => PLANE_SLOTS,
         // Within the memory budget, but at least 100 ms ahead (a full ring
@@ -121,6 +121,7 @@ pub(super) fn make_ring(
                 DynamicRange::Hdr10 => Transfer::Pq,
                 DynamicRange::Hlg => Transfer::Hlg,
             });
+            media.set_shell_tone_map(shell_tone_map);
             log::info!("video: {w}x{h}, {slots} frames ahead, {signal:?} signal, {kind:?}");
             (sh.send)(PlayerEvent::Video {
                 path: path.to_string_lossy().into(),
@@ -524,6 +525,13 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                                 },
                                 full_range: pf.full_range,
                                 subtitles,
+                                hdr: pf.hdr.map(|(t, c, peak)| {
+                                    let t = match t {
+                                        tvos_av::Transfer::Hlg => 2,
+                                        _ => 1,
+                                    };
+                                    (t, c as u8, peak)
+                                }),
                             };
                             ring.publish_plane(slot, &f, pts * 1000, gen);
                             sh.last_video_pts.store(pts, Ordering::Relaxed);

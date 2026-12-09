@@ -93,7 +93,9 @@ struct AudioQueue {
 /// The screen frames are made for: its size, the signal the TV gets (an
 /// HDR one takes HDR frames as they are, 10-bit), and whether the shell can
 /// show GPU frames on a display plane as they are.
-type OutSize = (u32, u32, DynamicRange, bool);
+/// The shell's screen: size, signal, whether it shows GPU frames as they
+/// are, whether it tone-maps HDR ones for an SDR screen (decision 0044).
+type OutSize = (u32, u32, DynamicRange, bool, bool);
 
 /// Plane frames ahead of the screen. Each keeps a decoder surface in use,
 /// and the decoder has room for 10 such (`extra_hw_frames` in tav.c): two

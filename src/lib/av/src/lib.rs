@@ -124,6 +124,9 @@ struct RawPlaneFrame {
     dst: [c_int; 4],
     encoding: c_int,
     full_range: c_int,
+    transfer: c_int,
+    tone: c_int,
+    peak: f64,
 }
 
 extern "C" {
@@ -137,6 +140,7 @@ extern "C" {
     fn tav_plane_surfaces(t: *mut tav, list: *mut *const RawSurface, generation: *mut u64)
         -> c_int;
     fn tav_plane_release(t: *mut tav);
+    fn tav_set_shell_tone_map(t: *mut tav, on: c_int);
     fn tav_subtitle_sig(t: *mut tav) -> i64;
     fn tav_subtitle_draw(
         t: *mut tav,
@@ -298,6 +302,19 @@ pub struct PlaneFrame {
     pub dst: (i32, i32, u32, u32),
     pub encoding: YcbcrEncoding,
     pub full_range: bool,
+    /// HDR left for the shell to tone-map for an SDR screen
+    /// ([`Media::set_shell_tone_map`]): its transfer, the curve, the
+    /// content's peak (nits). None: show as it is.
+    pub hdr: Option<(Transfer, ToneMapping, u32)>,
+}
+
+fn tone_mapping_from(v: c_int) -> ToneMapping {
+    match v {
+        1 => ToneMapping::Bright,
+        2 => ToneMapping::Filmic,
+        3 => ToneMapping::Reference,
+        _ => ToneMapping::Natural,
+    }
 }
 
 /// What the player's information panel shows about the media and the
@@ -746,6 +763,13 @@ impl Media {
     }
 
     /// How HDR frames are brought to SDR, from the next one on.
+    /// The shell tone-maps HDR frames for an SDR screen on its GPU: those
+    /// the GPU's video processing can't are handed out as they are by
+    /// [`Self::video_plane`] (decision 0044).
+    pub fn set_shell_tone_map(&mut self, on: bool) {
+        unsafe { tav_set_shell_tone_map(self.t, on as c_int) }
+    }
+
     pub fn set_tone_mapping(&mut self, profile: ToneMapping) {
         unsafe { tav_set_tone_mapping(self.t, profile as c_int) };
     }
@@ -824,6 +848,19 @@ impl Media {
                     _ => YcbcrEncoding::Bt601,
                 },
                 full_range: pf.full_range != 0,
+                hdr: match pf.transfer {
+                    1 => Some((
+                        Transfer::Pq,
+                        tone_mapping_from(pf.tone),
+                        pf.peak.round() as u32,
+                    )),
+                    2 => Some((
+                        Transfer::Hlg,
+                        tone_mapping_from(pf.tone),
+                        pf.peak.round() as u32,
+                    )),
+                    _ => None,
+                },
             })),
             0 => Ok(Err(unsafe { CStr::from_ptr(why.as_ptr()) }
                 .to_string_lossy()
@@ -2246,6 +2283,21 @@ mod gpu {
             }
             Err(why) => eprintln!("HDR for SDR not on a plane ({why})"),
         }
+        // A shell that tone-maps on its own GPU (decision 0044): the curve
+        // the GPU's video processing doesn't have, HDR handed over as it
+        // is, with what the shell needs to tone-map it.
+        m.set_shell_tone_map(true);
+        m.set_tone_mapping(ToneMapping::Filmic);
+        assert_eq!(m.plane_blocker(), None, "the shell tone-maps Filmic");
+        let pf = m.video_plane(2).unwrap().expect("HDR for the shell");
+        assert_eq!(pf.encoding, YcbcrEncoding::Bt2020);
+        let (t, curve, peak) = pf.hdr.expect("HDR to tone-map");
+        assert_eq!((t, curve), (Transfer::Pq, ToneMapping::Filmic));
+        assert!(peak >= 203, "{peak}");
+        assert_eq!(m.plane_surfaces().0[pf.surface].fourcc, u32::from_le_bytes(*b"P010"));
+        assert!(m.info().details.tone_map.ends_with("by the shell's GPU"));
+        m.set_shell_tone_map(false);
+        m.set_tone_mapping(ToneMapping::Natural);
         m.set_hdr_output(Transfer::Pq);
         // More frames: surfaces come from a fixed pool, each exported once.
         let mut seen = std::collections::BTreeSet::new();
