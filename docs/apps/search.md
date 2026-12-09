@@ -1,7 +1,7 @@
 # Answering the search
 
 The system has one search for the whole box
-([decision 0037](../decisions/0037-search.md)). It finds an app by its name
+([decision 0047](../decisions/0047-search.md)). It finds an app by its name
 and the titles it [publishes for Home](content.md) without the app doing
 anything. An app with more titles than that (a server's library, files)
 can answer it.

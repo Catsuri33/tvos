@@ -162,7 +162,7 @@ pub struct AppInfo {
     /// Live channels it published.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub live_channels: usize,
-    /// It has titles the search can find (decision 0037): what it
+    /// It has titles the search can find (decision 0047): what it
     /// publishes, or what it answers as a search provider.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub searchable: bool,

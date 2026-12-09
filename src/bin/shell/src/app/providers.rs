@@ -1,6 +1,6 @@
 //! Questions to apps that offer the system something (their manifest's
 //! `provides`): where a channel plays, a lineup to publish again (decision
-//! 0034), what they have for a search (decision 0037). An app that doesn't
+//! 0034), what they have for a search (decision 0047). An app that doesn't
 //! run is started for them *without a screen*, and stopped once it has
 //! nothing left to answer.
 

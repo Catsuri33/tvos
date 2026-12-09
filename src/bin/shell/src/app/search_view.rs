@@ -1,4 +1,4 @@
-//! The search (decision 0037): one field for everything the box knows.
+//! The search (decision 0047): one field for everything the box knows.
 //! What the shell has itself (the apps, Settings' pages, what apps publish
 //! for Home, live TV) shows as the viewer types; the apps that answer the
 //! search (`provides = ["search"]`) are asked once they pause.

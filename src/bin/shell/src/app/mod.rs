@@ -133,7 +133,7 @@ pub struct Shell {
     /// Live TV (decision 0034).
     live: LiveView,
     providers: Providers,
-    /// The search (decision 0037).
+    /// The search (decision 0047).
     search: SearchView,
     /// The key of the action being handled is held (repeating).
     repeat: bool,

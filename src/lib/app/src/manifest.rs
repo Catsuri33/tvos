@@ -48,7 +48,7 @@ struct Raw {
 pub enum Provides {
     /// Live channels and their guide, for the TV app (decision 0034).
     LiveTv,
-    /// Answers to the system's search (decision 0037).
+    /// Answers to the system's search (decision 0047).
     Search,
 }
 

@@ -1,8 +1,8 @@
-//! search.toml: the system's search (decision 0037).
+//! search.toml: the system's search (decision 0047).
 
 use super::*;
 
-/// The system's search (decision 0037): `search.toml`.
+/// The system's search (decision 0047): `search.toml`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchPolicy {

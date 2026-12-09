@@ -941,7 +941,7 @@ try:
     check(wait_for("live: stopped", 5, at), "Back stopped live TV")
     time.sleep(1)
     q.shot("21e-live-tv-after")
-    # The search (decision 0037): Files finds the film on the stick, the
+    # The search (decision 0047): Files finds the film on the stick, the
     # shell finds the channel; the film opens, and pauses under the search.
     at = mark()
     q.key("home", "s")

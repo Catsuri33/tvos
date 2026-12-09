@@ -347,7 +347,7 @@ pub struct Settings {
     /// existed is a box already in use (1).
     #[serde(default = "setup_before_the_key")]
     pub setup_version: u32,
-    /// Apps (ids) whose titles the search leaves out (decision 0037).
+    /// Apps (ids) whose titles the search leaves out (decision 0047).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub search_off: Vec<String>,
     /// Keys this build doesn't know (written by a newer one, before a

@@ -1,4 +1,4 @@
-# The system's search (decision 0037).
+# The system's search (decision 0047).
 
 # Nothing is looked for below this many characters.
 min_chars = 2

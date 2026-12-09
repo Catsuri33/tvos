@@ -9,5 +9,5 @@ banner = "banner.png"
 icon = "icon.png"
 # Videos and songs on drives: Home's Continue watching opens them here.
 handles = ["file"]
-# The search finds what is on the drives (decision 0037).
+# The search finds what is on the drives (decision 0047).
 provides = ["search"]

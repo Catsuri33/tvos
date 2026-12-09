@@ -24,7 +24,7 @@ pub enum Screen {
     Player,
     /// Text entry with the system keyboard, for an app.
     Keyboard,
-    /// The search (decision 0037): its keys, and what it found.
+    /// The search (decision 0047): its keys, and what it found.
     Search,
 }
 

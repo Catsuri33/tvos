@@ -1,4 +1,4 @@
-# 0037: One search for the whole box
+# 0047: One search for the whole box
 
 **Decision.** The search is a screen of the shell. It opens with the
 remote's Search key, from anywhere but the system keyboard, with S on a

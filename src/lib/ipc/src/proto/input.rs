@@ -36,7 +36,7 @@ pub enum Action {
     ChannelDown,
     /// The remote's Guide (EPG) key: the channel list over live TV.
     Guide,
-    /// The remote's Search key: the search, from anywhere (decision 0037).
+    /// The remote's Search key: the search, from anywhere (decision 0047).
     Search,
 }
 

@@ -1,4 +1,4 @@
-//! What the search found (decision 0037): rows of titles by where they
+//! What the search found (decision 0047): rows of titles by where they
 //! come from, filled in as the sources answer. Pure, and tested here;
 //! `app/search_view.rs` asks the sources and draws the rows.
 
