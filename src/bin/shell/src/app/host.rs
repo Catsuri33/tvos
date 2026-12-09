@@ -1,0 +1,114 @@
+//! What the platform backend lets the shell do with the display.
+
+use tvos_display::Mode;
+
+/// What the platform backend lets the shell do with the display.
+pub trait Host {
+    /// Current output, if this backend owns a real display.
+    fn display(&self) -> Option<DisplayState>;
+    /// Blank (sleep / screen saver) or unblank the output.
+    fn set_blank(&self, blank: bool);
+    /// Switch to a playback mode, or back to the UI mode with `None`.
+    fn switch_mode(&self, mode: Option<Mode>) -> Result<(), String>;
+    /// Make `mode` the UI mode (the user's resolution and refresh rate) and
+    /// switch to it.
+    fn set_ui_mode(&self, mode: Mode) -> Result<(), String>;
+    /// Variable refresh rate on or off (seamless frame rate matching).
+    fn set_vrr(&self, on: bool) -> Result<(), String>;
+    /// Switch the TV to an HDR signal for HDR video, or back to SDR.
+    fn set_hdr(
+        &self,
+        _signal: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+    ) -> Result<(), String> {
+        Err("no display owned in this backend".into())
+    }
+    /// Playback's output: a mode to switch to and an HDR signal to switch
+    /// to, together where the display can (the TV resyncs once). How each
+    /// went.
+    fn switch_output(
+        &self,
+        mode: Option<Mode>,
+        hdr: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
+    ) -> (Result<(), String>, Result<(), String>) {
+        let m = if mode.is_some() {
+            self.switch_mode(mode)
+        } else {
+            Ok(())
+        };
+        let h = if hdr.is_some() {
+            self.set_hdr(hdr)
+        } else {
+            Ok(())
+        };
+        (m, h)
+    }
+    /// Show the player's video frames (the ring at `path`) under the UI, or
+    /// stop (None). Backends without a display of their own ignore it.
+    fn video(&self, _path: Option<&str>) {}
+    /// How the video's frames reached the screen so far.
+    fn video_totals(&self) -> Option<crate::platform::video::FrameTotals> {
+        None
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DisplayState {
+    pub connector: String,
+    pub tv_name: Option<String>,
+    pub mode: Mode,
+    pub ui_mode: Mode,
+    /// What the policy picks on its own ("Auto").
+    pub auto_mode: Mode,
+    pub offered: Vec<Mode>,
+    /// The TV's native resolution (the mode its EDID marks preferred).
+    pub native: Option<(u32, u32)>,
+    pub hdr_pq: bool,
+    pub hdr_hlg: bool,
+    /// VRR range the TV declares in its EDID, (min, max) Hz.
+    pub tv_vrr: Option<(f64, f64)>,
+    /// Whether the GPU driver can drive this output with VRR. Seamless
+    /// matching needs both.
+    pub vrr_capable: bool,
+    /// Everything the TV's EDID says, for Settings > Diagnostics.
+    pub edid: Option<tvos_display::edid::Edid>,
+    /// The GPU's kernel driver.
+    pub driver: String,
+    /// The connector's `max bpc` value and the most the driver allows.
+    pub max_bpc: Option<(u64, u64)>,
+    /// The driver can send HDR metadata to the TV.
+    pub hdr_metadata: bool,
+    /// Video decoded on the GPU can go on a display plane as it is
+    /// (decision 0017), and hasn't been refused for this title.
+    pub video_planes: bool,
+}
+
+impl DisplayState {
+    /// VRR range usable right now: declared by the TV and supported by the driver.
+    pub fn vrr(&self) -> Option<(f64, f64)> {
+        self.tv_vrr.filter(|_| self.vrr_capable)
+    }
+}
+
+/// Backend without a display of its own (desktop window, headless).
+pub struct NoHost;
+impl Host for NoHost {
+    fn display(&self) -> Option<DisplayState> {
+        None
+    }
+    fn set_blank(&self, _: bool) {}
+    fn switch_mode(&self, mode: Option<Mode>) -> Result<(), String> {
+        if let Some(m) = mode {
+            log::info!(
+                "display: would switch to {} (no display owned in this backend)",
+                m.label()
+            );
+        }
+        Ok(())
+    }
+    fn set_ui_mode(&self, _: Mode) -> Result<(), String> {
+        Err("no display owned in this backend".into())
+    }
+    fn set_vrr(&self, _: bool) -> Result<(), String> {
+        Err("no display owned in this backend".into())
+    }
+}
