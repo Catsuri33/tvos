@@ -35,11 +35,15 @@ define NVIDIA_GPU_EXTRACT_CMDS
 endef
 
 # The kernel modules, from source (kernel-open/: MIT or GPL-2.0). NVIDIA's
-# Kbuild reads these instead of the usual kernel build variables.
+# Kbuild reads these instead of the usual kernel build variables. Buildroot
+# runs Kbuild directly, not kernel-open/Makefile, so what that Makefile
+# passes is given here: NV_SPECTRE_V2 its default, 0 (an empty value
+# doesn't compile, nv-retpoline.h tests it with #if).
 NVIDIA_GPU_MODULES = nvidia nvidia-modeset nvidia-drm nvidia-uvm
 NVIDIA_GPU_MODULE_SUBDIRS = kernel-open
 NVIDIA_GPU_MODULE_MAKE_OPTS = \
 	IGNORE_CC_MISMATCH=1 \
+	NV_SPECTRE_V2=0 \
 	NV_KERNEL_SOURCES="$(LINUX_DIR)" \
 	NV_KERNEL_OUTPUT="$(LINUX_DIR)" \
 	NV_KERNEL_MODULES="$(NVIDIA_GPU_MODULES)"
