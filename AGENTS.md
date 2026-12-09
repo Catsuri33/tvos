@@ -1,13 +1,13 @@
 # Matte
 
 Matte, a minimal Linux OS for the TV: Buildroot image + a Rust userspace (no systemd, no udev, no PipeWire).
-The internal names (`tvos-*` crates, `@tvos`, `org.tvos.*`, `/etc/tvos`) predate the rename and stay (decision 0047). The brand is in `docs/brand.md`.
+Internal names follow the brand too: `matte-*` crates, `@matte`, `org.matte.*`, `/etc/matte` (decision 0047). The brand is in `docs/brand.md`.
 Apps are installed from the App Store (Catalogue); the base image stays minimal.
 ~93k lines of Rust/Slint in 43 crates. Docs and ADRs are in English.
 
 ## Layout
 
-`src/` is the Cargo workspace (run cargo from there). Crate `src/*/<dir>` is package `tvos-<dir>`; its `Cargo.toml` `description` says more.
+`src/` is the Cargo workspace (run cargo from there). Crate `src/*/<dir>` is package `matte-<dir>`; its `Cargo.toml` `description` says more.
 
 - `bin/` daemons + UI:
   - `init`: PID 1, starts the listed services.
@@ -41,17 +41,17 @@ Elsewhere:
 
 ## Commands
 
-With `TVOS_AGENT=true` in the environment, `just` recipes print a compact summary: a status line, compiler errors, deduplicated warnings, each failing test's output and the names of the failing tests. The full output goes to a log whose path is printed. Claude Code gets the variable from `.claude/settings.json`; other agents prefix their commands with `TVOS_AGENT=true` or export it once.
+With `MATTE_AGENT=true` in the environment, `just` recipes print a compact summary: a status line, compiler errors, deduplicated warnings, each failing test's output and the names of the failing tests. The full output goes to a log whose path is printed. Claude Code gets the variable from `.claude/settings.json`; other agents prefix their commands with `MATTE_AGENT=true` or export it once.
 
 ```sh
 just test                      # whole workspace + EDID check
-just test -p tvos-playback     # one crate (packages are tvos-<dir>); args go to cargo test
-just build [-p tvos-<crate>]
+just test -p matte-playback     # one crate (packages are matte-<dir>); args go to cargo test
+just build [-p matte-<crate>]
 just screenshots               # render the UI into shots/
 just image [board]             # Buildroot image: slow, only when asked
 just smoke                     # headless QEMU smoke test of the image
 tools/agent-run.sh log [name] [regex]  # grep the last log (names: cargo-test, cargo-build, make...) instead of rerunning
-tools/agent-run.sh cargo clippy -p tvos-<crate>   # the same summary for any other command
+tools/agent-run.sh cargo clippy -p matte-<crate>   # the same summary for any other command
 ```
 
 `just run-desktop` and `just run-qemu` are interactive: leave them to the user.
