@@ -29,6 +29,7 @@ pub(super) enum RowId {
     Choice(ChoiceKind),
     ReduceMotion,
     ShowUiFps,
+    ShowSystemStats,
     /// The Wi-Fi switch.
     WifiEnabled,
     /// The Bluetooth switch.
@@ -439,6 +440,9 @@ impl Settings {
                 .store
                 .update(move |s| s.reduce_motion = !s.reduce_motion),
             RowId::ShowUiFps => self.store.update(|s| s.show_ui_fps = !s.show_ui_fps),
+            RowId::ShowSystemStats => self
+                .store
+                .update(|s| s.show_system_stats = !s.show_system_stats),
             // netd applies it at its next poll (within a second).
             RowId::WifiEnabled => self.store.update(move |s| s.wifi_enabled = !s.wifi_enabled),
             // btd applies it at its next poll (within a second).
@@ -652,6 +656,12 @@ impl Settings {
                 r.kind = kind::SWITCH;
                 r.on = self.store.get().show_ui_fps;
                 r.description = "Show how many frames per second the interface draws, including during playback.".into();
+                let r = rows.push(RowId::ShowSystemStats, "Show system stats", "");
+                r.kind = kind::SWITCH;
+                r.on = self.store.get().show_system_stats;
+                r.description =
+                    "Show CPU, memory, load and temperature on screen, updated every second."
+                        .into();
                 let lines = crate::diagnostics::display_lines(display.as_deref())
                     .into_iter()
                     .chain(crate::diagnostics::decoder_lines(self.decoders.as_deref()))

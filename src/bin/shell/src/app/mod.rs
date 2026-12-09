@@ -33,6 +33,7 @@ mod keyboard_view;
 mod live_view;
 mod player;
 mod preview;
+mod stats;
 mod system;
 mod tracks;
 mod trickplay;
@@ -47,6 +48,7 @@ use keyboard_view::*;
 use live_view::*;
 use player::*;
 use preview::*;
+use stats::*;
 use system::*;
 use volume::*;
 
@@ -108,6 +110,8 @@ pub struct Shell {
     net: Option<NetStatus>,
     audio: Option<AudioStatus>,
     volume: VolumeView,
+    /// The system stats overlay, while Settings turns it on.
+    stats: StatsView,
     featured: FeaturedView,
     m_featured: Rc<VecModel<crate::FeaturedItem>>,
     /// The featured titles apps published, as last loaded.
@@ -278,6 +282,7 @@ impl Shell {
                 },
                 ..Default::default()
             },
+            stats: StatsView::default(),
             featured: FeaturedView::default(),
             m_featured: Rc::new(VecModel::default()),
             apps_featured: Vec::new(),
@@ -991,6 +996,7 @@ impl Shell {
             self.hold_due(),
             self.home_held_since.map(|t| t + HOME_HOLD),
             self.live_next_tick(),
+            self.stats.next_at,
         ]
         .into_iter()
         .flatten()
@@ -1011,6 +1017,7 @@ impl Shell {
         self.featured_tick(now);
         self.sync_apps();
         self.sync_preview();
+        self.stats_tick(now);
         self.arm_tick();
     }
 
@@ -1046,6 +1053,7 @@ impl Shell {
             changed = true;
         }
         changed |= self.live_tick(now);
+        self.stats_tick(now);
         let saver = self.store.get().screen_saver_minutes;
         let playing = self.watching();
         if saver > 0

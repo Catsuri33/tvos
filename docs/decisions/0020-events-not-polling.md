@@ -18,6 +18,7 @@ reports while playing).
 | netd | the VPN's handshakes | no event exists: a look when the next one is due, at most every 2 s for the first 20 s, then about every 3 minutes, only while a VPN is on (decision 0032) |
 | netd | the time | no event exists: asked every 12 hours, sooner after a failure, only with a network (decision 0035) |
 | Settings | the VPN's statistics | no event exists: read every 2 s, only while their page is open (decision 0032) |
+| the shell | CPU, memory, load and temperature for the system stats overlay | no event exists: read every second, only while Settings > Diagnostics turns it on and the screen is awake |
 | audiod | sound cards; jacks and HDMI ELD; Bluetooth sinks | kernel uevents (`sound`); ALSA control events (`SNDRV_CTL_IOCTL_SUBSCRIBE_EVENTS`); the follower on bluez-alsa |
 | cecd | adapters; its own addresses; the TV's EDID for a Pulse-Eight | uevents (`cec`, `tty`, `drm`); the CEC device's events (`CEC_DQEVENT`) |
 | every reader of the settings | the settings file | inotify on its directory (`tvos_settings::Reader::watched`) |

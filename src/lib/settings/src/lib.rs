@@ -282,6 +282,8 @@ pub struct Settings {
     pub reduce_motion: bool,
     /// Show the shell's measured UI rendering rate on screen.
     pub show_ui_fps: bool,
+    /// Show the box's CPU, memory, load and temperature on screen.
+    pub show_system_stats: bool,
     pub keyboard_layout: KeyboardLayout,
     /// Refresh rate the box and its menus run at, in Hz (exact: 59.94 is
     /// not 60). `None` = Auto, decided by display-modes.toml. Only saved
@@ -360,6 +362,7 @@ impl Default for Settings {
             legacy_audio_delay_ms: Default::default(),
             reduce_motion: false,
             show_ui_fps: false,
+            show_system_stats: false,
             keyboard_layout: KeyboardLayout::default(),
             ui_refresh_hz: None,
             ui_resolution: None,
