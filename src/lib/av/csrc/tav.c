@@ -2481,13 +2481,14 @@ static void apply_style(tav *t) {
             break;
         case TAV_SUB_BOX_SEMI:
         case TAV_SUB_BOX:
-            /* An opaque box drawn in the outline's colour, `Outline` around
-             * the text. */
-            s.BorderStyle = 3;
+            /* One box behind the whole subtitle, in the back colour, `Outline`
+             * around the text (libass's BorderStyle 4). BorderStyle 3 draws a
+             * box per line: they overlap between lines, darker there. */
+            s.BorderStyle = 4;
             s.Outline = 3;
             s.Shadow = 0;
-            s.OutlineColour = t->style_background == TAV_SUB_BOX ? 0x00000000 : 0x00000060;
-            s.BackColour = 0x000000ff;
+            s.OutlineColour = 0x000000ff;
+            s.BackColour = t->style_background == TAV_SUB_BOX ? 0x00000000 : 0x00000060;
             break;
         default:
             s.BorderStyle = 1;
