@@ -106,6 +106,22 @@ kernel-config board="qemu":
 run-qemu *args:
     output/qemu/images/run-qemu.sh {{args}}
 
+# Wipe the `just run-qemu` VM's data partition (settings, Wi-Fi, apps):
+# the next boot is a new box, setup first. Refused while a VM has it open.
+reset-qemu:
+    #!/bin/sh
+    set -eu
+    data=output/qemu/images/data.ext4
+    [ -f "$data" ] || { echo "$data: not built yet (just image)" >&2; exit 1; }
+    if find /proc/[0-9]*/fd -lname "$(realpath "$data")" 2>/dev/null | grep -q .; then
+        echo "$data is in use: stop the VM first" >&2; exit 1
+    fi
+    size=$(stat -c %s "$data")
+    rm "$data"
+    truncate -s "$size" "$data"
+    output/qemu/host/sbin/mkfs.ext4 -q -L data -b 4096 -O verity,quota,project "$data"
+    echo "$data wiped: the next boot starts as a new box"
+
 # Press keys in the running `just run-qemu` VM, for those the host keeps
 # (volumeup, volumedown, audiomute...): QEMU qcodes, one press each.
 key +qcodes:
