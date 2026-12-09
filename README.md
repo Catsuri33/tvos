@@ -46,20 +46,31 @@ cd tvos-*-qemu/
 ./run-qemu.sh
 ```
 
-Use the arrows, Enter and Esc ([all keys](#controls)). The virtual machine
-has no GPU decoding, so judge playback on a real PC. Its sound goes through
-PipeWire (`./run-qemu.sh --audio pa` for PulseAudio). Release images
+Use the arrows, Enter and Esc ([all keys](#controls)). `./run-qemu.sh
+--gpu virgl` gives the VM a 3D GPU (drawn by the host's OpenGL), so the UI
+is drawn by the GPU as on a box; without it the CPU draws. The virtual
+machine has no GPU decoding, so judge playback on a real PC. Its sound goes
+through PipeWire (`./run-qemu.sh --audio pa` for PulseAudio). Release images
 don't include the artwork shown above: Home has a plain background.
 
 ## Install it on a PC
 
-| Board | Hardware | Video decoding |
-| --- | --- | --- |
-| `intel` | Intel integrated graphics, Skylake (2015) to Meteor Lake / Arrow Lake | GPU (VA-API) |
-| `amd` | Ryzen with a Radeon 780M; other GPUs need their firmware added | GPU (VA-API, Mesa); not tried on hardware yet |
-| `rpi4` | Raspberry Pi 4, Pi 400, Compute Module 4 (SD card or USB drive) | CPU for now |
-| `rpi5` | Raspberry Pi 5, Pi 500, Compute Module 5 (SD card, USB or NVMe drive) | CPU for now |
-| `qemu` | Virtual machine | CPU |
+| Board | Hardware | UI drawn by | Video decoding |
+| --- | --- | --- | --- |
+| `intel` | Intel integrated graphics, Skylake (2015) to Meteor Lake / Arrow Lake | GPU (Mesa iris) | GPU (VA-API) |
+| `amd` | Ryzen with a Radeon 780M; other GPUs need their firmware added | GPU (Mesa radeonsi) | GPU (VA-API, Mesa) |
+| `rpi4` | Raspberry Pi 4, Pi 400, Compute Module 4 (SD card or USB drive) | GPU (Mesa v3d) | CPU for now |
+| `rpi5` | Raspberry Pi 5, Pi 500, Compute Module 5 (SD card, USB or NVMe drive) | GPU (Mesa v3d) | CPU for now |
+| `qemu` | Virtual machine | GPU with `GPU=virgl` (Mesa virgl), else CPU | CPU |
+
+The UI is drawn by the GPU with OpenGL ES wherever it can, and by the CPU
+when it can't (no driver, EGL failing): `renderer` in
+[`policy/display-modes.toml`](policy/display-modes.toml) or
+`tvos.renderer=software` on the kernel command line choose the CPU, and
+Settings > Diagnostics says which draws
+([0044](docs/decisions/0044-rendering.md)). The GPU paths have run in QEMU
+and on an Intel Meteor Lake PC; the AMD and Raspberry Pi ones haven't run
+on hardware yet.
 
 Wi-Fi works only on the `intel` board, with an Intel AX200, AX201, AX210 or
 AX211 card; so does that card's Bluetooth. The `amd` board has no Wi-Fi driver
@@ -98,16 +109,16 @@ PC's boot menu, often F12, F10 or Esc.
 
 | | |
 | --- | --- |
-| **Picture** | Refresh rate matched to the content, VRR where the GPU drives it ([0004](docs/decisions/0004-refresh-rate.md)); HDR10 and HLG output ([0013](docs/decisions/0013-hdr-output.md)), or tone mapping with four curves on SDR screens ([0012](docs/decisions/0012-tone-mapping.md)); on Intel, GPU-decoded frames go to a display plane without a copy ([0017](docs/decisions/0017-video-planes.md)) |
+| **Picture** | Refresh rate matched to the content, VRR where the GPU drives it ([0004](docs/decisions/0004-refresh-rate.md)); HDR10 and HLG output ([0013](docs/decisions/0013-hdr-output.md)), or tone mapping with four curves on SDR screens ([0012](docs/decisions/0012-tone-mapping.md)); GPU-decoded frames go to a display plane without a copy ([0017](docs/decisions/0017-video-planes.md)), or, when no plane takes them, are drawn under the UI by the GPU, HDR tone-mapped there by a shader ([0044](docs/decisions/0044-rendering.md)) |
 | **Sound** | Dolby Digital, Dolby Digital Plus, TrueHD, DTS and DTS-HD passthrough over HDMI ([0014](docs/decisions/0014-audio-passthrough.md)); HDMI, analog, USB and Bluetooth outputs, each with its own settings ([0010](docs/decisions/0010-audio-per-device.md)); volume of outputs that get PCM only ([0015](docs/decisions/0015-volume.md)), otherwise on the TV or receiver; Bluetooth codecs SBC, AAC, aptX, aptX HD and LDAC, chosen per device ([0021](docs/decisions/0021-bluetooth-codecs-profiles.md)) |
 | **Playback** | One FFmpeg-based player with our own clock and A/V sync; audio and subtitle track choice ([0003](docs/decisions/0003-player.md)); seeking moves the playhead first, with the app's trickplay pictures above it ([0030](docs/decisions/0030-seeking-and-trickplay.md)) |
 | **Files** | FAT32, exFAT, NTFS and ext4, on USB and internal drives, mounted read-only ([0008](docs/decisions/0008-user-drives.md)) |
 | **Discs** | DVDs and Blu-rays without copy protection, from USB or SATA drives: the main title, the others, chapters and track languages from the disc, resumed where they were left; no menus yet ([0033](docs/decisions/0033-discs.md)) |
 | **Input** | Remotes, keyboards and game controllers over USB ([0005](docs/decisions/0005-usb-devices.md), [0018](docs/decisions/0018-input-devices.md)) or Bluetooth ([0011](docs/decisions/0011-bluetooth.md)); the TV's own remote through HDMI-CEC; battery levels, with a warning when one runs low ([0036](docs/decisions/0036-device-batteries.md)) |
 | **Network** | Ethernet, and, on the `intel` board, Wi-Fi with WPA2/WPA3 Personal ([0009](docs/decisions/0009-wifi.md)); WireGuard VPN, from a file on a USB drive or typed in, with a kill switch ([0032](docs/decisions/0032-wireguard.md)); the clock set from the network, in the time zone chosen ([0035](docs/decisions/0035-network-time.md)) |
-| **Interface** | Made for a D-pad at three metres; Home, Quick settings with notifications, and Diagnostics showing what the TV and audio devices report |
+| **Interface** | Drawn by the GPU (Slint's FemtoVG on OpenGL ES), by the CPU where the GPU can't ([0044](docs/decisions/0044-rendering.md)); made for a D-pad at three metres; Home, Quick settings with notifications, and Diagnostics showing what the TV and audio devices report |
 | **Live TV** | A guide of every channel channel providers publish, as Google TV's Live tab: what is on now, filters, favourites, channels down and time across; the focused channel playing muted in a corner; zapping, a now/next banner and a channel list over the picture; pausing live TV, rewinding and going back to live (kept in memory, or on disk by policy); On now on Home. IPTV, the first provider, reads M3U playlists (an address or a USB drive) and their XMLTV guide; MPEG-TS over HTTP and HLS (AES-128 too) play ([0034](docs/decisions/0034-live-tv.md), [docs/apps/live-tv.md](docs/apps/live-tv.md)) |
-| **Apps** | Each app its own process drawing its own UI, with the system's player, rows on Home and links between apps; Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store come with the system, the others live in their own repositories; data kept in LocalStorage and CacheStorage, emptied when the disk runs short ([0022](docs/decisions/0022-apps.md), [0031](docs/decisions/0031-app-storage.md), [docs/apps](docs/apps/)) |
+| **Apps** | Each app its own process drawing its own UI, on the GPU when the shell does (its buffers shown as they are, no copy), with the system's player, rows on Home and links between apps; Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store come with the system, the others live in their own repositories; data kept in LocalStorage and CacheStorage, emptied when the disk runs short ([0022](docs/decisions/0022-apps.md), [0031](docs/decisions/0031-app-storage.md), [docs/apps](docs/apps/)) |
 | **App Store** | Installs, updates and removes apps from repositories: [tvos-repo.toml](tvos-repo.toml), the official one, and those the viewer adds; each app from its latest GitHub release, checked with its SHA-256 ([0028](docs/decisions/0028-app-store-repositories.md), [0029](docs/decisions/0029-app-packages.md)) |
 | **Jellyfin** | From the App Store: films and shows from a Jellyfin server, played directly by the system's player and resumed where they were left ([0024](docs/decisions/0024-jellyfin.md), [DimMarr/tvos-jellyfin](https://github.com/DimMarr/tvos-jellyfin)) |
 | **Encore** | From the App Store: Spotify on the TV, made for the remote (Home, search, your library, albums, artists, playlists, podcasts, Now Playing and Up Next), or the TV as a Spotify Connect speaker, with Spotify's own Soloist player; apps can play sound they make themselves while they stay on screen ([0041](docs/decisions/0041-encore.md), [GhadiSaab/tvos-encore](https://github.com/GhadiSaab/tvos-encore)) |
@@ -166,9 +177,11 @@ flowchart TD
 ```
 
 - **The shell owns the screen.** It drives KMS and reads evdev directly;
-  Slint only renders ([0002](docs/decisions/0002-shell-owns-display.md)).
-  Apps draw their own UI into memory the shell shows, and get actions,
-  never devices ([0022](docs/decisions/0022-apps.md)).
+  Slint only renders, with the GPU through our own EGL and GBM, or with the
+  CPU ([0002](docs/decisions/0002-shell-owns-display.md),
+  [0044](docs/decisions/0044-rendering.md)). Apps draw their own UI, on the
+  GPU into buffers the shell shows as they are, or into memory, and get
+  actions, never devices ([0022](docs/decisions/0022-apps.md)).
 - **Sound goes straight to ALSA**, with no sound server to resample or
   reroute it; the player resamples only when the output needs it ([0001](docs/decisions/0001-no-pipewire.md)).
 - **No kernel modules, no udev, no systemd.** If a driver isn't chosen at
@@ -204,8 +217,9 @@ and 15 to 20 GB of disk per board. The first build is long.
 
 ```sh
 just image              # QEMU image
-just run-qemu           # boot it in a window
-just smoke              # boot it headless, drive it with keys, check it
+just run-qemu           # boot it in a window (GPU=virgl: with a 3D GPU)
+just smoke              # boot it headless, drive it with keys, check it,
+                        # without 3D and with virgl
 just libvirt            # install it as a VM in virt-manager
 
 just image intel        # or amd, rpi4, rpi5
