@@ -1,7 +1,7 @@
 # Protocol
 
 What `tvos-app` speaks with the shell, for whoever writes an app without
-it. The types are in `tvos_ipc::app` (`src/lib/ipc/src/app.rs`);
+it. The types are in `tvos_ipc::app` (`src/lib/ipc/src/app/`);
 `APP_PROTOCOL` is their version.
 
 ## File descriptors

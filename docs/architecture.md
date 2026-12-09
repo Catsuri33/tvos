@@ -38,7 +38,8 @@ settings we control; own the code wherever policy lives.
 ```
 
 * Every process owns one socket, `/run/tvos/<name>.sock`. Messages are the
-  enums in `src/lib/ipc/src/proto.rs`, one JSON document per line.
+  enums in `src/lib/ipc/src/proto/` (a module per service), one JSON
+  document per line.
 * Apps (decision 0022) are started by the shell, not init, while they are
   on screen: each gets a socket pair (fd 3) and shared memory to draw in
   (fd 4). They draw their own UI with Slint; the shell shows it under its
@@ -81,7 +82,7 @@ keyboard); each app has its own in `src/apps/<app>/ui/`. Everything is
 drawn at 1920x1080 and scaled by the window scale factor for 2160p.
 
 All focus and navigation logic is a pure state machine: the shell's in
-`src/bin/shell/src/nav.rs`, each app's in its own code (Settings:
+`src/bin/shell/src/nav/`, each app's in its own code (Settings:
 `src/apps/settings/src/nav.rs`); the `.slint` files only render it. That
 keeps D-pad behaviour unit-tested and the views dumb.
 
