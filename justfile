@@ -18,14 +18,17 @@ default:
 # Unit tests for the whole Rust workspace, and the committed EDID of the
 # QEMU board's simulated TV still matches tools/make-edid.py.
 # Arguments go to cargo test instead of --workspace: `just test -p tvos-ipc`.
+# They reach cargo as "$@", never through the shell.
+[positional-arguments]
 test *args:
-    cd src && {{q}}cargo test {{ if args == "" { "--workspace" } else { args } }}
+    [ $# -gt 0 ] || set -- --workspace; cd src && {{q}}cargo test "$@"
     mkdir -p {{run_dir}}
     tools/make-edid.py {{run_dir}}/tvos-tv.bin && cmp {{run_dir}}/tvos-tv.bin external/board/qemu/firmware/edid/tvos-tv.bin
 
 # Build the userspace for this PC (desktop backend included).
+[positional-arguments]
 build *args:
-    cd src && {{q}}cargo build {{ if args == "" { "--workspace" } else { args } }}
+    [ $# -gt 0 ] || set -- --workspace; cd src && {{q}}cargo build "$@"
 
 # Run every service on this PC: shell in a window, daemons observe-only.
 # Apps installed from the App Store go to target-data/apps.

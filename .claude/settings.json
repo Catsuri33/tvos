@@ -5,10 +5,12 @@
   },
   "permissions": {
     "allow": [
-      "Bash(just test:*)",
-      "Bash(just build:*)",
-      "Bash(just agent=1 test:*)",
-      "Bash(just agent=1 build:*)",
+      "Bash(just test)",
+      "Bash(just build)",
+      "Bash(just agent=1 test)",
+      "Bash(just agent=1 build)",
+      "Bash(just test -p:*)",
+      "Bash(just agent=1 test -p:*)",
       "Bash(tools/agent-run.sh log:*)"
     ],
     "deny": [
