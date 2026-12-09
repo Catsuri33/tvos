@@ -25,9 +25,11 @@ Android TV have the same three settings, in Accessibility.
 **How it looks.** libass's style values are in a 288-line script's units,
 those of FFmpeg's plain text headers: Outline is a 1.5 black border; Drop
 shadow a 2-unit half-transparent black shadow and no border; the boxes are
-libass's BorderStyle 3 (an opaque box in the outline's colour, 3 units
-around the text), black at 0x60 transparency or opaque. Sizes are 0.75,
-1, 1.3 and 1.6 of what the subtitle gives.
+libass's BorderStyle 4 (libass 0.17: one box behind the whole subtitle,
+in the back colour, 3 units around the text), black at 0x60 transparency
+or opaque. Not BorderStyle 3: it draws a box per line, and on two lines
+they overlap, a darker band between them. Sizes are 0.75, 1, 1.3 and 1.6
+of what the subtitle gives.
 
 **The sample.** Above Size, a line over a light picture shows the choice.
 Settings draws it with Slint, at the size the player draws plain text (a

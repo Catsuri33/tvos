@@ -1865,6 +1865,42 @@ mod tests {
         );
     }
 
+    /// A subtitle on two lines has one box behind it: no darker band where
+    /// boxes of each line would overlap.
+    #[test]
+    fn a_box_behind_two_lines_is_even() {
+        let dir = std::env::temp_dir().join(format!("tvos-av-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sub = dir.join("two-lines.srt");
+        std::fs::write(
+            &sub,
+            "1\n00:00:00,500 --> 00:00:02,500\nHELLO THERE, A LONGER LINE\nAND A SECOND ONE\n\n",
+        )
+        .unwrap();
+        let Some((layer, ..)) = styled_layer(
+            &sub,
+            SubtitleStyle {
+                background: SubtitleBackground::SemiTransparentBox,
+                ..SubtitleStyle::default()
+            },
+        ) else {
+            return;
+        };
+        // The box: black, premultiplied, so (0, 0, 0, alpha).
+        let mut alphas = std::collections::BTreeMap::<u8, usize>::new();
+        for p in layer.chunks(4) {
+            if p[3] > 0 && p[..3] == [0, 0, 0] {
+                *alphas.entry(p[3]).or_default() += 1;
+            }
+        }
+        let (&box_alpha, &n) = alphas.iter().max_by_key(|(_, n)| **n).expect("a box");
+        let darker: usize = alphas.range(box_alpha + 20..).map(|(_, n)| n).sum();
+        assert!(
+            darker * 100 < n,
+            "one even box ({n} px at alpha {box_alpha}), not {darker} px darker"
+        );
+    }
+
     /// Authored ASS keeps its own colours; only the size is the viewer's.
     #[test]
     fn authored_ass_keeps_its_style_but_not_its_size() {
