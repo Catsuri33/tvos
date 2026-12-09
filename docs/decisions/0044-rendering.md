@@ -97,9 +97,17 @@ Done:
 - **One GPU** (`tvos_display::gpu`): the render node from sysfs, sent to
   the player in `DisplayCaps` (VA-API opens it) and to apps in `Welcome`.
 - **Decoder surfaces in up to four DMA-BUFs**, one fd per plane, through
-  the player, the frame ring and the display's import. The decoder stays
-  FFmpeg's (VA-API or the CPU): a backend interface comes with the second
-  hardware decoder (V4L2), which hands out DRM PRIME frames.
+  the player, the frame ring and the display's import.
+- **Decoding behind one interface** (`struct hw_backend` in `tav.c`):
+  FFmpeg decodes; a backend says what differs between kinds of hardware
+  (the device it opens on the render node, its frames' format, the
+  driver's description, copying frames out, exporting them as DMA-BUFs,
+  syncing before scanout, tone mapping, whether the shader can import
+  them). Two: VA-API (Intel, AMD, NVIDIA through nvidia-vaapi-driver,
+  decision 0046) and DRM-PRIME (the Pis' V4L2 request decoder, decision
+  0045). The first whose device opens is used; none, software. Another
+  kind of hardware is one more backend: nothing else in the player
+  changes.
 - **Video on any plane** whose formats take YCbCr, under one for the UI
   (`zpos` set when both can move); the primary plane is turned off when
   neither is it.
