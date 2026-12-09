@@ -27,6 +27,20 @@ TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude dl --exclude shots --exclude target-data --exclude tools \
 	--exclude examples
 
+# Buildroot copies the tree with rsync but without --delete: a file deleted
+# or renamed in it since the last build stays in the build's copy (a crate
+# taken out of the workspace once broke a build there until a dirclean).
+# The same copy again, deleting what the tree no longer has. What it
+# excludes (cargo's target/) and Buildroot's own files there (.stamp_*,
+# .files-list*) are kept.
+define TVOS_RSYNC_DELETE
+	rsync -a --delete --chmod=u=rwX,go=rX \
+		$(TVOS_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS) $(RSYNC_VCS_EXCLUSIONS) \
+		--filter='P /.stamp_*' --filter='P /.files-list*' --filter='P /.applied_patches_list' \
+		$(TVOS_SITE)/ $(@D)
+endef
+TVOS_POST_RSYNC_HOOKS += TVOS_RSYNC_DELETE
+
 # appd, storaged: sandboxed apps (decisions 0037 to 0039); appctl is their
 # command line (install, list, launch, logs; no signing on the box).
 TVOS_BINS = init shell player netd btd devd audiod cecd files settings store discs tv iptv appd storaged appctl
@@ -49,8 +63,13 @@ define TVOS_BUILD_CMDS
 endef
 
 # The player draws text subtitles in the UI's font (the shell has it built
-# in).
+# in). What this package installed before goes first (Buildroot never
+# removes files from the target): a service renamed or a policy file
+# deleted would otherwise stay in the image.
 define TVOS_INSTALL_TARGET_CMDS
+	rm -f $(TARGET_DIR)/usr/bin/tvos-*
+	rm -rf $(TARGET_DIR)/usr/share/tvos/apps $(TARGET_DIR)/usr/share/tvos/featured \
+		$(TARGET_DIR)/etc/tvos/policy
 	$(INSTALL) -D -m 0644 $(@D)/assets/fonts/Inter-Variable.ttf $(TARGET_DIR)/usr/share/tvos/fonts/Inter-Variable.ttf
 	$(INSTALL) -D -m 0644 $(@D)/assets/fonts/OFL.txt $(TARGET_DIR)/usr/share/tvos/fonts/OFL.txt
 	$(foreach b,$(TVOS_BINS),\
