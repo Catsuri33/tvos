@@ -175,6 +175,7 @@ impl Shell {
             height: ((w.rect.h as f32 * scale).round() as u32).max(9),
             signal: DynamicRange::Sdr,
             planes: false,
+            gpu_compose: false,
         });
         self.services.player(PlayerCommand::Open {
             input: PlayerInput::live(stream.url, stream.headers),

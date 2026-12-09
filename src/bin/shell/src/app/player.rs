@@ -291,11 +291,15 @@ impl Shell {
             self.services.player(PlayerCommand::DisplayCaps { caps });
         }
         if let Some(d) = self.display() {
+            // The GPU composes video only while the TV gets SDR (decision
+            // 0044): in HDR the CPU converts the UI into the signal.
+            let gpu = d.gpu_compose && self.player.signal == DynamicRange::Sdr;
             self.services.player(PlayerCommand::Output {
                 width: d.mode.width,
                 height: d.mode.height,
                 signal: self.player.signal,
-                planes: d.video_planes,
+                planes: d.video_planes || gpu,
+                gpu_compose: gpu,
             });
         }
     }

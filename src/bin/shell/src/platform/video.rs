@@ -15,6 +15,11 @@
 //! (`tvos_display::hdr::SdrInHdr`) when Slint redraws it, not for every
 //! frame: blending is then integer arithmetic.
 //!
+//! Where the GPU draws the UI, the frame is drawn under it by the GPU
+//! instead when no plane shows it (decision 0044): the pixels uploaded, or
+//! the decoder's surface imported and converted (HDR tone-mapped) by a
+//! shader, the subtitles over it ([`VideoLayer::gl_draw`]).
+//!
 //! A ring of plane frames (decision 0017) holds no pixels: each frame is a
 //! decoder surface of the player, a DMA-BUF taken from it with
 //! `pidfd_getfd` and made a framebuffer once, put on the video plane as it
@@ -79,6 +84,14 @@ pub struct VideoLayer {
     subtitles: Option<SubtitleLayer>,
     /// The display refused this ring's frames: compose without them.
     refused: bool,
+    /// Composed by the GPU (decision 0044): the surfaces imported for it
+    /// (for table generation `gl_gen`), what the textures hold (the slot
+    /// and time of the pixels, the subtitles).
+    gl: bool,
+    gl_surfaces: Vec<Option<tvos_gl::compose::Surface>>,
+    gl_gen: u64,
+    gl_pixels: Option<(usize, i64)>,
+    gl_subs: Option<SubtitleLayer>,
 }
 
 /// A kind of picture the display took on its video plane: format, table
@@ -184,6 +197,11 @@ impl VideoLayer {
             on_plane: false,
             subtitles: None,
             refused: false,
+            gl: false,
+            gl_surfaces: Vec::new(),
+            gl_gen: u64::MAX,
+            gl_pixels: None,
+            gl_subs: None,
         })
     }
 
@@ -208,9 +226,143 @@ impl VideoLayer {
         self.ring.clock().rate != 0
     }
 
-    /// Frames go on the video plane (a plane ring the display hasn't refused).
+    /// Frames go on the video plane (a plane ring the display hasn't
+    /// refused, not composed by the GPU).
     pub fn planes(&self) -> bool {
-        self.pidfd.is_some() && !self.refused
+        self.pidfd.is_some() && !self.refused && !self.gl
+    }
+
+    /// The GPU composes these frames (and the UI over them) from now on.
+    pub fn use_gl(&mut self) {
+        if !self.gl {
+            log::info!(
+                "video: {} composed by the GPU",
+                if self.pidfd.is_some() {
+                    "the decoder's surfaces"
+                } else {
+                    "frames"
+                }
+            );
+        }
+        self.gl = true;
+        self.refused = false;
+        self.on_plane = false;
+    }
+
+    pub fn on_gpu(&self) -> bool {
+        self.gl
+    }
+
+    /// The frame due, under the UI, by the GPU (in Slint's frame, before
+    /// the UI): `screen` is the frame's size.
+    pub fn gl_draw(
+        &mut self,
+        c: &mut tvos_gl::compose::Compositor,
+        screen: (u32, u32),
+    ) -> Result<(), String> {
+        use tvos_gl::compose::{Frame, Subtitles, YuvDraw};
+        let Some(slot) = self.shown else {
+            return Ok(());
+        };
+        if self.pidfd.is_none() {
+            let pts = self.ring.pts_ns(slot);
+            let new = self.gl_pixels != Some((slot, pts));
+            self.gl_pixels = Some((slot, pts));
+            let (w, h) = self.ring.size();
+            return c.draw(
+                screen,
+                &Frame::Bgrx {
+                    size: (w, h),
+                    stride: self.ring.stride(),
+                    pixels: self.ring.frame(slot),
+                    new,
+                },
+                None,
+            );
+        }
+        let f = self.ring.plane_frame(slot);
+        let i = f.surface as usize;
+        self.gl_surface(c, i)?;
+        let draw = YuvDraw {
+            src: f.src,
+            dst: f.dst,
+            encoding: match f.encoding {
+                Encoding::Bt601 => 0,
+                Encoding::Bt709 => 1,
+                Encoding::Bt2020 => 2,
+            },
+            full_range: f.full_range,
+            transfer: f.hdr.map_or(0, |h| h.0),
+            tone: f.hdr.map_or(0, |h| h.1),
+            peak_nits: f.hdr.map_or(1000.0, |h| h.2 as f32),
+        };
+        let subs = f.subtitles.map(|l| {
+            let new = self.gl_subs != Some(l);
+            Subtitles {
+                pixels: self.ring.subtitle_buffer(l.buffer as usize),
+                stride: self.ring.stride(),
+                rows: l.rows,
+                new,
+            }
+        });
+        self.gl_subs = f.subtitles;
+        let surface = self.gl_surfaces[i].as_ref().expect("imported above");
+        c.draw(screen, &Frame::Yuv(surface, draw), subs)
+    }
+
+    /// Surface `i` of the player's table imported for the compositor, the
+    /// first time it is drawn. A new table lets go of the older ones.
+    fn gl_surface(&mut self, c: &mut tvos_gl::compose::Compositor, i: usize) -> Result<(), String> {
+        use tvos_gl::compose::DmabufPlane;
+        let (gen, table) = self.ring.surfaces();
+        if gen != self.gl_gen {
+            for s in self.gl_surfaces.drain(..).flatten() {
+                c.release(s);
+            }
+            self.gl_gen = gen;
+        }
+        if self.gl_surfaces.len() < table.len() {
+            self.gl_surfaces.resize_with(table.len(), || None);
+        }
+        if self.gl_surfaces.get(i).is_some_and(|s| s.is_some()) {
+            return Ok(());
+        }
+        let s = *table
+            .get(i)
+            .ok_or_else(|| format!("surface {i} isn't in the player's table"))?;
+        if s.planes < 2 {
+            return Err(format!("{} in {} plane", fourcc_name(s.fourcc), s.planes));
+        }
+        let pidfd = self.pidfd.as_ref().ok_or("not a plane ring")?;
+        let fds = take_fds(pidfd, &s.fds[..2])?;
+        let surface = c.import(
+            (s.width, s.height),
+            s.fourcc,
+            s.modifier,
+            [0, 1].map(|p| DmabufPlane {
+                fd: fds[p].as_fd(),
+                offset: s.offsets[p],
+                pitch: s.pitches[p],
+            }),
+        )?;
+        self.gl_surfaces[i] = Some(surface);
+        Ok(())
+    }
+
+    /// The GPU's frame with this one is on screen: the plane frames before
+    /// it are free for the player.
+    pub fn gl_presented(&mut self) {
+        if let (Some(slot), true) = (self.shown, self.pidfd.is_some()) {
+            self.ring.release_shown_except(slot);
+        }
+    }
+
+    /// Let go of the surfaces imported for the compositor (before the
+    /// layer goes).
+    pub fn gl_release(&mut self, c: &mut tvos_gl::compose::Compositor) {
+        for s in self.gl_surfaces.drain(..).flatten() {
+            c.release(s);
+        }
     }
 
     /// The plane shows frames now: the UI goes over them on its own plane.
@@ -278,6 +430,9 @@ impl VideoLayer {
         let Some(slot) = self.shown else {
             return PlaneOutcome::Shown;
         };
+        if self.ring.plane_frame(slot).hdr.is_some() {
+            return self.refuse("HDR to tone-map, which a plane can't".into());
+        }
         let surface = self.ring.plane_frame(slot).surface as usize;
         let placement = match self.video_fb(disp, surface) {
             Ok(p) => p,
@@ -869,6 +1024,7 @@ mod tests {
                 encoding: Encoding::Bt709,
                 full_range: false,
                 subtitles: None,
+                hdr: None,
             },
             0,
             0,

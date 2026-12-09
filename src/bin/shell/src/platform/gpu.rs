@@ -4,12 +4,15 @@
 //! surface, which the display flips to as it is
 //! (`KmsDisplay::present_gpu`): no copy.
 //!
-//! Where the CPU still needs the UI's pixels (video under it composed by
-//! the CPU or put on a plane, decision 0017; the TV in HDR, where the UI is
-//! converted into the signal), the frame is drawn, then read back
-//! ([`GpuWindow::read_back`]) instead of shown, and only the rows that
-//! changed are handed on, so that work still only touches what changed.
-//! GL composition of video replaces that next (decision 0044).
+//! Video under the UI is drawn into the same frame by the GPU when no
+//! display plane takes it (`tvos_gl::compose`): Slint calls us back once
+//! the frame is cleared, before it draws the UI ([`GpuWindow::set_underlay`]).
+//!
+//! Where the CPU still needs the UI's pixels (the UI on a plane above
+//! video, decision 0017; the TV in HDR, where the UI is converted into the
+//! signal), the frame is drawn, then read back ([`GpuWindow::read_back`])
+//! instead of shown, and only the rows that changed are handed on, so that
+//! work still only touches what changed.
 
 use slint::platform::femtovg_renderer::{FemtoVGRenderer, OpenGLInterface};
 use slint::platform::{Renderer, WindowAdapter};
@@ -19,7 +22,11 @@ use std::ffi::CStr;
 use std::num::NonZeroU32;
 use std::rc::{Rc, Weak};
 use tvos_display::kms::{GpuBuffer, KmsDisplay};
+use tvos_gl::compose::Compositor;
 use tvos_gl::Gles;
+
+/// Draws the video under the UI: the compositor, the screen's size.
+type Underlay = Box<dyn Fn(&mut Compositor, (u32, u32))>;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -61,6 +68,12 @@ unsafe impl OpenGLInterface for Context {
 pub struct GpuWindow {
     window: Window,
     renderer: FemtoVGRenderer,
+    /// Video composition, if this GPU can (OpenGL ES 3, DMA-BUF import).
+    /// Before `gl`: dropped while the context still exists.
+    compositor: RefCell<Option<Compositor>>,
+    underlay: RefCell<Option<Underlay>>,
+    /// The frame being drawn has video under it.
+    compose_now: Cell<bool>,
     gl: Rc<RefCell<Gles>>,
     size: Cell<PhysicalSize>,
     needs_redraw: Cell<bool>,
@@ -127,6 +140,13 @@ impl GpuWindow {
     ) -> Result<Rc<Self>, String> {
         let mut gl = Gles::new(fd, FORMAT, cpu_ok)?;
         gl.create_surface(size, modifiers, scanout)?;
+        let compositor = match Compositor::new(&gl) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                log::warn!("gpu: video can't be composed by the GPU ({e}): the CPU does");
+                None
+            }
+        };
         let gl = Rc::new(RefCell::new(gl));
         let readback = Rc::new(Cell::new(false));
         let pixels = Rc::new(RefCell::new(Vec::new()));
@@ -136,9 +156,12 @@ impl GpuWindow {
             pixels: pixels.clone(),
         })
         .map_err(|e| format!("FemtoVG: {e}"))?;
-        Ok(Rc::new_cyclic(|w: &Weak<Self>| Self {
+        let g = Rc::new_cyclic(|w: &Weak<Self>| Self {
             window: Window::new(w.clone() as Weak<dyn WindowAdapter>),
             renderer,
+            compositor: RefCell::new(compositor),
+            underlay: RefCell::new(None),
+            compose_now: Cell::new(false),
             gl,
             size: Cell::new(PhysicalSize::new(size.0, size.1)),
             needs_redraw: Cell::new(true),
@@ -147,7 +170,62 @@ impl GpuWindow {
             previous: RefCell::new(Vec::new()),
             held: RefCell::new(Vec::new()),
             no_scanout: RefCell::new(None),
-        }))
+        });
+        // Video goes in once the frame is cleared, before the UI.
+        let weak = Rc::downgrade(&g);
+        let r = g.window.set_rendering_notifier(move |state, _| {
+            if let slint::RenderingState::BeforeRendering = state {
+                if let Some(g) = weak.upgrade() {
+                    g.draw_underlay();
+                }
+            }
+        });
+        if let Err(e) = r {
+            log::warn!("gpu: no rendering notifier ({e:?}): video composed by the CPU");
+            g.compositor.borrow_mut().take();
+        }
+        Ok(g)
+    }
+
+    /// The GPU can draw video under the UI.
+    pub fn can_compose(&self) -> bool {
+        self.compositor.borrow().is_some()
+    }
+
+    /// What draws the video under the UI, in frames drawn with
+    /// [`Self::render_composed_and_present`].
+    pub fn set_underlay(&self, f: impl Fn(&mut Compositor, (u32, u32)) + 'static) {
+        *self.underlay.borrow_mut() = Some(Box::new(f));
+    }
+
+    fn draw_underlay(&self) {
+        if !self.compose_now.get() {
+            return;
+        }
+        let Some(size) = self.gl.borrow().surface_size() else {
+            return;
+        };
+        if let (Some(c), Some(f)) = (
+            self.compositor.borrow_mut().as_mut(),
+            self.underlay.borrow().as_ref(),
+        ) {
+            f(c, size);
+        }
+    }
+
+    /// `f` with the compositor, its context current (to let go of what
+    /// it holds).
+    pub fn with_compositor<R>(&self, f: impl FnOnce(&mut Compositor) -> R) -> Option<R> {
+        self.gl.borrow().make_current().ok()?;
+        self.compositor.borrow_mut().as_mut().map(f)
+    }
+
+    /// Draw the video (the underlay) and the UI over it, and show them.
+    pub fn render_composed_and_present(&self, display: &mut KmsDisplay) -> Result<(), String> {
+        self.compose_now.set(true);
+        let r = self.render_and_present(display);
+        self.compose_now.set(false);
+        r
     }
 
     /// "Mesa Intel(R) Graphics (MTL), OpenGL ES 3.2 Mesa 26.2.8".

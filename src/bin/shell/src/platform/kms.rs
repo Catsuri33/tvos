@@ -220,7 +220,7 @@ impl Platform for Kms {
                         .collect();
                     v.ui_rendered(&rects);
                 });
-                self.show_video(v, ui);
+                self.show_video(v, ui, false);
                 ui
             } else if !self.blanked.get() {
                 let Ui::Software(window) = &self.ui else {
@@ -369,20 +369,32 @@ impl Kms {
     /// The frame of the video layer due at the coming refresh, with the UI
     /// over it (`ui`: the UI changed): on the video plane, or composed into
     /// the scanout buffer.
-    fn show_video(&self, v: &mut VideoLayer, ui: bool) {
-        let lead = {
-            // The frame due when the next refresh starts (from the last
-            // page flip); without flips, half a refresh from now.
-            let d = self.display.borrow();
-            d.next_vblank()
-                .map(|t| t.saturating_duration_since(Instant::now()))
-                .unwrap_or_else(|| Duration::from_secs_f64(0.5 / d.info.mode.refresh.max(1.0)))
-        };
-        let new = v.tick(lead);
+    /// How far ahead the frame due is: when the next refresh starts (from
+    /// the last page flip); without flips, half a refresh from now.
+    fn lead(&self) -> Duration {
+        let d = self.display.borrow();
+        d.next_vblank()
+            .map(|t| t.saturating_duration_since(Instant::now()))
+            .unwrap_or_else(|| Duration::from_secs_f64(0.5 / d.info.mode.refresh.max(1.0)))
+    }
+
+    /// `gl`: the GPU can compose instead, when the plane refuses a frame.
+    fn show_video(&self, v: &mut VideoLayer, ui: bool, gl: bool) {
+        let new = v.tick(self.lead());
         if v.planes() && (new || (ui && v.on_plane())) {
             // The frame on the video plane as it is, the UI above.
             let mut disp = self.display.borrow_mut();
             if let PlaneOutcome::Refused(why) = v.present_planes(&mut disp, ui) {
+                if gl {
+                    // The GPU draws it (next frame); the player goes on.
+                    log::info!("video: the display refused the video plane ({why})");
+                    v.close(&mut disp);
+                    v.use_gl();
+                    if let Some(g) = self.gpu() {
+                        g.window().request_redraw();
+                    }
+                    return;
+                }
                 self.planes_refused.set(true);
                 v.close(&mut disp);
                 // Black and the UI until the player sends pixels.
@@ -413,7 +425,41 @@ impl Kms {
         let redraw_all = self.redraw_all.replace(false);
         let wanted = g.take_redraw() | resized | redraw_all;
         let width = self.size.get().0;
-        if let Some(v) = self.video.borrow_mut().as_mut() {
+        // Video composed by the GPU: in SDR (the frame is 8-bit), shown as
+        // it is.
+        let gl =
+            g.can_compose() && g.no_scanout().is_none() && self.display.borrow().hdr().is_none();
+        let mut video = self.video.borrow_mut();
+        if let Some(v) = video.as_mut() {
+            // Pixels, or surfaces no plane takes: the GPU composes them.
+            if gl && !v.on_gpu() && (!v.planes() || !self.display.borrow().info.video_planes) {
+                v.use_gl();
+            }
+            if gl && v.on_gpu() {
+                let new = v.tick(self.lead());
+                let fresh = std::mem::take(&mut v.fresh);
+                if !(new || wanted || fresh || resized) {
+                    return false;
+                }
+                // The underlay borrows the layer while Slint draws.
+                drop(video);
+                let t = Instant::now();
+                let r = g.render_composed_and_present(&mut self.display.borrow_mut());
+                if let Some(v) = self.video.borrow_mut().as_mut() {
+                    v.gl_presented();
+                }
+                match r {
+                    Ok(()) => {
+                        *scanned_out = true;
+                        self.log_frame(t);
+                    }
+                    Err(e) => {
+                        log::warn!("gpu: the display can't show the GPU's buffers ({e}); reading frames back");
+                        g.refuse_scanout(e);
+                    }
+                }
+                return true;
+            }
             let all = std::mem::take(&mut v.fresh) || resized || *scanned_out;
             let drew = wanted || all;
             if drew {
@@ -424,9 +470,10 @@ impl Kms {
                 }
                 *scanned_out = false;
             }
-            self.show_video(v, drew);
+            self.show_video(v, drew, gl);
             return drew;
         }
+        drop(video);
         if !wanted {
             return false;
         }
@@ -477,6 +524,13 @@ impl Kms {
 
     /// A GPU frame (drawn at `t`) is on screen: the first one, slow ones
     /// and, every 120, their times are logged.
+    fn gpu(&self) -> Option<&GpuWindow> {
+        match &self.ui {
+            Ui::Gpu(g) => Some(g),
+            Ui::Software(_) => None,
+        }
+    }
+
     fn log_frame(&self, t: Instant) {
         let took = t.elapsed();
         if self.gpu_first.replace(false) {
@@ -538,6 +592,7 @@ impl Host for KmsHost {
             driver: d.info.driver.clone(),
             render_node: d.info.render_node.clone(),
             ui_renderer: self.renderer.clone(),
+            gpu_compose: matches!(&self.ui, Ui::Gpu(g) if g.can_compose() && g.no_scanout().is_none()),
             max_bpc: d.info.max_bpc,
             hdr_metadata: d.info.hdr_metadata,
             video_planes: d.info.video_planes && !self.planes_refused.get(),
@@ -626,6 +681,9 @@ impl Host for KmsHost {
         let old = self.video.borrow_mut().take();
         let had = old.is_some();
         if let Some(mut old) = old {
+            if let Ui::Gpu(g) = &self.ui {
+                g.with_compositor(|c| old.gl_release(c));
+            }
             old.close(&mut self.display.borrow_mut());
             *self.spare.borrow_mut() = Some(old.into_spare());
         }
@@ -777,6 +835,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         })?;
 
+    if let Ui::Gpu(g) = &ui {
+        // Video the GPU composes, drawn under the UI in Slint's frame.
+        let video = video.clone();
+        g.set_underlay(move |c, size| {
+            let Ok(mut v) = video.try_borrow_mut() else {
+                return;
+            };
+            if let Some(v) = v.as_mut() {
+                if let Err(e) = v.gl_draw(c, size) {
+                    log::warn!("video: the GPU can't draw this frame: {e}");
+                }
+            }
+        });
+    }
     let app = AppWindow::new()?;
     app.show()?;
     let host = Rc::new(KmsHost {
