@@ -28,8 +28,11 @@ player's screen or behind any other. It plays music files from USB drives
   (a drive that went) the music stops.
 - Behind another screen, the remote's Play, Pause, Stop, Next and Previous
   keys are the music's. Home says what plays at the left of its top bar
-  (cover, title; Left from the clock, OK opens its screen). Quick settings have a card for it over the tiles:
-  play or pause, next, OK for its screen. `Action::Next` and `Previous`
+  (cover, title; Left from the clock, OK opens its screen). Quick settings
+  have a card for it over the tiles, as phones show music in their
+  notifications: the cover blurred behind, the cover and the title, then
+  the time on, the bar and the time it lasts beside play or pause and
+  next; OK on the card opens its screen. `Action::Next` and `Previous`
   are never sent to apps: one built before them couldn't read the message.
 
 ## The screen
