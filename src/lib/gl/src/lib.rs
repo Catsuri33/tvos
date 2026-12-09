@@ -401,6 +401,25 @@ impl Gles {
         Ok(b)
     }
 
+    /// A buffer from [`Self::lock_front`] as DMA-BUFs, one fd per plane
+    /// (for another process to read it).
+    pub fn export(&self, key: u64) -> Result<Vec<OwnedFd>, String> {
+        use std::os::fd::FromRawFd;
+        let g = &self.l.gbm;
+        let bo = key as *mut c_void;
+        let planes = unsafe { (g.gbm_bo_get_plane_count)(bo) }.clamp(1, 4);
+        (0..planes)
+            .map(|p| {
+                let fd = unsafe { (g.gbm_bo_get_fd_for_plane)(bo, p) };
+                if fd < 0 {
+                    Err(format!("gbm_bo_get_fd_for_plane({p}) failed"))
+                } else {
+                    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+                }
+            })
+            .collect()
+    }
+
     /// Give a buffer from [`Self::lock_front`] back to the surface.
     pub fn release(&self, key: u64) {
         if let Some((gs, _, _)) = self.surface {

@@ -35,11 +35,13 @@ pub const EGL_LINUX_DMA_BUF_EXT: EGLenum = 0x3270;
 pub const EGL_WIDTH: EGLint = 0x3057;
 pub const EGL_HEIGHT: EGLint = 0x3056;
 pub const EGL_LINUX_DRM_FOURCC_EXT: EGLint = 0x3271;
-pub const EGL_DMA_BUF_PLANE0_FD_EXT: EGLint = 0x3272;
-pub const EGL_DMA_BUF_PLANE0_OFFSET_EXT: EGLint = 0x3273;
-pub const EGL_DMA_BUF_PLANE0_PITCH_EXT: EGLint = 0x3274;
-pub const EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT: EGLint = 0x3443;
-pub const EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT: EGLint = 0x3444;
+/// FD, OFFSET, PITCH, MODIFIER_LO, MODIFIER_HI of planes 0 to 3.
+pub const EGL_DMA_BUF_PLANES: [[EGLint; 5]; 4] = [
+    [0x3272, 0x3273, 0x3274, 0x3443, 0x3444],
+    [0x3275, 0x3276, 0x3277, 0x3445, 0x3446],
+    [0x3278, 0x3279, 0x327A, 0x3447, 0x3448],
+    [0x3440, 0x3441, 0x3442, 0x3449, 0x344A],
+];
 
 pub const GL_RENDERER: u32 = 0x1F01;
 pub const GL_VERSION: u32 = 0x1F02;
@@ -173,6 +175,7 @@ functions!(Gbm {
     gbm_bo_get_handle_for_plane: fn(*mut c_void, c_int) -> u64;
     gbm_bo_get_stride_for_plane: fn(*mut c_void, c_int) -> u32;
     gbm_bo_get_offset: fn(*mut c_void, c_int) -> u32;
+    gbm_bo_get_fd_for_plane: fn(*mut c_void, c_int) -> c_int;
 });
 
 functions!(Gl {

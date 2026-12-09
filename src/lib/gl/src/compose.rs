@@ -46,6 +46,20 @@ impl Drop for Plane {
     }
 }
 
+/// A picture another process's GPU drew (an app's frame), imported once:
+/// its texture is drawn by Slint like any image.
+pub struct RgbaImage {
+    plane: Plane,
+    pub size: (u32, u32),
+}
+
+impl RgbaImage {
+    /// The GL texture (for `slint::BorrowedOpenGLTextureBuilder`).
+    pub fn texture(&self) -> std::num::NonZeroU32 {
+        self.plane.texture.0
+    }
+}
+
 /// A decoder surface imported for drawing: its luma and chroma planes.
 pub struct Surface {
     y: Plane,
@@ -408,8 +422,8 @@ impl Compositor {
             }
         };
         let half = (size.0.div_ceil(2), size.1.div_ceil(2));
-        let y = self.plane(size, luma, modifier, planes[0])?;
-        let uv = self.plane(half, chroma, modifier, planes[1])?;
+        let y = self.plane(size, luma, modifier, &[planes[0]])?;
+        let uv = self.plane(half, chroma, modifier, &[planes[1]])?;
         Ok(Surface {
             y,
             uv,
@@ -418,12 +432,36 @@ impl Compositor {
         })
     }
 
+    /// Import an RGB picture (ARGB8888 and the like; a compressed layout
+    /// may have more than one plane), for drawing as a texture.
+    pub fn import_rgba(
+        &mut self,
+        size: (u32, u32),
+        fourcc: u32,
+        modifier: u64,
+        planes: &[DmabufPlane<'_>],
+    ) -> Result<RgbaImage, String> {
+        if planes.is_empty() || planes.len() > 4 {
+            return Err(format!("{} planes", planes.len()));
+        }
+        Ok(RgbaImage {
+            plane: self.plane(size, fourcc, modifier, planes)?,
+            size,
+        })
+    }
+
+    /// Let go of an imported picture (its texture goes the next time the
+    /// context is current).
+    pub fn release_rgba(&mut self, i: RgbaImage) {
+        self.dead.push(i.plane.texture);
+    }
+
     fn plane(
         &mut self,
         (w, h): (u32, u32),
         fourcc: u32,
         modifier: u64,
-        p: DmabufPlane<'_>,
+        planes: &[DmabufPlane<'_>],
     ) -> Result<Plane, String> {
         let mut a = vec![
             EGL_WIDTH,
@@ -432,20 +470,24 @@ impl Compositor {
             h as i32,
             EGL_LINUX_DRM_FOURCC_EXT,
             fourcc as i32,
-            EGL_DMA_BUF_PLANE0_FD_EXT,
-            p.fd.as_raw_fd(),
-            EGL_DMA_BUF_PLANE0_OFFSET_EXT,
-            p.offset as i32,
-            EGL_DMA_BUF_PLANE0_PITCH_EXT,
-            p.pitch as i32,
         ];
-        if modifier != crate::MOD_INVALID {
+        for (p, keys) in planes.iter().zip(EGL_DMA_BUF_PLANES) {
             a.extend_from_slice(&[
-                EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,
-                modifier as u32 as i32,
-                EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,
-                (modifier >> 32) as u32 as i32,
+                keys[0],
+                p.fd.as_raw_fd(),
+                keys[1],
+                p.offset as i32,
+                keys[2],
+                p.pitch as i32,
             ]);
+            if modifier != crate::MOD_INVALID {
+                a.extend_from_slice(&[
+                    keys[3],
+                    modifier as u32 as i32,
+                    keys[4],
+                    (modifier >> 32) as u32 as i32,
+                ]);
+            }
         }
         a.push(EGL_NONE);
         let create = self.l.ext.create_image.unwrap();
