@@ -55,3 +55,8 @@ decode thread keeps reading sound and passthrough never starves.
 HDR10+ dynamic metadata. HLG video on a TV that accepts only HDR10 is
 tone-mapped rather than converted to PQ. The whole path is on the CPU;
 the plane path (decision 0003) will put frames on a KMS plane instead.
+
+**Since.** [Decision 0044](0044-rendering.md): where the GPU draws the UI,
+it also makes the 10-bit HDR frame (video in the signal as it is, the UI
+converted by a shader) and the UI plane's buffer above video; the CPU
+conversion stays for the software renderer.

@@ -131,10 +131,27 @@ Done:
   QEMU runs with 3D (`GPU=virgl`) or without (the default); the smoke test
   runs both.
 
-When the TV is in HDR, the GPU still draws the UI but the CPU converts it
-into the signal and composes video (the frame read back): an 8-bit GBM
-surface can't hold the signal. Next: a 10-bit surface and the conversion
-as a shader.
+- **A final pass on the GPU** (`Compositor::begin_target`, `GpuWindow::render_post`)
+  where FemtoVG's frame can't be shown as drawn. Its frame isn't swapped:
+  it is copied into a texture and drawn, over what goes under it, into
+  GBM buffers the display shows as they are (two, a third if the display
+  keeps both). Two uses:
+  - the UI plane above video on a plane (decision 0017): ARGB8888 with its
+    transparency, over the subtitles, with the UI plane's modifiers;
+  - the whole screen while the TV is in HDR (decision 0013): 10-bit, drawn
+    as ARGB2101010 (GLES can draw into `RGB10_A2`, not into `RGB10`) and
+    shown as XRGB2101010; video in the signal as it is (decoder surfaces,
+    or the player's 10-bit pixels), the UI converted into the signal by a
+    shader with the maths of `tvos_display::hdr::SdrInHdr` (BT.709 to
+    BT.2020, SDR white at 203 nits in PQ, 75% in HLG), blended in the
+    signal's code values as the CPU did.
+
+  The CPU reads back and converts no pixel of the UI any more, in SDR or
+  HDR, with video on a plane or not. Measured against the CPU on Meteor
+  Lake: the same colours within 2 codes of 1023
+  (`src/lib/gl/tests/post.rs`). Where the GPU can't draw into such a buffer
+  or the display won't show it, the pass is given up for the session and
+  the frame is read back for the CPU, as before.
 
 Not done, and why:
 

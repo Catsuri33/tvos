@@ -96,7 +96,8 @@ Backends (`src/bin/shell/src/platform/`):
   `/dev/input/event*` directly with key repeat at the design system's 8
   steps/s. `video.rs` puts the player's frames under the UI: on a display
   plane when it can (decision 0017), else drawn by the GPU, else composed
-  by the CPU. `--backend headless --renderer gpu` draws with this
+  by the CPU. Where the GPU draws, it also makes the UI plane's buffer and,
+  while the TV is in HDR, the 10-bit screen (its final pass). `--backend headless --renderer gpu` draws with this
   machine's GPU.
 * desktop (in `main.rs`): a Slint window on a development PC; keyboard =
   remote.
@@ -134,10 +135,8 @@ box is selected. See [decision 0018](decisions/0018-input-devices.md).
 
 Stated plainly so nothing pretends otherwise:
 
-* **The GPU in HDR** ([decision 0044](decisions/0044-rendering.md)):
-  while the TV is in HDR, the CPU converts the GPU's UI into the signal and
-  composes it over video. The Pi's hardware decoders and NVIDIA GPUs
-  aren't used yet.
+* **Other GPUs' decoders** ([decision 0044](decisions/0044-rendering.md)):
+  the Pi's hardware decoders and NVIDIA GPUs aren't used yet.
 
 * **Tone mapping on the GPU** needs the shell to draw with the GPU
   (decision 0044): with the software renderer, HDR other than HDR10 with

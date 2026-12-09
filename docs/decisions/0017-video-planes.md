@@ -74,3 +74,6 @@ CPU path.
 **Since.** [Decision 0044](0044-rendering.md): YCbCr may go on any plane
 under the UI plane whose `IN_FORMATS` take it, not only the primary, and a
 frame the planes refuse is composed by the GPU before the CPU is tried.
+Where the GPU draws the UI, it draws the UI plane's buffer too (the UI
+over the subtitles, in the HDR signal when the TV is in one): the UI no
+longer goes through the CPU.
