@@ -44,7 +44,7 @@ fn settings_focused_row_is_white() {
     // are taller.
     assert_eq!(pixel(&p, 1200, 580), [0xFF, 0xFF, 0xFF]);
     // Idle rows keep surface-2.
-    assert_eq!(pixel(&p, 1200, 288), [0x1E, 0x22, 0x28]);
+    assert_eq!(pixel(&p, 1200, 288), [0x21, 0x1F, 0x1D]);
 }
 
 #[test]

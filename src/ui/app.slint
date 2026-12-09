@@ -3,7 +3,7 @@
 
 import { Theme, Icons } from "@tvos/theme.slint";
 import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow } from "types.slint";
-import { Icon, Toast, DialogButton, VolumeBar, ActivityIndicator } from "@tvos/components.slint";
+import { Icon, Toast, DialogButton, VolumeBar, ActivityIndicator, Wordmark } from "@tvos/components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
 import { QuickSettingsPanel } from "quick.slint";
@@ -28,7 +28,7 @@ component Layer {
 }
 
 export component AppWindow inherits Window {
-    title: "TV OS";
+    title: "Matte";
     // The UI is a 1920x1080 stage. The platform scales it to fit the
     // screen (2x at 2160p, 2/3 at 720p); a screen that isn't 16:9 shows it
     // centred, with black bars like a letterboxed film.
@@ -369,7 +369,7 @@ export component AppWindow inherits Window {
         // Dialog (power, keep-refresh-rate confirm)
         Rectangle {
             visible: root.dialog-open;
-            background: #0B0D10B8;
+            background: #0E0D0CB8;
             Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
@@ -490,30 +490,10 @@ export component AppWindow inherits Window {
             opacity: root.screen == 0 ? 1 : 0;
             visible: self.opacity > 0;
             animate opacity { duration: Theme.screen-in; easing: Theme.ease; }
-            HorizontalLayout {
-                alignment: center;
-                spacing: 6px;
-                VerticalLayout {
-                    alignment: center;
-                    Text {
-                        text: "tvos";
-                        color: Theme.text;
-                        font-family: Theme.display-font;
-                        font-size: 120px;
-                        font-weight: 600;
-                        letter-spacing: -3px;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    padding-top: 52px;
-                    Rectangle {
-                        width: 22px;
-                        height: 22px;
-                        border-radius: 11px;
-                        background: Theme.accent;
-                    }
-                }
+            Wordmark {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 64px;
             }
         }
 

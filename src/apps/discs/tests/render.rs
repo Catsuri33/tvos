@@ -35,7 +35,7 @@ const PLAY_ROW: (u32, u32) = (1200, 54 + 34 + 110 + 16 + 44);
 #[test]
 fn no_disc() {
     let p = render("empty", "wait:10");
-    assert_eq!(pixel(&p, 10, 10), [0x0B, 0x0D, 0x10], "ground");
+    assert_eq!(pixel(&p, 10, 10), [0x0E, 0x0D, 0x0C], "ground");
     assert_ne!(pixel(&p, PLAY_ROW.0, PLAY_ROW.1), [0xFF, 0xFF, 0xFF]);
 }
 

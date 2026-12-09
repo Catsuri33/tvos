@@ -1063,7 +1063,7 @@ impl Store {
     fn remove_repo(&mut self, i: usize) {
         let Some(r) = self.repos.get(i) else { return };
         if r.builtin {
-            self.app.flash("This one comes with TV OS", Tone::Info);
+            self.app.flash("This one comes with Matte", Tone::Info);
             return;
         }
         if !self.confirm {
@@ -1143,7 +1143,7 @@ impl Store {
             .is_some_and(|i| i.source == AppSource::Sandboxed);
         let current = installed.map(|i| PathBuf::from(i.dir));
         spawn("install", move || {
-            let no_dir = || install::Error::Disk("this TV OS has no folder for apps".into());
+            let no_dir = || install::Error::Disk("this system has no folder for apps".into());
             let r = match package.map(|f| f.get) {
                 None if sandboxed => appd_remove(&id).map(|()| None),
                 None => match (&current, &apps_dir) {
@@ -1319,7 +1319,7 @@ impl Store {
             }
             Some(_) => ("Installed".into(), 1),
             None => match &a.min_os {
-                Some(m) if repo::older(OS_VERSION, m) => (format!("Needs TV OS {m}"), 2),
+                Some(m) if repo::older(OS_VERSION, m) => (format!("Needs Matte {m}"), 2),
                 _ => (
                     release
                         .map(|r| format!("Get · {}", size(r.size)))
@@ -1392,7 +1392,7 @@ impl Store {
                         n => format!("{n} repositories · add another"),
                     }
                     .into(),
-                    color: rgb("#15181D"),
+                    color: rgb("#181715"),
                     icon: icons.get_link(),
                     special: true,
                     progress: -1.0,
@@ -1467,7 +1467,7 @@ impl Store {
                     (None, None) => (String::new(), 0),
                 };
                 let who = if r.builtin {
-                    "comes with TV OS"
+                    "comes with Matte"
                 } else {
                     "added by you"
                 };
@@ -1577,7 +1577,7 @@ impl Store {
                     {
                         (
                             format!(
-                                "Needs TV OS {} or later: this is {OS_VERSION}",
+                                "Needs Matte {} or later: this is {OS_VERSION}",
                                 a.min_os.clone().unwrap_or_default()
                             ),
                             2,
@@ -1592,12 +1592,12 @@ impl Store {
                 if i.is_none() {
                     warning = match &a.source {
                         Source::Github(..) => format!(
-                            "TV OS doesn't review the apps of repositories, and doesn't keep them apart from the rest of the box. \
+                            "Matte doesn't review the apps of repositories, and doesn't keep them apart from the rest of the box. \
                              Install it only if you trust {repo_name} and {}, who makes it.",
                             a.source.maker()
                         ),
                         Source::Oci(_) => format!(
-                            "TV OS doesn't review the apps of repositories. This one is signed by {}, as {repo_name} says, \
+                            "Matte doesn't review the apps of repositories. This one is signed by {}, as {repo_name} says, \
                              and runs in its own sandbox: it reaches only what its permissions above allow.",
                             a.source.maker()
                         ),

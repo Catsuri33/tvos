@@ -63,7 +63,7 @@ const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
 #[test]
 fn lists_the_official_repositorys_apps() {
     let (p, log) = render("grid", "");
-    assert_eq!(pixel(&p, 10, 10), [0x0B, 0x0D, 0x10], "ground");
+    assert_eq!(pixel(&p, 10, 10), [0x0E, 0x0D, 0x0C], "ground");
     assert_eq!(
         pixel(&p, CARD_1.0, CARD_1.1),
         [0x6B, 0x4F, 0xC8],

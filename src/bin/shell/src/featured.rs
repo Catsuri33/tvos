@@ -209,17 +209,17 @@ fn backdrop(path: &Path, scale: f32) -> Result<SharedPixelBuffer<Rgb8Pixel>, Str
 /// did with the shades over both). The stops are the gradients home.slint
 /// had; positions are taken at pixel centres, as Slint does.
 const SHADES: [Shade; 3] = [
-    // @linear-gradient(90deg, #0B0D10E6 0%, #0B0D10A6 30%, #0B0D1000 62%), full stage
+    // @linear-gradient(90deg, #0E0D0CE6 0%, #0E0D0CA6 30%, #0E0D0C00 62%), full stage
     Shade {
         length: STAGE.0,
         stops: &[(0.0, 0xE6), (0.30, 0xA6), (0.62, 0x00)],
     },
-    // @linear-gradient(0deg, #0B0D10 0%, #0B0D10E0 22%, #0B0D1000 52%), full stage, from the bottom
+    // @linear-gradient(0deg, #0E0D0C 0%, #0E0D0CE0 22%, #0E0D0C00 52%), full stage, from the bottom
     Shade {
         length: STAGE.1,
         stops: &[(0.0, 0xFF), (0.22, 0xE0), (0.52, 0x00)],
     },
-    // @linear-gradient(180deg, #0B0D1099 0%, #0B0D1000 100%), the top 200 px
+    // @linear-gradient(180deg, #0E0D0C99 0%, #0E0D0C00 100%), the top 200 px
     Shade {
         length: 200,
         stops: &[(0.0, 0x99), (1.0, 0x00)],
@@ -227,7 +227,7 @@ const SHADES: [Shade; 3] = [
 ];
 
 /// `Theme.ground`.
-const GROUND: [f32; 3] = [11.0, 13.0, 16.0];
+const GROUND: [f32; 3] = [14.0, 13.0, 12.0];
 
 /// A gradient of the ground colour, its alpha going through `stops`
 /// (position along the gradient, alpha).
@@ -383,13 +383,13 @@ mod tests {
         assert!(a.abs_diff(b) <= 1, "{a} {b}");
         // The bottom row is all ground; right of the left shade and between
         // the top and bottom ones, the picture is as it was.
-        assert_eq!(img.get_pixel(1900, STAGE.1 - 1).0, [11, 13, 16]);
+        assert_eq!(img.get_pixel(1900, STAGE.1 - 1).0, [14, 13, 12]);
         assert_eq!(img.get_pixel(1900, 400).0, [200, 100, 50]);
         // The left edge, halfway down: 0xE6 of ground over the picture.
         let k = 0xE6 as f32 / 255.0;
         let want = |g: f32, p: f32| (g * k + p * (1.0 - k)).round() as u8;
         let p = img.get_pixel(0, 400).0;
-        assert!((p[0] as i32 - want(11.0, 200.0) as i32).abs() <= 1, "{p:?}");
+        assert!((p[0] as i32 - want(GROUND[0], 200.0) as i32).abs() <= 1, "{p:?}");
         // Under the top bar: 0x99 at the very top, fading out by 200 px.
         assert!(img.get_pixel(1900, 0).0[0] < 130);
         assert_eq!(img.get_pixel(1900, 200).0, [200, 100, 50]);

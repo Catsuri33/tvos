@@ -41,7 +41,7 @@ fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
 #[test]
 fn a_drive_and_its_listing() {
     let p = render("listing", "right down");
-    assert_eq!(pixel(&p, 10, 10), [0x0B, 0x0D, 0x10], "ground");
+    assert_eq!(pixel(&p, 10, 10), [0x0E, 0x0D, 0x0C], "ground");
     // The drive is current (surface-2 behind it), the second entry
     // focused (white): folders first, then the video.
     assert_eq!(

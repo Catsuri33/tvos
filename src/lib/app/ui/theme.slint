@@ -1,4 +1,4 @@
-// TV OS design system 0.1, as tokens.
+// Matte design system 0.2, as tokens: the Matte palette (docs/brand.md).
 // Source: "TV OS — Launcher & Design System" canvas (Foundations, Components).
 // Everything is specified at 1920x1080; the window scale factor handles 4K.
 
@@ -7,20 +7,20 @@ import "../../../../assets/fonts/SpaceGrotesk-Variable.ttf";
 
 export global Theme {
     // Color
-    out property <color> ground: #0B0D10;
-    out property <color> surface-1: #15181D;
-    out property <color> surface-2: #1E2228;
-    out property <color> surface-3: #2A2F37;
-    out property <color> line: #2E333B;
-    out property <color> text: #F3F5F8;
-    out property <color> text-2: #A9B1BD;
-    out property <color> text-3: #8A929E;
-    out property <color> on-focus-2: #3A414B; // secondary text on a white (focused) fill
-    out property <color> disabled: #5A616C;
-    out property <color> switch-off: #3A404A;
-    out property <color> accent: #7AB8FF;
+    out property <color> ground: #0E0D0C;    // Graphite
+    out property <color> surface-1: #181715;
+    out property <color> surface-2: #211F1D;
+    out property <color> surface-3: #2D2A27;
+    out property <color> line: #322F2B;
+    out property <color> text: #F2EEE7;      // Chalk
+    out property <color> text-2: #B4ADA3;
+    out property <color> text-3: #968F85;
+    out property <color> on-focus-2: #433E38; // secondary text on a white (focused) fill
+    out property <color> disabled: #645E57;
+    out property <color> switch-off: #423E39;
+    out property <color> accent: #E07A4F;    // Clay
     out property <color> focus: #FFFFFF;
-    out property <color> success: #5FD39A;
+    out property <color> success: #7FC79A;
     out property <color> warning: #F2B65A;
     out property <color> danger: #FF7A7A;
 
@@ -69,6 +69,8 @@ export global Theme {
 
 // Icon outlines on a 24x24 grid (stroke icons unless noted).
 export global Icons {
+    // The Matte mark (filled): the m of the wordmark, docs/brand.md.
+    out property <string> matte: "M0 24V7A7 7 0 0 1 7 0H17A7 7 0 0 1 24 7V24H20V9A3 3 0 0 0 14 9V24H10V9A3 3 0 0 0 4 9V24Z";
     out property <string> search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0 -14 0M20 20l-3.5 -3.5";
     out property <string> wifi: "M5 12.55a11 11 0 0 1 14 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M11.5 20a0.5 0.5 0 1 0 1 0a0.5 0.5 0 1 0 -1 0";
     out property <string> gear: "M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z";

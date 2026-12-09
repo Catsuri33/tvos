@@ -45,7 +45,7 @@ const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
 #[test]
 fn the_filters_then_on_now_then_the_guide() {
     let p = render("filters", "wait:10");
-    assert_eq!(pixel(&p, 0, 0), [0x0B, 0x0D, 0x10], "ground");
+    assert_eq!(pixel(&p, 0, 0), [0x0E, 0x0D, 0x0C], "ground");
     assert_eq!(pixel(&p, 110, 400), FOCUS, "All channels focused");
     let p = render("on-now", "down");
     assert_ne!(

@@ -1,6 +1,6 @@
 import { Theme, Icons } from "@tvos/theme.slint";
 import { AppEntry, FeaturedItem, HomeRow } from "types.slint";
-import { Icon, IconButton, AppTile, FocusRing } from "@tvos/components.slint";
+import { Icon, IconButton, AppTile, FocusRing, Wordmark } from "@tvos/components.slint";
 
 // Watch, under the featured title: white when focused, as every button.
 component WatchButton {
@@ -8,7 +8,7 @@ component WatchButton {
     height: 64px;
     Rectangle {
         border-radius: 32px;
-        background: root.focused ? Theme.focus : #F3F5F826;
+        background: root.focused ? Theme.focus : #F2EEE726;
         drop-shadow-offset-y: root.focused ? 12px : 0px;
         drop-shadow-blur: root.focused ? 32px : 0px;
         drop-shadow-color: root.focused ? #00000080 : transparent;
@@ -203,7 +203,7 @@ export component HomeScreen {
         for f[i] in root.featured: Rectangle {
             width: i == root.featured-index ? 32px : 12px;
             border-radius: 3px;
-            background: i == root.featured-index ? Theme.text : #F3F5F859;
+            background: i == root.featured-index ? Theme.text : #F2EEE759;
             animate width { duration: Theme.focus-move; easing: Theme.ease; }
         }
     }
@@ -214,6 +214,14 @@ export component HomeScreen {
         y: 48px;
         width: root.width - 2 * Theme.margin-x;
         height: 64px;
+
+        // The wordmark, quiet, where the eye starts.
+        Wordmark {
+            x: 0;
+            y: (parent.height - self.height) / 2 + 2px;
+            size: 20px;
+            color: Theme.text-2;
+        }
 
         HorizontalLayout {
             alignment: end;

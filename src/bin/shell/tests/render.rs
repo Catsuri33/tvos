@@ -5,9 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const GROUND: [u8; 3] = [0x0B, 0x0D, 0x10];
+const GROUND: [u8; 3] = [0x0E, 0x0D, 0x0C];
 const FOCUS: [u8; 3] = [0xFF, 0xFF, 0xFF];
-const SURFACE_1: [u8; 3] = [0x15, 0x18, 0x1D];
+const SURFACE_1: [u8; 3] = [0x18, 0x17, 0x15];
 
 fn render(name: &str, script: &str) -> PathBuf {
     render_with(name, script, "software")
