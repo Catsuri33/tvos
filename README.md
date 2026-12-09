@@ -1,6 +1,9 @@
 <div align="center">
 
-# TV OS
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/wordmark-chalk.svg">
+  <img src="brand/wordmark.svg" width="280" alt="Matte">
+</picture>
 
 **A small Linux operating system that turns a mini PC into a TV box, and decides for itself what every part of it does.**
 
@@ -10,7 +13,7 @@
 
 [Try it](#try-it-in-a-virtual-machine) · [Install it](#install-it-on-a-pc) · [Features](#what-works) · [How it works](#how-it-works) · [Build it](#build-it)
 
-![The TV OS home screen: a featured film full screen, the apps row below](docs/home.png)
+![The Matte home screen: a featured film full screen, the apps row below](docs/home.png)
 
 </div>
 
@@ -24,7 +27,7 @@ Every behaviour of the box is a decision written down in this repository,
 with its reasons: see the [decision records](docs/decisions/).
 
 > [!WARNING]
-> TV OS is experimental. It comes with Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store;
+> Matte is experimental. It comes with Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store;
 > the App Store installs the other apps, so far
 > [Jellyfin](https://github.com/DimMarr/tvos-jellyfin) (your own server's
 > films and shows). There are no streaming services' apps yet (apps can be
@@ -84,7 +87,7 @@ decoder through Raspberry Pi's FFmpeg patches, H.264 on the CPU
 board, whose only hardware decoder is HEVC
 ([notes](external/board/rpi5/README.md)).
 
-TV OS runs from the USB stick and installs nothing on the PC's internal disk,
+Matte runs from the USB stick and installs nothing on the PC's internal disk,
 but it mounts the partitions it can read there, read-only, and shows them in
 Files. Mounting an ext4 partition that wasn't cleanly unmounted can still
 replay its journal, so don't boot the stick on a PC whose Linux is hibernated.
@@ -281,7 +284,7 @@ record too.
 
 ## License
 
-TV OS is free software under the [GNU General Public License, version 3
+Matte is free software under the [GNU General Public License, version 3
 or later](LICENSE) (`GPL-3.0-or-later`): you may use, change and share it,
 and anyone who ships it, changed or not, must offer its source under the
 same license. The shell's UI toolkit, [Slint](https://slint.dev), is free

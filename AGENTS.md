@@ -1,6 +1,7 @@
-# TV OS
+# Matte
 
-Minimal Linux TV OS: Buildroot image + a Rust userspace (no systemd, no udev, no PipeWire).
+Matte, a minimal Linux OS for the TV: Buildroot image + a Rust userspace (no systemd, no udev, no PipeWire).
+The internal names (`tvos-*` crates, `@tvos`, `org.tvos.*`, `/etc/tvos`) predate the rename and stay (decision 0047). The brand is in `docs/brand.md`.
 Apps are installed from the App Store (Catalogue); the base image stays minimal.
 ~93k lines of Rust/Slint in 43 crates. Docs and ADRs are in English.
 
