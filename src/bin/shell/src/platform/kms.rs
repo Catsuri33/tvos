@@ -4,7 +4,7 @@
 //! flip.
 
 use crate::app::{DisplayState, Host};
-use crate::platform::gpu::{row_rects, GpuWindow};
+use crate::platform::gpu::{row_rects, GpuWindow, Post, Under};
 use crate::platform::video::{PlaneOutcome, VideoLayer};
 use crate::platform::Xrgb;
 use crate::{services, with_shell, AppWindow};
@@ -419,18 +419,23 @@ impl Kms {
         }
     }
 
-    /// One frame drawn by the GPU, if one is due: shown as it is, or read
-    /// back where the CPU needs the UI's pixels (video under it, the TV in
-    /// HDR, a display that can't show the GPU's buffers). Whether the UI
-    /// was drawn.
+    /// One frame drawn by the GPU, if one is due: shown as it is, or made
+    /// by its final pass where it can't be (the UI plane above video, the
+    /// TV in HDR), or, where that can't be had either, read back for the
+    /// CPU. Whether the UI was drawn.
     fn gpu_frame(&self, g: &GpuWindow, resized: bool, scanned_out: &mut bool) -> bool {
         let redraw_all = self.redraw_all.replace(false);
         let wanted = g.take_redraw() | resized | redraw_all;
         let width = self.size.get().0;
-        // Video composed by the GPU: in SDR (the frame is 8-bit), shown as
-        // it is.
-        let gl =
-            g.can_compose() && g.no_scanout().is_none() && self.display.borrow().hdr().is_none();
+        let signal = match self.display.borrow().hdr() {
+            None => 0,
+            Some(tvos_display::hdr::Eotf::Pq) => 1,
+            Some(tvos_display::hdr::Eotf::Hlg) => 2,
+        };
+        let post = g.can_post();
+        // Video composed by the GPU: in SDR shown as drawn, in HDR through
+        // the final pass (10-bit).
+        let gl = g.can_compose() && g.no_scanout().is_none() && (signal == 0 || post);
         let mut video = self.video.borrow_mut();
         if let Some(v) = video.as_mut() {
             // Pixels, or surfaces no plane takes: the GPU composes them.
@@ -446,21 +451,38 @@ impl Kms {
                 // The underlay borrows the layer while Slint draws.
                 drop(video);
                 let t = Instant::now();
-                let r = g.render_composed_and_present(&mut self.display.borrow_mut());
+                let mut disp = self.display.borrow_mut();
+                let shown = if signal != 0 {
+                    g.present_post(&mut disp, Post::Screen { signal }, Under::Video)
+                } else {
+                    match g.render_composed_and_present(&mut disp) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            log::warn!("gpu: the display can't show the GPU's buffers ({e}); reading frames back");
+                            g.refuse_scanout(e);
+                            false
+                        }
+                    }
+                };
+                drop(disp);
                 if let Some(v) = self.video.borrow_mut().as_mut() {
                     v.gl_presented();
+                    if !shown {
+                        // The next frame goes another way: all of the UI.
+                        v.fresh = true;
+                    }
                 }
-                match r {
-                    Ok(()) => {
-                        *scanned_out = true;
-                        self.log_frame(t);
-                    }
-                    Err(e) => {
-                        log::warn!("gpu: the display can't show the GPU's buffers ({e}); reading frames back");
-                        g.refuse_scanout(e);
-                    }
+                if shown {
+                    *scanned_out = true;
+                    self.log_frame(t);
                 }
                 return true;
+            }
+            if post && v.planes() && self.display.borrow().info.video_planes {
+                if let Some(drew) = self.gpu_planes_frame(g, v, wanted || resized, signal) {
+                    *scanned_out = true;
+                    return drew;
+                }
             }
             let all = std::mem::take(&mut v.fresh) || resized || *scanned_out;
             let drew = wanted || all;
@@ -481,6 +503,12 @@ impl Kms {
         }
         let t = Instant::now();
         let mut disp = self.display.borrow_mut();
+        if signal != 0 && post && g.present_post(&mut disp, Post::Screen { signal }, Under::Nothing)
+        {
+            *scanned_out = true;
+            self.log_frame(t);
+            return true;
+        }
         let readback = disp.hdr().is_some() || g.no_scanout().is_some();
         if !readback {
             match g.render_and_present(&mut disp) {
@@ -522,6 +550,66 @@ impl Kms {
                 false
             }
         }
+    }
+
+    /// Video on its plane, the UI plane's buffer drawn by the GPU's final
+    /// pass (the UI over the subtitles, in the HDR signal if the TV is in
+    /// one): drawn again when the UI or the subtitles changed, the plane
+    /// commit made when that or the frame did. Whether the UI was drawn;
+    /// None if the final pass failed (the CPU takes over).
+    fn gpu_planes_frame(
+        &self,
+        g: &GpuWindow,
+        v: &mut VideoLayer,
+        wanted: bool,
+        signal: u8,
+    ) -> Option<bool> {
+        let new = v.tick(self.lead());
+        let fresh = std::mem::take(&mut v.fresh);
+        let redraw = wanted || fresh || !v.on_plane() || v.plane_subtitles_changed();
+        if !(new || redraw) {
+            return Some(false);
+        }
+        let t = Instant::now();
+        let ui = if redraw {
+            let mut subtitles = |c: &mut tvos_gl::compose::Compositor, size| {
+                if let Err(e) = v.gl_draw_subtitles(c, size) {
+                    log::warn!("video: the GPU can't draw the subtitles: {e}");
+                }
+            };
+            let r = g.render_post(
+                &self.display.borrow(),
+                Post::UiPlane { signal },
+                Under::With(&mut subtitles),
+            );
+            match r {
+                Ok(b) => Some(b),
+                Err(e) => {
+                    g.refuse_post(e);
+                    v.fresh = true;
+                    return None;
+                }
+            }
+        } else {
+            None
+        };
+        let mut disp = self.display.borrow_mut();
+        let (outcome, up) = v.present_planes_gpu(&mut disp, ui);
+        if let Some(b) = ui {
+            g.post_done(b.key, up);
+        }
+        g.give_back(&mut disp);
+        match outcome {
+            PlaneOutcome::Shown => self.log_frame(t),
+            PlaneOutcome::Refused(why) => {
+                // The GPU draws it (next frame); the player goes on.
+                log::info!("video: the display refused the video plane ({why})");
+                v.close(&mut disp);
+                v.use_gl();
+                g.window().request_redraw();
+            }
+        }
+        Some(redraw)
     }
 
     /// A GPU frame (drawn at `t`) is on screen: the first one, slow ones
@@ -571,6 +659,15 @@ struct KmsHost {
     app_images: RefCell<Vec<(u64, u32, tvos_gl::compose::RgbaImage)>>,
     /// The last title's video buffers, for the next one.
     spare: RefCell<Option<crate::platform::video::Spare>>,
+}
+
+impl KmsHost {
+    /// The GPU's final pass lets go of the buffers it no longer needs.
+    fn trim_post(&self) {
+        if let Ui::Gpu(g) = &self.ui {
+            g.trim_post(&mut self.display.borrow_mut());
+        }
+    }
 }
 
 impl Host for KmsHost {
@@ -647,6 +744,7 @@ impl Host for KmsHost {
             .borrow_mut()
             .set_hdr(signal)
             .map_err(|e| e.to_string());
+        self.trim_post();
         // New buffers, black: everything is drawn again.
         self.redraw_all.set(true);
         if let Some(v) = self.video.borrow_mut().as_mut() {
@@ -662,6 +760,7 @@ impl Host for KmsHost {
         hdr: Option<(tvos_display::hdr::Eotf, tvos_display::hdr::Mastering)>,
     ) -> (Result<(), String>, Result<(), String>) {
         let (m, h) = self.display.borrow_mut().switch_output(mode, hdr);
+        self.trim_post();
         // New buffers, black: everything is drawn again.
         self.redraw_all.set(true);
         if let Some(v) = self.video.borrow_mut().as_mut() {
@@ -784,6 +883,9 @@ impl Host for KmsHost {
         });
         let stopped = layer.is_none() && had;
         *self.video.borrow_mut() = layer;
+        if stopped {
+            self.trim_post();
+        }
         if stopped {
             self.redraw_all.set(true);
         }

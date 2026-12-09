@@ -18,7 +18,13 @@
 //! Where the GPU draws the UI, the frame is drawn under it by the GPU
 //! instead when no plane shows it (decision 0044): the pixels uploaded, or
 //! the decoder's surface imported and converted (HDR tone-mapped) by a
-//! shader, the subtitles over it ([`VideoLayer::gl_draw`]).
+//! shader, the subtitles over it ([`VideoLayer::gl_draw`]). While the TV
+//! is in HDR, the GPU's final pass puts them in a 10-bit buffer as they are
+//! (in the signal already) and converts the UI over them. When a plane
+//! shows the frame, the GPU draws the UI plane's buffer too, the UI over
+//! the subtitles ([`VideoLayer::gl_draw_subtitles`],
+//! [`VideoLayer::present_planes_gpu`]): no pixel of the UI goes through the
+//! CPU.
 //!
 //! A ring of plane frames (decision 0017) holds no pixels: each frame is a
 //! decoder surface of the player, a DMA-BUF taken from it with
@@ -34,7 +40,7 @@ use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tvos_display::hdr::{Eotf, SdrInHdr};
-use tvos_display::kms::{Dmabuf, KmsDisplay, Placement, UiPlane, VideoFb};
+use tvos_display::kms::{Dmabuf, GpuBuffer, KmsDisplay, Placement, UiPlane, VideoFb};
 use tvos_media::video::{mono_ns, Encoding, Kind, Pick, Ring, SubtitleLayer};
 
 const CLEAR: PremultipliedRgbaColor = PremultipliedRgbaColor {
@@ -271,12 +277,14 @@ impl VideoLayer {
             let (w, h) = self.ring.size();
             return c.draw(
                 screen,
-                &Frame::Bgrx {
+                Some(&Frame::Bgrx {
                     size: (w, h),
                     stride: self.ring.stride(),
                     pixels: self.ring.frame(slot),
                     new,
-                },
+                    // In HDR, the player's pixels are in the signal.
+                    deep: self.hdr.is_some(),
+                }),
                 None,
             );
         }
@@ -307,7 +315,41 @@ impl VideoLayer {
         });
         self.gl_subs = f.subtitles;
         let surface = self.gl_surfaces[i].as_ref().expect("imported above");
-        c.draw(screen, &Frame::Yuv(surface, draw), subs)
+        c.draw(screen, Some(&Frame::Yuv(surface, draw)), subs)
+    }
+
+    /// The subtitles of the frame on the video plane, for the GPU's UI
+    /// plane buffer (under the UI): what [`Self::plane_subtitles_changed`]
+    /// compares with from now on.
+    pub fn gl_draw_subtitles(
+        &mut self,
+        c: &mut tvos_gl::compose::Compositor,
+        screen: (u32, u32),
+    ) -> Result<(), String> {
+        let Some(slot) = self.shown.filter(|_| self.pidfd.is_some()) else {
+            return Ok(());
+        };
+        let layer = self.ring.plane_frame(slot).subtitles;
+        self.subtitles = layer;
+        let Some(l) = layer else {
+            return Ok(());
+        };
+        let new = self.gl_subs != Some(l);
+        self.gl_subs = Some(l);
+        let subs = tvos_gl::compose::Subtitles {
+            pixels: self.ring.subtitle_buffer(l.buffer as usize),
+            stride: self.ring.stride(),
+            rows: l.rows,
+            new,
+        };
+        c.draw(screen, None, Some(subs))
+    }
+
+    /// The frame due has other subtitles than the UI plane's buffer.
+    pub fn plane_subtitles_changed(&self) -> bool {
+        self.shown
+            .filter(|_| self.pidfd.is_some())
+            .is_some_and(|slot| self.ring.plane_frame(slot).subtitles != self.subtitles)
     }
 
     /// Surface `i` of the player's table imported for the compositor, the
@@ -427,17 +469,48 @@ impl VideoLayer {
     /// the UI was drawn again since the last time), and wait for the
     /// screen. The frames shown before it are free for the player then.
     pub fn present_planes(&mut self, disp: &mut KmsDisplay, ui: bool) -> PlaneOutcome {
+        match self.plane_commit(disp, |v, disp| v.cpu_ui_plane(disp, ui)) {
+            Ok(Some(UiPlane::New)) => {
+                self.ui_parity ^= 1;
+                PlaneOutcome::Shown
+            }
+            Ok(_) => PlaneOutcome::Shown,
+            Err(why) => self.refuse(why),
+        }
+    }
+
+    /// The same with the UI plane's buffer drawn by the GPU: `ui`, a new
+    /// one, or the one shown (None). Whether `ui` went up: if not, the
+    /// caller has it back.
+    pub fn present_planes_gpu(
+        &mut self,
+        disp: &mut KmsDisplay,
+        ui: Option<GpuBuffer>,
+    ) -> (PlaneOutcome, bool) {
+        let plane = ui.map_or(UiPlane::Same, UiPlane::Gpu);
+        match self.plane_commit(disp, |_, _| Ok(plane)) {
+            Ok(Some(_)) => (PlaneOutcome::Shown, ui.is_some()),
+            Ok(None) => (PlaneOutcome::Shown, false),
+            Err(why) => (self.refuse(why), false),
+        }
+    }
+
+    /// The current frame on the video plane, with what `ui` says of the
+    /// UI plane, and wait for the screen. None if there is no frame yet;
+    /// why the display refused, if it did.
+    fn plane_commit(
+        &mut self,
+        disp: &mut KmsDisplay,
+        ui: impl FnOnce(&mut Self, &mut KmsDisplay) -> Result<UiPlane, String>,
+    ) -> Result<Option<UiPlane>, String> {
         let Some(slot) = self.shown else {
-            return PlaneOutcome::Shown;
+            return Ok(None);
         };
         if self.ring.plane_frame(slot).hdr.is_some() {
-            return self.refuse("HDR to tone-map, which a plane can't".into());
+            return Err("HDR to tone-map, which a plane can't".into());
         }
         let surface = self.ring.plane_frame(slot).surface as usize;
-        let placement = match self.video_fb(disp, surface) {
-            Ok(p) => p,
-            Err(e) => return self.refuse(e),
-        };
+        let placement = self.video_fb(disp, surface)?;
         // Each new kind of picture (format, size, place) is tried first.
         let fourcc = self
             .ring
@@ -449,7 +522,7 @@ impl VideoLayer {
         let key = (fourcc, self.table_gen, placement.src, placement.dst);
         if !self.accepted.contains(&key) {
             if let Err(e) = disp.test_planes(&placement) {
-                return self.refuse(format!(
+                return Err(format!(
                     "{} {}x{} to {}x{}: {e}",
                     fourcc_name(fourcc),
                     placement.src[2],
@@ -470,6 +543,19 @@ impl VideoLayer {
             );
             self.accepted.push(key);
         }
+        let ui_plane = ui(self, disp)?;
+        disp.present_planes(&placement, ui_plane)
+            .map_err(|e| format!("commit: {e}"))?;
+        self.on_plane = true;
+        self.ring.release_shown_except(slot);
+        Ok(Some(ui_plane))
+    }
+
+    /// The UI plane drawn by the CPU: the rows of the overlay (and the
+    /// subtitles under it) that changed, into its back buffer; off when
+    /// nothing of either shows.
+    fn cpu_ui_plane(&mut self, disp: &mut KmsDisplay, ui: bool) -> Result<UiPlane, String> {
+        let slot = self.shown.ok_or("no frame")?;
         if !self.on_plane {
             // The UI plane's buffers start clear: all of the UI goes in.
             self.ui_dirty.fill(0b11);
@@ -487,28 +573,18 @@ impl VideoLayer {
             self.subtitles = subtitles;
         }
         let visible = self.subtitles.is_some() || self.rows.iter().any(|&r| r);
-        let ui_plane = if !visible {
+        Ok(if !visible {
             UiPlane::Off
         } else if ui
             || !self.on_plane
             || self.ui_dirty.iter().any(|d| d & (1 << self.ui_parity) != 0)
         {
-            match self.draw_ui_plane(disp) {
-                Ok(()) => UiPlane::New,
-                Err(e) => return self.refuse(format!("no UI plane buffer: {e}")),
-            }
+            self.draw_ui_plane(disp)
+                .map_err(|e| format!("no UI plane buffer: {e}"))?;
+            UiPlane::New
         } else {
             UiPlane::Same
-        };
-        if let Err(e) = disp.present_planes(&placement, ui_plane) {
-            return self.refuse(format!("commit: {e}"));
-        }
-        if ui_plane == UiPlane::New {
-            self.ui_parity ^= 1;
-        }
-        self.on_plane = true;
-        self.ring.release_shown_except(slot);
-        PlaneOutcome::Shown
+        })
     }
 
     /// The rows of the UI (over the subtitles) that changed since this

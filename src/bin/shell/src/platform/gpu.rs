@@ -8,11 +8,17 @@
 //! display plane takes it (`tvos_gl::compose`): Slint calls us back once
 //! the frame is cleared, before it draws the UI ([`GpuWindow::set_underlay`]).
 //!
-//! Where the CPU still needs the UI's pixels (the UI on a plane above
-//! video, decision 0017; the TV in HDR, where the UI is converted into the
-//! signal), the frame is drawn, then read back ([`GpuWindow::read_back`])
-//! instead of shown, and only the rows that changed are handed on, so that
-//! work still only touches what changed.
+//! Where the frame can't be shown as FemtoVG drew it, a final pass on the
+//! GPU makes the one the display shows ([`GpuWindow::render_post`],
+//! `tvos_gl::compose`): the UI plane above video on a plane (decision
+//! 0017), the UI over the subtitles with its transparency; and, while the
+//! TV is in HDR, the whole screen in a 10-bit buffer, video in the signal
+//! as it is and the UI converted into it. The CPU never touches a pixel.
+//!
+//! Only where that pass can't be had (no buffer the GPU can draw into and
+//! the display show), the frame is drawn, then read back
+//! ([`GpuWindow::read_back`]) for the CPU as before, and only the rows
+//! that changed are handed on.
 
 use slint::platform::femtovg_renderer::{FemtoVGRenderer, OpenGLInterface};
 use slint::platform::{Renderer, WindowAdapter};
@@ -32,10 +38,12 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// The context as FemtoVG sees it. While `readback` is set, a finished
 /// frame isn't swapped: it is read into `pixels` (the surface's back
-/// buffer is drawn again next time).
+/// buffer is drawn again next time). While `hold` is, it isn't swapped
+/// either, for the final pass to take it.
 struct Context {
     gl: Rc<RefCell<Gles>>,
     readback: Rc<Cell<bool>>,
+    hold: Rc<Cell<bool>>,
     pixels: Rc<RefCell<Vec<u8>>>,
 }
 
@@ -46,6 +54,9 @@ unsafe impl OpenGLInterface for Context {
 
     fn swap_buffers(&self) -> Result<(), Error> {
         let gl = self.gl.borrow();
+        if self.hold.get() {
+            return Ok(());
+        }
         if self.readback.get() {
             let size = gl.surface_size().ok_or("no surface")?;
             let mut px = self.pixels.borrow_mut();
@@ -87,6 +98,28 @@ pub struct GpuWindow {
     /// The display refused the GPU's buffers (`why`): every frame is read
     /// back and shown through the display's own buffers.
     no_scanout: RefCell<Option<String>>,
+    hold: Rc<Cell<bool>>,
+    /// The final pass failed (`why`): frames it would make are read back.
+    no_post: RefCell<Option<String>>,
+}
+
+/// What the final pass makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Post {
+    /// The whole screen in the TV's HDR signal (1 PQ, 2 HLG), 10-bit, for
+    /// the primary plane.
+    Screen { signal: u8 },
+    /// The UI plane above video: the UI with its transparency, in the HDR
+    /// signal if the TV is in one (0: SDR).
+    UiPlane { signal: u8 },
+}
+
+/// What the final pass draws under the UI.
+pub enum Under<'a> {
+    Nothing,
+    /// The video, as the underlay ([`GpuWindow::set_underlay`]) draws it.
+    Video,
+    With(&'a mut dyn FnMut(&mut Compositor, (u32, u32))),
 }
 
 impl WindowAdapter for GpuWindow {
@@ -149,10 +182,12 @@ impl GpuWindow {
         };
         let gl = Rc::new(RefCell::new(gl));
         let readback = Rc::new(Cell::new(false));
+        let hold = Rc::new(Cell::new(false));
         let pixels = Rc::new(RefCell::new(Vec::new()));
         let renderer = FemtoVGRenderer::new(Context {
             gl: gl.clone(),
             readback: readback.clone(),
+            hold: hold.clone(),
             pixels: pixels.clone(),
         })
         .map_err(|e| format!("FemtoVG: {e}"))?;
@@ -170,6 +205,8 @@ impl GpuWindow {
             previous: RefCell::new(Vec::new()),
             held: RefCell::new(Vec::new()),
             no_scanout: RefCell::new(None),
+            hold,
+            no_post: RefCell::new(None),
         });
         // Video goes in once the frame is cleared, before the UI.
         let weak = Rc::downgrade(&g);
@@ -246,8 +283,12 @@ impl GpuWindow {
     /// A new screen size: a new surface (the display's framebuffers of the
     /// old one go).
     pub fn resize(&self, display: &mut KmsDisplay, size: (u32, u32)) -> Result<(), String> {
-        display.take_released();
+        self.give_back(display);
         display.forget_gpu_buffers();
+        // The final pass's buffers are made again at the new size.
+        if let Some(keys) = self.with_compositor(|c| c.trim_targets()) {
+            display.forget_gpu_keys(&keys);
+        }
         self.held.borrow_mut().clear();
         self.previous.borrow_mut().clear();
         let modifiers = display.primary_modifiers(tvos_gl::XRGB8888);
@@ -263,31 +304,126 @@ impl GpuWindow {
         self.readback.set(false);
         self.renderer.render().map_err(|e| e.to_string())?;
         let b = self.gl.borrow().lock_front()?;
-        let buffer = GpuBuffer {
-            key: b.key,
-            width: b.width,
-            height: b.height,
-            fourcc: b.fourcc,
-            modifier: b.modifier,
-            planes: b.planes,
-            handles: b.handles,
-            pitches: b.pitches,
-            offsets: b.offsets,
-        };
+        let buffer = gpu_buffer(&b);
         self.held.borrow_mut().push(b.key);
         let r = display.present_gpu(&buffer);
         self.give_back(display);
         r.map_err(|e| e.to_string())
     }
 
-    /// Buffers the display no longer shows go back to the surface.
+    /// Buffers the display no longer shows go back to the surface, or to
+    /// the final pass.
     pub fn give_back(&self, display: &mut KmsDisplay) {
         let gl = self.gl.borrow();
         let mut held = self.held.borrow_mut();
+        let mut compositor = self.compositor.borrow_mut();
         for k in display.take_released() {
             if let Some(i) = held.iter().position(|&h| h == k) {
                 held.swap_remove(i);
                 gl.release(k);
+            } else if let Some(c) = compositor.as_mut() {
+                c.released(k);
+            }
+        }
+    }
+
+    /// The final pass can make frames (it hasn't failed).
+    pub fn can_post(&self) -> bool {
+        self.can_compose() && self.no_scanout().is_none() && self.no_post.borrow().is_none()
+    }
+
+    pub fn refuse_post(&self, why: String) {
+        log::warn!("gpu: no final pass ({why}): the CPU makes those frames");
+        *self.no_post.borrow_mut() = Some(why);
+    }
+
+    /// Let go of the final pass's buffers the display doesn't show (back
+    /// to SDR, video gone: until it is needed again).
+    pub fn trim_post(&self, display: &mut KmsDisplay) {
+        self.give_back(display);
+        if let Some(keys) = self.with_compositor(|c| c.trim_targets()) {
+            display.forget_gpu_keys(&keys);
+        }
+    }
+
+    /// Draw the UI, then make with it the frame `post` says (what `under`
+    /// draws under it), into a buffer of the final pass for the display.
+    /// Then [`Self::post_done`] with whether the display took it.
+    pub fn render_post(
+        &self,
+        display: &KmsDisplay,
+        post: Post,
+        under: Under<'_>,
+    ) -> Result<GpuBuffer, String> {
+        self.hold.set(true);
+        let r = self.renderer.render().map_err(|e| e.to_string());
+        self.hold.set(false);
+        r?;
+        let gl = self.gl.borrow();
+        gl.make_current()?;
+        let size = gl.surface_size().ok_or("no surface")?;
+        let mut c = self.compositor.borrow_mut();
+        let c = c.as_mut().ok_or("no compositor")?;
+        c.grab_ui(size)?;
+        let (fourcc, signal, clear) = match post {
+            Post::Screen { signal } => (tvos_gl::ARGB2101010, signal, [0.0, 0.0, 0.0, 1.0]),
+            Post::UiPlane { signal } => (tvos_gl::ARGB8888, signal, [0.0; 4]),
+        };
+        c.begin_target(
+            size,
+            fourcc,
+            || match post {
+                // Shown as XRGB2101010, as the display's own HDR buffers.
+                Post::Screen { .. } => display.primary_modifiers(tvos_gl::XRGB2101010),
+                Post::UiPlane { .. } => display.ui_plane_modifiers(fourcc),
+            },
+            clear,
+        )?;
+        match under {
+            Under::Nothing => {}
+            Under::Video => {
+                if let Some(f) = self.underlay.borrow().as_ref() {
+                    f(c, size);
+                }
+            }
+            Under::With(f) => f(c, size),
+        }
+        let drawn = c.draw_ui(size, signal);
+        let b = c.end_target()?;
+        if let Err(e) = drawn {
+            c.target_done(b.key, false);
+            return Err(e);
+        }
+        Ok(gpu_buffer(&b))
+    }
+
+    /// A buffer of [`Self::render_post`] went to the display (`shown`), or
+    /// didn't.
+    pub fn post_done(&self, key: u64, shown: bool) {
+        if let Some(c) = self.compositor.borrow_mut().as_mut() {
+            c.target_done(key, shown);
+        }
+    }
+
+    /// The whole screen made by the final pass ([`Post::Screen`]), shown.
+    /// Whether it was: if not, why is logged and the next frames go
+    /// another way (read back).
+    pub fn present_post(&self, display: &mut KmsDisplay, post: Post, under: Under<'_>) -> bool {
+        let b = match self.render_post(display, post, under) {
+            Ok(b) => b,
+            Err(e) => {
+                self.refuse_post(e);
+                return false;
+            }
+        };
+        let r = display.present_gpu(&b);
+        self.post_done(b.key, r.is_ok());
+        self.give_back(display);
+        match r {
+            Ok(()) => true,
+            Err(e) => {
+                self.refuse_post(format!("the display can't show its buffers: {e}"));
+                false
             }
         }
     }
@@ -341,6 +477,21 @@ impl GpuWindow {
             }
         }
         Ok(changed)
+    }
+}
+
+/// A GPU buffer as the display takes it.
+fn gpu_buffer(b: &tvos_gl::Buffer) -> GpuBuffer {
+    GpuBuffer {
+        key: b.key,
+        width: b.width,
+        height: b.height,
+        fourcc: b.fourcc,
+        modifier: b.modifier,
+        planes: b.planes,
+        handles: b.handles,
+        pitches: b.pitches,
+        offsets: b.offsets,
     }
 }
 

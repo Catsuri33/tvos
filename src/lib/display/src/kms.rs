@@ -112,6 +112,10 @@ pub enum UiPlane {
     Same,
     /// What was just drawn into [`KmsDisplay::ui_plane_buffer`].
     New,
+    /// A buffer the GPU drew the UI plane into (premultiplied ARGB8888),
+    /// shown as it is. The one it replaces goes to
+    /// [`KmsDisplay::take_released`]; if the commit fails, the caller keeps it.
+    Gpu(GpuBuffer),
 }
 
 /// The UI plane's two ARGB8888 buffers while video is on a plane.
@@ -175,8 +179,10 @@ pub struct KmsDisplay {
     ui_bufs: Option<UiBuffers>,
     /// The UI buffer on screen; the other is drawn into.
     ui_front: usize,
-    /// UI shown in the last plane commit.
+    /// UI shown in the last plane commit, and the GPU's buffer it is
+    /// (else one of `ui_bufs`).
     ui_on: bool,
+    ui_gpu_front: Option<u64>,
     /// Video framebuffers let go of: destroyed after the next flip (taking
     /// one away while the screen shows it would turn its plane off).
     retired: Vec<VideoFb>,
@@ -442,6 +448,7 @@ impl KmsDisplay {
             ui_bufs: None,
             ui_front: 0,
             ui_on: false,
+            ui_gpu_front: None,
             retired: Vec::new(),
             gpu_fbs: Vec::new(),
             gpu_front: None,
@@ -660,19 +667,30 @@ impl KmsDisplay {
             }
             let primary = prop_value(&self.card, h, "type")
                 .is_some_and(|v| Some(v) == enum_value(&self.card, h, "type", "Primary"));
-            if !primary {
-                continue;
+            if primary {
+                return self.plane_modifiers(h, fourcc);
             }
-            let Some(blob) = prop_value(&self.card, h, "IN_FORMATS").filter(|&b| b != 0) else {
-                return Vec::new();
-            };
-            return self
-                .card
-                .get_property_blob(blob)
-                .map(|b| in_formats_modifiers(&b, fourcc))
-                .unwrap_or_default();
         }
         Vec::new()
+    }
+
+    /// The same for the UI plane above video (decision 0017), if there is
+    /// one: for buffers the GPU draws the UI into for it.
+    pub fn ui_plane_modifiers(&self, fourcc: u32) -> Vec<u64> {
+        match &self.planes {
+            Some(p) => self.plane_modifiers(p.ui, fourcc),
+            None => Vec::new(),
+        }
+    }
+
+    fn plane_modifiers(&self, h: drm::control::plane::Handle, fourcc: u32) -> Vec<u64> {
+        let Some(blob) = prop_value(&self.card, h, "IN_FORMATS").filter(|&b| b != 0) else {
+            return Vec::new();
+        };
+        self.card
+            .get_property_blob(blob)
+            .map(|b| in_formats_modifiers(&b, fourcc))
+            .unwrap_or_default()
     }
 
     /// Show a buffer the GPU drew the UI into (the whole frame) and wait
@@ -680,29 +698,7 @@ impl KmsDisplay {
     /// [`Self::take_released`]. In damage mode (virtio-gpu) this is a flip
     /// too: the GPU's buffer lives on the host, there is nothing to copy.
     pub fn present_gpu(&mut self, b: &GpuBuffer) -> io::Result<()> {
-        let fb = match self.gpu_fbs.iter().find(|(k, _)| *k == b.key) {
-            Some((_, fb)) => *fb,
-            None => {
-                let modifiers = self
-                    .card
-                    .get_driver_capability(drm::DriverCapability::AddFB2Modifiers)
-                    .is_ok_and(|v| v != 0);
-                let fb = gpu_framebuffer(&self.card, b, modifiers).map_err(|e| {
-                    io::Error::new(
-                        e.kind(),
-                        format!(
-                            "framebuffer of {}x{} {} modifier {:#x}: {e}",
-                            b.width,
-                            b.height,
-                            fourcc_name(b.fourcc),
-                            b.modifier
-                        ),
-                    )
-                })?;
-                self.gpu_fbs.push((b.key, fb));
-                fb
-            }
-        };
+        let fb = self.gpu_fb(b, false)?;
         let flipped = self
             .flip_to(fb)
             .map_err(|e| io::Error::new(e.kind(), format!("page flip: {e}")))?;
@@ -719,6 +715,45 @@ impl KmsDisplay {
         Ok(())
     }
 
+    /// The framebuffer of a buffer the GPU drew, made the first time
+    /// (`alpha`: kept, for the UI plane; else shown as opaque).
+    fn gpu_fb(&mut self, b: &GpuBuffer, alpha: bool) -> io::Result<framebuffer::Handle> {
+        if let Some((_, fb)) = self.gpu_fbs.iter().find(|(k, _)| *k == b.key) {
+            return Ok(*fb);
+        }
+        let modifiers = self
+            .card
+            .get_driver_capability(drm::DriverCapability::AddFB2Modifiers)
+            .is_ok_and(|v| v != 0);
+        let fb = gpu_framebuffer(&self.card, b, modifiers, alpha).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!(
+                    "framebuffer of {}x{} {} modifier {:#x}: {e}",
+                    b.width,
+                    b.height,
+                    fourcc_name(b.fourcc),
+                    b.modifier
+                ),
+            )
+        })?;
+        self.gpu_fbs.push((b.key, fb));
+        Ok(fb)
+    }
+
+    /// The caller let go of these GPU buffers: their framebuffers go (none
+    /// of them is on screen).
+    pub fn forget_gpu_keys(&mut self, keys: &[u64]) {
+        let on = [self.gpu_front, self.ui_gpu_front];
+        self.gpu_fbs.retain(|(k, fb)| {
+            if !keys.contains(k) || on.contains(&Some(*k)) {
+                return true;
+            }
+            let _ = self.card.destroy_framebuffer(*fb);
+            false
+        });
+    }
+
     /// GPU buffers no longer on screen since the last call: the caller may
     /// draw into them again.
     pub fn take_released(&mut self) -> Vec<u64> {
@@ -728,9 +763,9 @@ impl KmsDisplay {
     /// The caller let go of its GPU buffers (a new size): their
     /// framebuffers go, but for the one on screen, if any.
     pub fn forget_gpu_buffers(&mut self) {
-        let front = self.gpu_front;
+        let on = [self.gpu_front, self.ui_gpu_front];
         self.gpu_fbs.retain(|(k, fb)| {
-            if Some(*k) == front {
+            if on.contains(&Some(*k)) {
                 return true;
             }
             let _ = self.card.destroy_framebuffer(*fb);
@@ -1235,10 +1270,20 @@ impl KmsDisplay {
         ui: UiPlane,
     ) -> Option<drm::control::atomic::AtomicModeReq> {
         let planes = self.planes.as_ref()?;
+        let gpu = |key: u64| {
+            self.gpu_fbs
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, fb)| *fb)
+        };
         let ui_fb = match (ui, &self.ui_bufs) {
-            (UiPlane::Off, _) | (_, None) => None,
-            (UiPlane::Same, Some(b)) => self.ui_on.then_some(b.1[self.ui_front]),
+            (UiPlane::Off, _) => None,
+            (UiPlane::Gpu(b), _) => gpu(b.key),
+            (UiPlane::Same, _) if !self.ui_on => None,
+            (UiPlane::Same, _) if self.ui_gpu_front.is_some() => self.ui_gpu_front.and_then(gpu),
+            (UiPlane::Same, Some(b)) => Some(b.1[self.ui_front]),
             (UiPlane::New, Some(b)) => Some(b.1[self.ui_front ^ 1]),
+            (_, None) => None,
         };
         Some(planes.request(self.crtc, self.size(), video, ui_fb))
     }
@@ -1257,6 +1302,9 @@ impl KmsDisplay {
     /// it is on screen. Video framebuffers let go of are destroyed then.
     pub fn present_planes(&mut self, video: &Placement, ui: UiPlane) -> io::Result<()> {
         use drm::control::AtomicCommitFlags;
+        if let UiPlane::Gpu(b) = ui {
+            self.gpu_fb(&b, true)?;
+        }
         let period = Duration::from_secs_f64(1.0 / self.info.mode.refresh.max(1.0));
         let deadline = Instant::now() + period.min(FLIP_WAIT);
         loop {
@@ -1292,10 +1340,20 @@ impl KmsDisplay {
         self.in_planes = true;
         self.gpu_off_screen();
         match ui {
-            UiPlane::Off => self.ui_on = false,
+            UiPlane::Off => {
+                self.ui_on = false;
+                self.ui_gpu_off();
+            }
             UiPlane::New if self.ui_bufs.is_some() => {
                 self.ui_front ^= 1;
                 self.ui_on = true;
+                self.ui_gpu_off();
+            }
+            UiPlane::Gpu(b) => {
+                self.ui_on = true;
+                if let Some(old) = self.ui_gpu_front.replace(b.key) {
+                    self.released.push(old);
+                }
             }
             _ => {}
         }
@@ -1328,6 +1386,7 @@ impl KmsDisplay {
         self.gpu_off_screen();
         self.dumb_stale = false;
         self.ui_on = false;
+        self.ui_gpu_off();
         if self.present == Present::Flip {
             self.back ^= 1;
         }
@@ -1335,6 +1394,13 @@ impl KmsDisplay {
         self.drop_plane_buffers();
         log::info!("display: video plane off");
         Ok(())
+    }
+
+    /// The GPU's UI plane buffer left the screen: back to the caller.
+    fn ui_gpu_off(&mut self) {
+        if let Some(k) = self.ui_gpu_front.take() {
+            self.released.push(k);
+        }
     }
 
     fn drop_plane_buffers(&mut self) {
@@ -1404,11 +1470,17 @@ fn scanout_buffer(
 }
 
 /// A framebuffer for a buffer the GPU drew: its handles are the card's
-/// (not closed here: the GPU's allocator owns them). ARGB is shown as XRGB:
-/// the UI is opaque, the primary plane may not blend.
+/// (not closed here: the GPU's allocator owns them). ARGB is shown as XRGB
+/// unless `alpha` (the UI plane over video): the UI alone is opaque, the
+/// primary plane may not blend.
 /// `modifiers`: the driver takes framebuffer modifiers (DRM_CAP_ADDFB2_MODIFIERS;
 /// virtio-gpu doesn't): without, only a linear or implicit layout can be shown.
-fn gpu_framebuffer(card: &Card, b: &GpuBuffer, modifiers: bool) -> io::Result<framebuffer::Handle> {
+fn gpu_framebuffer(
+    card: &Card,
+    b: &GpuBuffer,
+    modifiers: bool,
+    alpha: bool,
+) -> io::Result<framebuffer::Handle> {
     use drm::buffer::{DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
     struct Planar<'a>(&'a GpuBuffer, DrmFourcc, bool);
     impl PlanarBuffer for Planar<'_> {
@@ -1438,6 +1510,7 @@ fn gpu_framebuffer(card: &Card, b: &GpuBuffer, modifiers: bool) -> io::Result<fr
         }
     }
     let fourcc = match b.fourcc {
+        f if alpha => f,
         f if f == u32::from_le_bytes(*b"AR24") => u32::from_le_bytes(*b"XR24"),
         f if f == u32::from_le_bytes(*b"AR30") => u32::from_le_bytes(*b"XR30"),
         f => f,
