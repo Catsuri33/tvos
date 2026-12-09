@@ -35,3 +35,10 @@ BLUEZ_ALSA_CONF_OPTS += --enable-lc3-swb
 BLUEZ_ALSA_DEPENDENCIES += liblc3
 $(BLUEZ_ALSA_TARGET_CONFIGURE): | liblc3
 endif
+
+# FFmpeg with Raspberry Pi's patches (the Pi boards, decision 0045) finds
+# the HEVC decoder with libudev, which Buildroot's ffmpeg.mk doesn't list:
+# libudev-zero is built first.
+ifeq ($(BR2_PACKAGE_FFMPEG)$(BR2_PACKAGE_LIBUDEV_ZERO),yy)
+$(FFMPEG_TARGET_CONFIGURE): | libudev-zero
+endif
