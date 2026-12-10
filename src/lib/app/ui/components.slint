@@ -62,9 +62,9 @@ export component IconButton {
         height: self.width;
         border-radius: self.width / 2;
         background: root.focused ? Theme.focus : root.background;
-        drop-shadow-offset-y: root.focused ? 12px : 0px;
-        drop-shadow-blur: root.focused ? 32px : 0px;
-        drop-shadow-color: root.focused ? #00000080 : transparent;
+        drop-shadow-offset-y: root.focused ? Theme.shadow-1-y : 0px;
+        drop-shadow-blur: root.focused ? Theme.shadow-1-blur : 0px;
+        drop-shadow-color: root.focused ? Theme.shadow-1 : transparent;
         animate x, y, width { duration: Theme.focus-move; easing: Theme.ease; }
     }
     Icon {
@@ -121,9 +121,9 @@ export component AppTile {
         background: root.outline ? transparent : root.color;
         border-width: root.outline ? 2px : 0px;
         border-color: Theme.line;
-        drop-shadow-offset-y: root.focused ? 16px : 0px;
-        drop-shadow-blur: root.focused ? 40px : 0px;
-        drop-shadow-color: root.focused ? #00000099 : transparent;
+        drop-shadow-offset-y: root.focused ? Theme.shadow-2-y : 0px;
+        drop-shadow-blur: root.focused ? Theme.shadow-2-blur : 0px;
+        drop-shadow-color: root.focused ? Theme.shadow-2 : transparent;
         clip: root.has-picture;
 
         if root.has-picture && !root.outline: Image {
@@ -310,9 +310,9 @@ export component ListRow {
         background: root.focused ? Theme.focus : root.card ? Theme.surface-1 : Theme.surface-2;
         border-width: root.card && !root.focused ? 2px : 0px;
         border-color: Theme.line;
-        drop-shadow-offset-y: root.focused ? 12px : 0px;
-        drop-shadow-blur: root.focused ? 32px : 0px;
-        drop-shadow-color: root.focused ? #00000080 : transparent;
+        drop-shadow-offset-y: root.focused ? Theme.shadow-1-y : 0px;
+        drop-shadow-blur: root.focused ? Theme.shadow-1-blur : 0px;
+        drop-shadow-color: root.focused ? Theme.shadow-1 : transparent;
         animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
     }
 
@@ -520,9 +520,9 @@ export component QuickTile {
         height: root.height + 2 * root.grow;
         border-radius: Theme.radius-tile;
         background: root.focused ? Theme.focus : Theme.surface-2;
-        drop-shadow-offset-y: root.focused ? 12px : 0px;
-        drop-shadow-blur: root.focused ? 32px : 0px;
-        drop-shadow-color: root.focused ? #00000080 : transparent;
+        drop-shadow-offset-y: root.focused ? Theme.shadow-1-y : 0px;
+        drop-shadow-blur: root.focused ? Theme.shadow-1-blur : 0px;
+        drop-shadow-color: root.focused ? Theme.shadow-1 : transparent;
         animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
     }
     VerticalLayout {

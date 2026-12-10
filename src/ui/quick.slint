@@ -24,13 +24,13 @@ export component QuickSettingsPanel {
 
     // Dim the screen underneath.
     Rectangle {
-        background: root.open ? #0E0D0CB8 : #0E0D0C00;
+        background: root.open ? Theme.scrim-full : transparent;
         animate background { duration: root.open ? Theme.panel-in : Theme.panel-out; }
     }
 
     // Closed, the panel waits past the right edge by more than its
     // shadow's blur: closer, the shadow stays on screen as a dark strip.
-    property <length> shadow-blur: 64px;
+    property <length> shadow-blur: Theme.shadow-3-blur;
     Rectangle {
         x: root.open ? root.width - 640px : root.width + root.shadow-blur + 16px;
         animate x { duration: root.open ? Theme.panel-in : Theme.panel-out; easing: root.open ? Theme.ease : Theme.ease-exit; }
@@ -39,7 +39,8 @@ export component QuickSettingsPanel {
         border-top-left-radius: Theme.radius-panel;
         border-bottom-left-radius: Theme.radius-panel;
         drop-shadow-blur: root.shadow-blur;
-        drop-shadow-color: #00000099;
+        drop-shadow-offset-y: Theme.shadow-3-y;
+        drop-shadow-color: Theme.shadow-3;
 
         VerticalLayout {
             padding-left: 56px;

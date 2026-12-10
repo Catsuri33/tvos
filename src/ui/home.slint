@@ -9,9 +9,9 @@ component WatchButton {
     Rectangle {
         border-radius: 32px;
         background: root.focused ? Theme.focus : #F2EEE726;
-        drop-shadow-offset-y: root.focused ? 12px : 0px;
-        drop-shadow-blur: root.focused ? 32px : 0px;
-        drop-shadow-color: root.focused ? #00000080 : transparent;
+        drop-shadow-offset-y: root.focused ? Theme.shadow-1-y : 0px;
+        drop-shadow-blur: root.focused ? Theme.shadow-1-blur : 0px;
+        drop-shadow-color: root.focused ? Theme.shadow-1 : transparent;
     }
     HorizontalLayout {
         alignment: center;
@@ -426,9 +426,9 @@ export component HomeScreen {
                 border-radius: Theme.radius-tile;
                 background: card.has-picture ? Theme.surface-2 : card.color;
                 clip: true;
-                drop-shadow-offset-y: parent.f ? 16px : 0px;
-                drop-shadow-blur: parent.f ? 40px : 0px;
-                drop-shadow-color: parent.f ? #00000099 : transparent;
+                drop-shadow-offset-y: parent.f ? Theme.shadow-2-y : 0px;
+                drop-shadow-blur: parent.f ? Theme.shadow-2-blur : 0px;
+                drop-shadow-color: parent.f ? Theme.shadow-2 : transparent;
                 // The size of the focused card (CARD in apps_view.rs): less
                 // of it shows unfocused, rather than scale it.
                 if card.has-picture: Image {

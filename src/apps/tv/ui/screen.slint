@@ -447,9 +447,9 @@ export component TvScreen {
                         border-radius: Theme.radius-tile;
                         background: Theme.surface-2;
                         clip: true;
-                        drop-shadow-offset-y: parent.f ? 16px : 0px;
-                        drop-shadow-blur: parent.f ? 40px : 0px;
-                        drop-shadow-color: parent.f ? #00000099 : transparent;
+                        drop-shadow-offset-y: parent.f ? Theme.shadow-2-y : 0px;
+                        drop-shadow-blur: parent.f ? Theme.shadow-2-blur : 0px;
+                        drop-shadow-color: parent.f ? Theme.shadow-2 : transparent;
                         if c.has-picture: Image {
                             width: parent.width;
                             height: parent.height;
@@ -475,7 +475,7 @@ export component TvScreen {
                             y: 12px;
                             width: 80px;
                             height: 45px;
-                            background: #0E0D0CB0;
+                            background: Theme.scrim-full;
                             has-logo: true;
                             logo: c.logo;
                         }

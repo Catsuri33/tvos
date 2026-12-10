@@ -383,7 +383,7 @@ export component AppWindow inherits Window {
             opacity: root.dialog-open ? 1 : 0;
             visible: self.opacity > 0;
             animate opacity { duration: root.dialog-open ? Theme.panel-in : Theme.panel-out; easing: Theme.ease; }
-            background: #0E0D0CB8;
+            background: Theme.scrim-full;
             Rectangle {
                 property <length> rise: root.dialog-open ? 0px : Theme.screen-shift * 2;
                 animate rise { duration: root.dialog-open ? Theme.panel-in : 0ms; easing: Theme.ease; }
@@ -393,9 +393,9 @@ export component AppWindow inherits Window {
                 height: dl.preferred-height;
                 border-radius: 28px;
                 background: Theme.surface-2;
-                drop-shadow-offset-y: 24px;
-                drop-shadow-blur: 64px;
-                drop-shadow-color: #00000099;
+                drop-shadow-offset-y: Theme.shadow-3-y;
+                drop-shadow-blur: Theme.shadow-3-blur;
+                drop-shadow-color: Theme.shadow-3;
                 dl := VerticalLayout {
                     padding: 40px;
                     spacing: 16px;
@@ -443,9 +443,9 @@ export component AppWindow inherits Window {
             animate opacity, x, y { duration: Theme.toast; easing: Theme.ease; }
             border-radius: Theme.radius-tile;
             background: Theme.surface-3;
-            drop-shadow-offset-y: 16px;
-            drop-shadow-blur: 40px;
-            drop-shadow-color: #00000080;
+            drop-shadow-offset-y: Theme.shadow-2-y;
+            drop-shadow-blur: Theme.shadow-2-blur;
+            drop-shadow-color: Theme.shadow-2;
             toast := Toast {
                 text: root.toast-text;
                 icon: root.toast-tone == 0 ? Icons.check-circle : root.toast-tone == 2 ? Icons.alert : Icons.info;
@@ -467,9 +467,9 @@ export component AppWindow inherits Window {
             animate opacity, y { duration: Theme.toast; easing: Theme.ease; }
             border-radius: Theme.radius-tile;
             background: Theme.surface-3;
-            drop-shadow-offset-y: 16px;
-            drop-shadow-blur: 40px;
-            drop-shadow-color: #00000080;
+            drop-shadow-offset-y: Theme.shadow-2-y;
+            drop-shadow-blur: Theme.shadow-2-blur;
+            drop-shadow-color: Theme.shadow-2;
             HorizontalLayout {
                 padding-left: 24px;
                 padding-right: 24px;

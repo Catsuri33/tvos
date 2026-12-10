@@ -42,8 +42,9 @@ component Popover {
         border-radius: Theme.radius-panel;
         border-width: 1px;
         border-color: Theme.line;
-        drop-shadow-blur: 48px;
-        drop-shadow-color: #00000080;
+        drop-shadow-offset-y: Theme.shadow-3-y;
+        drop-shadow-blur: Theme.shadow-3-blur;
+        drop-shadow-color: Theme.shadow-3;
         clip: true;
         Text {
             x: Layout.panel-pad;
@@ -309,7 +310,7 @@ component ChannelList {
     // Scrim: the picture stays seen at the right.
     Rectangle {
         width: 1100px;
-        background: @linear-gradient(90deg, #0E0D0CF2 0%, #0E0D0CD9 60%, #0E0D0C00 100%);
+        background: Theme.scrim-left;
     }
     Text {
         x: Theme.margin-x;
@@ -555,7 +556,7 @@ export component PlayerScreen {
         Rectangle {
             y: parent.height - 520px;
             height: 520px;
-            background: @linear-gradient(180deg, #0E0D0C00 0%, #0E0D0CB3 55%, #0E0D0CE6 100%);
+            background: Theme.scrim-bottom;
         }
 
         // Live: the channel above the programme, and what is next.
@@ -730,8 +731,9 @@ export component PlayerScreen {
             height: self.h + 8px;
             border-radius: 12px;
             background: Theme.focus;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: #0008;
+            drop-shadow-offset-y: Theme.shadow-2-y;
+            drop-shadow-blur: Theme.shadow-2-blur;
+            drop-shadow-color: Theme.shadow-2;
             Rectangle {
                 x: 4px;
                 y: 4px;

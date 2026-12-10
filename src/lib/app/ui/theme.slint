@@ -37,6 +37,34 @@ export global Theme {
     out property <length> margin-x: 96px;
     out property <length> margin-y: 54px;
 
+    // Elevation (issue #99). What floats casts one soft shadow straight
+    // down, longer and darker the higher it floats; nothing else casts
+    // one, and there are no glows. Three heights:
+    // 1: a focused key, button or small tile;
+    // 2: a focused card or app tile, a toast;
+    // 3: a panel or a dialog over the screen.
+    out property <length> shadow-1-y: 10px;
+    out property <length> shadow-1-blur: 28px;
+    out property <color> shadow-1: #00000080;
+    out property <length> shadow-2-y: 16px;
+    out property <length> shadow-2-blur: 40px;
+    out property <color> shadow-2: #00000099;
+    out property <length> shadow-3-y: 24px;
+    out property <length> shadow-3-blur: 64px;
+    out property <color> shadow-3: #000000A6;
+
+    // Scrims: the ground fading in over a picture, so text and controls
+    // read over any of it. Only ever the ground's colour, never a tint.
+    // Bottom: under controls along the bottom (the player's).
+    out property <brush> scrim-bottom: @linear-gradient(180deg, ground.with-alpha(0) 0%, ground.with-alpha(0.7) 55%, ground.with-alpha(0.9) 100%);
+    // Left: under a panel at the left, the picture seen at the right.
+    out property <brush> scrim-left: @linear-gradient(90deg, ground.with-alpha(0.95) 0%, ground.with-alpha(0.85) 60%, ground.with-alpha(0) 100%);
+    // Behind a dialog: the screen dimmed, all of it.
+    out property <color> scrim-full: ground.with-alpha(0.72);
+    // A full page's light, from the upper left: the ground, a little
+    // lighter there (setup's).
+    out property <brush> light: @radial-gradient(circle, ground.mix(accent, 0.88) 0%, ground 70%);
+
     // Motion. Everything moves on one curve that starts at full speed, so
     // the screen answers a key press in the very first frame, and settles
     // without a tail: no slow start, no overshoot, no crawl at the end.

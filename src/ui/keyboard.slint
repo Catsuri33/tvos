@@ -28,9 +28,9 @@ component KeyButton {
             : root.cap.kind == 0 ? Theme.surface-2 : Theme.surface-3;
         border-width: root.cap.active && !root.focused ? 2px : 0px;
         border-color: Theme.accent;
-        drop-shadow-offset-y: root.focused ? 8px : 0px;
-        drop-shadow-blur: root.focused ? 24px : 0px;
-        drop-shadow-color: root.focused ? #00000080 : transparent;
+        drop-shadow-offset-y: root.focused ? Theme.shadow-1-y : 0px;
+        drop-shadow-blur: root.focused ? Theme.shadow-1-blur : 0px;
+        drop-shadow-color: root.focused ? Theme.shadow-1 : transparent;
         animate x, y, width, height { duration: Theme.focus-move; easing: Theme.ease; }
     }
     if root.cap.kind != 3: Text {

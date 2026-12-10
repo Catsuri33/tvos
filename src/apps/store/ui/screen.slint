@@ -88,9 +88,9 @@ component Button {
         y: (root.height - self.height) / 2;
         border-radius: 36px;
         background: root.focused ? Theme.focus : Theme.surface-3;
-        drop-shadow-offset-y: root.focused ? 10px : 0px;
-        drop-shadow-blur: root.focused ? 28px : 0px;
-        drop-shadow-color: root.focused ? #00000080 : transparent;
+        drop-shadow-offset-y: root.focused ? Theme.shadow-1-y : 0px;
+        drop-shadow-blur: root.focused ? Theme.shadow-1-blur : 0px;
+        drop-shadow-color: root.focused ? Theme.shadow-1 : transparent;
     }
     property <color> fg: root.focused ? (root.data.danger ? #B42318 : Theme.ground) : (root.data.danger ? Theme.danger : Theme.text);
     HorizontalLayout {

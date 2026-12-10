@@ -17,7 +17,8 @@ component SubtitlePreview {
     Rectangle {
         border-radius: Theme.radius-tile;
         clip: true;
-        // A picture's colours, light enough that an outline matters.
+        // A stand-in picture (not a style): light enough that an outline
+        // matters.
         background: @linear-gradient(110deg, #6E8FA8 0%, #C9B48A 55%, #E8DCC0 100%);
         Rectangle {
             y: parent.height - self.height - 24px;
