@@ -156,6 +156,9 @@ pub struct Config {
     pub mtu: Option<u16>,
     pub listen_port: Option<u16>,
     pub peers: Vec<Peer>,
+    /// The file sends IPv6 networks through the tunnel (`AllowedIPs`),
+    /// which carries IPv4 only.
+    pub ipv6_networks: bool,
     /// What the file asks for and the box doesn't do, for the viewer.
     pub notes: Vec<String>,
 }
@@ -178,6 +181,13 @@ impl Config {
             self.routes().any(|r| r == to)
         };
         has([0; 4], 0) || (has([0; 4], 1) && has([128, 0, 0, 0], 1))
+    }
+
+    /// Whether IPv6 traffic should go through it too: it takes everything,
+    /// or names IPv6 networks. The tunnel carries IPv4 only, so while it is
+    /// in use the box has no IPv6 at all (decision 0032).
+    pub fn wants_ipv6(&self) -> bool {
+        self.ipv6_networks || self.everything()
     }
 
     /// The server: the first peer that has an address.
@@ -254,6 +264,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
     let (mut mtu, mut listen_port) = (None, None);
     let mut peers: Vec<RawPeer> = Vec::new();
     let (mut ipv6, mut commands, mut other_dns) = (false, false, false);
+    let mut ipv6_networks = false;
     let mut unknown: Vec<String> = Vec::new();
 
     for (n, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
@@ -318,6 +329,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
                         let (v4, v6) = parse_cidrs(value).map_err(at)?;
                         p.allowed_ips.extend(v4.iter().map(Cidr::network));
                         ipv6 |= v6 > 0;
+                        ipv6_networks |= v6 > 0;
                     }
                     "persistentkeepalive" if value.eq_ignore_ascii_case("off") => {
                         p.keepalive = Some(0)
@@ -365,7 +377,11 @@ pub fn parse(text: &str) -> Result<Config, String> {
     }
 
     let mut notes = Vec::new();
-    if ipv6 {
+    if ipv6_networks {
+        notes.push(
+            "The VPN carries IPv4 only: while it is in use, the box has no IPv6.".to_string(),
+        );
+    } else if ipv6 {
         notes.push("Its IPv6 addresses aren't used: the VPN carries IPv4 only.".to_string());
     }
     if addresses.len() > 1 {
@@ -387,6 +403,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
         mtu,
         listen_port,
         peers,
+        ipv6_networks,
         notes,
     })
 }
@@ -666,6 +683,23 @@ mod tests {
         assert!(all("0.0.0.0/1, 128.0.0.0/1"));
         assert!(!all("0.0.0.0/1"));
         assert!(!all("10.0.0.0/8"));
+    }
+
+    #[test]
+    fn ipv6_is_wanted_with_everything_or_ipv6_networks() {
+        let v6 = |address: &str, ips: &str| {
+            let peer = format!("Endpoint = a.b:1\nAllowedIPs = {ips}");
+            parse(&conf(&format!("Address = {address}"), &peer))
+                .unwrap()
+                .wants_ipv6()
+        };
+        assert!(v6("10.0.0.2", "0.0.0.0/0"), "everything");
+        assert!(v6("10.0.0.2", "10.0.0.0/8, fd00::/8"), "an IPv6 network");
+        assert!(!v6("10.0.0.2", "10.0.0.0/8"), "IPv4 networks only");
+        assert!(
+            !v6("10.0.0.2, fd00::2/128", "10.0.0.0/8"),
+            "an IPv6 address alone sends nothing through"
+        );
     }
 
     #[test]

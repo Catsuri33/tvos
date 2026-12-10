@@ -139,7 +139,10 @@ impl State {
     }
 
     /// The servers typed in Settings, per link.
-    fn set_manual_dns(&mut self, manual: std::collections::BTreeMap<String, Vec<std::net::IpAddr>>) {
+    fn set_manual_dns(
+        &mut self,
+        manual: std::collections::BTreeMap<String, Vec<std::net::IpAddr>>,
+    ) {
         if self.dns.set_manual(manual) {
             self.dns_changed();
         }

@@ -16,6 +16,9 @@
 //!   the same one through the tunnel.
 //! - A tunnel that gets no answer is taken down and made again, its
 //!   server's name resolved again (its address may have changed).
+//! - The tunnel carries IPv4 only: while one that should take IPv6 too is in
+//!   use (connected, or behind its kill switch), the links have no IPv6
+//!   (see `set_ipv6`), so that nothing goes around it.
 //!
 //! The kernel does the rest (handshakes, encryption) and has no event for a
 //! handshake: netd looks when one is due (see `Tunnel::next_look`).
@@ -368,6 +371,60 @@ impl Barrier {
     }
 }
 
+// ---------------------------------------------------------------- IPv6 ----
+
+/// The kernel's IPv6 settings, one directory per interface.
+const IPV6_CONF: &str = "/proc/sys/net/ipv6/conf";
+
+/// Whether the links have IPv6: none while a VPN that should take it is in
+/// use, since the tunnel and the barrier are IPv4. Turned off, the kernel
+/// drops the links' IPv6 addresses and routes, and their routers' DNS
+/// servers are forgotten; given back, it makes them again from the routers'
+/// advertisements, and their DNS servers are asked for again. `default`
+/// covers the links that appear meanwhile; loopback keeps its own.
+fn set_ipv6(off: bool, shared: &Shared) {
+    // No IPv6 in the kernel: nothing to turn off.
+    let Ok(dir) = std::fs::read_dir(IPV6_CONF) else {
+        return;
+    };
+    let value = if off { "1" } else { "0" };
+    let links = dir
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| !matches!(n.as_str(), "all" | "default" | "lo"));
+    // `default` first: a link that appears while this runs gets it too.
+    let mut changed = false;
+    for name in std::iter::once("default".to_string()).chain(links) {
+        let path = Path::new(IPV6_CONF).join(&name).join("disable_ipv6");
+        if std::fs::read_to_string(&path).is_ok_and(|v| v.trim() == value) {
+            continue;
+        }
+        match std::fs::write(&path, value) {
+            Ok(()) => changed = true,
+            // Gone meanwhile.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => log::error!(
+                "vpn: can't turn IPv6 {} on {name}: {e}",
+                if off { "off" } else { "on" }
+            ),
+        }
+    }
+    if !changed {
+        return;
+    }
+    log::info!("vpn: IPv6 {}", if off { "off" } else { "on again" });
+    let names: Vec<String> = {
+        let s = shared.lock().unwrap();
+        s.status.interfaces.iter().map(|i| i.name.clone()).collect()
+    };
+    for name in names {
+        if off {
+            shared.lock().unwrap().forget_announced_dns(&name);
+        } else {
+            crate::ra::rejoined(shared, &name);
+        }
+    }
+}
+
 /// While the server's name is resolved, the links' DNS servers can be
 /// reached through the barrier. For that moment, other names can be too.
 struct DnsWindow<'a> {
@@ -443,6 +500,12 @@ pub fn prepare(shared: &Shared) {
     if barrier.up {
         log::info!("vpn: kill switch on");
     }
+    // No tunnel yet: only the kill switch keeps IPv6 off. A netd that was
+    // killed may have left it off; `run` gives it back if it should be.
+    set_ipv6(
+        barrier.up && want.is_some_and(|w| w.config.wants_ipv6()),
+        shared,
+    );
     shared.lock().unwrap().set_vpn_dns(vec![], barrier.all);
     // Left by a netd that was killed: only now that the barrier is there.
     if wg::index(IFACE).is_some() {
@@ -680,6 +743,11 @@ pub fn run(shared: Shared) {
         {
             log::info!("vpn: kill switch {}", if barrier.up { "on" } else { "off" });
         }
+        // With it, at once; given back only below, once the tunnel is known.
+        let ipv6_kept_in = want.is_some_and(|w| w.config.wants_ipv6());
+        if barrier.up && ipv6_kept_in {
+            set_ipv6(true, &shared);
+        }
         let link = underlay(&shared.lock().unwrap().status.interfaces);
 
         // Not this one any more, or changed, or not over this link.
@@ -771,6 +839,8 @@ pub fn run(shared: Shared) {
                 _ => None,
             };
         }
+        let in_use = barrier.up || tunnel.as_ref().is_some_and(|t| t.in_use);
+        set_ipv6(in_use && ipv6_kept_in, &shared);
         publish(&shared, &saved, want, barrier, state);
         wake.wait(next);
     }
@@ -802,6 +872,7 @@ fn publish(
 mod tests {
     use super::*;
     use std::net::UdpSocket;
+    use std::os::fd::AsRawFd;
 
     const CONF: &str = "[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.0.0.2/24\n[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nEndpoint = 1.2.3.4:51820\nAllowedIPs = 10.0.0.0/24\n";
 
@@ -970,7 +1041,11 @@ mod tests {
             );
             i.ipv4.as_mut().unwrap().gateway = Some("192.168.50.1".into());
             s.set_iface(i);
-            s.set_dns("box0", LinkKind::Ethernet, Some(vec![[192, 168, 50, 1].into()]));
+            s.set_dns(
+                "box0",
+                LinkKind::Ethernet,
+                Some(vec![[192, 168, 50, 1].into()]),
+            );
         }
         prepare(&shared);
         let runner = shared.clone();
@@ -1013,7 +1088,10 @@ mod tests {
         assert!(after.handshake_secs < 30 && after.connected_secs < 30);
         assert!(ping("203.0.113.9"), "everything goes through (0.0.0.0/0)");
         assert!(ping("192.168.50.1"), "the local network, directly");
-        assert_eq!(resolv(), "nameserver 10.9.0.1\noptions timeout:2 attempts:2\n");
+        assert_eq!(
+            resolv(),
+            "nameserver 10.9.0.1\noptions timeout:2 attempts:2\n"
+        );
         // A new name changes nothing to the tunnel; a new server makes it
         // again, and so does going back to the right one.
         let edit = |c: VpnChanges| {
@@ -1088,17 +1166,24 @@ mod tests {
     }
 
     /// What leaves box0 that the kill switch should have kept in: packets
-    /// to anything but the server and the local network, and DNS requests.
+    /// to anything but the server and the local network (IPv6's included),
+    /// and DNS requests.
     #[derive(Default)]
     struct Leaks {
         direct: std::sync::atomic::AtomicUsize,
         names: std::sync::atomic::AtomicUsize,
+        /// Of `direct`, over IPv6; counted on its own.
+        ipv6: std::sync::atomic::AtomicUsize,
     }
 
     impl Leaks {
         fn take(&self) -> (usize, usize) {
             use std::sync::atomic::Ordering::SeqCst;
             (self.direct.swap(0, SeqCst), self.names.swap(0, SeqCst))
+        }
+
+        fn take_ipv6(&self) -> usize {
+            self.ipv6.swap(0, std::sync::atomic::Ordering::SeqCst)
         }
 
         /// Watch every packet box0 sends, from now on.
@@ -1117,10 +1202,22 @@ mod tests {
                     let from = &mut from as *mut _ as *mut libc::sockaddr;
                     libc::recvfrom(fd, b.as_mut_ptr().cast(), b.len(), 0, from, &mut len)
                 };
-                // IPv4 over Ethernet, sent by us, not on wg0 or lo.
+                // Over Ethernet, sent by us, not on wg0 or lo.
                 let sent = from.sll_pkttype == libc::PACKET_OUTGOING;
                 let box0 = Some(from.sll_ifindex as u32) == wg::index("box0");
-                if n < 38 || !sent || !box0 || b[12..14] != [8, 0] {
+                if !sent || !box0 {
+                    continue;
+                }
+                // IPv6 beyond the link (not neighbour discovery).
+                if n >= 54 && b[12..14] == [0x86, 0xdd] {
+                    let to = std::net::Ipv6Addr::from(<[u8; 16]>::try_from(&b[38..54]).unwrap());
+                    if !to.is_multicast() && !to.is_unicast_link_local() {
+                        out.ipv6.fetch_add(1, SeqCst);
+                        out.direct.fetch_add(1, SeqCst);
+                    }
+                    continue;
+                }
+                if n < 38 || b[12..14] != [8, 0] {
                     continue;
                 }
                 let to = Ipv4Addr::new(b[30], b[31], b[32], b[33]);
@@ -1164,7 +1261,11 @@ mod tests {
             );
             i.ipv4.as_mut().unwrap().gateway = Some("192.168.50.1".into());
             let mut s = shared.lock().unwrap();
-            s.set_dns("box0", LinkKind::Ethernet, Some(vec![[192, 168, 50, 1].into()]));
+            s.set_dns(
+                "box0",
+                LinkKind::Ethernet,
+                Some(vec![[192, 168, 50, 1].into()]),
+            );
             s.set_iface(i);
         };
         let wait = |what: &str, secs: u64, f: &dyn Fn(&VpnStatus) -> bool| {
@@ -1200,17 +1301,48 @@ mod tests {
         let leaks = Leaks::watch();
         std::thread::spawn(|| {
             let s = UdpSocket::bind("0.0.0.0:0").unwrap();
+            let s6 = UdpSocket::bind("[::]:0").unwrap();
             loop {
                 let _ = s.send_to(b"app", "192.0.2.80:9");
+                let _ = s6.send_to(b"app", "[2001:db8:ff::80]:9");
                 std::thread::sleep(Duration::from_millis(2));
             }
         });
+        // IPv6 comes back by itself: addresses, routes and DNS servers.
+        let ipv6_back = |what: &str| {
+            let end = Instant::now() + Duration::from_secs(20);
+            leaks.take_ipv6();
+            while leaks.take_ipv6() == 0 {
+                assert!(Instant::now() < end, "{what}: no IPv6");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let resolv = || std::fs::read_to_string(crate::RESOLV).unwrap_or_default();
+            while !resolv().contains("nameserver 2001:db8:50::53") {
+                assert!(Instant::now() < end, "{what}: {}", resolv());
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        };
 
         // Startup: the network comes before the tunnel, and nothing leaves.
         prepare(&shared);
         let plug = "ip addr add 192.168.50.2/24 dev box0 && ip route add default via 192.168.50.1 metric 100";
         sh(plug);
         link(true);
+        // The network has IPv6 too: its router, in the server's namespace,
+        // gives addresses, a route and a DNS server (SLAAC, RDNSS).
+        let router = std::env::var("VPN_SERVER_PID").unwrap();
+        std::thread::spawn(move || {
+            let ns = std::fs::File::open(format!("/proc/{router}/ns/net")).unwrap();
+            let r = unsafe { libc::setns(ns.as_raw_fd(), libc::CLONE_NEWNET) };
+            assert_eq!(r, 0, "{}", std::io::Error::last_os_error());
+            crate::ra::advertise(
+                "srv0",
+                "2001:db8:50::".parse().unwrap(),
+                "2001:db8:50::53".parse().unwrap(),
+            )
+        });
+        let ra = shared.clone();
+        std::thread::spawn(move || crate::ra::run(ra));
         pause();
         assert_eq!(leaks.take(), (0, 0), "at startup");
         let lookup = || ("app.example", 80).to_socket_addrs().is_ok();
@@ -1279,6 +1411,8 @@ mod tests {
         wait("no kill switch", 10, &|v| !v.kill_switch);
         pause();
         assert!(leaks.take().0 > 0, "directly, as chosen");
+        // Not connected: IPv6 too, which the checks above see as well.
+        ipv6_back("no kill switch");
         // Turned off with the kill switch on: nothing is blocked either.
         set(|s, id| s.vpn_kill_switch = vec![id], &id);
         wait("kill switch", 10, &|v| v.kill_switch);
@@ -1290,5 +1424,6 @@ mod tests {
         wait("off", 40, &|v| v.state == VpnState::Off);
         pause();
         assert!(leaks.take().0 > 0, "the VPN is off");
+        ipv6_back("the VPN is off");
     }
 }

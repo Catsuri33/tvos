@@ -8,13 +8,13 @@
 //! announces lasts as long as it says, and goes with the link.
 
 use crate::Shared;
-use tvos_ipc::LinkState;
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::net::{IpAddr, Ipv6Addr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tvos_ipc::LinkState;
 use tvos_ipc::Wake;
 
 const SOLICITATION: u8 = 133;
@@ -82,14 +82,16 @@ fn typed(settings: &tvos_settings::Settings) -> BTreeMap<String, Vec<IpAddr>> {
     settings
         .dns_servers
         .iter()
-        .filter_map(|(link, servers)| match tvos_settings::parse_dns_servers(&servers.join(",")) {
-            Ok(s) if !s.is_empty() => Some((link.clone(), s)),
-            Ok(_) => None,
-            Err(e) => {
-                log::warn!("{link}: DNS servers left out: {e}");
-                None
-            }
-        })
+        .filter_map(
+            |(link, servers)| match tvos_settings::parse_dns_servers(&servers.join(",")) {
+                Ok(s) if !s.is_empty() => Some((link.clone(), s)),
+                Ok(_) => None,
+                Err(e) => {
+                    log::warn!("{link}: DNS servers left out: {e}");
+                    None
+                }
+            },
+        )
         .collect()
 }
 
@@ -193,7 +195,9 @@ fn listen(socket: &Icmp6, shared: &Shared) {
         let now = Instant::now();
         for (servers, lifetime) in options {
             if st.announce_dns(&link, kind, &servers, lifetime, now) {
-                log::info!("{link}: DNS servers from the router {from}: {servers:?} ({lifetime} s)");
+                log::info!(
+                    "{link}: DNS servers from the router {from}: {servers:?} ({lifetime} s)"
+                );
             }
         }
         drop(st);
@@ -314,6 +318,47 @@ impl Icmp6 {
     }
 }
 
+/// Be a router on `link`, forever, as tools/vpn-test.sh needs one: an
+/// advertisement every second, to all nodes, of the /64 `prefix` (for
+/// addresses, SLAAC) and of the DNS server `dns`.
+#[cfg(test)]
+pub fn advertise(link: &str, prefix: Ipv6Addr, dns: Ipv6Addr) -> ! {
+    let socket = Icmp6::open().expect("an ICMPv6 socket");
+    let index = if_index(link).expect(link);
+    // Header: type, code, checksum (the kernel's), hop limit, flags, router
+    // lifetime (1800 s), reachable and retransmission times.
+    let mut msg = vec![ADVERTISEMENT, 0, 0, 0, 64, 0, 0x07, 0x08];
+    msg.extend([0; 8]);
+    // Prefix information: /64, on link and for addresses, valid and
+    // preferred for an hour.
+    msg.extend([3, 4, 64, 0xc0]);
+    msg.extend(3600u32.to_be_bytes());
+    msg.extend(3600u32.to_be_bytes());
+    msg.extend([0; 4]);
+    msg.extend(prefix.octets());
+    msg.extend([RDNSS, 3, 0, 0]);
+    msg.extend(1800u32.to_be_bytes());
+    msg.extend(dns.octets());
+    let mut to: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+    to.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+    to.sin6_addr.s6_addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1).octets();
+    to.sin6_scope_id = index;
+    loop {
+        // Fails until the link-local address is through DAD.
+        unsafe {
+            libc::sendto(
+                socket.0.as_raw_fd(),
+                msg.as_ptr() as *const libc::c_void,
+                msg.len(),
+                0,
+                &to as *const _ as *const libc::sockaddr,
+                std::mem::size_of_val(&to) as libc::socklen_t,
+            )
+        };
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 fn if_index(name: &str) -> io::Result<u32> {
     let c = std::ffi::CString::new(name).map_err(|_| io::ErrorKind::InvalidInput)?;
     match unsafe { libc::if_nametoindex(c.as_ptr()) } {
@@ -377,7 +422,11 @@ mod tests {
     fn malformed_ones_are_ignored() {
         assert_eq!(rdnss(&[ADVERTISEMENT, 0, 0]), None, "short");
         assert_eq!(rdnss(&ra(&[1, 0, 0, 0])), None, "an option of length 0");
-        assert_eq!(rdnss(&ra(&[25, 5, 0, 0, 0, 0, 0, 1])), None, "longer than the message");
+        assert_eq!(
+            rdnss(&ra(&[25, 5, 0, 0, 0, 0, 0, 1])),
+            None,
+            "longer than the message"
+        );
         let mut even = rdnss_option(60, &["2001:db8::53"]);
         even[1] = 2;
         even.truncate(16);

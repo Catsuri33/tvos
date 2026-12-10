@@ -66,13 +66,13 @@ PresharedKey = $(cat "$DATA/psk")
 Endpoint = 198.51.100.1:51820
 AllowedIPs = 0.0.0.0/0, ::/0"
 export VPN_CONF
-# netd writes /run/resolv.conf: not this PC's. (NixOS has its programs
+# netd writes /run/dns/resolv.conf: not this PC's. (NixOS has its programs
 # under /run.)
 mkdir "$DATA/run"
 [ ! -e /run/current-system ] || ln -s "$(readlink -f /run/current-system)" "$DATA/run/current-system"
-# Names are asked where /run/resolv.conf says, as on the box.
+# Names are asked where /run/dns/resolv.conf says, as on the box.
 mkdir "$DATA/etc"
-ln -s /run/resolv.conf "$DATA/etc/resolv.conf"
+ln -s /run/dns/resolv.conf "$DATA/etc/resolv.conf"
 echo "hosts: files dns" > "$DATA/etc/nsswitch.conf"
 echo "127.0.0.1 localhost" > "$DATA/etc/hosts"
 mount --bind "$DATA/etc" /etc

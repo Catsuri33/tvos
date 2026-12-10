@@ -138,7 +138,11 @@ impl Resolvers {
             }
         }
         // Only what is in use counts: not a lifetime renewed.
-        let changed = link.announced.iter().map(|a| a.0).ne(before.iter().map(|a| a.0));
+        let changed = link
+            .announced
+            .iter()
+            .map(|a| a.0)
+            .ne(before.iter().map(|a| a.0));
         self.tidy();
         changed
     }
@@ -159,7 +163,8 @@ impl Resolvers {
         let mut changed = false;
         for l in &mut self.links {
             let before = l.announced.len();
-            l.announced.retain(|(_, until)| until.is_none_or(|u| u > now));
+            l.announced
+                .retain(|(_, until)| until.is_none_or(|u| u > now));
             changed |= l.announced.len() != before;
         }
         self.tidy();
@@ -209,20 +214,32 @@ impl Resolvers {
     /// One link's: typed, or the network's.
     fn of(&self, l: &Link) -> Vec<Nameserver> {
         if let Some(m) = self.manual.get(&l.name).filter(|m| !m.is_empty()) {
-            return m.iter().take(MAXNS).map(|a| Nameserver::on(*a, &l.name)).collect();
+            return m
+                .iter()
+                .take(MAXNS)
+                .map(|a| Nameserver::on(*a, &l.name))
+                .collect();
         }
         let v6: Vec<IpAddr> = l.announced.iter().map(|a| a.0.into()).collect();
         // The router's are another way to names, should the DHCP server's
         // fail: one place is kept for them.
         let room = if v6.is_empty() { MAXNS } else { MAXNS - 1 };
-        let mut all: Vec<IpAddr> = l.lease.iter().flatten().take(room).map(|&a| a.into()).collect();
+        let mut all: Vec<IpAddr> = l
+            .lease
+            .iter()
+            .flatten()
+            .take(room)
+            .map(|&a| a.into())
+            .collect();
         for a in v6 {
             if !all.contains(&a) {
                 all.push(a);
             }
         }
         all.truncate(MAXNS);
-        all.into_iter().map(|a| Nameserver::on(a, &l.name)).collect()
+        all.into_iter()
+            .map(|a| Nameserver::on(a, &l.name))
+            .collect()
     }
 
     /// The links': Ethernet's, then Wi-Fi's.
@@ -274,7 +291,11 @@ mod tests {
         r.servers().iter().map(|s| s.to_string()).collect()
     }
     fn manual(name: &str, servers: &[&str]) -> BTreeMap<String, Vec<IpAddr>> {
-        [(name.into(), servers.iter().map(|s| s.parse().unwrap()).collect())].into()
+        [(
+            name.into(),
+            servers.iter().map(|s| s.parse().unwrap()).collect(),
+        )]
+        .into()
     }
 
     #[test]
@@ -324,7 +345,13 @@ mod tests {
         let three = ["10.0.0.1", "10.0.0.2", "10.0.0.3"].map(v4).to_vec();
         r.set_lease("eth0", LinkKind::Ethernet, Some(three));
         assert_eq!(list(&r).len(), 3);
-        r.announce("eth0", LinkKind::Ethernet, &[v6("fe80::1")], 600, Instant::now());
+        r.announce(
+            "eth0",
+            LinkKind::Ethernet,
+            &[v6("fe80::1")],
+            600,
+            Instant::now(),
+        );
         assert_eq!(list(&r), ["10.0.0.1", "10.0.0.2", "fe80::1%eth0"]);
     }
 
