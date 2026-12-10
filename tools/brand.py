@@ -36,6 +36,7 @@ R = 6.5         # outer corner radius
 RI = 2.25       # inner corner radius
 M_COUNTER = 5.5 # the m's two windows
 A_WIDTH = 20.5
+A_SLIT = 2      # parts the a's bowl from its stem, so it doesn't read as an o
 T_WIDTH, T_STEM_X, ASCENDER, T_SLANT = 13, 3.75, 9, 2.5
 E_WIDTH, E_EYE = 22, 6
 GAPS = [3.6, 2.6, 0, 3.2]  # after m, a, t, t: by eye, 0 joins the t's
@@ -75,13 +76,15 @@ def glyph_m():
 
 
 def glyph_a():
+    """A bowl and a stem: the stem's corners are square, and a slit at the
+    baseline parts it from the bowl, so the a never reads as an o."""
     w = A_WIDTH
-    out = p("M", R, "0H", w - R, "A", R, R, "0 0 1", w, R, "V24H", R,
-            "A", R, R, "0 0 1 0", 24 - R, "V", R, "A", R, R, "0 0 1", R, "0Z")
-    x0, x1, y0, y1, r2 = S, w - S, H, 24 - H, R - S
+    out = p("M", R, "0H", w, "V24H", R, "A", R, R, "0 0 1 0", 24 - R, "V", R, "A", R, R, "0 0 1", R, "0Z")
+    x0, x1, y0, y1 = S, w - S, H, 24 - H
     hole = p("M", x0 + RI, y0, "A", RI, RI, "0 0 0", x0, y0 + RI, "V", y1 - RI, "A", RI, RI, "0 0 0",
-             x0 + RI, y1, "H", x1, "V", y0 + r2, "A", r2, r2, "0 0 0", x1 - r2, y0, "Z")
-    return w, out + hole
+             x0 + RI, y1, "H", x1, "V", y0, "Z")
+    slit = p("M", x1 - A_SLIT, y1, "H", x1, "V24H", x1 - A_SLIT, "Z")
+    return w, out + hole + slit
 
 
 def glyph_t():

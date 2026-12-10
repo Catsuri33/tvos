@@ -65,6 +65,7 @@ letters aren't set in a font. They are built on one grid:
 | inner corners | rounded at 2.25 units |
 | terminals | cut square, never rounded |
 | spacing | by eye, not by number: m‑a 3.6, a‑t 2.6, t‑e 3.2 |
+| the a | a bowl and a stem: the stem's corners are square and a 2-unit slit at the baseline parts it from the bowl, so the a never reads as an o |
 | the t t | one crossbar for both: the wordmark's signature |
 | the full stop | one stem square, 2.6 after the e |
 
