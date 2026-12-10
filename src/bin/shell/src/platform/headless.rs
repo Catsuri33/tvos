@@ -703,6 +703,8 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
                     dns: vec!["192.168.1.1".into()],
                     lease_secs: 86_400,
                 }),
+                ipv6_dns: vec![],
+                manual_dns: vec![],
             };
             let status = NetStatus {
                 interfaces: vec![

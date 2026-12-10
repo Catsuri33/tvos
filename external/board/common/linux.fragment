@@ -115,7 +115,7 @@ CONFIG_USB_ACM=y
 CONFIG_SERIO=y
 CONFIG_SERIO_SERPORT=y
 
-# --- network: IPv4, Ethernet (NIC drivers per board) ---
+# --- network: IPv4 and IPv6, Ethernet (NIC drivers per board) ---
 CONFIG_NET=y
 CONFIG_INET=y
 CONFIG_UNIX=y
@@ -123,7 +123,12 @@ CONFIG_PACKET=y
 CONFIG_NETDEVICES=y
 CONFIG_NET_CORE=y
 CONFIG_ETHERNET=y
-# CONFIG_IPV6 is not set
+# IPv6: the kernel configures addresses and routes from the routers'
+# advertisements (SLAAC); netd reads the DNS servers they announce
+# (decision 0051). The VPN covers IPv4 only (decision 0032).
+CONFIG_IPV6=y
+# No 6in4 tunnel (sit0): nothing uses one.
+# CONFIG_IPV6_SIT is not set
 
 # --- VPN: netd makes and configures the WireGuard interface (decision
 # 0032). It selects the crypto it needs. ---

@@ -8,8 +8,7 @@ use super::*;
 /// app's payload.
 pub const RESOLV: &str = "/run/dns/resolv.conf";
 
-pub(super) fn write_resolv(dns: &[Ipv4Addr]) {
-    let text: String = dns.iter().map(|d| format!("nameserver {d}\n")).collect();
+pub(super) fn write_resolv(text: &str) {
     let tmp = "/run/dns/resolv.conf.tmp";
     if std::fs::create_dir_all("/run/dns")
         .and_then(|_| std::fs::write(tmp, text))
@@ -43,6 +42,9 @@ pub(super) fn iface_status(
             dns: l.dns.iter().map(|d| d.to_string()).collect(),
             lease_secs: l.lease_secs,
         }),
+        // Filled in by State::set_iface.
+        ipv6_dns: Vec::new(),
+        manual_dns: Vec::new(),
     }
 }
 
@@ -96,7 +98,7 @@ impl Link<'_> {
                 .ctl
                 .set_addr(&self.name, Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED);
             let mut st = self.shared.lock().unwrap();
-            st.set_dns(&self.name, self.kind, vec![]);
+            st.set_dns(&self.name, self.kind, None);
             st.set_ntp(&self.name, self.kind, vec![]);
         }
     }
@@ -138,7 +140,7 @@ impl Link<'_> {
             self.shared
                 .lock()
                 .unwrap()
-                .set_dns(&self.name, self.kind, new.dns.clone());
+                .set_dns(&self.name, self.kind, Some(new.dns.clone()));
         }
         if old.as_ref().is_none_or(|o| o.ntp != new.ntp) {
             self.shared
@@ -182,6 +184,7 @@ impl Link<'_> {
                 if self.lease.is_some() {
                     self.drop_lease("joined another network");
                 }
+                ra::rejoined(self.shared, &self.name);
                 self.next = Instant::now();
                 if self.up {
                     self.set(LinkState::Configuring);

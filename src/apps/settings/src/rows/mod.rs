@@ -101,6 +101,8 @@ pub(super) enum RowId {
     Zone(Option<String>),
     /// On it: the time server to type.
     TimeServer,
+    /// Under a link (its interface name): its DNS servers to type.
+    Dns(String),
     /// An app in Settings > Apps (its id): opens its page.
     App(String),
     /// On an app's page: empties its cache.
@@ -525,6 +527,27 @@ impl Settings {
                     ..Default::default()
                 };
                 self.ask_text(request, TextFor::TimeServer);
+                Ok(())
+            }
+            RowId::Dns(link) => {
+                let initial = self
+                    .store
+                    .get()
+                    .dns_servers
+                    .get(&link)
+                    .map(|s| s.join(", "))
+                    .unwrap_or_default();
+                let request = TextRequest {
+                    title: "DNS servers".into(),
+                    subtitle: "One or two IPv4 or IPv6 addresses, separated by a comma".into(),
+                    initial,
+                    max_len: 100,
+                    done_label: "Save".into(),
+                    empty_hint: "Empty: Automatic".into(),
+                    layout: TextLayout::Address,
+                    ..Default::default()
+                };
+                self.ask_text(request, TextFor::Dns(link));
                 Ok(())
             }
             RowId::BtPairPage => {

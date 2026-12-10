@@ -427,6 +427,11 @@ pub struct Settings {
     /// the router's, then policy/time.toml's (decision 0035).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_server: Option<String>,
+    /// DNS servers typed for a link (its interface name: one or two IPv4 or
+    /// IPv6 addresses), used instead of the network's own; a connected
+    /// VPN's still come first (decision 0051). A link not listed: Automatic.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub dns_servers: std::collections::BTreeMap<String, Vec<String>>,
     /// Bluetooth on. Off powers the adapter down (btd tells BlueZ): devices
     /// disconnect and can't reconnect, paired devices are kept.
     pub bluetooth_enabled: bool,
@@ -488,6 +493,7 @@ impl Default for Settings {
             vpn_kill_switch: Vec::new(),
             time_zone: None,
             time_server: None,
+            dns_servers: Default::default(),
             bluetooth_enabled: true,
             bt_auto_connect_off: Vec::new(),
             bt_profiles_off: Default::default(),
@@ -897,6 +903,35 @@ pub fn parse_time_server(s: &str) -> Option<(String, u16)> {
         .then(|| (host.to_string(), port))
 }
 
+/// How many DNS servers a link can be given by hand.
+pub const MAX_DNS_SERVERS: usize = 2;
+
+/// DNS servers typed for a link: IPv4 or IPv6 addresses, separated by
+/// commas or spaces. Empty: none (Automatic). `Err`: why not, for the
+/// viewer.
+pub fn parse_dns_servers(s: &str) -> Result<Vec<std::net::IpAddr>, String> {
+    let mut out: Vec<std::net::IpAddr> = Vec::new();
+    for item in s.split([',', ' ']).filter(|i| !i.is_empty()) {
+        let ip: std::net::IpAddr = item
+            .parse()
+            .map_err(|_| format!("{item} isn't an IPv4 or IPv6 address"))?;
+        let usable = match ip {
+            std::net::IpAddr::V4(a) => !(a.is_unspecified() || a.is_broadcast() || a.is_multicast()),
+            std::net::IpAddr::V6(a) => !(a.is_unspecified() || a.is_multicast()),
+        };
+        if !usable || ip.is_loopback() {
+            return Err(format!("{item} can't be a DNS server"));
+        }
+        if !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    if out.len() > MAX_DNS_SERVERS {
+        return Err(format!("At most {MAX_DNS_SERVERS} DNS servers"));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1235,6 +1270,23 @@ mod tests {
         let s = Store::open_at(path);
         assert_eq!(s.get().hdr, HdrMode::Off);
         assert_eq!(s.get().match_frame_rate, FrameRateMatching::Always);
+    }
+
+    #[test]
+    fn dns_servers() {
+        let ok = |s: &str| {
+            parse_dns_servers(s).map(|v| v.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(ok(""), Ok(vec![]), "Automatic");
+        assert_eq!(ok("1.1.1.1"), Ok(vec!["1.1.1.1".to_string()]));
+        assert_eq!(
+            ok(" 9.9.9.9, 2606:4700:4700::1111 "),
+            Ok(vec!["9.9.9.9".to_string(), "2606:4700:4700::1111".into()])
+        );
+        assert_eq!(ok("fe80::1 fe80::1").map(|v| v.len()), Ok(1), "once");
+        for bad in ["dns.google", "1.2.3", "0.0.0.0", "127.0.0.1", "::1", "ff02::2", "1.1.1.1,8.8.8.8,9.9.9.9"] {
+            assert!(ok(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! them and Settings checks them before adding one (decision 0032).
 //!
 //! What the box can't do is left out and said in `Config::notes`: IPv6 (the
-//! kernel has none) and commands (`PostUp`...), which are never run. What
+//! tunnel carries IPv4) and commands (`PostUp`...), which are never run. What
 //! would leave a tunnel that can't work is an error. Errors are for the
 //! viewer and never quote a key.
 
@@ -366,7 +366,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
 
     let mut notes = Vec::new();
     if ipv6 {
-        notes.push("Its IPv6 addresses aren't used: TV OS has IPv4 only.".to_string());
+        notes.push("Its IPv6 addresses aren't used: the VPN carries IPv4 only.".to_string());
     }
     if addresses.len() > 1 {
         notes.push(format!("Only its first address is used: {address}."));

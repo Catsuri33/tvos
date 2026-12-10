@@ -98,5 +98,6 @@ mounts `/run/dns` read-only at the same path with the `network`
 permission, and every payload gets `/etc/resolv.conf` as a link to it at
 conversion (a payload can't bring its own). A file bind mount wouldn't do:
 netd replaces the file by renaming, which a bind mount of the old one
-would never see. Certificates are the app's own (no `/etc/ssl` from the
+would never see. Which servers the file lists (the network's, IPv6's,
+typed in Settings, a VPN's) is decision 0051. Certificates are the app's own (no `/etc/ssl` from the
 host): bundle the roots (`webpki-roots`) or a `cert.pem` in the payload.

@@ -14,17 +14,22 @@
 //! - VPN: a WireGuard tunnel over the preferred link (see vpn.rs). Its DNS
 //!   servers, if it has any, replace the link's while it works.
 //! - The clock is set from the network (see sntp.rs).
-//! - DNS servers from DHCP are written to /run/dns/resolv.conf (the read-only
-//!   root links /etc/resolv.conf there).
+//! - IPv6: the kernel configures it (SLAAC); netd reads the DNS servers
+//!   routers announce (see ra.rs).
+//! - DNS servers (typed in Settings, else DHCP's then the IPv6 router's,
+//!   see dns.rs) are written to /run/dns/resolv.conf (the read-only root
+//!   links /etc/resolv.conf there).
 //!
 //! Only with `--manage` does netd change anything. Without it (desktop
 //! development) it observes the host's interfaces read-only.
 
 mod ctl;
 mod dhcp;
+mod dns;
 mod lease;
 mod links;
 mod manage;
+mod ra;
 mod sntp;
 mod testbed;
 mod vpn;
@@ -58,16 +63,12 @@ pub struct State {
     /// The last failed Wi-Fi connection: kept here, not only in the polled
     /// status, so a poll that started before the failure can't erase it.
     wifi_error: Option<WifiError>,
-    /// DNS servers per interface from its lease; the preferred link's go
-    /// to /run/dns/resolv.conf.
-    dns: Vec<(String, LinkKind, Vec<Ipv4Addr>)>,
+    /// The DNS servers: the links', the VPN's (dns.rs).
+    dns: dns::Resolvers,
+    /// /run/dns/resolv.conf as last written.
+    resolv: Option<String>,
     /// Time servers per interface, from its lease.
     ntp: Vec<(String, LinkKind, Vec<Ipv4Addr>)>,
-    /// The VPN's DNS servers while it works: used instead.
-    vpn_dns: Vec<Ipv4Addr>,
-    /// The kill switch blocks everything: no DNS servers at all, or names
-    /// would still go out through the local network's.
-    dns_blocked: bool,
     /// Since when the VPN is connected, while it is.
     vpn_since: Option<Instant>,
 }
@@ -123,43 +124,92 @@ impl State {
         }
     }
 
-    fn set_dns(&mut self, name: &str, kind: LinkKind, servers: Vec<Ipv4Addr>) {
-        self.dns.retain(|(n, _, _)| n != name);
-        if !servers.is_empty() {
-            self.dns.push((name.to_string(), kind, servers));
-        }
-        write_resolv(&self.preferred_dns());
+    /// A link's DHCP lease, with its DNS servers, or none any more.
+    fn set_dns(&mut self, name: &str, kind: LinkKind, lease: Option<Vec<Ipv4Addr>>) {
+        self.dns.set_lease(name, kind, lease);
+        self.dns_changed();
     }
 
     /// The VPN's servers, if any; without them, whether the links' are kept
     /// from being used.
     fn set_vpn_dns(&mut self, servers: Vec<Ipv4Addr>, blocked: bool) {
-        if self.vpn_dns != servers || self.dns_blocked != blocked {
-            self.vpn_dns = servers;
-            self.dns_blocked = blocked;
-            write_resolv(&self.preferred_dns());
+        if self.dns.set_vpn(servers, blocked) {
+            self.write_resolv();
         }
     }
 
-    /// The VPN's, then Ethernet's, then Wi-Fi's.
-    fn preferred_dns(&self) -> Vec<Ipv4Addr> {
-        if !self.vpn_dns.is_empty() {
-            return self.vpn_dns.clone();
+    /// The servers typed in Settings, per link.
+    fn set_manual_dns(&mut self, manual: std::collections::BTreeMap<String, Vec<std::net::IpAddr>>) {
+        if self.dns.set_manual(manual) {
+            self.dns_changed();
         }
-        if self.dns_blocked {
-            return Vec::new();
-        }
-        self.link_dns()
     }
 
-    /// Ethernet's, then Wi-Fi's.
-    fn link_dns(&self) -> Vec<Ipv4Addr> {
-        self.dns
-            .iter()
-            .find(|d| d.1 == LinkKind::Ethernet)
-            .or_else(|| self.dns.first())
-            .map(|d| d.2.clone())
-            .unwrap_or_default()
+    /// A router announced DNS servers; whether that changes them.
+    fn announce_dns(
+        &mut self,
+        name: &str,
+        kind: LinkKind,
+        servers: &[std::net::Ipv6Addr],
+        lifetime: u32,
+        now: Instant,
+    ) -> bool {
+        let changed = self.dns.announce(name, kind, servers, lifetime, now);
+        if changed {
+            self.dns_changed();
+        }
+        changed
+    }
+
+    /// What `name`'s router announced no longer holds.
+    fn forget_announced_dns(&mut self, name: &str) {
+        if self.dns.forget_announced(name) {
+            self.dns_changed();
+        }
+    }
+
+    fn expire_dns(&mut self, now: Instant) {
+        if self.dns.expire(now) {
+            self.dns_changed();
+        }
+    }
+
+    /// Ethernet's, then Wi-Fi's, whatever the VPN.
+    fn link_dns(&self) -> Vec<dns::Nameserver> {
+        self.dns.link_servers()
+    }
+
+    fn write_resolv(&mut self) {
+        let text = dns::resolv_conf(&self.dns.servers());
+        if self.resolv.as_ref() != Some(&text) {
+            write_resolv(&text);
+            self.resolv = Some(text);
+        }
+    }
+
+    /// The servers changed: in the file, and in the links' status.
+    fn dns_changed(&mut self) {
+        self.write_resolv();
+        let mut interfaces = std::mem::take(&mut self.status.interfaces);
+        let mut changed = false;
+        for i in &mut interfaces {
+            changed |= self.dns_status(i);
+        }
+        self.status.interfaces = interfaces;
+        if changed {
+            self.notify();
+        }
+    }
+
+    /// A link's DNS servers in its status; whether they changed.
+    fn dns_status(&self, i: &mut Interface) -> bool {
+        let strings = |v: Vec<dns::Nameserver>| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let ipv6 = strings(self.dns.announced(&i.name));
+        let manual = strings(self.dns.manual(&i.name));
+        let changed = i.ipv6_dns != ipv6 || i.manual_dns != manual;
+        i.ipv6_dns = ipv6;
+        i.manual_dns = manual;
+        changed
     }
 
     fn set_vpn(&mut self, vpn: VpnStatus) {
@@ -185,7 +235,12 @@ impl State {
         }
     }
 
-    fn set_iface(&mut self, iface: Interface) {
+    fn set_iface(&mut self, mut iface: Interface) {
+        // Down: what its router announced no longer holds.
+        if !ra::has_carrier(iface.state) && self.dns.forget_announced(&iface.name) {
+            self.write_resolv();
+        }
+        self.dns_status(&mut iface);
         match self
             .status
             .interfaces
@@ -202,6 +257,7 @@ impl State {
         self.notify();
         vpn::wake();
         sntp::wake();
+        ra::wake();
     }
 
     /// A Wi-Fi connection failed: shown with the next status.
@@ -214,10 +270,14 @@ impl State {
     fn remove_iface(&mut self, name: &str) {
         let before = self.status.interfaces.len();
         self.status.interfaces.retain(|i| i.name != name);
+        if self.dns.forget_announced(name) {
+            self.write_resolv();
+        }
         if self.status.interfaces.len() != before {
             self.notify();
             vpn::wake();
             sntp::wake();
+            ra::wake();
         }
     }
 
@@ -377,6 +437,10 @@ fn main() {
         {
             let shared = shared.clone();
             std::thread::spawn(move || vpn::run(shared));
+        }
+        {
+            let shared = shared.clone();
+            std::thread::spawn(move || ra::run(shared));
         }
         {
             let shared = shared.clone();

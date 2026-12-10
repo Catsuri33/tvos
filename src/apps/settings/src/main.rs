@@ -155,6 +155,8 @@ enum TextFor {
     Vpn(vpn::Field),
     /// The time server (empty: Auto).
     TimeServer,
+    /// A link's DNS servers (empty: Automatic).
+    Dns(String),
 }
 
 /// Updates from the services, for the UI thread.
@@ -689,6 +691,22 @@ impl Settings {
                 }
                 let server = (!server.is_empty()).then_some(server);
                 if let Err(e) = self.store.update(move |s| s.time_server = server.clone()) {
+                    self.save_failed(e);
+                }
+            }
+            TextFor::Dns(link) => {
+                let servers: Vec<String> = match tvos_settings::parse_dns_servers(text.trim()) {
+                    Ok(s) => s.iter().map(|a| a.to_string()).collect(),
+                    Err(e) => return self.flash(e, 2),
+                };
+                let r = self.store.update(move |s| {
+                    if servers.is_empty() {
+                        s.dns_servers.remove(&link);
+                    } else {
+                        s.dns_servers.insert(link.clone(), servers.clone());
+                    }
+                });
+                if let Err(e) = r {
                     self.save_failed(e);
                 }
             }

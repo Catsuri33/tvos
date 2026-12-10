@@ -24,24 +24,15 @@ impl Settings {
         // A link's address, router, DNS...: under its status.
         let details = |rows: &mut Rows, iface: &Interface| {
             let Some(c) = &iface.ipv4 else { return };
-            let mut d = vec![
-                ("IP address", format!("{}/{}", c.address, c.prefix_len)),
-                ("Router", c.gateway.clone().unwrap_or_else(|| "None".into())),
-                (
-                    "DNS",
-                    if c.dns.is_empty() {
-                        "None".into()
-                    } else {
-                        c.dns.join(", ")
-                    },
-                ),
-                ("MAC address", iface.mac.clone()),
-            ];
+            rows.info("IP address", format!("{}/{}", c.address, c.prefix_len));
+            rows.info(
+                "Router",
+                c.gateway.clone().unwrap_or_else(|| "None".into()),
+            );
+            self.dns_row(rows, iface);
+            rows.info("MAC address", iface.mac.clone());
             if c.lease_secs > 0 {
-                d.push(("Lease", format!("{} min", c.lease_secs / 60)));
-            }
-            for (label, value) in d {
-                rows.info(label, value);
+                rows.info("Lease", format!("{} min", c.lease_secs / 60));
             }
         };
         let ethernet: Vec<&Interface> = net
@@ -204,5 +195,40 @@ impl Settings {
         }
         self.vpn_row(&mut rows, ui);
         rows.finish()
+    }
+
+    /// A link's DNS servers: the ones typed for it, else the network's
+    /// (its DHCP server's, then its IPv6 router's). OK types them.
+    fn dns_row(&self, rows: &mut Rows, iface: &Interface) {
+        let typed = self
+            .store
+            .get()
+            .dns_servers
+            .get(&iface.name)
+            .cloned()
+            .unwrap_or_default();
+        let network: Vec<String> = iface
+            .ipv4
+            .iter()
+            .flat_map(|c| c.dns.iter())
+            .chain(&iface.ipv6_dns)
+            .cloned()
+            .collect();
+        let shown = if typed.is_empty() { &network } else { &typed };
+        let r = rows.push(
+            RowId::Dns(iface.name.clone()),
+            "DNS",
+            if shown.is_empty() {
+                "None".into()
+            } else {
+                shown.join(", ")
+            },
+        );
+        r.description = if typed.is_empty() {
+            "Automatic: the network's own. OK to type others."
+        } else {
+            "Typed, used instead of the network's own. Empty them for Automatic."
+        }
+        .into();
     }
 }

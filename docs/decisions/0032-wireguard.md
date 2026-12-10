@@ -15,7 +15,7 @@
   with `VpnImport` and never come out: the status has the server's public
   key only, and errors never quote a key.
 - **What the box doesn't do is left out and said** before the VPN is
-  added: IPv6 (the kernel has none), and commands (`PostUp`...), which are
+  added: IPv6 addresses and routes (the tunnel carries IPv4), and commands (`PostUp`...), which are
   **never run**: a file from a USB drive must not be able to run anything.
   A file that couldn't work at all is refused with why.
 - **One at a time**, named by the `vpn_active` setting.
@@ -104,7 +104,9 @@ traffic then does get out.
 
 - **OpenVPN, Tailscale**: each is a daemon more, with its own accounts and
   files (an `.ovpn` can ask to run scripts, which must stay impossible).
-- **IPv6**, several VPNs at once, choosing which apps use it.
+- **IPv6**, several VPNs at once, choosing which apps use it. Since the
+  kernel has IPv6 (decision 0051), IPv6 traffic goes around the tunnel and
+  its kill switch, which are IPv4 routes: to be fixed (issue #80).
 - **The clock, behind the kill switch.** A server refuses a handshake dated
   before the last one it saw. The network sets the box's clock (decision
   0035), but with the kill switch on only a time server on the local network

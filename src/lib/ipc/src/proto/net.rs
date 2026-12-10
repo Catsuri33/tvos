@@ -283,4 +283,12 @@ pub struct Interface {
     pub mac: String,
     pub state: LinkState,
     pub ipv4: Option<Ipv4Config>,
+    /// DNS servers its IPv6 router announces (RFC 8106), for as long as it
+    /// says: used after the DHCP server's.
+    #[serde(default)]
+    pub ipv6_dns: Vec<String>,
+    /// The DNS servers typed for it in Settings, as netd applies them: used
+    /// instead of the network's. Empty: Automatic.
+    #[serde(default)]
+    pub manual_dns: Vec<String>,
 }

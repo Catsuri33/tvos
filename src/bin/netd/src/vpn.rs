@@ -384,8 +384,13 @@ impl<'a> DnsWindow<'a> {
             s.link_dns()
         };
         let index = wg::index(&link.iface);
+        // IPv4's: the barrier is routes, and covers IPv4 only.
         let routes = servers
             .into_iter()
+            .filter_map(|s| match s.addr {
+                std::net::IpAddr::V4(a) => Some(a),
+                std::net::IpAddr::V6(_) => None,
+            })
             .filter_map(|s| server_route(s, link, index?))
             .filter(|r| {
                 wg::add_route(r)
@@ -892,6 +897,8 @@ mod tests {
                 dns: vec![],
                 lease_secs: 0,
             }),
+            ipv6_dns: vec![],
+            manual_dns: vec![],
         }
     }
 
@@ -963,7 +970,7 @@ mod tests {
             );
             i.ipv4.as_mut().unwrap().gateway = Some("192.168.50.1".into());
             s.set_iface(i);
-            s.set_dns("box0", LinkKind::Ethernet, vec![[192, 168, 50, 1].into()]);
+            s.set_dns("box0", LinkKind::Ethernet, Some(vec![[192, 168, 50, 1].into()]));
         }
         prepare(&shared);
         let runner = shared.clone();
@@ -1006,7 +1013,7 @@ mod tests {
         assert!(after.handshake_secs < 30 && after.connected_secs < 30);
         assert!(ping("203.0.113.9"), "everything goes through (0.0.0.0/0)");
         assert!(ping("192.168.50.1"), "the local network, directly");
-        assert_eq!(resolv(), "nameserver 10.9.0.1\n");
+        assert_eq!(resolv(), "nameserver 10.9.0.1\noptions timeout:2 attempts:2\n");
         // A new name changes nothing to the tunnel; a new server makes it
         // again, and so does going back to the right one.
         let edit = |c: VpnChanges| {
@@ -1039,7 +1046,10 @@ mod tests {
         assert!(matches!(stats(&shared), NetResponse::Error { .. }));
         assert!(wg::index(IFACE).is_none());
         assert!(!ping("10.9.0.1"));
-        assert_eq!(resolv(), "nameserver 192.168.50.1\n");
+        assert_eq!(
+            resolv(),
+            "nameserver 192.168.50.1\noptions timeout:2 attempts:2\n"
+        );
         // The link goes away and comes back.
         set(Some(id.clone()));
         wait("connected again", &|v| v.state == VpnState::Connected);
@@ -1071,7 +1081,10 @@ mod tests {
                 }
         });
         assert!(ping("198.51.100.1"), "still reached directly");
-        assert_eq!(resolv(), "nameserver 192.168.50.1\n");
+        assert_eq!(
+            resolv(),
+            "nameserver 192.168.50.1\noptions timeout:2 attempts:2\n"
+        );
     }
 
     /// What leaves box0 that the kill switch should have kept in: packets
@@ -1140,7 +1153,7 @@ mod tests {
             if !up {
                 let mut s = shared.lock().unwrap();
                 s.remove_iface("box0");
-                s.set_dns("box0", LinkKind::Ethernet, vec![]);
+                s.set_dns("box0", LinkKind::Ethernet, None);
                 return;
             }
             let mut i = iface(
@@ -1151,7 +1164,7 @@ mod tests {
             );
             i.ipv4.as_mut().unwrap().gateway = Some("192.168.50.1".into());
             let mut s = shared.lock().unwrap();
-            s.set_dns("box0", LinkKind::Ethernet, vec![[192, 168, 50, 1].into()]);
+            s.set_dns("box0", LinkKind::Ethernet, Some(vec![[192, 168, 50, 1].into()]));
             s.set_iface(i);
         };
         let wait = |what: &str, secs: u64, f: &dyn Fn(&VpnStatus) -> bool| {
