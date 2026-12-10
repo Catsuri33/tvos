@@ -771,9 +771,11 @@ impl Shell {
             Some(path) => format!("file://{}", path.display()),
             None => p.url,
         };
-        if !self.start_playback(
-            url,
-            p.headers,
+        let mut skip = p.skip;
+        skip.sort_by_key(|r| r.start_ms);
+        let input = play_input(url, p.headers, p.audio, p.subtitles);
+        if !self.start_playback_input(
+            input,
             p.start_ms,
             NowPlaying {
                 title: p.title,
@@ -781,6 +783,7 @@ impl Shell {
                 about: p.about,
                 chapters: p.chapters,
                 trickplay: trickplay::sorted(p.trickplay),
+                skip,
             },
         ) {
             self.playback_ended(false, Some("The player service isn't running".into()));
@@ -1023,4 +1026,136 @@ pub(super) fn fill_picture(
     };
     let img = tvos_picture::cover_rgb(&img, tvos_picture::px(size, scale));
     Some(tvos_picture::rgb_buffer(&img))
+}
+
+/// What the player opens for an app's `Play`: its URL as a container, or,
+/// with sound or subtitles of their own, the URL as the video and each of
+/// them as a source (decision 0052). The headers go to every source: they
+/// are the same server's.
+pub(super) fn play_input(
+    url: String,
+    headers: Vec<(String, String)>,
+    audio: Vec<tvos_ipc::app::PlayAudio>,
+    subtitles: Vec<tvos_ipc::app::PlaySubtitle>,
+) -> PlayerInput {
+    if audio.is_empty() && subtitles.is_empty() {
+        return PlayerInput::container(url, headers);
+    }
+    let source = |uri: String| SourceSpec {
+        headers: headers.clone(),
+        ..SourceSpec::new(uri)
+    };
+    let name = |n: String| (!n.is_empty()).then_some(n);
+    let audio = if audio.is_empty() {
+        // Subtitles alone: the sound is the URL's own.
+        vec![AudioSpec {
+            source: source(url.clone()),
+            language: None,
+            title: None,
+            default: true,
+        }]
+    } else {
+        audio
+            .into_iter()
+            .map(|a| AudioSpec {
+                source: source(a.url),
+                language: a.language,
+                title: name(a.name),
+                default: a.default,
+            })
+            .collect()
+    };
+    PlayerInput::Custom(CustomInput {
+        title: None,
+        duration_ms: None,
+        live: false,
+        video: Some(source(url)),
+        audio,
+        subtitles: subtitles
+            .into_iter()
+            .map(|t| SubtitleSpec {
+                source: source(t.url),
+                language: t.language,
+                title: name(t.name),
+                default: t.default,
+                forced: t.forced,
+                hearing_impaired: false,
+                audio: vec![],
+            })
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod play_input_tests {
+    use super::*;
+    use tvos_ipc::app::{PlayAudio, PlaySubtitle};
+
+    #[test]
+    fn a_plain_url_is_a_container() {
+        let h = vec![("Authorization".to_string(), "t".to_string())];
+        assert_eq!(
+            play_input("https://a/v.mkv".into(), h.clone(), vec![], vec![]),
+            PlayerInput::container("https://a/v.mkv", h)
+        );
+    }
+
+    #[test]
+    fn separate_sound_and_subtitles_are_sources_of_their_own() {
+        let h = vec![("User-Agent".to_string(), "ua".to_string())];
+        let PlayerInput::Custom(c) = play_input(
+            "https://g/video".into(),
+            h.clone(),
+            vec![
+                PlayAudio {
+                    url: "https://g/en".into(),
+                    language: Some("en".into()),
+                    name: "English".into(),
+                    default: false,
+                },
+                PlayAudio {
+                    url: "https://g/fr".into(),
+                    language: Some("fr".into()),
+                    name: String::new(),
+                    default: true,
+                },
+            ],
+            vec![PlaySubtitle {
+                url: "https://g/en.vtt".into(),
+                language: Some("en".into()),
+                ..Default::default()
+            }],
+        ) else {
+            panic!("a custom input");
+        };
+        let video = c.video.unwrap();
+        assert_eq!(
+            (video.uri.as_str(), &video.headers),
+            ("https://g/video", &h)
+        );
+        assert_eq!(c.audio.len(), 2);
+        assert_eq!(c.audio[0].title.as_deref(), Some("English"));
+        assert_eq!(c.audio[1].title, None);
+        assert!(c.audio[1].default && c.audio[1].source.headers == h);
+        assert_eq!(c.subtitles[0].source.uri, "https://g/en.vtt");
+        assert!(!c.live && c.duration_ms.is_none());
+    }
+
+    #[test]
+    fn subtitles_alone_keep_the_urls_sound() {
+        let PlayerInput::Custom(c) = play_input(
+            "https://a/v.mp4".into(),
+            vec![],
+            vec![],
+            vec![PlaySubtitle {
+                url: "https://a/v.srt".into(),
+                ..Default::default()
+            }],
+        ) else {
+            panic!("a custom input");
+        };
+        assert_eq!(c.audio.len(), 1);
+        assert_eq!(c.audio[0].source.uri, "https://a/v.mp4");
+        assert!(c.audio[0].default);
+    }
 }

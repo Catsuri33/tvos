@@ -137,6 +137,35 @@ the viewer is from `PlaybackProgress` and `PlaybackEnded`. It fetches the
 title's genres, people, chapters and poster first, for About and Chapters
 (its `src/playing.rs`).
 
+## Sound and subtitles of their own; parts to skip
+
+Adaptive streaming keeps the video and each language's sound apart, and
+captions in files of their own. Give the video as `url` and the rest as
+sources: the player reads each with `headers`, offers the sound tracks
+and subtitles in Audio and Subtitles, and keeps them in sync
+([decision 0052](../decisions/0052-separate-sources-and-skips.md)).
+
+```rust
+app.play(PlayRequest {
+    url: video_only_url,
+    title,
+    audio: vec![
+        PlayAudio { url: english, language: Some("en".into()), name: "English, original".into(), default: true },
+        PlayAudio { url: french, language: Some("fr".into()), name: "French, dubbed".into(), default: false },
+    ],
+    subtitles: vec![PlaySubtitle { url: captions_vtt, language: Some("en".into()), ..Default::default() }],
+    skip: vec![SkipRange { start_ms: 61_000, end_ms: 95_500, label: "Sponsor skipped".into() }],
+    ..Default::default()
+});
+```
+
+`skip` lists parts the player passes over by itself: when playback reaches
+one it goes on from its end and shows the label. A seek into one plays it,
+so the viewer can always go back and watch. Sandboxed apps give the same in
+`org.tvos.player.v1`'s `Play` (`audio`, `subtitles`, `skip`); a system
+older than them answers `InvalidParameter`, and the app plays what it can
+without them.
+
 ## Resuming
 
 Keep `position_ms` per title in the app's local storage ([storing data](storage.md)) and give it back as

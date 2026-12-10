@@ -894,6 +894,7 @@ impl Shell {
             Update::Player(ev) => match *ev {
                 PlayerEvent::Position { position_ms } => {
                     self.player.position_ms = position_ms;
+                    self.pass_skips();
                     return self.sync_player_light();
                 }
                 PlayerEvent::Stats { stats } => {

@@ -2,6 +2,8 @@
 
 use super::*;
 
+// A message, made once and sent: `Play`'s size doesn't matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum AppRequest {
@@ -191,6 +193,63 @@ pub struct PlayRequest {
     /// the viewer seeks (decision 0030). Empty: the time alone is shown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trickplay: Vec<TrickplayImage>,
+    /// Sound tracks at URLs of their own, for a title whose `url` is the
+    /// video alone (adaptive streaming, decision 0052): `url`'s own sound,
+    /// if any, isn't played. Empty: the sound is `url`'s.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio: Vec<PlayAudio>,
+    /// Text subtitles at URLs of their own, offered with the title's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtitles: Vec<PlaySubtitle>,
+    /// Parts the player passes over by itself as playback reaches them
+    /// (decision 0052), in any order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<SkipRange>,
+}
+
+/// A sound track at a URL of its own (`PlayRequest::audio`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct PlayAudio {
+    /// `http(s)://…`, sent `PlayRequest::headers` like the video.
+    pub url: String,
+    /// ISO 639 ("en", "fra").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// What the viewer sees in Audio; the language's name without one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Plays first. None marked: the first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
+}
+
+/// Text subtitles at a URL of their own (`PlayRequest::subtitles`):
+/// WebVTT, SRT or ASS.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct PlaySubtitle {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// On from the start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
+    /// Only the foreign-language parts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forced: bool,
+}
+
+/// A part of the title the player passes over (`PlayRequest::skip`): a
+/// sponsor, an intro. Reached by playing, playback goes on from `end_ms`
+/// and the player shows `label`; a seek into it plays it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct SkipRange {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// Shown when it is passed over ("Sponsor skipped"); "Skipped" without.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
 }
 
 /// One trickplay picture: what the title shows from `start_ms` until the

@@ -95,8 +95,49 @@ fn player_content_notify_match_their_idls() {
                 picture: "/data/t.jpg".into(),
                 crop: Some(vec![0, 0, 1, 1]),
             }]),
+            audio: Some(vec![Audio {
+                url: "a".into(),
+                language: Some("en".into()),
+                name: Some("English".into()),
+                default: Some(true),
+            }]),
+            subtitles: Some(vec![Subtitle {
+                url: "s".into(),
+                language: Some("en".into()),
+                name: Some("English".into()),
+                default: Some(false),
+                forced: Some(false),
+            }]),
+            skip: Some(vec![Skip {
+                start_ms: 0,
+                end_ms: 1,
+                label: Some("Sponsor".into()),
+            }]),
         };
         check_method(&i, PLAY, &full, &Empty {});
+        assert_eq!(
+            keys(&full.audio.clone().unwrap()[0]),
+            set(i.type_fields("Audio").unwrap())
+        );
+        assert_eq!(
+            keys(&full.subtitles.clone().unwrap()[0]),
+            set(i.type_fields("Subtitle").unwrap())
+        );
+        assert_eq!(
+            keys(&full.skip.clone().unwrap()[0]),
+            set(i.type_fields("Skip").unwrap())
+        );
+        // A call without the newer fields doesn't name them: a system
+        // older than them still takes it (decision 0052).
+        let plain = serde_json::to_value(Play {
+            url: "u".into(),
+            title: "t".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        for k in ["audio", "subtitles", "skip"] {
+            assert!(plain.get(k).is_none(), "{k}");
+        }
         let a = full.about.clone().unwrap();
         assert_eq!(keys(&a), set(i.type_fields("About").unwrap()));
         assert_eq!(

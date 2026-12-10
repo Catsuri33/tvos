@@ -70,7 +70,7 @@ Each on its own socket when `min_api` names it (`"player": 1`,
 
 | Method | |
 |---|---|
-| `player.Play(url, title, subtitle, start_ms, headers, about, chapters, trickplay)` | The system player plays `url` full screen (http or https only); ignored while the app isn't on screen. `headers` (a token) are sent with each request and never logged or shown. |
+| `player.Play(url, title, subtitle, start_ms, headers, about, chapters, trickplay, audio, subtitles, skip)` | The system player plays `url` full screen (http or https only); ignored while the app isn't on screen. `headers` (a token) are sent with each request and never logged or shown. `audio`: sound tracks at URLs of their own, `url` being the video alone (adaptive streaming); `subtitles`: WebVTT, SRT or ASS at URLs of their own; `skip`: parts passed over as playback reaches them, a seek into one plays it ([decision 0052](../decisions/0052-separate-sources-and-skips.md)). A system older than these three answers `InvalidParameter` naming the first: call again without them. |
 | `player.Events()` (more) | `progress` (opened, started, paused, every 10 s), then `ended` (`finished`, or `error` for the viewer). |
 | `content.Publish(id, kind, title, items)` | A row on Home (`featured`, `continue_watching`, `up_next`, `trending`, `other`), kept until replaced, whether the app runs or not. 8 rows, 40 items each. |
 | `content.Unpublish(id)` | |

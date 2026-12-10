@@ -34,10 +34,35 @@ type Chapter (title: ?string, start_ms: int)
 # [x, y, width, height] in the picture's pixels, for sheets of tiles.
 type Trickplay (start_ms: int, picture: string, crop: ?[]int)
 
+# A sound track at a URL of its own, for a title whose url is the video
+# alone (adaptive streaming, decision 0052). language: ISO 639 ("en",
+# "fra"); name: what the viewer sees in Audio ("English, original"). The
+# first marked default, else the first, plays first.
+type Audio (url: string, language: ?string, name: ?string, default: ?bool)
+
+# Text subtitles at a URL of their own: WebVTT, SRT or ASS, read whole
+# (16 MiB at most) in the background. Off unless default or forced.
+type Subtitle (
+  url: string,
+  language: ?string,
+  name: ?string,
+  default: ?bool,
+  forced: ?bool
+)
+
+# A part of the title the player passes over by itself as playback reaches
+# it (a sponsor, an intro): it goes on from end_ms and shows label ("Sponsor
+# skipped"). Seeking into it plays it.
+type Skip (start_ms: int, end_ms: int, label: ?string)
+
 # Play url, http or https only, taking the screen; ignored while the app
-# isn't on screen. headers are sent with each request for url
-# (credentials): never logged nor shown. Events then says where it is and
-# how it ended.
+# isn't on screen. headers are sent with each request for url, and for
+# the audio and subtitle URLs (credentials): never logged nor shown.
+# With audio, url is the video alone and its own sound, if any, isn't
+# played. Events then says where it is and how it ended.
+#
+# audio, subtitles and skip are newer than the rest: a system older than
+# them answers InvalidParameter (decision 0052).
 method Play(
   url: string,
   title: string,
@@ -46,7 +71,10 @@ method Play(
   headers: ?[]Header,
   about: ?About,
   chapters: ?[]Chapter,
-  trickplay: ?[]Trickplay
+  trickplay: ?[]Trickplay,
+  audio: ?[]Audio,
+  subtitles: ?[]Subtitle,
+  skip: ?[]Skip
 ) -> ()
 
 # With "more": progress (when it opens, starts, pauses, and every 10 s

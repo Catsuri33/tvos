@@ -15,6 +15,9 @@ pub const ERROR_ALREADY_LISTENING: &str = "org.tvos.player.v1.AlreadyListening";
 pub const MAX_HEADERS: usize = 16;
 pub const MAX_CHAPTERS: usize = 512;
 pub const MAX_TRICKPLAY: usize = 8192;
+pub const MAX_AUDIO: usize = 32;
+pub const MAX_SUBTITLES: usize = 128;
+pub const MAX_SKIP: usize = 256;
 /// Distinct picture files a Play may name (poster and trickplay sheets).
 pub const MAX_PICTURE_FILES: usize = 64;
 
@@ -72,6 +75,44 @@ pub struct Trickplay {
     pub crop: Option<Vec<i64>>,
 }
 
+/// A sound track at a URL of its own (decision 0052).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Audio {
+    pub url: String,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub default: Option<bool>,
+}
+
+/// Text subtitles at a URL of their own (decision 0052).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Subtitle {
+    pub url: String,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub default: Option<bool>,
+    #[serde(default)]
+    pub forced: Option<bool>,
+}
+
+/// A part the player passes over by itself (decision 0052).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Skip {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Play {
@@ -89,6 +130,14 @@ pub struct Play {
     pub chapters: Option<Vec<Chapter>>,
     #[serde(default)]
     pub trickplay: Option<Vec<Trickplay>>,
+    // Newer than the rest (decision 0052): left out when empty, so a call
+    // without them still reaches a system older than them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Vec<Audio>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitles: Option<Vec<Subtitle>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip: Option<Vec<Skip>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

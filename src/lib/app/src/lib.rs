@@ -45,8 +45,9 @@ use tvos_ipc::app::*;
 pub use tvos_ipc::app::{
     AppInfo, AppSource, AudioEvent, Channel, ChannelKind, ChannelRef, ChannelSource, Chapter,
     ContentItem, DisplayInfo, FeaturedDetails, InputDeviceInfo, LiveChannel, LiveStream, PlayAbout,
-    PlayRequest, PlaybackProgress, PlaybackResult, PowerAction, Preferences, Programme, Rect,
-    SystemEvent, SystemRequest, TextLayout, Tone, TrickplayImage, WireMode,
+    PlayAudio, PlayRequest, PlaySubtitle, PlaybackProgress, PlaybackResult, PowerAction,
+    Preferences, Programme, Rect, SkipRange, SystemEvent, SystemRequest, TextLayout, Tone,
+    TrickplayImage, WireMode,
 };
 pub use tvos_ipc::Action;
 pub use tvos_storage::{CacheStorage, LocalStorage};

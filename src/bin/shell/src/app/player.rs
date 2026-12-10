@@ -12,6 +12,33 @@ pub(super) struct NowPlaying {
     pub(super) chapters: Vec<tvos_ipc::app::Chapter>,
     /// Its trickplay pictures, in time order: shown while seeking.
     pub(super) trickplay: Vec<tvos_ipc::app::TrickplayImage>,
+    /// What playback passes over by itself, in time order (decision 0052).
+    pub(super) skip: Vec<tvos_ipc::app::SkipRange>,
+}
+
+/// How far into a skip range playback may be heard first and still pass
+/// over it: a little over one position report (4 a second) and a stall.
+const SKIP_REACH_MS: u64 = 3000;
+/// A skip range ending sooner than this after the playhead is played out.
+const SKIP_MIN_LEFT_MS: u64 = 1000;
+
+/// The skip range playback went into between `last` and `at`, the
+/// positions it was heard at (decision 0052). Gone into by playing, not by
+/// a jump; never one about to end anyway.
+fn skip_reached(
+    ranges: &[tvos_ipc::app::SkipRange],
+    last: Option<u64>,
+    at: u64,
+) -> Option<&tvos_ipc::app::SkipRange> {
+    ranges.iter().find(|r| {
+        let entered = match last {
+            Some(l) => l < r.start_ms && at >= r.start_ms,
+            // The title opened in it, at its very start (one that starts
+            // at 0).
+            None => at >= r.start_ms,
+        };
+        entered && at - r.start_ms < SKIP_REACH_MS && at + SKIP_MIN_LEFT_MS < r.end_ms
+    })
 }
 
 /// The About panel's poster: 2:3, at its size on the stage.
@@ -57,6 +84,11 @@ pub(super) struct PlayerView {
     pub(super) title: u64,
     /// Seeking on the progress bar, and its pictures (decision 0030).
     pub(super) seeking: super::trickplay::ScrubView,
+    /// Where playback was at the last position heard, for skip ranges
+    /// (decision 0052): a range is passed over when playback goes from
+    /// before it into it. None: nothing heard since the title opened or
+    /// the viewer seeked.
+    pub(super) skip_last: Option<u64>,
     /// Live TV that can be paused: the player's last word on it.
     pub(super) timeshift: Option<Timeshift>,
 }
@@ -145,19 +177,8 @@ impl Shell {
     }
 
     /// Everything that plays goes through here: one player, one screen.
-    /// Whether it could start. `headers` go to the server `uri` is on
-    /// (credentials): never logged nor shown.
-    pub(super) fn start_playback(
-        &mut self,
-        uri: String,
-        headers: Vec<(String, String)>,
-        start_ms: u64,
-        now: NowPlaying,
-    ) -> bool {
-        self.start_playback_input(PlayerInput::container(uri, headers), start_ms, now)
-    }
-
-    /// `start_playback`, for any input (live TV's).
+    /// Whether it could start. Headers in `input` go to the server it is
+    /// on (credentials): never logged nor shown.
     pub(super) fn start_playback_input(
         &mut self,
         input: PlayerInput,
@@ -181,6 +202,7 @@ impl Shell {
         self.player.tracks = (None, None);
         self.player.state = Some(PlaybackState::Opening);
         self.player.position_ms = 0;
+        self.player.skip_last = None;
         self.player.signal = DynamicRange::Sdr;
         self.player.plane_refused = String::new();
         self.player.linger_secs = None;
@@ -206,6 +228,40 @@ impl Shell {
         }
         self.show_controls();
         true
+    }
+
+    /// Pass over the skip range playback just went into, if any (decision
+    /// 0052): on to its end, and the viewer told. Called with every
+    /// position the playback reports (4 a second).
+    pub(super) fn pass_skips(&mut self) {
+        let at = self.player.position_ms;
+        let last = self.player.skip_last.replace(at);
+        if self.live.session.is_some()
+            || self.player.seeking.scrub.is_some()
+            || self.player.state != Some(PlaybackState::Playing)
+        {
+            return;
+        }
+        let Some(now) = &self.player.now else { return };
+        let reached = skip_reached(&now.skip, last, at);
+        let Some(r) = reached.cloned() else { return };
+        let duration = self.player.info.as_ref().map_or(0, |i| i.duration_ms);
+        let to = if duration > 0 {
+            r.end_ms.min(duration)
+        } else {
+            r.end_ms
+        };
+        log::info!("player: passing over {}..{} ms", r.start_ms, to);
+        self.player.position_ms = to;
+        self.player.skip_last = Some(to);
+        self.services
+            .player(PlayerCommand::Seek { position_ms: to });
+        let label = if r.label.is_empty() {
+            "Skipped".to_string()
+        } else {
+            r.label
+        };
+        self.flash(label, 1);
     }
 
     /// The window's scale changed: the poster shown is made again for it.
@@ -278,6 +334,8 @@ impl Shell {
                 to_ms
             };
             self.player.position_ms = to;
+            // Seeking into a skip range plays it.
+            self.player.skip_last = Some(to);
             self.services
                 .player(PlayerCommand::Seek { position_ms: to });
         }
@@ -461,7 +519,10 @@ impl Shell {
                     self.sleep_timer_title_ended();
                 }
             }
-            PlayerEvent::Position { position_ms } => self.player.position_ms = position_ms,
+            PlayerEvent::Position { position_ms } => {
+                self.player.position_ms = position_ms;
+                self.pass_skips();
+            }
             PlayerEvent::Frame => {}
             PlayerEvent::Tracks { audio, subtitle } => self.player.tracks = (audio, subtitle),
             PlayerEvent::Timeshift {
@@ -628,6 +689,7 @@ impl Shell {
             about,
             chapters,
             trickplay: super::trickplay::sorted(trickplay),
+            skip: Vec::new(),
         });
         self.player.seeking.reset();
         self.player.state = Some(PlaybackState::Paused);
@@ -1149,5 +1211,59 @@ impl Shell {
             Some(b) if open && b.is_list() => self.sync_player_list(b),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod skip_tests {
+    use super::*;
+    use tvos_ipc::app::SkipRange;
+
+    fn ranges() -> Vec<SkipRange> {
+        vec![
+            SkipRange {
+                start_ms: 0,
+                end_ms: 8_000,
+                label: "Intro skipped".into(),
+            },
+            SkipRange {
+                start_ms: 60_000,
+                end_ms: 90_000,
+                label: String::new(),
+            },
+        ]
+    }
+
+    #[test]
+    fn playing_into_a_range_passes_over_it() {
+        let r = ranges();
+        assert_eq!(
+            skip_reached(&r, Some(59_800), 60_050).unwrap().end_ms,
+            90_000
+        );
+        assert!(skip_reached(&r, Some(59_000), 59_250).is_none(), "not yet");
+        // A title that starts in its first range, at 0.
+        assert_eq!(skip_reached(&r, None, 120).unwrap().end_ms, 8_000);
+    }
+
+    #[test]
+    fn a_seek_into_a_range_plays_it() {
+        let r = ranges();
+        // The seek left `last` where it landed: inside.
+        assert!(skip_reached(&r, Some(70_000), 70_250).is_none());
+        // Opened well into it (resumed there).
+        assert!(skip_reached(&r, None, 75_000).is_none());
+        // A jump over its start, from before it, isn't playing into it.
+        assert!(skip_reached(&r, Some(10_000), 65_000).is_none());
+    }
+
+    #[test]
+    fn a_range_about_to_end_plays_out() {
+        let short = vec![SkipRange {
+            start_ms: 1_000,
+            end_ms: 1_800,
+            label: String::new(),
+        }];
+        assert!(skip_reached(&short, Some(900), 1_100).is_none());
     }
 }

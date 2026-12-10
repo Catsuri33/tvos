@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use tvos_api::rpc::Fault;
 use tvos_api::{content, player};
 use tvos_ipc::app::{
-    Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, PlayAbout, PlayRequest,
-    TrickplayImage,
+    Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, PlayAbout, PlayAudio, PlayRequest,
+    PlaySubtitle, SkipRange, TrickplayImage,
 };
 
 /// The largest picture copied.
@@ -194,8 +194,9 @@ fn header_allowed(name: &str) -> bool {
 }
 
 /// A `Play` call, as the shell's player request.
-pub fn play_request(p: player::Play, pics: &mut Pictures) -> Result<PlayRequest, Fault> {
-    let url = p.url.trim();
+/// An http(s) URL the player may fetch, trimmed; else `BadUrl`.
+fn http_url(url: &str) -> Result<String, Fault> {
+    let url = url.trim();
     let scheme_ok = url.starts_with("https://") || url.starts_with("http://");
     if !scheme_ok || url.len() > 4096 || url.contains(char::is_control) || url.contains(' ') {
         return Err(Fault::new(
@@ -203,6 +204,66 @@ pub fn play_request(p: player::Play, pics: &mut Pictures) -> Result<PlayRequest,
             serde_json::json!({ "reason": "an http or https URL" }),
         ));
     }
+    Ok(url.to_string())
+}
+
+/// A language code as the player reads it ("en", "pt-BR"), or nothing.
+fn language(l: Option<String>) -> Option<String> {
+    l.filter(|l| {
+        (1..=16).contains(&l.len())
+            && l.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    })
+}
+
+pub fn play_request(p: player::Play, pics: &mut Pictures) -> Result<PlayRequest, Fault> {
+    let url = http_url(&p.url)?;
+    let url = url.as_str();
+    let audio = p.audio.unwrap_or_default();
+    if audio.len() > player::MAX_AUDIO {
+        return Err(too_much("audio", player::MAX_AUDIO));
+    }
+    let subtitles = p.subtitles.unwrap_or_default();
+    if subtitles.len() > player::MAX_SUBTITLES {
+        return Err(too_much("subtitles", player::MAX_SUBTITLES));
+    }
+    let skip = p.skip.unwrap_or_default();
+    if skip.len() > player::MAX_SKIP {
+        return Err(too_much("skip", player::MAX_SKIP));
+    }
+    let audio = audio
+        .into_iter()
+        .map(|a| {
+            Ok(PlayAudio {
+                url: http_url(&a.url)?,
+                language: language(a.language),
+                name: short(&a.name.unwrap_or_default(), 100),
+                default: a.default.unwrap_or(false),
+            })
+        })
+        .collect::<Result<Vec<_>, Fault>>()?;
+    let subtitles = subtitles
+        .into_iter()
+        .map(|t| {
+            Ok(PlaySubtitle {
+                url: http_url(&t.url)?,
+                language: language(t.language),
+                name: short(&t.name.unwrap_or_default(), 100),
+                default: t.default.unwrap_or(false),
+                forced: t.forced.unwrap_or(false),
+            })
+        })
+        .collect::<Result<Vec<_>, Fault>>()?;
+    // A range that ends where it starts, or before, passes over nothing.
+    let skip = skip
+        .into_iter()
+        .filter(|r| r.end_ms > r.start_ms)
+        .map(|r| SkipRange {
+            start_ms: non_negative(r.start_ms),
+            end_ms: non_negative(r.end_ms),
+            label: short(&r.label.unwrap_or_default(), 64),
+        })
+        .collect();
     let headers = p.headers.unwrap_or_default();
     if headers.len() > player::MAX_HEADERS {
         return Err(too_much("headers", player::MAX_HEADERS));
@@ -297,6 +358,9 @@ pub fn play_request(p: player::Play, pics: &mut Pictures) -> Result<PlayRequest,
             })
             .collect(),
         trickplay: tp,
+        audio,
+        subtitles,
+        skip,
     })
 }
 
@@ -494,6 +558,77 @@ mod tests {
         assert_eq!(
             play_request(p, &mut pics).unwrap_err().error,
             player::ERROR_BAD_PICTURE
+        );
+    }
+
+    #[test]
+    fn play_takes_separate_sound_subtitles_and_skips() {
+        let (app, out) = setup("sources");
+        let mut pics = Pictures::new(&app, &out, 8);
+        let mut p = player::Play {
+            url: "https://v.example/video".into(),
+            title: "Talk".into(),
+            audio: Some(vec![
+                player::Audio {
+                    url: " https://v.example/en ".into(),
+                    language: Some("en".into()),
+                    name: Some("English".into()),
+                    default: None,
+                },
+                player::Audio {
+                    url: "https://v.example/fr".into(),
+                    language: Some("fr; rm -rf".into()),
+                    name: None,
+                    default: Some(true),
+                },
+            ]),
+            subtitles: Some(vec![player::Subtitle {
+                url: "https://v.example/en.vtt".into(),
+                language: Some("en".into()),
+                ..Default::default()
+            }]),
+            skip: Some(vec![
+                player::Skip {
+                    start_ms: 1000,
+                    end_ms: 5000,
+                    label: Some("Sponsor skipped".into()),
+                },
+                player::Skip {
+                    start_ms: 9000,
+                    end_ms: 9000,
+                    label: None,
+                },
+            ]),
+            ..Default::default()
+        };
+        let r = play_request(p.clone(), &mut pics).unwrap();
+        assert_eq!(r.audio.len(), 2);
+        assert_eq!(r.audio[0].url, "https://v.example/en");
+        assert!(!r.audio[0].default && r.audio[1].default);
+        // A language that isn't a code is dropped, not passed on.
+        assert_eq!(r.audio[1].language, None);
+        assert_eq!(r.subtitles[0].language.as_deref(), Some("en"));
+        assert_eq!(
+            r.skip,
+            vec![SkipRange {
+                start_ms: 1000,
+                end_ms: 5000,
+                label: "Sponsor skipped".into()
+            }]
+        );
+        p.audio = Some(vec![player::Audio {
+            url: "file:///etc/shadow".into(),
+            ..Default::default()
+        }]);
+        assert_eq!(
+            play_request(p.clone(), &mut pics).unwrap_err().error,
+            player::ERROR_BAD_URL
+        );
+        p.audio = None;
+        p.skip = Some(vec![player::Skip::default(); player::MAX_SKIP + 1]);
+        assert_eq!(
+            play_request(p, &mut pics).unwrap_err().error,
+            player::ERROR_TOO_MUCH
         );
     }
 
