@@ -84,7 +84,16 @@ fn rate(
     };
     let offered: Vec<Mode> = caps.offered.iter().copied().map(mode).collect();
     let current = mode(caps.current);
-    match choose_playback_output(policy, s.match_frame_rate, &offered, current, caps.vrr, fps) {
+    let size = (info.width, info.height);
+    match choose_playback_output(
+        policy,
+        s.match_frame_rate,
+        &offered,
+        current,
+        caps.vrr,
+        fps,
+        size,
+    ) {
         PlaybackOutput::Mode(m) => plan.mode = Some(wire(m)),
         PlaybackOutput::Vrr { refresh, repeat } => plan.vrr = Some(VrrPlan { refresh, repeat }),
         PlaybackOutput::Stay => {

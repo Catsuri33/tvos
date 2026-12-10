@@ -6,7 +6,15 @@
   `film-only` read as Always.
 * Exact match first: 23.976 content gets 23.976 Hz, never 24.
 * Integer multiples are accepted if no exact match (50 Hz for 25 fps).
-* Resolution never changes for playback; only the refresh rate.
+* Resolution changes for playback only upward (issue #95,
+  `[resolution_matching]` in display-modes.toml): a video larger than the
+  UI's mode (a 2160p film with the UI at 1080p, chosen in Settings or
+  because the TV takes 2160p at 24-30 Hz only) plays at the smallest
+  `[[playback]]` resolution the TV offers that holds it, at the rate
+  matching picks there, else the UI's rate, else the highest below it.
+  Never with Off or Seamless only: those never blank the TV. Smaller
+  videos keep the UI's resolution. The UI is drawn at the new size
+  meanwhile (the shell follows any change of the screen's size).
 * Playback starts paused; the shell switches mode and only then sends Play,
   so audio is not cut while the TV resyncs.
 * After a video ends the shell stays in the playback mode for

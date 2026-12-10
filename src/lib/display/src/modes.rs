@@ -198,9 +198,43 @@ pub enum PlaybackOutput {
     Vrr { refresh: f64, repeat: u32 },
 }
 
+/// The resolution to play a `content` (width, height) video at: the
+/// current one, or (resolution matching, issue #95) the smallest
+/// `[[playback]]` resolution larger than it that holds the video and that
+/// the TV offers, else the largest of them it offers.
+pub fn playback_size(
+    policy: &DisplayPolicy,
+    offered: &[Mode],
+    current: Mode,
+    content: (u32, u32),
+) -> (u32, u32) {
+    let here = (current.width, current.height);
+    if !policy.resolution_matching.enabled
+        || (content.0 <= current.width && content.1 <= current.height)
+    {
+        return here;
+    }
+    let mut larger: Vec<(u32, u32)> = policy
+        .playback
+        .iter()
+        .map(|p| (p.width, p.height))
+        .filter(|&(w, h)| w >= current.width && h >= current.height && (w, h) != here)
+        .filter(|&(w, h)| offered.iter().any(|m| m.width == w && m.height == h))
+        .collect();
+    larger.sort_by_key(|&(w, h)| w as u64 * h as u64);
+    larger.dedup();
+    larger
+        .iter()
+        .copied()
+        .find(|&(w, h)| w >= content.0 && h >= content.1)
+        .or_else(|| larger.last().copied())
+        .unwrap_or(here)
+}
+
 /// Decide the output for a video from the setting, the policy, what the TV
 /// offers and its usable VRR range (TV declares one AND the driver reports
-/// vrr_capable), given as (min, max) Hz.
+/// vrr_capable), given as (min, max) Hz. A video larger than the current
+/// mode may also change the resolution ([`playback_size`]).
 pub fn choose_playback_output(
     policy: &DisplayPolicy,
     setting: FrameRateMatching,
@@ -208,7 +242,38 @@ pub fn choose_playback_output(
     current: Mode,
     vrr: Option<(f64, f64)>,
     content_rate: f64,
+    content_size: (u32, u32),
 ) -> PlaybackOutput {
+    // Off and Seamless only never blank the TV: no other resolution either.
+    let switches = !matches!(
+        setting,
+        FrameRateMatching::Off | FrameRateMatching::SeamlessOnly
+    );
+    let size = playback_size(policy, offered, current, content_size);
+    if switches && size != (current.width, current.height) {
+        // A larger resolution: at the rate refresh matching picks there,
+        // else at the current rate, else its highest up to the current.
+        let at = Mode::new(size.0, size.1, current.refresh);
+        let matched = choose_playback_mode(policy, setting, offered, at, content_rate);
+        let same_rate = || {
+            offered
+                .iter()
+                .find(|m| m.width == size.0 && m.height == size.1 && m.same_rate(current.refresh))
+                .copied()
+        };
+        let below = || {
+            offered
+                .iter()
+                .filter(|m| {
+                    m.width == size.0 && m.height == size.1 && m.refresh <= current.refresh + 0.01
+                })
+                .max_by(|a, b| a.refresh.total_cmp(&b.refresh))
+                .copied()
+        };
+        if let Some(m) = matched.or_else(same_rate).or_else(below) {
+            return PlaybackOutput::Mode(m);
+        }
+    }
     if setting != FrameRateMatching::SeamlessOnly {
         return choose_playback_mode(policy, setting, offered, current, content_rate)
             .map_or(PlaybackOutput::Stay, PlaybackOutput::Mode);
@@ -400,6 +465,55 @@ mod tests {
     }
 
     #[test]
+    fn a_film_larger_than_the_ui_plays_at_its_resolution() {
+        let p = policy();
+        let ui = Mode::new(1920, 1080, 60.0);
+        // 2160p (scope too) at 23.976: the TV's 2160p at the film's rate.
+        for size in [(3840, 2160), (3840, 1600)] {
+            assert_eq!(
+                choose_playback_output(
+                    &p,
+                    FrameRateMatching::Always,
+                    &tv(),
+                    ui,
+                    None,
+                    24000.0 / 1001.0,
+                    size
+                ),
+                PlaybackOutput::Mode(Mode::new(3840, 2160, 23.976))
+            );
+        }
+        // Matching Off or Seamless only: the TV never blanks, no switch.
+        for setting in [FrameRateMatching::Off, FrameRateMatching::SeamlessOnly] {
+            assert_eq!(
+                choose_playback_output(&p, setting, &tv(), ui, None, 24.0, (3840, 2160)),
+                PlaybackOutput::Stay
+            );
+        }
+        // A TV with 2160p at 24 and 30 Hz only, 50 fps content: no rate
+        // match there, so the highest up to the UI's (30 Hz).
+        let old = vec![ui, Mode::new(3840, 2160, 30.0), Mode::new(3840, 2160, 24.0)];
+        assert_eq!(
+            choose_playback_output(
+                &p,
+                FrameRateMatching::Always,
+                &old,
+                ui,
+                None,
+                50.0,
+                (3840, 2160)
+            ),
+            PlaybackOutput::Mode(Mode::new(3840, 2160, 30.0))
+        );
+        // Smaller than the UI, or the TV has nothing larger: the UI's size.
+        assert_eq!(playback_size(&p, &tv(), ui, (1280, 720)), (1920, 1080));
+        assert_eq!(playback_size(&p, &[ui], ui, (3840, 2160)), (1920, 1080));
+        let mut off = p.clone();
+        off.resolution_matching.enabled = false;
+        assert_eq!(playback_size(&off, &tv(), ui, (3840, 2160)), (1920, 1080));
+    }
+
+    #[test]
     fn film_matches_exactly_not_24() {
         let cur = Mode::new(3840, 2160, 60.0);
         let m = choose_playback_mode(
@@ -505,7 +619,8 @@ mod tests {
                 &tv(),
                 cur,
                 Some((48.0, 120.0)),
-                24.0
+                24.0,
+                (1920, 1080)
             ),
             PlaybackOutput::Vrr {
                 refresh: 48.0,
@@ -520,6 +635,7 @@ mod tests {
             cur,
             Some((48.0, 120.0)),
             film,
+            (1920, 1080),
         ) {
             PlaybackOutput::Vrr { refresh, repeat } => {
                 assert_eq!(repeat, 3);
@@ -535,7 +651,8 @@ mod tests {
                 &tv(),
                 cur,
                 Some((24.0, 60.0)),
-                25.0
+                25.0,
+                (1920, 1080)
             ),
             PlaybackOutput::Vrr { repeat: 1, .. }
         ));
@@ -547,7 +664,8 @@ mod tests {
                 &tv(),
                 cur,
                 None,
-                film
+                film,
+                (1920, 1080)
             ),
             PlaybackOutput::Stay
         );
@@ -559,7 +677,8 @@ mod tests {
                 &tv(),
                 cur,
                 Some((48.0, 120.0)),
-                30.0
+                30.0,
+                (1920, 1080)
             ),
             PlaybackOutput::Stay
         );
@@ -570,11 +689,27 @@ mod tests {
         let cur = Mode::new(1920, 1080, 60.0);
         let vrr = Some((48.0, 120.0));
         assert_eq!(
-            choose_playback_output(&policy(), FrameRateMatching::Always, &tv(), cur, vrr, 24.0),
+            choose_playback_output(
+                &policy(),
+                FrameRateMatching::Always,
+                &tv(),
+                cur,
+                vrr,
+                24.0,
+                (1920, 1080)
+            ),
             PlaybackOutput::Mode(Mode::new(1920, 1080, 24.0))
         );
         assert_eq!(
-            choose_playback_output(&policy(), FrameRateMatching::Off, &tv(), cur, vrr, 24.0),
+            choose_playback_output(
+                &policy(),
+                FrameRateMatching::Off,
+                &tv(),
+                cur,
+                vrr,
+                24.0,
+                (1920, 1080)
+            ),
             PlaybackOutput::Stay
         );
     }

@@ -64,3 +64,12 @@ linger_secs = 8
 # a VRR range (HDMI 2.1 or FreeSync) and the GPU driver reports
 # vrr_capable. Never used by the other matching settings.
 vrr = true
+
+[resolution_matching]
+# A video larger than the UI's resolution (a 2160p film while the UI runs at
+# 1080p: chosen in Settings, or the TV takes 2160p at 24-30 Hz only) switches
+# the TV to the smallest [[playback]] resolution above that holds it, at the
+# rate refresh matching picks there (else the UI's rate). Back to the UI's
+# mode after `linger_secs`, as for refresh matching. Never smaller than the
+# UI's resolution.
+enabled = true

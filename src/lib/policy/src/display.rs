@@ -41,6 +41,25 @@ pub struct DisplayPolicy {
     pub ui: Vec<ModeSpec>,
     pub playback: Vec<PlaybackModes>,
     pub refresh_matching: RefreshMatching,
+    /// Playback in a larger resolution than the UI's (issue #95).
+    #[serde(default)]
+    pub resolution_matching: ResolutionMatching,
+}
+
+/// A video larger than the UI's mode (a 2160p film, the UI at 1080p)
+/// switches the TV to a `[[playback]]` resolution that holds it, when the
+/// TV offers one; the UI is drawn at that size meanwhile. Never smaller
+/// than the UI's resolution: a 720p video plays in the UI's.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolutionMatching {
+    pub enabled: bool,
+}
+
+impl Default for ResolutionMatching {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 /// What draws the UI: the GPU (OpenGL ES; the CPU when the GPU can't), or
