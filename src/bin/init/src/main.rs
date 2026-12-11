@@ -22,6 +22,7 @@ mod kmod;
 mod logs;
 mod mounts;
 mod reset;
+mod safe;
 mod services;
 mod shutdown;
 
@@ -118,9 +119,11 @@ fn main() {
         }
     };
 
+    let mut safe_mode = None;
     if is_pid1() {
-        early_mounts(&cfg);
+        let data_mounted = early_mounts(&cfg);
         make_dirs(&cfg.dir);
+        safe_mode = safe::at_boot(data_mounted);
         if let Some(h) = &cfg.hostname {
             set_hostname(h);
         }
@@ -202,6 +205,7 @@ fn main() {
             _ => {}
         }
 
+        let mut to_safe_mode = false;
         // Reap every exited child (services and orphans re-parented to us).
         loop {
             let mut wstatus = 0;
@@ -225,7 +229,29 @@ fn main() {
                     log::warn!("{} {how}", svc.spec.name);
                     svc.restarts += 1;
                     schedule_restart(svc);
+                    // The shell (always the first) keeps stopping: safe
+                    // mode, unless this is it already (decision 0055).
+                    if svc.spec.name == cfg.service[0].name
+                        && svc.recent_failures.len() >= safe::CRASHES
+                        && safe_mode.is_none()
+                        && is_pid1()
+                    {
+                        to_safe_mode = true;
+                    }
                 }
+            }
+        }
+
+        if to_safe_mode {
+            match safe::request(SafeMode::Crashes) {
+                Ok(()) => {
+                    log::error!(
+                        "{} keeps stopping: restarting in safe mode",
+                        cfg.service[0].name
+                    );
+                    shutdown(&mut services, &cfg.mount, true);
+                }
+                Err(e) => log::error!("can't ask for safe mode: {e}"),
             }
         }
 

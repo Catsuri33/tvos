@@ -43,7 +43,10 @@ impl Shell {
     /// it is done. Called once the splash is over, when an app goes, and
     /// when settings.toml changes.
     pub(super) fn setup_check(&mut self) {
-        if self.store.get().setup_done() || !self.setup.on {
+        // Safe mode starts on default settings: not a box to set up
+        // (decision 0055).
+        let safe = matte_ipc::SafeMode::current().is_some();
+        if self.store.get().setup_done() || !self.setup.on || safe {
             if self.nav.setup {
                 log::info!("setup: done");
             }

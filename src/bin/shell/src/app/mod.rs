@@ -476,6 +476,15 @@ impl Shell {
 
     pub fn splash_done(&mut self) {
         self.nav.splash_done();
+        if let Some(m) = matte_ipc::SafeMode::current() {
+            self.toast(
+                format!(
+                    "Safe mode: {} Apps from the Store are off. Settings > System: restart normally, or reset.",
+                    m.reason()
+                ),
+                2,
+            );
+        }
         self.setup_check();
         self.sync();
     }

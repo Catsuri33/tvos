@@ -52,8 +52,14 @@ pub struct Registry {
 
 impl Registry {
     /// The apps in the policy's folders.
+    /// In safe mode (decision 0055), only the system's own.
     pub fn load(policy: &AppsPolicy) -> Self {
-        Self::scan(&policy.app_dirs(), policy)
+        let mut r = Self::scan(&policy.app_dirs(), policy);
+        if matte_ipc::SafeMode::current().is_some() {
+            r.apps.retain(Entry::system);
+            r.broken.retain(|b| b.source == AppSource::System);
+        }
+        r
     }
 
     /// The apps in `dirs` (the first holds the system's), ordered and

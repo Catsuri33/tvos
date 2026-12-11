@@ -45,7 +45,8 @@ Checks, in order:
  10. resets (decision 0054), each asked for then a power cut: Reset
      settings at the third boot (networks and VPNs gone, apps kept, setup
      again), Erase everything at the fourth (the partition formatted with
-     its label and features, setup again).
+     its label and features, setup again); then safe mode (decision 0055)
+     at the fifth, once, without setup.
 With --jellyfin "address user password [search]" (a server whose
 first film lasts 6 to 8 minutes, so that Jellyfin keeps a position 25 s in
 and hasn't marked it watched; 10.0.2.2 is the host), Jellyfin is first
@@ -1099,6 +1100,25 @@ try:
     check(wait_re(r"Filesystem features:.*\bproject\b.*\bverity\b|Filesystem features:.*\bverity\b.*\bproject\b", 5, at),
           "and the features sandboxed apps need")
     check(wait_for("req: 0", 5, at), "the request is gone with the rest")
+
+    # Fifth boot: safe mode, as Settings' Restart in safe mode asks for it
+    # (decision 0055): default settings on the run directory, once.
+    at = mark()
+    shell(qemu, "printf asked > /data/.safe-mode && sync && echo safe-asked-$((1+1))")
+    check(wait_for("safe-asked-2", 5, at), "safe mode asked for")
+    qemu.kill()
+    qemu.wait()
+    at = mark()
+    qemu = boot()
+    check(wait_for("safe mode: asked", 30, at), "the box starts in safe mode")
+    # The shell is up (its first frame) well within this; setup would
+    # have started by then on settings that are defaults.
+    time.sleep(10)
+    check("setup: starting" not in serial_text()[at:], "safe mode doesn't run setup")
+    at = mark()
+    # The request is used up: a restart from safe mode is a normal one.
+    shell(qemu, "echo mode=$(cat /run/matte/safe-mode) requests=$(ls /data/.safe-mode 2>/dev/null | wc -l)")
+    check(wait_for("mode=asked requests=0", 5, at), "safe mode said to every service, its request used up")
 finally:
     qemu.kill()
     qemu.wait()

@@ -5,6 +5,21 @@ use super::*;
 impl Settings {
     pub(crate) fn system_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
+        let safe = SafeMode::current();
+        // Safe mode (decision 0055): why, and the way out, first.
+        if let Some(m) = safe {
+            let r = rows.info("Safe mode", "On");
+            r.header = "SAFE MODE".into();
+            r.tone = tone::DANGER;
+            r.description = format!(
+                "{} Default settings, kept until the next restart; apps from the Store are off.",
+                m.reason()
+            )
+            .into();
+            let r = rows.push(RowId::Restart, "Restart normally", "");
+            r.kind = kind::ACTION;
+            r.description = "Reset, below, if safe mode comes back.".into();
+        }
         rows.info("Version", format!("Matte {}", env!("CARGO_PKG_VERSION")))
             .header = "ABOUT".into();
         rows.info("Kernel", self.kernel.as_str());
@@ -62,6 +77,12 @@ impl Settings {
         .header = "POWER".into();
         let r = rows.push(RowId::Restart, "Restart", "");
         r.kind = kind::ACTION;
+        if safe.is_none() {
+            let r = rows.push(RowId::RestartSafe, "Restart in safe mode", "");
+            r.kind = kind::ACTION;
+            r.description =
+                "Only the system's apps, on default settings, until the next restart.".into();
+        }
         let r = rows.push(RowId::Poweroff, "Power off", "");
         r.kind = kind::ACTION;
         r.tone = tone::DANGER;

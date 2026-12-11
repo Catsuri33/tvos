@@ -566,6 +566,17 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/data"))
 }
 
+/// The settings file every process reads and writes. In safe mode
+/// (decision 0055) it is a fresh one on the run directory (a tmpfs): the
+/// box starts on defaults, and what is changed there never reaches, or
+/// overwrites, the settings on the data partition.
+pub fn settings_path() -> PathBuf {
+    match matte_ipc::SafeMode::current() {
+        Some(_) => matte_ipc::run_dir().join("safe-settings.toml"),
+        None => data_dir().join("settings.toml"),
+    }
+}
+
 /// A deferred change, applied again on top of whatever is on disk when
 /// it is finally written.
 type Change = Box<dyn Fn(&mut Settings) + Send>;
@@ -653,7 +664,7 @@ impl Drop for Lock {
 impl Store {
     /// Open the default settings file.
     pub fn open() -> Self {
-        Self::open_at(data_dir().join("settings.toml"))
+        Self::open_at(settings_path())
     }
 
     pub fn open_at(path: PathBuf) -> Self {
@@ -800,7 +811,7 @@ impl Default for Reader {
 
 impl Reader {
     pub fn new() -> Self {
-        Self::at(data_dir().join("settings.toml"))
+        Self::at(settings_path())
     }
 
     pub fn at(path: PathBuf) -> Self {
@@ -815,7 +826,7 @@ impl Reader {
     /// The default settings file, watched: `on_change` runs (on a watcher
     /// thread) whenever the shell writes it.
     pub fn watched(on_change: impl Fn() + Send + 'static) -> Self {
-        Self::watched_at(data_dir().join("settings.toml"), on_change)
+        Self::watched_at(settings_path(), on_change)
     }
 
     pub fn watched_at(path: PathBuf, on_change: impl Fn() + Send + 'static) -> Self {

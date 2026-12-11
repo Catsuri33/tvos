@@ -221,6 +221,14 @@ impl Appd {
     }
 
     fn launch(self: &Arc<Self>, id: &str) -> Result<(LaunchReply, Vec<OwnedFd>), Fault> {
+        // Safe mode runs none of the Store's apps (decision 0055).
+        if let Some(m) = matte_ipc::SafeMode::current() {
+            return Err(fault(
+                ERROR_UNSUPPORTED,
+                "reason",
+                &format!("safe mode ({})", m.as_str()),
+            ));
+        }
         let launchable = {
             let mut store = self.store.lock().map_err(|_| Fault::permission_denied())?;
             let repo = store.db.apps.get(id).and_then(|a| a.repository.clone());

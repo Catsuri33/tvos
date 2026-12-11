@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn render(name: &str, script: &str) -> PathBuf {
+    render_with(name, script, &[])
+}
+
+fn render_with(name: &str, script: &str, env: &[(&str, &Path)]) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join(format!("{name}.png"));
@@ -20,6 +24,7 @@ fn render(name: &str, script: &str) -> PathBuf {
         .env("MATTE_POLICY_DIR", repo.join("policy"))
         .env("MATTE_DATA_DIR", dir.join(format!("data-{name}")))
         .env("MATTE_ZONEINFO", dir.join("zoneinfo"))
+        .envs(env.iter().copied())
         .status()
         .expect("run matte-settings");
     assert!(status.success());
@@ -132,6 +137,37 @@ fn a_time_zone_is_chosen_by_region_and_city() {
     );
     let saved = std::fs::read_to_string(dir.join("data-zone-utc/settings.toml")).unwrap();
     assert!(!saved.contains("time_zone"), "{saved}");
+}
+
+#[test]
+fn safe_mode_never_writes_the_real_settings() {
+    // Accessibility > Reduce motion (after the three subtitle rows): on.
+    let keys = "net-demo left down down down right down down down ok";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
+    render("motion", keys);
+    let normal = std::fs::read_to_string(dir.join("data-motion/settings.toml")).unwrap();
+    assert!(normal.contains("reduce_motion = true"), "{normal}");
+
+    let run = dir.join("run-safe");
+    let _ = std::fs::remove_dir_all(&run);
+    std::fs::create_dir_all(&run).unwrap();
+    let env = [
+        ("MATTE_SAFE_MODE", Path::new("crashes")),
+        ("MATTE_RUN_DIR", run.as_path()),
+    ];
+    render_with("motion-safe", keys, &env);
+    assert!(
+        !dir.join("data-motion-safe/settings.toml").exists(),
+        "the data partition's settings are left alone"
+    );
+    let safe = std::fs::read_to_string(run.join("safe-settings.toml")).unwrap();
+    assert!(safe.contains("reduce_motion = true"), "{safe}");
+
+    // System shows why, and the way out, first.
+    let system = "net-demo left down down down down down right";
+    let page = render_with("system-safe", system, &env);
+    let plain = render("system-plain", system);
+    assert_ne!(std::fs::read(page).unwrap(), std::fs::read(plain).unwrap());
 }
 
 #[test]

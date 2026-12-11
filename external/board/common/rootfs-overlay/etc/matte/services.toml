@@ -18,6 +18,8 @@ hostname = "matte"
 # filesystem as mount data.
 # A reset asked for from Settings (`/data/.reset`) is done right after this
 # mount, before anything else (decision 0054).
+# If it doesn't mount, or the shell stops three times in a minute, the box
+# starts in safe mode (decision 0055).
 [[mount]]
 source = "LABEL=data"
 target = "/data"

@@ -94,6 +94,8 @@ pub(super) enum RowId {
     BtScan,
     RestartService(String),
     Restart,
+    /// Restarts in safe mode (decision 0055).
+    RestartSafe,
     Poweroff,
     /// Opens a page of System.
     System(SystemPage),
@@ -593,6 +595,10 @@ impl Settings {
                 self.app.system(SystemRequest::PowerMenu {
                     focus: matte_app::PowerAction::Restart,
                 });
+                Ok(())
+            }
+            RowId::RestartSafe => {
+                self.init_request(InitRequest::RebootSafe);
                 Ok(())
             }
             RowId::Poweroff => {

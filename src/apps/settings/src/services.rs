@@ -63,7 +63,7 @@ pub fn start() {
         || Update::DevLost,
     );
     // The shell writes settings too (volume, audio output, the menus' mode).
-    let path = matte_settings::data_dir().join("settings.toml");
+    let path = matte_settings::settings_path();
     if let Err(e) =
         matte_watch::on_change(&path, || crate::later(|s| s.update(Update::SettingsFile)))
     {

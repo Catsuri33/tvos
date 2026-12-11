@@ -661,6 +661,7 @@ impl Settings {
         let what = match req {
             InitRequest::Restart { .. } => "restart that service",
             InitRequest::Reset { .. } => "reset",
+            InitRequest::RebootSafe => "restart in safe mode",
             _ => "do that",
         };
         self.request("init", req, move |r| match r {

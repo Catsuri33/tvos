@@ -233,7 +233,7 @@ fn watch_appd(sink: Sink) {
 }
 
 fn watch_settings(sink: Sink) {
-    let path = matte_settings::data_dir().join("settings.toml");
+    let path = matte_settings::settings_path();
     if let Err(e) = matte_watch::on_change(&path, move || sink(Update::SettingsFile)) {
         log::warn!(
             "{}: can't watch ({e}): changes made elsewhere show after a restart",
