@@ -46,6 +46,15 @@ needs nothing new).
   (h264_v4l2m2m)" in the information panel) and exports its buffers with
   the DRM-PRIME code the request API's frames use. No device of ours:
   FFmpeg opens the V4L2 device and its own DRM context.
+- **VCHIQ's bus registered before its drivers** (a kernel patch,
+  `external/patches/rpi/linux/0001-*`). Built in, as every Matte kernel
+  driver is, `bcm2835-codec` (in `drivers/staging/`, linked first)
+  registered at the same initcall level as the VCHIQ core that creates
+  its bus (in `drivers/platform/raspberrypi/`), before it: "unable to
+  register with bus_type 'vchiq-bus'", no `/dev/video10`, and every title
+  on the CPU (found on a Pi 3). VCHIQ now registers at `subsys_initcall`.
+  Raspberry Pi's own configuration builds these as modules, which load in
+  order. The Pi 4 has the same drivers built in and gets the same patch.
 - **GPU composition on OpenGL ES 2** (`matte_gl::compose`). It needed
   ES 3, so on vc4 video the planes refused, and the UI plane over video,
   went through the CPU (read back). The same shaders now also run as
