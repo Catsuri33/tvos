@@ -636,8 +636,9 @@ impl Settings {
                 self.clear_armed = self.app_sub_page();
                 Ok(())
             }
+            // The shell's dialog, over everything: the viewer confirms there.
             RowId::Reset(level) => {
-                self.reset_armed = Some(level);
+                self.app.system(SystemRequest::ConfirmReset { level });
                 Ok(())
             }
         };

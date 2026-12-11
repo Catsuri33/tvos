@@ -114,21 +114,6 @@ fn backup_warns_when_secrets_go_unencrypted() {
 }
 
 #[test]
-fn a_reset_takes_a_second_ok() {
-    // System's last row opens Reset; its first row is Reset settings.
-    let keys = format!(
-        "net-demo left down down down down down right{} ok",
-        " down".repeat(20)
-    );
-    let page = render("reset", &keys);
-    let armed = render("reset-armed", &format!("{keys} ok"));
-    let disarmed = render("reset-disarmed", &format!("{keys} ok down up"));
-    let shot = |p: &PathBuf| std::fs::read(p).unwrap();
-    assert_ne!(shot(&page), shot(&armed), "the first OK asks for another");
-    assert_eq!(shot(&page), shot(&disarmed), "any other key disarms it");
-}
-
-#[test]
 fn safe_mode_never_writes_the_real_settings() {
     // Accessibility > Reduce motion (after the three subtitle rows): on.
     let keys = "net-demo left down down down right down down down ok";

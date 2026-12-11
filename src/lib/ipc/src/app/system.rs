@@ -22,6 +22,10 @@ pub enum SystemRequest {
     /// Open the power menu (Sleep, Restart, Power off) with `focus`
     /// focused: the viewer confirms there.
     PowerMenu { focus: PowerAction },
+    /// Ask the viewer to confirm a reset (decision 0054), in a dialog over
+    /// everything, Cancel focused first. Confirmed, the shell has init do
+    /// it: the box restarts.
+    ConfirmReset { level: crate::ResetLevel },
     /// An app was installed into, updated in, or removed from the
     /// installed apps' folder (the App Store, which leaves running apps
     /// alone): read the folders again. Home, All apps and the `Apps` news

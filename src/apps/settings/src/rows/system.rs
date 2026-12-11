@@ -97,7 +97,8 @@ impl Settings {
         rows.finish()
     }
 
-    /// System > Reset (decision 0054): each asks for a second OK.
+    /// System > Reset (decision 0054): each opens the shell's dialog to
+    /// confirm it.
     pub(super) fn reset_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
         for (level, title, what) in [
@@ -112,12 +113,7 @@ impl Settings {
                 "Apps, their data, settings and networks: the box restarts as it was out of the box.",
             ),
         ] {
-            let armed = self.reset_armed == Some(level);
-            let r = rows.push(
-                RowId::Reset(level),
-                if armed { "Press OK again to reset" } else { title },
-                "",
-            );
+            let r = rows.push(RowId::Reset(level), title, "");
             r.kind = kind::ACTION;
             r.tone = tone::DANGER;
             r.description = what.into();

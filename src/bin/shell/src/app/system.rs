@@ -757,6 +757,7 @@ impl Shell {
                     },
                 });
             }
+            SystemRequest::ConfirmReset { level } => self.nav.open_reset_dialog(level),
             SystemRequest::ReloadApps => self.apps_reload(),
             SystemRequest::OpenApp { id } => self.launch(&id, None),
             SystemRequest::Watch { channel, zap } => {

@@ -1,8 +1,9 @@
 # 0054: Reset, from Settings, done by init at the next boot
 
-**Decision.** System > Reset offers two rows, each asking for a second
-OK right after the first (any other key disarms it, as Clear local
-storage does):
+**Decision.** System > Reset offers two rows. Each opens the shell's
+dialog over everything, as the power menu does: "Reset settings?" or
+"Erase everything?", what goes, then Cancel, focused first so that an OK
+pressed by mistake erases nothing, and the reset, in red. Back cancels.
 
 - **Reset settings** removes the settings (`settings.toml` and its
   `.lock` and `.bad` files), Wi-Fi networks (`/data/iwd`), VPNs
@@ -14,7 +15,9 @@ storage does):
   the image's post-image scripts make it. The box restarts as it was out
   of the box.
 
-**How.** Settings sends `InitRequest::Reset { level }`. init writes
+**How.** Settings asks the shell for the dialog
+(`SystemRequest::ConfirmReset`); confirmed, the shell sends
+`InitRequest::Reset { level }`. init writes
 `/data/.reset` (the level, written atomically and synced) and restarts.
 At the next boot, init reads it right after mounting the data partition
 and before it binds `/data/apps`, makes the state folders or starts any

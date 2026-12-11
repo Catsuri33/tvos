@@ -118,6 +118,9 @@ pub enum DialogKind {
     /// The sleep timer's last minute (decision 0049): Keep watching or
     /// Sleep now; it sleeps on its own at zero.
     SleepSoon,
+    /// Reset settings or Erase everything, asked for in Settings
+    /// (decision 0054): Cancel, then the reset.
+    Reset(matte_ipc::ResetLevel),
 }
 
 /// What was picked in an app tile's options.
@@ -137,6 +140,11 @@ pub const CONFIRM_REVERT: usize = 1;
 /// The sleep timer's dialog buttons: keeping on, the safe choice, first.
 pub const SLEEP_KEEP: usize = 0;
 pub const SLEEP_NOW: usize = 1;
+
+/// The reset dialog's buttons: Cancel first, so an OK pressed by mistake
+/// erases nothing.
+pub const RESET_CANCEL: usize = 0;
+pub const RESET_CONFIRM: usize = 1;
 
 /// Power dialog buttons, safe choice first.
 pub const POWER_SLEEP: usize = 0;
@@ -251,6 +259,8 @@ pub enum Effect {
     Sleep,
     Restart,
     Poweroff,
+    /// The reset dialog was confirmed (decision 0054).
+    Reset(matte_ipc::ResetLevel),
     /// The power button: sleep, power off or the power menu, as set.
     PowerButton,
     /// Show the player controls overlay.
@@ -513,6 +523,16 @@ impl Nav {
         self.dialog = Some(Dialog {
             kind: DialogKind::SleepSoon,
             focus: SLEEP_KEEP,
+        });
+    }
+
+    /// "Reset settings?" or "Erase everything?", focus on Cancel. Over
+    /// whatever is on screen; quick settings close.
+    pub fn open_reset_dialog(&mut self, level: matte_ipc::ResetLevel) {
+        self.quick_open = false;
+        self.dialog = Some(Dialog {
+            kind: DialogKind::Reset(level),
+            focus: RESET_CANCEL,
         });
     }
 

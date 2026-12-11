@@ -38,7 +38,7 @@ impl Nav {
     pub(super) fn handle_dialog(&mut self, mut d: Dialog, action: Action) -> Vec<Effect> {
         let len = match d.kind {
             DialogKind::Power => POWER_COUNT,
-            DialogKind::ConfirmMode | DialogKind::SleepSoon => 2,
+            DialogKind::ConfirmMode | DialogKind::SleepSoon | DialogKind::Reset(_) => 2,
             DialogKind::AppOptions {
                 from_home: true, ..
             } => 3,
@@ -73,6 +73,13 @@ impl Nav {
             Action::Ok if d.kind == DialogKind::SleepSoon => {
                 self.dialog = None;
                 vec![Effect::SleepSoon(d.focus == SLEEP_NOW)]
+            }
+            Action::Ok if matches!(d.kind, DialogKind::Reset(_)) => {
+                self.dialog = None;
+                match (d.kind, d.focus) {
+                    (DialogKind::Reset(level), RESET_CONFIRM) => vec![Effect::Reset(level)],
+                    _ => vec![Effect::Moved],
+                }
             }
             Action::Ok if matches!(d.kind, DialogKind::AppOptions { .. }) => {
                 self.dialog = None;

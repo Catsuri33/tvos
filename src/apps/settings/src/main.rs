@@ -236,9 +236,6 @@ pub struct Settings {
     /// Clear local storage was pressed once on this app's page: the next
     /// OK on it clears. Any other key disarms it.
     clear_armed: Option<String>,
-    /// A reset was pressed once: the next OK on the same row does it.
-    /// Any other key disarms it.
-    reset_armed: Option<ResetLevel>,
     /// System > Backup's state.
     backup: backup::BackupUi,
     /// Apps' icons, by file and size in physical pixels (`None`: being
@@ -395,7 +392,6 @@ fn main() {
         app_usage: None,
         app_appd: None,
         clear_armed: None,
-        reset_armed: None,
         backup: Default::default(),
         app_icons: Default::default(),
         choice: None,
@@ -532,7 +528,6 @@ impl Settings {
         let c = self.counts();
         // Clear local storage asks for a second OK, right after the first.
         let armed = self.clear_armed.take();
-        let reset_armed = self.reset_armed.take();
         for e in self.nav.handle(action, &c) {
             match e {
                 nav::Effect::Moved => {}
@@ -542,13 +537,6 @@ impl Settings {
                         && armed == self.app_sub_page() =>
                 {
                     self.clear_app(app_page::Clear::Local)
-                }
-                nav::Effect::ActivateSetting { row }
-                    if reset_armed.is_some()
-                        && self.rows.get(row) == reset_armed.map(RowId::Reset).as_ref() =>
-                {
-                    let level = reset_armed.expect("armed");
-                    self.init_request(InitRequest::Reset { level })
                 }
                 nav::Effect::ActivateSetting { row } => self.activate_row(row),
                 nav::Effect::CloseSubPage if self.nav.settings_cat == CAT_NETWORK => {

@@ -715,6 +715,9 @@ impl Shell {
                 self.flush_settings();
                 self.init_request(InitRequest::Poweroff)
             }
+            // Not flushed: the settings are about to go, or the box to be
+            // erased.
+            Effect::Reset(level) => self.init_request(InitRequest::Reset { level }),
             Effect::Volume(d) => self.volume_key(d),
             Effect::Mute => self.mute_key(),
             Effect::KeyPress(r, c) => {
@@ -763,6 +766,16 @@ impl Shell {
                     self.sleep_timer_seconds_left()
                 ),
                 vec![opt("Keep watching".into(), false), opt("Sleep now".into(), false)],
+            ),
+            DialogKind::Reset(ResetLevel::Settings) => (
+                "Reset settings?".into(),
+                "Settings, Wi-Fi networks, VPNs and Bluetooth pairings go. Apps and their data stay. The box restarts into setup.".into(),
+                vec![opt("Cancel".into(), false), opt("Reset settings".into(), true)],
+            ),
+            DialogKind::Reset(ResetLevel::All) => (
+                "Erase everything?".into(),
+                "Apps, their data, settings and networks: everything on the box goes. It restarts as it was out of the box.".into(),
+                vec![opt("Cancel".into(), false), opt("Erase everything".into(), true)],
             ),
         }
     }

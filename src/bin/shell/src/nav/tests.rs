@@ -819,3 +819,29 @@ fn setup_keeps_home_and_quick_settings_away() {
     n.setup = false;
     assert_eq!(n.handle(Action::Home, &c), vec![Effect::WentHome]);
 }
+
+#[test]
+fn a_reset_is_confirmed_in_a_dialog_cancel_first() {
+    use matte_ipc::ResetLevel;
+    let c = counts();
+    let mut n = booted();
+    n.quick_open = true;
+    n.open_reset_dialog(ResetLevel::All);
+    assert!(!n.quick_open, "over everything");
+    // OK at once: Cancel, nothing erased.
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Moved]);
+    assert!(n.dialog.is_none());
+    // Back: nothing either.
+    n.open_reset_dialog(ResetLevel::All);
+    n.handle(Action::Down, &c);
+    assert_eq!(n.handle(Action::Back, &c), vec![Effect::Moved]);
+    assert!(n.dialog.is_none());
+    // Down to it, OK: the reset.
+    n.open_reset_dialog(ResetLevel::Settings);
+    n.handle(Action::Down, &c);
+    assert_eq!(
+        n.handle(Action::Ok, &c),
+        vec![Effect::Reset(ResetLevel::Settings)]
+    );
+    assert!(n.dialog.is_none());
+}
