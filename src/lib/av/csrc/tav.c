@@ -341,12 +341,21 @@ int tav_m2m_takes(const struct tav_m2m *m2m, int n, const char *codec, int width
 static int open_m2m(struct tav *t, AVStream *st, const struct tav_open_opts *o, AVCodecContext **out) {
     const AVCodecParameters *p = st->codecpar;
     const char *fmt = p->format != AV_PIX_FMT_NONE ? av_get_pix_fmt_name(p->format) : NULL;
-    if (!o || !o->n_m2m ||
-        !tav_m2m_takes(o->m2m, o->n_m2m, avcodec_get_name(p->codec_id), p->width, p->height, fmt ? fmt : ""))
+    const char *name = avcodec_get_name(p->codec_id);
+    /* Every way this falls back to the other decoders is logged: the
+     * information panel only shows which decoder won. */
+    if (!o || !o->n_m2m)
+        return AVERROR(ENOTSUP); /* no board's list: most boards */
+    if (!tav_m2m_takes(o->m2m, o->n_m2m, name, p->width, p->height, fmt ? fmt : "")) {
+        av_log(NULL, AV_LOG_INFO, "tav: V4L2 M2M: not for %s %dx%d %s (video-decoders.toml)\n",
+               name, p->width, p->height, fmt ? fmt : "(format unknown)");
         return AVERROR(ENOTSUP);
+    }
     const AVCodec *codec = m2m_decoder(p->codec_id);
-    if (!codec)
+    if (!codec) {
+        av_log(NULL, AV_LOG_WARNING, "tav: V4L2 M2M: FFmpeg has no %s_v4l2m2m decoder (built without it?)\n", name);
         return AVERROR_DECODER_NOT_FOUND;
+    }
     AVCodecContext *c = avcodec_alloc_context3(codec);
     if (!c)
         return AVERROR(ENOMEM);
@@ -370,9 +379,12 @@ static int open_m2m(struct tav *t, AVStream *st, const struct tav_open_opts *o, 
     av_dict_free(&opts);
     if (r < 0)
         goto fail;
+    av_log(NULL, AV_LOG_INFO, "tav: V4L2 M2M: %s %dx%d on %s\n", name, p->width, p->height, codec->name);
     *out = c;
     return 0;
 fail:
+    av_log(NULL, AV_LOG_WARNING, "tav: V4L2 M2M: %s didn't open (%s); the other decoders take %s\n",
+           codec->name, av_err2str(r), name);
     av_dict_free(&opts);
     avcodec_free_context(&c);
     t->be = NULL;

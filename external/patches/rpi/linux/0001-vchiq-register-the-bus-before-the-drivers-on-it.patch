@@ -1,0 +1,28 @@
+From: Matte <matte@localhost>
+Subject: [PATCH] vchiq: register the bus before the drivers on it
+
+The VCHIQ core registers its bus (vchiq-bus) at module_init, the level the
+drivers on that bus register at too. Built in, drivers/staging/ links
+before drivers/platform/, so bcm2835-codec and bcm2835-audio register
+first and fail:
+
+  Driver 'bcm2835-codec' was unable to register with bus_type 'vchiq-bus'
+  because the bus was not initialized.
+
+and there is no /dev/video10 (Matte builds no modules; Raspberry Pi's own
+configuration builds these as modules, loaded after vchiq). Register the
+bus and the platform driver at subsys_initcall instead: before every
+device driver, and still module_init in a modular build. vchiq_probe
+defers until the firmware driver is there, as before.
+
+--- a/drivers/platform/raspberrypi/vchiq-interface/vchiq_arm.c
++++ b/drivers/platform/raspberrypi/vchiq-interface/vchiq_arm.c
+@@ -1531,7 +1531,7 @@
+ 
+ 	return ret;
+ }
+-module_init(vchiq_driver_init);
++subsys_initcall(vchiq_driver_init);
+ 
+ static void __exit vchiq_driver_exit(void)
+ {

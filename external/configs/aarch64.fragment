@@ -17,7 +17,9 @@ BR2_LINUX_KERNEL_IMAGE=y
 # gives it by reading sysfs, with no udev daemon (decision 0006). The
 # stateful V4L2 M2M decoders too (the Pi 3's H.264, decision 0053), with
 # the same patches' DRM-PRIME output; FFmpeg would detect them, they are
-# asked for so that a build without them fails.
+# asked for so that a build without them fails. The same directory holds
+# a kernel patch (linux/): VCHIQ's bus up before the firmware's decoder
+# registers on it (decision 0053).
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_MATTE_PATH)/patches/rpi"
 BR2_PACKAGE_LIBDRM=y
 BR2_PACKAGE_LIBUDEV_ZERO=y
