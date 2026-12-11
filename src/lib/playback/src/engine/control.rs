@@ -73,16 +73,27 @@ pub struct Playback {
 /// be read leaves them to the GPU's decoders and the CPU.
 fn use_m2m_decoders() {
     match matte_policy::VideoDecoderPolicy::load() {
-        Ok(p) => matte_av::set_m2m_codecs(
-            p.v4l2_m2m
-                .into_iter()
-                .map(|d| matte_av::M2mCodec {
-                    codec: d.codec,
-                    max_width: d.max_width,
-                    max_height: d.max_height,
-                })
-                .collect(),
-        ),
+        Ok(p) if p.v4l2_m2m.is_empty() => {}
+        Ok(p) => {
+            log::info!(
+                "video decoders: V4L2 M2M first for {}",
+                p.v4l2_m2m
+                    .iter()
+                    .map(|d| format!("{} (up to {}x{})", d.codec, d.max_width, d.max_height))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            matte_av::set_m2m_codecs(
+                p.v4l2_m2m
+                    .into_iter()
+                    .map(|d| matte_av::M2mCodec {
+                        codec: d.codec,
+                        max_width: d.max_width,
+                        max_height: d.max_height,
+                    })
+                    .collect(),
+            );
+        }
         Err(e) => log::warn!("video decoders: {e}; the GPU's and the CPU's only"),
     }
 }
