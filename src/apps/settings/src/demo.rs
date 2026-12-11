@@ -474,6 +474,39 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         s.update(Update::Net(Some(net)));
     } else if step == "vpn-stats" {
         s.vpn_demo_stats();
+    } else if step == "drive-demo" {
+        // A USB drive (in the data directory) holding a backup of
+        // made-up settings and networks (decision 0056).
+        let data = matte_settings::data_dir();
+        let (from, drive) = (data.join("demo-box"), data.join("demo-drive"));
+        let _ = std::fs::create_dir_all(from.join("iwd"));
+        let _ = std::fs::create_dir_all(&drive);
+        let _ = std::fs::write(from.join("settings.toml"), "reduce_motion = true\n");
+        let _ = std::fs::write(from.join("iwd/Home.psk"), "[Security]\nPassphrase=x\n");
+        let name = crate::backup::file_name(1_796_997_900);
+        if let Ok(mut f) = std::fs::File::create(drive.join(name)) {
+            let all = matte_backup::Category::ALL;
+            let _ = matte_backup::export(&from, &all, None, 1_796_997_900, &mut f);
+        }
+        s.update(Update::Volumes(vec![matte_ipc::Volume {
+            id: "sda1".into(),
+            label: Some("MOVIES".into()),
+            fstype: "vfat".into(),
+            format: "FAT32".into(),
+            size_bytes: 16_000_000_000,
+            state: matte_ipc::VolumeState::Mounted {
+                path: drive.to_string_lossy().into_owned(),
+                read_only: true,
+                free_bytes: 12_000_000_000,
+            },
+            optical: false,
+        }]));
+    } else if step == "backup-open-demo" {
+        // After drive-demo: its backup, opened.
+        let path = matte_settings::data_dir()
+            .join("demo-drive")
+            .join(crate::backup::file_name(1_796_997_900));
+        s.open_backup_now(&path);
     } else if let Some(path) = step.strip_prefix("vpn-file:") {
         // A configuration read from a drive.
         let text = std::fs::read_to_string(path).expect("vpn-file");

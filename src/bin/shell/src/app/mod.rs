@@ -474,6 +474,11 @@ impl Shell {
         self.setup_check();
     }
 
+    /// The dialog that confirms a reset (decision 0054), over everything.
+    pub fn confirm_reset(&mut self, level: ResetLevel) {
+        self.nav.open_reset_dialog(level);
+    }
+
     pub fn splash_done(&mut self) {
         self.nav.splash_done();
         if let Some(m) = matte_ipc::SafeMode::current() {

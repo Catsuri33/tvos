@@ -786,6 +786,14 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
                 s.sync();
             });
             advance(400);
+        } else if let Some(level) = step.strip_prefix("reset-dialog:") {
+            // reset-dialog:settings or reset-dialog:all: as Settings asks.
+            let level = matte_ipc::ResetLevel::parse(level).expect("settings or all");
+            with_shell(|s| {
+                s.confirm_reset(level);
+                s.sync();
+            });
+            advance(400);
         } else if let Some(text) = step.strip_prefix("toast:") {
             with_shell(|s| {
                 s.toast(text.replace('_', " "), 1);

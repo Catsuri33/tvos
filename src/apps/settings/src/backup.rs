@@ -349,24 +349,35 @@ impl Settings {
             let r = matte_backup::open(&path, passphrase.as_deref());
             later(move |s| {
                 s.backup.busy = false;
-                let backup = match r {
-                    Ok(b) => b,
-                    Err(e) => return s.flash(format!("Can't open it: {e}"), 2),
-                };
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let restore = backup.manifest.categories.clone();
-                log::info!("backup: {name} opened ({restore:?})");
-                s.backup.open = Some(Opened {
-                    name,
-                    backup,
-                    restore,
-                });
-                s.open_system_page(SystemPage::Restore);
+                s.backup_opened(&path, r);
             });
         });
+    }
+
+    /// `open_backup` without a thread, an unencrypted one (headless
+    /// screenshots).
+    pub(crate) fn open_backup_now(&mut self, path: &std::path::Path) {
+        let r = matte_backup::open(path, None);
+        self.backup_opened(path, r);
+    }
+
+    fn backup_opened(&mut self, path: &std::path::Path, r: Result<Backup, matte_backup::Error>) {
+        let backup = match r {
+            Ok(b) => b,
+            Err(e) => return self.flash(format!("Can't open it: {e}"), 2),
+        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let restore = backup.manifest.categories.clone();
+        log::info!("backup: {name} opened ({restore:?})");
+        self.backup.open = Some(Opened {
+            name,
+            backup,
+            restore,
+        });
+        self.open_system_page(SystemPage::Restore);
     }
 
     fn restore_now(&mut self) {
