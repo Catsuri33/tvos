@@ -29,6 +29,8 @@ pub(super) enum RowId {
     /// Opens the Choice screen for this setting.
     Choice(ChoiceKind),
     ReduceMotion,
+    /// Settings > Sound > Night mode (decision 0057).
+    NightMode,
     ShowUiFps,
     ShowSystemStats,
     /// The Wi-Fi switch.
@@ -444,6 +446,7 @@ impl Settings {
             RowId::ReduceMotion => self
                 .store
                 .update(move |s| s.reduce_motion = !s.reduce_motion),
+            RowId::NightMode => self.store.update(|s| s.night_mode = !s.night_mode),
             RowId::ShowUiFps => self.store.update(|s| s.show_ui_fps = !s.show_ui_fps),
             RowId::ShowSystemStats => self
                 .store

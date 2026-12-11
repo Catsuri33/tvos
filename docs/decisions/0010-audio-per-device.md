@@ -38,6 +38,9 @@ Plug the headset in and its settings apply; unplug it and the TV's are
 back. Devices are remembered while unplugged (listed as "Not connected",
 still editable) until "Forget this device".
 
+One exception: Night mode (decision 0057) is for the box, not a device,
+since it is a way of listening that changes with the hour.
+
 **Disabled devices.** A device the user doesn't want (a laptop's own
 jack) can be disabled on its page ("Disable this device", above Forget;
 `disabled`): audiod never makes it the active output, Auto or chosen (with

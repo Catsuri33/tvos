@@ -207,6 +207,10 @@ fn tick_loop(inner: Arc<Inner>) {
             std::time::Instant::now(),
         );
         s.sh.set_volume(volume);
+        let night = settings.get().night_mode;
+        if s.sh.night.swap(night, Ordering::Relaxed) != night {
+            log::info!("sound: night mode {}", if night { "on" } else { "off" });
+        }
         if tick.is_multiple_of(4) {
             let t = tone_mapping(settings.get().tone_mapping) as u8;
             if s.sh.tone_mapping.swap(t, Ordering::Relaxed) != t {

@@ -42,6 +42,8 @@ pub(super) fn audio_loop(sh: Arc<Shared>) {
     let mut was_playing = false;
     // The gain the last chunk ended at: a change ramps over the next one.
     let mut gain = sh.gain();
+    // Night mode's compressor, while it is on (decision 0057).
+    let mut night: Option<super::listening::Night> = None;
     // Sound written to the device lately (oldest first) and how long it
     // plays: a pause takes back what the device hadn't played yet...
     let mut written: VecDeque<Chunk> = VecDeque::new();
@@ -97,6 +99,7 @@ pub(super) fn audio_loop(sh: Arc<Shared>) {
         let g = sh.generation.load(Ordering::Acquire);
         if g != gen {
             gen = g;
+            night = None;
             if let Some((_, _, p)) = &mut pcm {
                 p.drop_buffered();
             }
@@ -186,6 +189,17 @@ pub(super) fn audio_loop(sh: Arc<Shared>) {
             continue; // no device: the system clock runs, samples are dropped
         };
         if f.passthrough.is_none() && !replayed {
+            // Night mode, before the volume: its state follows the stream
+            // (made again at another rate, dropped when off).
+            if sh.night.load(Ordering::Relaxed) {
+                let n = night.get_or_insert_with(|| super::listening::Night::new(f.rate));
+                if n.rate() != f.rate {
+                    *n = super::listening::Night::new(f.rate);
+                }
+                n.process(&mut samples, f.bits, f.channels as usize);
+            } else {
+                night = None;
+            }
             let to = sh.gain();
             scale(&mut samples, f.bits, f.channels as usize, gain, to);
             gain = to;

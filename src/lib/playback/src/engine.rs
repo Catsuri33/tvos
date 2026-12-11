@@ -26,6 +26,7 @@
 mod control;
 mod decode;
 mod pipeline;
+mod listening;
 mod session;
 mod sound;
 #[cfg(test)]
@@ -183,6 +184,9 @@ struct Shared {
     /// The factor PCM samples are scaled by (an f32's bits): the output's
     /// volume, 1.0 when the receiver or TV has the volume.
     gain: AtomicU32,
+    /// Night mode (Settings > Sound, Quick settings; decision 0057): on
+    /// the PCM decoded here, before `gain`. Followed while playing.
+    night: AtomicBool,
     has_video: bool,
     /// A live stream (decision 0034): it starts at its first picture.
     live: bool,

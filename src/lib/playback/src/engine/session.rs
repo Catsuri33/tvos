@@ -516,6 +516,7 @@ impl Session {
             pcm_rates,
             volume_policy,
             gain: AtomicU32::new(gain.to_bits()),
+            night: AtomicBool::new(settings.night_mode),
             output: Mutex::new(sink.clone()),
             has_video: i.video.is_some(),
             live,
@@ -841,7 +842,15 @@ impl Session {
                     bitrate_kbps: kbps(d.audio_bitrate),
                     output_channels: self.sh.fmt().channels,
                     output_rate: self.sh.fmt().rate,
-                    output_format: self.sh.fmt().label(),
+                    // Night mode where it applies: sound decoded here.
+                    output_format: {
+                        let f = self.sh.fmt();
+                        let mut l = f.label();
+                        if f.passthrough.is_none() && self.sh.night.load(Ordering::Relaxed) {
+                            l.push_str(", night mode");
+                        }
+                        l
+                    },
                     device: sink.as_ref().map(|s| s.pcm.clone()),
                     device_delay_ms: (self.sh.pcm_delay_us.load(Ordering::Relaxed).max(0) / 1000)
                         as u32,

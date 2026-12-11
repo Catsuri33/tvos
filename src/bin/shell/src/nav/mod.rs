@@ -65,16 +65,18 @@ pub const TOP_QUICK: usize = 0;
 pub const TOP_SETTINGS: usize = 1;
 pub const TOP_COUNT: usize = 2;
 
-/// Quick settings layout: two tiles side by side, the sleep timer's under
-/// the first, then a row of buttons: power off, restart and sleep on the
-/// left, Settings on the right.
+/// Quick settings layout: two rows of two tiles (Network and Audio output,
+/// then the sleep timer and night mode under them), then a row of
+/// buttons: power off, restart and sleep on the left, Settings on the
+/// right.
 pub const QS_NETWORK: usize = 0;
 pub const QS_AUDIO: usize = 1;
 pub const QS_TIMER: usize = 2;
-pub const QS_POWER_OFF: usize = 3;
-pub const QS_RESTART: usize = 4;
-pub const QS_SLEEP: usize = 5;
-pub const QS_SETTINGS: usize = 6;
+pub const QS_NIGHT: usize = 3;
+pub const QS_POWER_OFF: usize = 4;
+pub const QS_RESTART: usize = 5;
+pub const QS_SLEEP: usize = 6;
+pub const QS_SETTINGS: usize = 7;
 
 pub const ALL_APPS_COLUMNS: usize = 6;
 
@@ -229,6 +231,8 @@ pub enum Effect {
     QuickTimerOpen,
     /// Choice `i` of the sleep timer's list.
     QuickTimerChoose(usize),
+    /// OK on the Night mode tile: on, or off (decision 0057).
+    NightMode,
     /// Answer to "Going to sleep in N s": sleep now (true), or keep
     /// watching (false: Back too, the timer is off).
     SleepSoon(bool),

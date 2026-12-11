@@ -264,6 +264,7 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "film" => i.get_film(),
         "grid" => i.get_grid(),
         "moon" => i.get_moon(),
+        "waveform" => i.get_waveform(),
         _ => SharedString::new(),
     }
 }
@@ -664,6 +665,12 @@ impl Shell {
                 self.nav.open_quick_timer(current);
             }
             Effect::QuickTimerChoose(i) => self.set_sleep_timer(i),
+            // The player follows the settings file (decision 0057).
+            Effect::NightMode => {
+                if let Err(e) = self.store.update(|s| s.night_mode = !s.night_mode) {
+                    self.save_failed(e);
+                }
+            }
             Effect::SleepSoon(now) => self.sleep_soon(now),
             Effect::PlayPause => {
                 let cmd = if self.player.state == Some(PlaybackState::Playing) {
@@ -1212,6 +1219,10 @@ impl Shell {
             {
                 let (value, running) = self.sleep_timer_label();
                 tile("Sleep timer", value, "moon", running)
+            },
+            {
+                let on = self.store.get().night_mode;
+                tile("Night mode", if on { "On" } else { "Off" }.into(), "waveform", on)
             },
         ]
     }

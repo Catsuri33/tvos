@@ -142,10 +142,12 @@ fn quick_settings_layout() {
     n.handle(Action::Right, &c);
     assert_eq!(n.quick, QS_AUDIO);
     n.handle(Action::Down, &c);
-    assert_eq!(
-        n.quick, QS_SETTINGS,
-        "Settings sits under Audio output, on the right"
-    );
+    assert_eq!(n.quick, QS_NIGHT, "night mode sits under Audio output");
+    n.handle(Action::Down, &c);
+    assert_eq!(n.quick, QS_SETTINGS, "then Settings, on the right");
+    n.handle(Action::Up, &c);
+    assert_eq!(n.quick, QS_NIGHT);
+    n.handle(Action::Down, &c);
     assert!(n.handle(Action::Right, &c).is_empty());
     n.handle(Action::Left, &c);
     assert_eq!(n.quick, QS_SLEEP);
@@ -159,7 +161,12 @@ fn quick_settings_layout() {
     n.handle(Action::Down, &c);
     assert_eq!(n.quick, QS_TIMER);
     n.handle(Action::Right, &c);
-    assert_eq!(n.quick, QS_AUDIO, "nothing beside it: Audio output");
+    assert_eq!(n.quick, QS_NIGHT, "night mode beside it");
+    n.handle(Action::Left, &c);
+    assert_eq!(n.quick, QS_TIMER);
+    n.quick = QS_NIGHT;
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::NightMode]);
+    assert!(n.quick_open, "the panel stays: the tile says on or off");
     n.quick = QS_TIMER;
     assert_eq!(n.handle(Action::Ok, &c), vec![Effect::QuickTimerOpen]);
     n.handle(Action::Down, &c);

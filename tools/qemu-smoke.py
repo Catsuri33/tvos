@@ -868,6 +868,13 @@ try:
     check(wait_for("tracks: Subtitle(Some(", 5, sub), "the subtitles were switched on")
     q.key("esc", "esc")  # the panel, then the controls
     time.sleep(1.0)
+    # Night mode from Quick settings, over the player (decision 0057): the
+    # player follows the setting while it plays, and lets it go.
+    at = mark()
+    q.key("compose", "right", "down", "ret")  # Audio output, [Night mode]
+    check(wait_for("player info: sound: night mode on", 5, at), "night mode from Quick settings reaches the player")
+    q.key("ret", "esc")  # off again; the panel closes
+    check(wait_for("player info: sound: night mode off", 5, at), "and off again")
     q.shot("17e-player-subtitles")
     # Audio, then Info: what plays and how, from the player's reports.
     q.key("up", "right", "ret")
@@ -1011,10 +1018,11 @@ try:
     q.key("compose")
     time.sleep(0.5)
     q.shot("10-quick-notifications")
-    q.key("down")
+    # Network, [Sleep timer] (last row), then "Clear all" under it.
+    q.key("down", "down")
     time.sleep(0.3)  # sent at once, OK could land on the tile still focused
     q.key("ret")  # Clear all (focus goes back to the tiles)
-    q.key("down")
+    q.key("down", "down")  # [Sleep timer], then the power off button
     q.shot("10b-quick-power-off")
     q.key("ret")
     try:

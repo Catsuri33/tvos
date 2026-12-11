@@ -157,6 +157,27 @@ impl Settings {
             r.header = " ".into();
             r.description = "Devices you disabled. Open one to use it again.".into();
         }
+        // Night mode (decision 0057): for the box, not one device. Formats
+        // the active device takes as they are never go through it.
+        let r = rows.push(RowId::NightMode, "Night mode", "");
+        r.header = "LISTENING".into();
+        r.kind = kind::SWITCH;
+        r.on = s.night_mode;
+        let passthrough = self
+            .audio
+            .as_ref()
+            .and_then(|a| a.outputs.iter().find(|o| Some(&o.id) == active.as_ref()))
+            .filter(|o| !o.passthrough.is_empty());
+        r.description = match passthrough {
+            Some(o) => format!(
+                "Loud scenes quieter, dialogue louder. Not for {}, which go to {} as they are: use its own night mode.",
+                formats_label(&o.passthrough),
+                s.audio_name(&o.id, &o.name)
+            ),
+            None => "Loud scenes quieter, dialogue louder: for watching late without waking anyone."
+                .into(),
+        }
+        .into();
         rows.finish()
     }
 
@@ -449,4 +470,13 @@ impl Settings {
             .into();
         }
     }
+}
+
+/// Formats passed through, short and in a list: "AC-3, E-AC-3, TrueHD".
+fn formats_label(formats: &[String]) -> String {
+    formats
+        .iter()
+        .map(|f| matte_settings::labels::passthrough_short(f))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

@@ -90,6 +90,19 @@ fn the_time_server_is_in_systems_advanced_page() {
 }
 
 #[test]
+fn night_mode_is_the_last_row_of_sound() {
+    // Sound (the third category): its last row, Night mode, on.
+    let keys = format!(
+        "net-demo audio-demo left down right{} ok",
+        " down".repeat(30)
+    );
+    render("night-mode", &keys);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
+    let saved = std::fs::read_to_string(dir.join("data-night-mode/settings.toml")).unwrap();
+    assert!(saved.contains("night_mode = true"), "{saved}");
+}
+
+#[test]
 fn a_time_zone_is_chosen_by_region_and_city() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
     std::fs::create_dir_all(dir.join("zoneinfo")).unwrap();

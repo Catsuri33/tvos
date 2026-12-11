@@ -205,8 +205,8 @@ impl Nav {
         let q = self.quick;
         let into_list = c.notifications > 0;
         match action {
-            // From the tiles of the last row (Audio has none under it).
-            Action::Down if (q == QS_AUDIO || q == QS_TIMER) && into_list => {
+            // From the tiles of the last row.
+            Action::Down if (q == QS_TIMER || q == QS_NIGHT) && into_list => {
                 self.quick_notif = Some(0);
                 return vec![Effect::Moved];
             }
@@ -217,21 +217,27 @@ impl Nav {
             _ => {}
         }
         let next = match action {
-            Action::Left if q == QS_AUDIO || (QS_POWER_OFF + 1..=QS_SETTINGS).contains(&q) => {
+            Action::Left
+                if q == QS_AUDIO
+                    || q == QS_NIGHT
+                    || (QS_POWER_OFF + 1..=QS_SETTINGS).contains(&q) =>
+            {
                 Some(q - 1)
             }
-            Action::Right if q == QS_NETWORK || (QS_POWER_OFF..QS_SETTINGS).contains(&q) => {
+            Action::Right
+                if q == QS_NETWORK || q == QS_TIMER || (QS_POWER_OFF..QS_SETTINGS).contains(&q) =>
+            {
                 Some(q + 1)
             }
-            // Nothing beside the timer: Audio, above on the right.
-            Action::Right if q == QS_TIMER => Some(QS_AUDIO),
             Action::Up if q >= QS_POWER_OFF => {
-                Some(if q == QS_SETTINGS { QS_AUDIO } else { QS_TIMER })
+                Some(if q == QS_SETTINGS { QS_NIGHT } else { QS_TIMER })
             }
             Action::Up if q == QS_TIMER => Some(QS_NETWORK),
+            Action::Up if q == QS_NIGHT => Some(QS_AUDIO),
             Action::Down if q == QS_NETWORK => Some(QS_TIMER),
+            Action::Down if q == QS_AUDIO => Some(QS_NIGHT),
             Action::Down if q == QS_TIMER => Some(QS_POWER_OFF),
-            Action::Down if q == QS_AUDIO => Some(QS_SETTINGS),
+            Action::Down if q == QS_NIGHT => Some(QS_SETTINGS),
             _ => None,
         };
         if let Some(n) = next {
@@ -250,6 +256,8 @@ impl Nav {
                 }
                 QS_AUDIO => vec![Effect::QuickAudioOpen],
                 QS_TIMER => vec![Effect::QuickTimerOpen],
+                // On or off, the panel stays: the tile says which.
+                QS_NIGHT => vec![Effect::NightMode],
                 QS_POWER_OFF => vec![Effect::Poweroff],
                 QS_RESTART => vec![Effect::Restart],
                 QS_SLEEP => {

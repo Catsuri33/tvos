@@ -380,6 +380,9 @@ pub struct Settings {
     pub legacy_surround: Option<SurroundMode>,
     #[serde(rename = "audio_delay_ms", skip_serializing)]
     pub legacy_audio_delay_ms: std::collections::BTreeMap<String, i32>,
+    /// Night mode (decision 0057): loud passages quieter, quiet ones
+    /// louder, on whatever output the sound the box decodes goes to.
+    pub night_mode: bool,
     pub reduce_motion: bool,
     /// The look of text subtitles (decision 0050), read by the player when
     /// a title opens.
@@ -477,6 +480,7 @@ impl Default for Settings {
             audio_output: None,
             legacy_surround: None,
             legacy_audio_delay_ms: Default::default(),
+            night_mode: false,
             reduce_motion: false,
             subtitle_size: SubtitleSize::Default,
             subtitle_colour: SubtitleColour::White,
