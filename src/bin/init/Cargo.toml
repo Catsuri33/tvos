@@ -12,3 +12,4 @@ log.workspace = true
 serde.workspace = true
 toml.workspace = true
 matte-ipc.workspace = true
+matte-settings.workspace = true

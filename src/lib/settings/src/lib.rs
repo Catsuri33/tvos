@@ -11,6 +11,7 @@
 pub mod batteries;
 pub mod labels;
 pub mod outputs;
+pub mod reset;
 pub mod zones;
 
 use serde::{Deserialize, Serialize};

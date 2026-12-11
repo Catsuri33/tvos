@@ -231,8 +231,15 @@ pub(super) fn early_mounts(cfg: &Config) {
         if !m.ext4_features.is_empty() && source.starts_with("/dev/") {
             add_ext4_features(&source, &m.ext4_features);
         }
-        match mount(&source, &m.target, &m.fstype, flags, &data.join(",")) {
-            Ok(()) => log::info!("mounted {source} on {}", m.target),
+        let mount_it = || mount(&source, &m.target, &m.fstype, flags, &data.join(","));
+        match mount_it() {
+            Ok(()) => {
+                log::info!("mounted {source} on {}", m.target);
+                // Before anything below it is bound or made (decision 0054).
+                if Path::new(&m.target) == matte_settings::data_dir() {
+                    crate::reset::at_boot(&source, m, &mount_it);
+                }
+            }
             Err(e) if m.fallback_tmpfs => {
                 log::error!(
                     "mount {} on {}: {e}; using tmpfs, changes will not persist",

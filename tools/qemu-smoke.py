@@ -41,7 +41,11 @@ Checks, in order:
   9. the notification history is cleared and the power-off button shuts
      the box down cleanly; settings, the audio device's setting and the
      Wi-Fi network are on the data partition, and the next boot starts at
-     50 Hz, rejoins the network and connects the VPN by itself.
+     50 Hz, rejoins the network and connects the VPN by itself,
+ 10. resets (decision 0054), each asked for then a power cut: Reset
+     settings at the third boot (networks and VPNs gone, apps kept, setup
+     again), Erase everything at the fourth (the partition formatted with
+     its label and features, setup again).
 With --jellyfin "address user password [search]" (a server whose
 first film lasts 6 to 8 minutes, so that Jellyfin keeps a position 25 s in
 and hasn't marked it watched; 10.0.2.2 is the host), Jellyfin is first
@@ -533,7 +537,7 @@ try:
     qemu.stdin.flush()
     check(wait_re(r'zone=CES?T time_zone = "Europe/Amsterdam"', 5, at), "Amsterdam's time is used")
 
-    # Advanced (the last row) > Time server: one that doesn't answer is the
+    # Advanced (the row before Reset, the last) > Time server: one that doesn't answer is the
     # only one asked, then the test's own, then Auto again.
     def time_server(text, erase=0):
         q.key("ret", *["backspace"] * erase)
@@ -545,7 +549,7 @@ try:
         # Nothing typed: Enter would press the focused key, so to Save.
         q.key(*([] if text else ["down"] * 4 + ["right"] * 8), "ret")
 
-    q.key(*["down"] * 20, "ret")
+    q.key(*["down"] * 20, "up", "ret")
     time.sleep(0.5)
     q.shot("07a1-advanced")
     at, asked = mark(), clock.asked
@@ -1045,12 +1049,56 @@ check(re.search(r"100600 .*[0-9a-f]{8}\.conf", r.stdout) is not None, "the VPN i
 # Second boot: the box must start at the kept refresh rate. The first
 # boot's log is kept as serial-boot1.log.
 os.replace(SERIAL, os.path.join(OUT, "serial-boot1.log"))
-qemu = subprocess.Popen(RUN, stdout=open(SERIAL, "a"), stderr=subprocess.STDOUT)
+def boot():
+    return subprocess.Popen(RUN, stdin=subprocess.PIPE, stdout=open(SERIAL, "a"), stderr=subprocess.STDOUT)
+
+
+def shell(qemu, line):
+    qemu.stdin.write(b"\n" + line.encode() + b"\n")
+    qemu.stdin.flush()
+
+
+def ask_reset(qemu, level):
+    """What Settings' Reset has init write (decision 0054), then a power cut:
+    the request must be on the disk already."""
+    at = mark()
+    shell(qemu, f"printf {level} > /data/.reset && sync && echo reset-asked-$((1+1))")
+    check(wait_for("reset-asked-2", 5, at), f"reset ({level}) asked for")
+    qemu.kill()
+    qemu.wait()
+
+
+qemu = boot()
 try:
     check(wait_for("display: Virtual-1 1080p 50 Hz", 30), "next boot starts at 50 Hz")
     check(wait_for("wlan0: 192.168.77.10", 40), "next boot rejoins the saved Wi-Fi network by itself")
     check(wait_re(r"vpn: [0-9a-f]{8} connected", 40), "next boot connects the VPN by itself")
     check("setup: starting" not in serial_text(), "next boot goes to Home, setup done")
+    ask_reset(qemu, "settings")
+
+    # Third boot: Reset settings. Networks, VPNs and settings gone, the
+    # installed apps kept; setup again.
+    at = mark()
+    qemu = boot()
+    check(wait_for("reset: settings, networks, VPNs and pairings", 30, at), "Reset settings done at boot")
+    check(wait_for("setup: starting", 40, at), "after Reset settings, setup comes back")
+    at = mark()
+    shell(qemu, "echo left: $(ls /data/iwd /data/wireguard | grep -c conf\\|psk) apps: $(test -d /data/appd && echo kept)")
+    check(wait_for("left: 0 apps: kept", 5, at), "Wi-Fi networks and VPNs removed, apps kept")
+    ask_reset(qemu, "all")
+
+    # Fourth boot: Erase everything. The partition is made again, with its
+    # label and the features sandboxed apps need.
+    at = mark()
+    qemu = boot()
+    check(wait_re(r"reset: /dev/vd[a-z] erased", 60, at), "Erase everything formatted the data partition")
+    check(wait_for("setup: starting", 40, at), "after Erase everything, setup comes back")
+    at = mark()
+    shell(qemu, "tune2fs -l $(grep ' /data ' /proc/mounts | cut -d' ' -f1) | grep -E '^Filesystem (volume name|features)'; echo req: $(ls /data/.reset 2>/dev/null | wc -l)")
+    check(wait_re(r"Filesystem volume name:\s+data\b", 5, at), "the erased partition keeps its label")
+    check(wait_re(r"Filesystem features:.*\bproject\b.*\bverity\b|Filesystem features:.*\bverity\b.*\bproject\b", 5, at),
+          "and the features sandboxed apps need")
+    check(wait_for("req: 0", 5, at), "the request is gone with the rest")
 finally:
     qemu.kill()
     qemu.wait()

@@ -21,6 +21,7 @@ mod devlog;
 mod kmod;
 mod logs;
 mod mounts;
+mod reset;
 mod services;
 mod shutdown;
 

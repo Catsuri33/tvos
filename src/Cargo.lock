@@ -3248,6 +3248,7 @@ dependencies = [
  "libc",
  "log",
  "matte-ipc",
+ "matte-settings",
  "serde",
  "toml 0.8.23",
 ]

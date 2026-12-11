@@ -73,10 +73,11 @@ fn focus_stays_on_its_row_when_devices_appear() {
 
 #[test]
 fn the_time_server_is_in_systems_advanced_page() {
-    // System's last row opens Advanced, with one row: focused, white.
+    // System's row before Reset, the last, opens Advanced, with one row:
+    // focused, white.
     let keys = format!(
-        "net-demo left down down down down down right{}",
-        " down".repeat(12)
+        "net-demo left down down down down down right{} up",
+        " down".repeat(13)
     );
     let p = render("advanced", &format!("{keys} ok"));
     assert_eq!(pixel(&p, 1200, 250), [0xFF, 0xFF, 0xFF], "Time server");
@@ -87,6 +88,21 @@ fn the_time_server_is_in_systems_advanced_page() {
         std::fs::read(before).unwrap(),
         "Back: its row again"
     );
+}
+
+#[test]
+fn a_reset_takes_a_second_ok() {
+    // System's last row opens Reset; its first row is Reset settings.
+    let keys = format!(
+        "net-demo left down down down down down right{} ok",
+        " down".repeat(13)
+    );
+    let page = render("reset", &keys);
+    let armed = render("reset-armed", &format!("{keys} ok"));
+    let disarmed = render("reset-disarmed", &format!("{keys} ok down up"));
+    let shot = |p: &PathBuf| std::fs::read(p).unwrap();
+    assert_ne!(shot(&page), shot(&armed), "the first OK asks for another");
+    assert_eq!(shot(&page), shot(&disarmed), "any other key disarms it");
 }
 
 #[test]

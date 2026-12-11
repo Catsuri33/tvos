@@ -69,6 +69,36 @@ impl Settings {
         let r = rows.push(RowId::System(SystemPage::Advanced), "Advanced", "");
         r.header = "MORE".into();
         r.description = "Time server".into();
+        let r = rows.push(RowId::System(SystemPage::Reset), "Reset", "");
+        r.description = "Settings, or everything".into();
+        rows.finish()
+    }
+
+    /// System > Reset (decision 0054): each asks for a second OK.
+    pub(super) fn reset_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
+        let mut rows = Rows::default();
+        for (level, title, what) in [
+            (
+                ResetLevel::Settings,
+                "Reset settings",
+                "Settings, Wi-Fi networks, VPNs and Bluetooth pairings. Apps and their data stay. The box restarts into setup.",
+            ),
+            (
+                ResetLevel::All,
+                "Erase everything",
+                "Apps, their data, settings and networks: the box restarts as it was out of the box.",
+            ),
+        ] {
+            let armed = self.reset_armed == Some(level);
+            let r = rows.push(
+                RowId::Reset(level),
+                if armed { "Press OK again to reset" } else { title },
+                "",
+            );
+            r.kind = kind::ACTION;
+            r.tone = tone::DANGER;
+            r.description = what.into();
+        }
         rows.finish()
     }
 

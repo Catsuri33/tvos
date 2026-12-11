@@ -113,6 +113,8 @@ pub(super) enum RowId {
     AppRollBack,
     /// Setup's Continue: the next step (decision 0045).
     SetupNext,
+    /// System > Reset: arms it; a second OK right after resets (decision 0054).
+    Reset(ResetLevel),
 }
 
 /// A Bluetooth device's icon, by what it is.
@@ -620,6 +622,10 @@ impl Settings {
                 self.clear_armed = self.app_sub_page();
                 Ok(())
             }
+            RowId::Reset(level) => {
+                self.reset_armed = Some(level);
+                Ok(())
+            }
         };
         if let Err(e) = res {
             self.save_failed(e);
@@ -652,6 +658,7 @@ impl Settings {
             _ if cat == CAT_SYSTEM && self.system_page().is_some() => match self.system_page() {
                 Some(SystemPage::Region(r)) => r,
                 Some(SystemPage::Zones) => "Time zone".into(),
+                Some(SystemPage::Reset) => "Reset".into(),
                 _ => "Advanced".into(),
             },
             _ if cat == CAT_APPS && self.app_sub_page().is_some() => self
@@ -747,6 +754,7 @@ impl Settings {
             }
             CAT_SYSTEM => match self.system_page() {
                 Some(SystemPage::Advanced) => self.advanced_rows(),
+                Some(SystemPage::Reset) => self.reset_rows(),
                 Some(SystemPage::Zones) => self.zone_rows(None),
                 Some(SystemPage::Region(r)) => self.zone_rows(Some(&r)),
                 None => self.system_rows(),

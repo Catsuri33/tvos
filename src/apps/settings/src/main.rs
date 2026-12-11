@@ -141,6 +141,8 @@ pub enum SystemPage {
     Zones,
     /// One region's cities.
     Region(String),
+    /// Reset: the settings, or everything (decision 0054).
+    Reset,
 }
 
 /// What text asked from the system keyboard is for.
@@ -221,6 +223,9 @@ pub struct Settings {
     /// Clear local storage was pressed once on this app's page: the next
     /// OK on it clears. Any other key disarms it.
     clear_armed: Option<String>,
+    /// A reset was pressed once: the next OK on the same row does it.
+    /// Any other key disarms it.
+    reset_armed: Option<ResetLevel>,
     /// Apps' icons, by file and size in physical pixels (`None`: being
     /// decoded, or it didn't load).
     app_icons: std::collections::HashMap<(String, (u32, u32)), Option<slint::Image>>,
@@ -375,6 +380,7 @@ fn main() {
         app_usage: None,
         app_appd: None,
         clear_armed: None,
+        reset_armed: None,
         app_icons: Default::default(),
         choice: None,
         bt: None,
@@ -510,6 +516,7 @@ impl Settings {
         let c = self.counts();
         // Clear local storage asks for a second OK, right after the first.
         let armed = self.clear_armed.take();
+        let reset_armed = self.reset_armed.take();
         for e in self.nav.handle(action, &c) {
             match e {
                 nav::Effect::Moved => {}
@@ -519,6 +526,13 @@ impl Settings {
                         && armed == self.app_sub_page() =>
                 {
                     self.clear_app(app_page::Clear::Local)
+                }
+                nav::Effect::ActivateSetting { row }
+                    if reset_armed.is_some()
+                        && self.rows.get(row) == reset_armed.map(RowId::Reset).as_ref() =>
+                {
+                    let level = reset_armed.expect("armed");
+                    self.init_request(InitRequest::Reset { level })
                 }
                 nav::Effect::ActivateSetting { row } => self.activate_row(row),
                 nav::Effect::CloseSubPage if self.nav.settings_cat == CAT_NETWORK => {
@@ -646,6 +660,7 @@ impl Settings {
     pub fn init_request(&mut self, req: InitRequest) {
         let what = match req {
             InitRequest::Restart { .. } => "restart that service",
+            InitRequest::Reset { .. } => "reset",
             _ => "do that",
         };
         self.request("init", req, move |r| match r {

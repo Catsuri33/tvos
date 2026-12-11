@@ -16,6 +16,8 @@ hostname = "matte"
 # nosuid,nodev,noatime; `options` adds ro/noexec, or bind (a folder mounted
 # again on itself, with flags of its own); anything else goes to the
 # filesystem as mount data.
+# A reset asked for from Settings (`/data/.reset`) is done right after this
+# mount, before anything else (decision 0054).
 [[mount]]
 source = "LABEL=data"
 target = "/data"
