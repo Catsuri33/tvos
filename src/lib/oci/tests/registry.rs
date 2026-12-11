@@ -117,6 +117,84 @@ fn https_is_the_default() {
     assert!(src.manifest().is_err());
 }
 
+/// An app built for two architectures: one manifest each, and an index of
+/// both tagged 2.0.0. Returns the manifests' digests, by Rust arch name.
+fn layout_with_index(dir: &std::path::Path, arches: &[(&str, &str)]) -> Vec<(String, String)> {
+    let l = Layout::create(dir, "2.0.0").unwrap();
+    let cfg = br#"{"schemaVersion":1}"#;
+    let cd = l.put_blob(cfg).unwrap();
+    let mut entries = Vec::new();
+    let mut digests = Vec::new();
+    for (arch, platform) in arches {
+        let payload = arch.as_bytes();
+        let pd = l.put_blob(payload).unwrap();
+        let manifest = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": OCI_MANIFEST,
+            "artifactType": "application/vnd.matte.app.v1",
+            "config": {"mediaType": "application/vnd.matte.app.config.v1+json", "digest": cd, "size": cfg.len()},
+            "layers": [{"mediaType": "application/vnd.matte.app.payload.v1.tar+zstd", "digest": pd, "size": payload.len()}],
+        }))
+        .unwrap();
+        let md = l
+            .put_manifest(&manifest, Some(&format!("2.0.0-{arch}")))
+            .unwrap();
+        entries.push(serde_json::json!({
+            "mediaType": OCI_MANIFEST, "digest": md, "size": manifest.len(),
+            "platform": {"architecture": platform, "os": "linux"},
+        }));
+        digests.push((arch.to_string(), md));
+    }
+    let index = serde_json::to_vec(&serde_json::json!({
+        "schemaVersion": 2,
+        "mediaType": OCI_INDEX,
+        "artifactType": "application/vnd.matte.app.v1",
+        "manifests": entries,
+    }))
+    .unwrap();
+    l.put_manifest(&index, Some("2.0.0")).unwrap();
+    digests
+}
+
+#[test]
+fn an_index_gives_this_box_its_manifest() {
+    let dir = tempdir("index");
+    let digests = layout_with_index(&dir, &[("x86_64", "amd64"), ("aarch64", "arm64")]);
+    let reg = TestRegistry::start(&dir, true);
+    let mine = &digests
+        .iter()
+        .find(|(a, _)| a == std::env::consts::ARCH)
+        .unwrap()
+        .1;
+    let mut src = open(
+        &format!("{}/example/app:2.0.0", reg.host),
+        std::slice::from_ref(&reg.host),
+    )
+    .unwrap();
+    assert_eq!(&src.manifest().unwrap().digest, mine);
+    assert_eq!(&src.manifest_by_tag("2.0.0").unwrap().unwrap().digest, mine);
+    // A plain manifest is still itself.
+    let other = &digests
+        .iter()
+        .find(|(a, _)| a != std::env::consts::ARCH)
+        .unwrap()
+        .1;
+    assert_eq!(&src.manifest_by_digest(other).unwrap().digest, other);
+}
+
+#[test]
+fn an_index_without_this_box_is_not_found() {
+    let dir = tempdir("index-other");
+    layout_with_index(&dir, &[("riscv64", "riscv64")]);
+    let reg = TestRegistry::start(&dir, true);
+    let mut src = open(
+        &format!("{}/example/app:2.0.0", reg.host),
+        std::slice::from_ref(&reg.host),
+    )
+    .unwrap();
+    assert!(matches!(src.manifest(), Err(Error::NotFound(_))));
+}
+
 fn tempdir(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("matte-oci-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);

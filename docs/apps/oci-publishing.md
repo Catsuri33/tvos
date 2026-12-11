@@ -84,6 +84,40 @@ its digest).
 oras tag ghcr.io/example/player:1.4.2 latest
 ```
 
+### Several architectures
+
+Build, push and sign one artifact per architecture (each with its `arch`
+in the manifest, under its own tag), then push an OCI index of them and
+point the version and `latest` at it; a box takes its own (decision 0035).
+[DimMarr/matte-jellyfin's release workflow](https://github.com/DimMarr/matte-jellyfin/blob/main/.github/workflows/release.yml)
+does exactly this.
+
+```sh
+for arch in x86_64 aarch64; do       # manifest-<arch>.json says that arch
+  oras push ghcr.io/example/player:1.4.2-$arch ...   # as above
+  cosign sign ... ghcr.io/example/player@$(oras resolve ghcr.io/example/player:1.4.2-$arch)
+done
+cat > index.json <<'JSON'
+{ "schemaVersion": 2,
+  "mediaType": "application/vnd.oci.image.index.v1+json",
+  "artifactType": "application/vnd.matte.app.v1",
+  "manifests": [
+    { "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "digest": "sha256:<x86_64 digest>", "size": <its size>,
+      "platform": { "architecture": "amd64", "os": "linux" } },
+    { "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "digest": "sha256:<aarch64 digest>", "size": <its size>,
+      "platform": { "architecture": "arm64", "os": "linux" } } ] }
+JSON
+oras manifest push --media-type application/vnd.oci.image.index.v1+json \
+  ghcr.io/example/player:1.4.2 index.json
+oras tag ghcr.io/example/player:1.4.2 latest
+```
+
+`oras manifest fetch --descriptor <ref>` prints a manifest's digest and
+size. Sign the manifests, not the index: the box checks the one it
+installs.
+
 ## 5. List it with its key
 
 The repository file (`matte-repo.toml`, format 2), with the store's

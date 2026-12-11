@@ -123,13 +123,21 @@ fn serve(
                 .and_then(|m| m["digest"].as_str().map(str::to_string))
         };
         return match digest.and_then(|d| blob(dir, &d).map(|b| (d, b.1))) {
-            Some((d, body)) => reply(
-                &mut c,
-                "200 OK",
-                crate::OCI_MANIFEST,
-                &body,
-                &format!("Docker-Content-Digest: {d}\r\n"),
-            ),
+            Some((d, body)) => {
+                // Served as what it says it is: a manifest or an index.
+                let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                let media_type = v["mediaType"]
+                    .as_str()
+                    .unwrap_or(crate::OCI_MANIFEST)
+                    .to_string();
+                reply(
+                    &mut c,
+                    "200 OK",
+                    &media_type,
+                    &body,
+                    &format!("Docker-Content-Digest: {d}\r\n"),
+                )
+            }
             None => reply(&mut c, "404 Not Found", "application/json", not_found, ""),
         };
     }

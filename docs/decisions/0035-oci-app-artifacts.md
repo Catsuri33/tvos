@@ -15,6 +15,18 @@ manifest  application/vnd.oci.image.manifest.v1+json
           application/vnd.matte.app.banner.v1+png       at most one
 ```
 
+**Several architectures: an OCI index.** An app built for x86_64 and
+aarch64 publishes one manifest per architecture, each signed by its own
+digest, and an OCI index (`application/vnd.oci.image.index.v1+json`) of
+them, each entry with its `platform` (`linux`, `amd64` or `arm64`). A
+tag (`latest` included) can name the index: the registry client
+(`matte-oci`) then takes the index's manifest for the box's architecture,
+checks it against the digest the index gives, and hands on that manifest.
+Everything after it (signature, arch check, install) sees one manifest,
+as before. No entry for the box: the app is not found. An index in an
+index is refused. A box older than this reads no index: an app that moves
+its `latest` to one can't be installed or updated there.
+
 **The manifest is the config blob, not a layer.** It is small (64 KiB at
 most) and comes with the OCI manifest in two requests, so `matte-appctl
 inspect` and the App Store can show an app's permissions and check its

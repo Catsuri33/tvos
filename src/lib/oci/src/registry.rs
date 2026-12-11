@@ -9,9 +9,10 @@ use oci_client::secrets::RegistryAuth;
 use oci_client::{Client, Reference};
 use std::time::Duration;
 
-/// Accept only OCI image manifests: an app is never an index, and Docker
-/// schema 2 is not an artifact.
-const ACCEPT: &[&str] = &[OCI_MANIFEST];
+/// OCI image manifests, and OCI indexes of them (an app built for several
+/// architectures): the index's manifest for this box is what is
+/// returned. Docker schema 2 is not an artifact.
+const ACCEPT: &[&str] = &[OCI_MANIFEST, OCI_INDEX];
 
 pub struct Registry {
     reference: Reference,
@@ -67,7 +68,22 @@ impl Registry {
         )
     }
 
+    /// The manifest at `r`; if it is an index, its manifest for this box's
+    /// architecture, checked against the digest the index gives. The
+    /// returned digest is that manifest's: the one signatures are for.
     fn pull(&self, r: &Reference, expect: Option<&str>) -> Result<Fetched, Error> {
+        let f = self.pull_raw(r, expect)?;
+        let Some(digest) = for_this_box(&f.bytes, std::env::consts::ARCH)? else {
+            return Ok(f);
+        };
+        let m = self.pull_raw(&self.at_digest(&digest), Some(&digest))?;
+        if is_index(&m.bytes) {
+            return Err(Error::NotFound(format!("{digest} is an index in an index")));
+        }
+        Ok(m)
+    }
+
+    fn pull_raw(&self, r: &Reference, expect: Option<&str>) -> Result<Fetched, Error> {
         let (bytes, _server_digest) = self
             .rt
             .block_on(
@@ -77,6 +93,42 @@ impl Registry {
             .map_err(map_err)?;
         fetched(bytes.to_vec(), expect)
     }
+}
+
+fn is_index(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|v| v["mediaType"] == OCI_INDEX)
+}
+
+/// If `bytes` is an OCI index, the digest of its manifest for `arch`
+/// (Rust's name: x86_64, aarch64) on Linux; `None` if it isn't an index.
+pub(crate) fn for_this_box(bytes: &[u8], arch: &str) -> Result<Option<String>, Error> {
+    if !is_index(bytes) {
+        return Ok(None);
+    }
+    // The OCI platform names (GOARCH).
+    let platform = match arch {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let v: serde_json::Value = serde_json::from_slice(bytes).unwrap_or_default();
+    v["manifests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| {
+            m["mediaType"] == OCI_MANIFEST
+                && m["platform"]["architecture"] == platform
+                && m["platform"]["os"] == "linux"
+        })
+        .and_then(|m| m["digest"].as_str())
+        .filter(|d| valid_digest(d))
+        .map(|d| Some(d.to_string()))
+        .ok_or_else(|| {
+            Error::NotFound(format!(
+                "no manifest for this box ({platform}) in the index"
+            ))
+        })
 }
 
 fn map_err(e: oci_client::errors::OciDistributionError) -> Error {
