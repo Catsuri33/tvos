@@ -24,8 +24,10 @@ pub const CAT_ACCESSIBILITY: usize = 4;
 /// Every app, and where it comes from.
 pub const CAT_APPS: usize = 5;
 pub const CAT_SYSTEM: usize = 6;
-pub const CAT_DIAGNOSTICS: usize = 7;
-pub const CAT_COUNT: usize = 8;
+/// Physical disks and partitions, read-only.
+pub const CAT_STORAGE: usize = 7;
+pub const CAT_DIAGNOSTICS: usize = 8;
+pub const CAT_COUNT: usize = 9;
 
 /// Sizes of the lists the focus moves through.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

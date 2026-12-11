@@ -49,6 +49,12 @@ fn settings_focused_row_is_white() {
 }
 
 #[test]
+fn storage_shows_a_summary_card() {
+    let p = render("storage", "open:settings:storage");
+    assert_eq!(pixel(&p, 850, 200), [0x21, 0x1F, 0x1D]);
+}
+
+#[test]
 fn focus_stays_on_its_row_when_devices_appear() {
     // On Keyboard layout (the last row of Remotes & devices), a remote
     // shows up in the list above it: OK still opens the layouts.

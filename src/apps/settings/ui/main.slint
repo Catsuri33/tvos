@@ -4,7 +4,7 @@
 import { Theme, Icons } from "@matte/theme.slint";
 import { NavEntry, SettingRow, ChoiceRow } from "@matte/types.slint";
 import { ChoiceScreen } from "@matte/choice.slint";
-import { SettingsScreen } from "screen.slint";
+import { SettingsScreen, StorageOverviewData } from "screen.slint";
 import { SetupScreen } from "setup.slint";
 
 export { Icons, NavEntry, SettingRow, ChoiceRow }
@@ -20,6 +20,8 @@ export component SettingsWindow inherits Window {
 
     in property <[NavEntry]> categories;
     in property <int> settings-category: 1;
+    in property <bool> show-storage;
+    in property <[StorageOverviewData]> storage-disks;
     in property <bool> settings-in-detail;
     in property <int> settings-row;
     in property <string> detail-title;
@@ -77,6 +79,8 @@ export component SettingsWindow inherits Window {
             active: root.screen == 0 && !root.setup;
             categories: root.categories;
             category: root.settings-category;
+            show-storage: root.show-storage;
+            storage-disks: root.storage-disks;
             in-detail: root.settings-in-detail;
             row-index: root.settings-row;
             detail-title: root.detail-title;

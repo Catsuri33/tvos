@@ -424,6 +424,10 @@ fn routes_label(routes: &[String]) -> String {
 }
 
 impl Settings {
+    pub(super) fn volumes(&self) -> &[Volume] {
+        &self.vpn.volumes
+    }
+
     /// The VPN page on screen, if one is.
     pub(super) fn vpn_page(&self) -> Option<&VpnPage> {
         self.vpn

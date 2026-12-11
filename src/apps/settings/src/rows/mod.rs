@@ -19,6 +19,7 @@ pub(super) const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Accessibility", "accessibility"),
     ("Apps", "grid"),
     ("System", "info"),
+    ("Storage", "storage"),
     ("Diagnostics", "activity"),
 ];
 
