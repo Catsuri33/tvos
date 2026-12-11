@@ -20,6 +20,7 @@ matte-api.workspace = true
 matte-ipc.workspace = true
 matte-policy.workspace = true
 matte-settings.workspace = true
+matte-backup.workspace = true
 matte-storage.workspace = true
 matte-picture.workspace = true
 matte-display.workspace = true

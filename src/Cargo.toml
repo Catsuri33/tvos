@@ -4,6 +4,7 @@ members = [
     "lib/ipc",
     "lib/policy",
     "lib/settings",
+    "lib/backup",
     "lib/input",
     "lib/display",
     "lib/gl",
@@ -58,6 +59,7 @@ publish = false
 matte-ipc = { path = "lib/ipc" }
 matte-policy = { path = "lib/policy" }
 matte-settings = { path = "lib/settings" }
+matte-backup = { path = "lib/backup" }
 matte-input = { path = "lib/input" }
 matte-display = { path = "lib/display" }
 matte-gl = { path = "lib/gl" }
@@ -106,6 +108,7 @@ sha2 = "0.10"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "std"] }
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
+age = { version = "0.11", default-features = false }
 cc = "1"
 
 [profile.release]

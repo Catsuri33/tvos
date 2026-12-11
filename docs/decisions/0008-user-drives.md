@@ -28,7 +28,8 @@ a volume list; the shell's Files app browses only those volumes.
 
 Read-only because nothing on the box writes to drives yet, and a stick
 pulled out without ejecting then can't be corrupted; it also makes "eject"
-unnecessary. Excluding by "what the system mounted" works for every layout
+unnecessary. The one exception is saving a backup (decision 0056): devd
+makes the drive writable for that copy only, then read-only again. Excluding by "what the system mounted" works for every layout
 we ship: the PC boards' disk image (EFI, root and data partitions on one
 disk: the internal NVMe or SATA disk, or the USB stick the box boots from)
 and QEMU (root and data on separate virtio disks), without hard-coding

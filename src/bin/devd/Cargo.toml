@@ -11,3 +11,4 @@ libc.workspace = true
 log.workspace = true
 matte-ipc.workspace = true
 matte-policy.workspace = true
+matte-settings.workspace = true

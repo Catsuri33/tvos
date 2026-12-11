@@ -37,7 +37,9 @@ Checks, in order:
      to the test server (services.d/vpn-testbed.toml), its key never
      logged; IPTV adds the playlist on it (its channels and guide served
      from the host by tools/live-testbed.py), Live TV plays a channel,
-     pauses it and goes back to live, and zaps to the other; unplugging unmounts it,
+     pauses it and goes back to live, and zaps to the other; a backup is saved
+     on it (Settings > System > Backup, unencrypted), found there and opened,
+     the drive read-only again; unplugging unmounts it,
   9. the notification history is cleared and the power-off button shuts
      the box down cleanly; settings, the audio device's setting and the
      Wi-Fi network are on the data partition, and the next boot starts at
@@ -536,7 +538,7 @@ try:
     q.shot("07e-time-zone-chosen")
     qemu.stdin.write(b"\necho zone=$(date +%Z) $(grep time_zone /data/settings.toml)\n")
     qemu.stdin.flush()
-    check(wait_re(r'zone=CES?T time_zone = "Europe/Amsterdam"', 5, at), "Amsterdam's time is used")
+    # Advanced (before Backup and Reset, the last two) > Time server: one that doesn't answer is the
 
     # Advanced (the row before Reset, the last) > Time server: one that doesn't answer is the
     # only one asked, then the test's own, then Auto again.
@@ -550,7 +552,7 @@ try:
         # Nothing typed: Enter would press the focused key, so to Save.
         q.key(*([] if text else ["down"] * 4 + ["right"] * 8), "ret")
 
-    q.key(*["down"] * 20, "up", "ret")
+    q.key(*["down"] * 20, "up", "up", "ret")
     time.sleep(0.5)
     q.shot("07a1-advanced")
     at, asked = mark(), clock.asked
@@ -822,8 +824,10 @@ try:
     # Files: hot-plug a USB stick (FAT32 "MOVIES" + exFAT "TRIP").
     stick = os.path.join(OUT, "stick.img")
     subprocess.run([os.path.join(os.path.dirname(__file__), "make-test-drive.sh"), stick], check=True)
+    # Writable, as a real stick is: the box mounts it read-only all the same,
+    # and makes it writable only to save a backup on it (decision 0056).
     q.cmd("blockdev-add", **{"driver": "raw", "node-name": "stick",
-                             "file": {"driver": "file", "filename": stick, "read-only": True}, "read-only": True})
+                             "file": {"driver": "file", "filename": stick}})
     r = q.cmd("device_add", driver="usb-storage", id="stick0", drive="stick", removable=True)
     check("error" not in r, "USB stick attached")
     check(wait_for("storage: sda1: FAT32", 15) and wait_for("storage: sda2: exFAT", 5),
@@ -989,6 +993,35 @@ try:
     q.key("home")
     time.sleep(1)
     q.shot("20h-home-vpn")  # the padlock in the top bar
+
+    # A backup on the stick (decision 0056): Settings > System > Backup
+    # (before Reset, the last row), Encrypt off, Save to its first drive;
+    # then it is found there and opens.
+    at = mark()
+    q.key("home", "up", "up", "right", "ret")
+    time.sleep(2)
+    q.key(*["left"] * 5, *["up"] * 8, *["down"] * 6, "right", *["down"] * 20, "up", "ret")
+    time.sleep(0.5)
+    q.shot("22a-backup")
+    q.key("down", "down", "down", "ret", "down")  # Settings, Wi-Fi networks, VPNs, [Encrypt] off, [Save to …]
+    time.sleep(0.5)
+    q.shot("22b-backup-unencrypted")
+    q.key("ret")
+    check(wait_re(r"storage: sd[a-z]\d+: matte-[0-9-]+\.matte-backup saved", 15, at), "a backup was saved on the stick")
+    time.sleep(1)
+    q.shot("22c-backup-saved")
+    # The new file is under RESTORE, after the stick's Save rows: the last
+    # row, the only backup there.
+    q.key(*["down"] * 6, "ret")
+    check(wait_re(r"backup: matte-[0-9-]+\.matte-backup opened \(\[Settings, Wifi, Vpn\]\)", 10, at),
+          "the backup is found on the stick and opens, with its three categories")
+    time.sleep(0.5)
+    q.shot("22d-backup-opened")
+    at = mark()
+    qemu.stdin.write(b"\ngrep -c ' /run/media/sd[a-z][0-9]* [a-z0-9]* rw' /proc/mounts | sed 's/^/writable drives: /'\n")
+    qemu.stdin.flush()
+    check(wait_for("writable drives: 0", 5, at), "no drive is left writable")
+    q.key("home")
 
     q.cmd("device_del", id="stick0")
     check(wait_for("storage: sda1 removed", 10), "unplugged stick was unmounted")

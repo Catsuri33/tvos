@@ -961,7 +961,10 @@ impl Shell {
             Update::SettingsFile => self.settings_file_changed(),
             Update::Dev(ev) => match ev {
                 DevEvent::Connected { name, .. } => self.flash(format!("{name} connected"), 0),
-                DevEvent::Removed { .. } | DevEvent::Ejected { error: None, .. } => {}
+                // Saved goes to the one who asked only (Settings).
+                DevEvent::Removed { .. }
+                | DevEvent::Ejected { error: None, .. }
+                | DevEvent::Saved { .. } => {}
                 // Asked by an app or by the drive's button: said here
                 // either way.
                 DevEvent::Ejected { error: Some(e), .. } => self.toast(e, 2),

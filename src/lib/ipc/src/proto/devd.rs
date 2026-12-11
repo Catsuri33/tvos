@@ -13,7 +13,18 @@ pub enum DevRequest {
     Eject {
         id: String,
     },
+    /// Copy `<data>/exports/<name>` onto this volume, under the same name,
+    /// then remove it from there (a backup, decision 0056). The drive is
+    /// writable only meanwhile. Only that folder: a client can't have
+    /// devd copy anything else off the box. Answered with `Saved`.
+    Save {
+        id: String,
+        name: String,
+    },
 }
+
+/// The folder of the data partition `DevRequest::Save` copies from.
+pub const EXPORTS_DIR: &str = "exports";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -34,6 +45,13 @@ pub enum DevEvent {
     /// How an `Eject` went: `error` says why the disc stays in.
     Ejected {
         id: String,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// `DevRequest::Save`'s outcome.
+    Saved {
+        id: String,
+        name: String,
         #[serde(default)]
         error: Option<String>,
     },

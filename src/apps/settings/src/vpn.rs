@@ -225,7 +225,7 @@ struct Draft {
 pub struct VpnUi {
     pub pages: Vec<VpnPage>,
     /// The drives, as devd last listed them.
-    volumes: Vec<Volume>,
+    pub volumes: Vec<Volume>,
     /// `None` while they are being read.
     files: Option<Vec<UsbFile>>,
     typed: Typed,

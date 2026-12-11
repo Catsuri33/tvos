@@ -241,6 +241,9 @@ pub(super) fn early_mounts(cfg: &Config) -> bool {
                 // Before anything below it is bound or made (decision 0054).
                 if Path::new(&m.target) == matte_settings::data_dir() {
                     crate::reset::at_boot(&source, m, &mount_it);
+                    // A restore from a backup (decision 0056), after a
+                    // reset: Erase everything then restore is a clean slate.
+                    matte_backup::apply_staged(Path::new(&m.target));
                 }
             }
             Err(e) if m.fallback_tmpfs => {

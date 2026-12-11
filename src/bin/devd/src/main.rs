@@ -232,6 +232,18 @@ fn main() {
                     let ev = eject(&storage, &state, &subs, &id);
                     let _ = c.send(&ev);
                 }
+                // A backup onto a drive (decision 0056).
+                Ok(Some(DevRequest::Save { id, name })) => {
+                    let exports = matte_settings::data_dir().join(EXPORTS_DIR);
+                    let mut s = storage.lock().unwrap();
+                    let error = s.save(&id, &name, &exports).err();
+                    if let Some(e) = &error {
+                        log::warn!("storage: {id}: {name} not saved: {e}");
+                    }
+                    publish(&state, &subs, s.volumes());
+                    drop(s);
+                    let _ = c.send(&DevEvent::Saved { id, name, error });
+                }
                 _ => {}
             });
         });

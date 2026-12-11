@@ -90,6 +90,8 @@ impl Settings {
         let r = rows.push(RowId::System(SystemPage::Advanced), "Advanced", "");
         r.header = "MORE".into();
         r.description = "Time server".into();
+        let r = rows.push(RowId::System(SystemPage::Backup), "Backup", "");
+        r.description = "Save settings and networks to a USB drive, or restore them".into();
         let r = rows.push(RowId::System(SystemPage::Reset), "Reset", "");
         r.description = "Settings, or everything".into();
         rows.finish()
@@ -124,7 +126,7 @@ impl Settings {
     }
 
     /// The page of System that is open, if one is.
-    pub(super) fn system_page(&self) -> Option<SystemPage> {
+    pub(crate) fn system_page(&self) -> Option<SystemPage> {
         let depth = self.nav.sub_depth();
         (self.nav.settings_cat == CAT_SYSTEM && depth > 0)
             .then(|| self.system_pages.get(depth - 1).cloned())

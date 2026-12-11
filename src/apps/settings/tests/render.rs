@@ -78,11 +78,11 @@ fn focus_stays_on_its_row_when_devices_appear() {
 
 #[test]
 fn the_time_server_is_in_systems_advanced_page() {
-    // System's row before Reset, the last, opens Advanced, with one row:
-    // focused, white.
+    // System's Advanced, before Backup and Reset, the last two, opens a
+    // page with one row: focused, white.
     let keys = format!(
-        "net-demo left down down down down down right{} up",
-        " down".repeat(13)
+        "net-demo left down down down down down right{} up up",
+        " down".repeat(20)
     );
     let p = render("advanced", &format!("{keys} ok"));
     assert_eq!(pixel(&p, 1200, 250), [0xFF, 0xFF, 0xFF], "Time server");
@@ -96,11 +96,29 @@ fn the_time_server_is_in_systems_advanced_page() {
 }
 
 #[test]
+fn backup_warns_when_secrets_go_unencrypted() {
+    // System's Backup, before Reset: Settings, Wi-Fi networks, VPNs, then
+    // Encrypt, on.
+    let keys = format!(
+        "net-demo left down down down down down right{} up ok",
+        " down".repeat(20)
+    );
+    let page = render("backup", &keys);
+    let plain = render("backup-plain", &format!("{keys} down down down ok"));
+    // Wi-Fi networks and VPNs off too: nothing secret goes in it.
+    let harmless = format!("{keys} down ok down ok down ok");
+    let harmless = render("backup-harmless", &harmless);
+    let shot = |p: &PathBuf| std::fs::read(p).unwrap();
+    assert_ne!(shot(&page), shot(&plain), "Encrypt off says what it means");
+    assert_ne!(shot(&plain), shot(&harmless), "and warns only for secrets");
+}
+
+#[test]
 fn a_reset_takes_a_second_ok() {
     // System's last row opens Reset; its first row is Reset settings.
     let keys = format!(
         "net-demo left down down down down down right{} ok",
-        " down".repeat(13)
+        " down".repeat(20)
     );
     let page = render("reset", &keys);
     let armed = render("reset-armed", &format!("{keys} ok"));
@@ -108,35 +126,6 @@ fn a_reset_takes_a_second_ok() {
     let shot = |p: &PathBuf| std::fs::read(p).unwrap();
     assert_ne!(shot(&page), shot(&armed), "the first OK asks for another");
     assert_eq!(shot(&page), shot(&disarmed), "any other key disarms it");
-}
-
-#[test]
-fn a_time_zone_is_chosen_by_region_and_city() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
-    std::fs::create_dir_all(dir.join("zoneinfo")).unwrap();
-    std::fs::write(
-        dir.join("zoneinfo/zone.tab"),
-        "JP\t+0\tAsia/Tokyo\nDE\t+0\tEurope/Berlin\nFR\t+0\tEurope/Paris\nGB\t+0\tEurope/London\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("zoneinfo/iso3166.tab"),
-        "JP\tJapan\nDE\tGermany\nFR\tFrance\nGB\tBritain (UK)\n",
-    )
-    .unwrap();
-    // System > Time zone (after Version, Kernel, Uptime) > Europe (after
-    // UTC, Asia) > Paris (after Berlin, London): System again.
-    let system = "net-demo left down down down down down right down down down";
-    render("zone", &format!("{system} ok down down ok down down ok"));
-    let saved = std::fs::read_to_string(dir.join("data-zone/settings.toml")).unwrap();
-    assert!(saved.contains("time_zone = \"Europe/Paris\""), "{saved}");
-    // Opened again, the pages start on it; UTC is the first of them.
-    render(
-        "zone-utc",
-        &format!("{system} ok down down ok down down ok ok ok ok ok up up ok"),
-    );
-    let saved = std::fs::read_to_string(dir.join("data-zone-utc/settings.toml")).unwrap();
-    assert!(!saved.contains("time_zone"), "{saved}");
 }
 
 #[test]
@@ -168,6 +157,35 @@ fn safe_mode_never_writes_the_real_settings() {
     let page = render_with("system-safe", system, &env);
     let plain = render("system-plain", system);
     assert_ne!(std::fs::read(page).unwrap(), std::fs::read(plain).unwrap());
+}
+
+#[test]
+fn a_time_zone_is_chosen_by_region_and_city() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
+    std::fs::create_dir_all(dir.join("zoneinfo")).unwrap();
+    std::fs::write(
+        dir.join("zoneinfo/zone.tab"),
+        "JP\t+0\tAsia/Tokyo\nDE\t+0\tEurope/Berlin\nFR\t+0\tEurope/Paris\nGB\t+0\tEurope/London\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("zoneinfo/iso3166.tab"),
+        "JP\tJapan\nDE\tGermany\nFR\tFrance\nGB\tBritain (UK)\n",
+    )
+    .unwrap();
+    // System > Time zone (after Version, Kernel, Uptime) > Europe (after
+    // UTC, Asia) > Paris (after Berlin, London): System again.
+    let system = "net-demo left down down down down down right down down down";
+    render("zone", &format!("{system} ok down down ok down down ok"));
+    let saved = std::fs::read_to_string(dir.join("data-zone/settings.toml")).unwrap();
+    assert!(saved.contains("time_zone = \"Europe/Paris\""), "{saved}");
+    // Opened again, the pages start on it; UTC is the first of them.
+    render(
+        "zone-utc",
+        &format!("{system} ok down down ok down down ok ok ok ok ok up up ok"),
+    );
+    let saved = std::fs::read_to_string(dir.join("data-zone-utc/settings.toml")).unwrap();
+    assert!(!saved.contains("time_zone"), "{saved}");
 }
 
 #[test]

@@ -368,6 +368,71 @@ pub fn is_candidate(sys: &dyn BlockSys, system: &HashSet<String>, name: &str) ->
     true
 }
 
+// ----------------------------------------------------- saving to drives ----
+
+/// A plain file name: what `Save` writes at the top of a drive.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', '\0'])
+}
+
+/// Mounts the drive at `target` again, read-only or writable, with the
+/// flags devd always uses.
+fn remount(target: &Path, options: &str, read_only: bool) -> io::Result<()> {
+    let mut flags =
+        libc::MS_REMOUNT | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC | libc::MS_NOATIME;
+    if read_only {
+        flags |= libc::MS_RDONLY;
+    }
+    let c = |s: &str| CString::new(s).map_err(io::Error::other);
+    let (tgt, data) = (c(&target.to_string_lossy())?, c(options)?);
+    let none = c("")?;
+    let r = unsafe {
+        libc::mount(
+            none.as_ptr(),
+            tgt.as_ptr(),
+            none.as_ptr(),
+            flags,
+            data.as_ptr() as *const libc::c_void,
+        )
+    };
+    if r != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Copies `src` to `<dir>/<name>`, a new file there: written under a
+/// temporary name, synced, then renamed, so a drive pulled out meanwhile
+/// never holds half a file under that name.
+fn copy_synced(src: &Path, dir: &Path, name: &str) -> io::Result<()> {
+    let dest = dir.join(name);
+    if dest.symlink_metadata().is_ok() {
+        return Err(io::Error::from_raw_os_error(libc::EEXIST));
+    }
+    let part = dir.join(format!(".{name}.part"));
+    let r = (|| {
+        let mut out = File::options().write(true).create_new(true).open(&part)?;
+        io::copy(&mut File::open(src)?, &mut out)?;
+        out.sync_all()?;
+        std::fs::rename(&part, &dest)?;
+        File::open(dir)?.sync_all()
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    r
+}
+
+fn free_space(path: &Path) -> Option<u64> {
+    let c = CString::new(path.to_string_lossy().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0)
+        .then(|| st.f_bavail as u64 * st.f_frsize as u64)
+}
+
 // --------------------------------------------------------------- volumes ----
 
 pub struct Storage {
@@ -631,6 +696,61 @@ impl Storage {
             // Still in: back in the list, mounted again.
             self.add(id);
             return Err(format!("The drive didn't open: {e}"));
+        }
+        Ok(())
+    }
+
+    /// Copies `<exports>/<name>` onto volume `id` (decision 0056): the
+    /// drive is mounted writable for the copy only, then read-only again,
+    /// whatever happened. The file leaves `exports` once it is on the drive.
+    pub fn save(&mut self, id: &str, name: &str, exports: &Path) -> Result<(), String> {
+        if !valid_name(name) {
+            return Err("Not a file name".into());
+        }
+        let Some(v) = self.volumes.get(id) else {
+            return Err("That drive isn't plugged in any more".into());
+        };
+        let VolumeState::Mounted { path, .. } = &v.state else {
+            return Err("That drive can't be used".into());
+        };
+        if v.optical {
+            return Err("Discs can't be written to".into());
+        }
+        let options = self
+            .policy
+            .fs(&v.fstype)
+            .map(|f| f.options.clone())
+            .unwrap_or_default();
+        let (target, src) = (PathBuf::from(path), exports.join(name));
+        if !src.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return Err(format!("Nothing to save as {name}"));
+        }
+        let writable = self.policy.read_only;
+        if writable {
+            remount(&target, &options, false).map_err(|e| match e.raw_os_error() {
+                // The device itself is read-only: an SD card's lock switch.
+                Some(libc::EACCES | libc::EROFS) => "The drive is write-protected".to_string(),
+                _ => format!("The drive can't be written to: {e}"),
+            })?;
+        }
+        let copied = copy_synced(&src, &target, name);
+        if writable {
+            if let Err(e) = remount(&target, &options, true) {
+                log::error!("storage: {id}: still writable: {e}");
+            }
+        }
+        copied.map_err(|e| match e.raw_os_error() {
+            Some(libc::EEXIST) => format!("There already is a {name} on the drive"),
+            Some(libc::ENOSPC) => "The drive is full".into(),
+            _ => e.to_string(),
+        })?;
+        let _ = std::fs::remove_file(&src);
+        log::info!("storage: {id}: {name} saved");
+        // Less room on it now.
+        if let Some(v) = self.volumes.get_mut(id) {
+            if let VolumeState::Mounted { free_bytes, .. } = &mut v.state {
+                *free_bytes = free_space(&target).unwrap_or(*free_bytes);
+            }
         }
         Ok(())
     }
@@ -943,5 +1063,34 @@ mod tests {
         let (stale, fresh) = on_disk(&sys, &known, "sda");
         assert_eq!(stale, vec!["sda1", "sda2"]);
         assert_eq!(fresh, vec!["sda", "sda1"]);
+    }
+
+    #[test]
+    fn save_takes_plain_names_only() {
+        assert!(valid_name("matte-2026-12-11.matte-backup"));
+        let long = "x".repeat(201);
+        for bad in ["", ".hidden", "../x", "a/b", "a\\b", "a\0b", &long] {
+            assert!(!valid_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn copy_never_overwrites_and_leaves_no_part() {
+        let d = std::env::temp_dir().join(format!("matte-devd-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("drive")).unwrap();
+        std::fs::write(d.join("b.matte-backup"), "backup").unwrap();
+        let (src, drive) = (d.join("b.matte-backup"), d.join("drive"));
+        copy_synced(&src, &drive, "b.matte-backup").unwrap();
+        let copied = std::fs::read_to_string(drive.join("b.matte-backup")).unwrap();
+        assert_eq!(copied, "backup");
+        let again = copy_synced(&src, &drive, "b.matte-backup");
+        assert_eq!(again.unwrap_err().raw_os_error(), Some(libc::EEXIST));
+        let names: Vec<_> = std::fs::read_dir(&drive)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names, ["b.matte-backup"]);
     }
 }

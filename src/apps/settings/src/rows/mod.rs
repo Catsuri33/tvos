@@ -117,6 +117,18 @@ pub(super) enum RowId {
     SetupNext,
     /// System > Reset: arms it; a second OK right after resets (decision 0054).
     Reset(ResetLevel),
+    /// System > Backup (decision 0056): what a backup holds, on or off.
+    BackupCategory(matte_backup::Category),
+    /// Encrypted with a passphrase, or not.
+    BackupEncrypt,
+    /// Saves one on this volume (its id).
+    BackupSave(String),
+    /// A backup on a drive: opens it.
+    BackupFile(std::path::PathBuf),
+    /// On an opened backup: restore this, or not.
+    RestoreCategory(matte_backup::Category),
+    /// Restores what is chosen, at the next boot, now.
+    RestoreNow,
 }
 
 /// A Bluetooth device's icon, by what it is.
@@ -492,20 +504,16 @@ impl Settings {
                 Ok(())
             }
             RowId::System(page) => {
-                self.system_pages.truncate(self.nav.sub_depth());
-                self.system_pages.push(page);
-                self.nav.open_sub_page();
-                // On the zone in use, or the way to it.
-                let ids = self.build_rows(CAT_SYSTEM).2;
-                let zone = self.store.get().time_zone.clone();
-                let region = zone.as_deref().and_then(|z| z.split('/').next());
-                if let Some(i) = ids.iter().position(|id| match id {
-                    RowId::Zone(z) => *z == zone,
-                    RowId::System(SystemPage::Region(r)) => Some(r.as_str()) == region,
-                    _ => false,
-                }) {
-                    self.nav.settings_row = i;
-                }
+                self.open_system_page(page);
+                Ok(())
+            }
+            id @ (RowId::BackupCategory(_)
+            | RowId::BackupEncrypt
+            | RowId::BackupSave(_)
+            | RowId::BackupFile(_)
+            | RowId::RestoreCategory(_)
+            | RowId::RestoreNow) => {
+                self.backup_activate(id);
                 Ok(())
             }
             RowId::Zone(zone) => {
@@ -642,6 +650,25 @@ impl Settings {
 
     /// Title, rows and row actions of the page on screen: a setup step's
     /// own, else the open category's.
+    /// Opens a page of System, past the ones open (a row of it, or a
+    /// backup once read).
+    pub(crate) fn open_system_page(&mut self, page: SystemPage) {
+        self.system_pages.truncate(self.nav.sub_depth());
+        self.system_pages.push(page);
+        self.nav.open_sub_page();
+        // On the zone in use, or the way to it.
+        let ids = self.build_rows(CAT_SYSTEM).2;
+        let zone = self.store.get().time_zone.clone();
+        let region = zone.as_deref().and_then(|z| z.split('/').next());
+        if let Some(i) = ids.iter().position(|id| match id {
+            RowId::Zone(z) => *z == zone,
+            RowId::System(SystemPage::Region(r)) => Some(r.as_str()) == region,
+            _ => false,
+        }) {
+            self.nav.settings_row = i;
+        }
+    }
+
     pub(super) fn page_rows(&self) -> (String, Vec<SettingRow>, Vec<RowId>) {
         match self.setup {
             Some(step) if self.nav.sub_depth() == 0 => self.setup_rows(step),
@@ -665,6 +692,7 @@ impl Settings {
                 Some(SystemPage::Region(r)) => r,
                 Some(SystemPage::Zones) => "Time zone".into(),
                 Some(SystemPage::Reset) => "Reset".into(),
+                Some(SystemPage::Backup | SystemPage::Restore) => self.backup_title(),
                 _ => "Advanced".into(),
             },
             _ if cat == CAT_APPS && self.app_sub_page().is_some() => self
@@ -761,6 +789,8 @@ impl Settings {
             CAT_SYSTEM => match self.system_page() {
                 Some(SystemPage::Advanced) => self.advanced_rows(),
                 Some(SystemPage::Reset) => self.reset_rows(),
+                Some(SystemPage::Backup) => self.backup_rows(),
+                Some(SystemPage::Restore) => self.restore_rows(),
                 Some(SystemPage::Zones) => self.zone_rows(None),
                 Some(SystemPage::Region(r)) => self.zone_rows(Some(&r)),
                 None => self.system_rows(),
