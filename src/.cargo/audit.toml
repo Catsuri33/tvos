@@ -1,0 +1,6 @@
+# cargo audit (.github/workflows/apps.yml): the advisories ignored, with
+# why, are in deny.toml; keep both lists the same.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0620", # curve25519-dalek AVX-512 backend: see deny.toml
+]

@@ -4,6 +4,16 @@
 
 [advisories]
 yanked = "deny"
+# Each ignored advisory says why it doesn't reach the box; the same list is
+# in .cargo/audit.toml for cargo audit.
+ignore = [
+    # curve25519-dalek's AVX-512 backend: in 4.x it is only built on
+    # nightly, and the box is built on stable. It comes with age
+    # (matte-backup), through x25519-dalek, whose x-only multiplication the
+    # advisory says is unaffected, and backups use age's scrypt passphrase
+    # recipient only, not X25519 (decision 0056).
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only, nightly only in 4.x; X25519 unused" },
+]
 
 [bans]
 multiple-versions = "allow"
