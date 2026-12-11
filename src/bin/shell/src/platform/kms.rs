@@ -712,6 +712,8 @@ impl Host for KmsHost {
             ui_renderer: self.renderer.clone(),
             gpu_compose: !self.gl_refused.get()
                 && matches!(&self.ui, Ui::Gpu(g) if g.can_compose() && g.no_scanout().is_none()),
+            gpu_tone_map: !self.gl_refused.get()
+                && matches!(&self.ui, Ui::Gpu(g) if g.can_tone_map() && g.no_scanout().is_none()),
             max_bpc: d.info.max_bpc,
             hdr_metadata: d.info.hdr_metadata,
             video_planes: d.info.video_planes && !self.planes_refused.get(),

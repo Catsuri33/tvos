@@ -74,6 +74,85 @@ struct RawOpenOpts {
     no_audio: c_int,
     protocols: *const c_char,
     hw_device: *const c_char,
+    m2m: *const RawM2m,
+    n_m2m: c_int,
+}
+
+/// `tav_m2m` (tav.h).
+#[repr(C)]
+struct RawM2m {
+    codec: *const c_char,
+    max_width: c_int,
+    max_height: c_int,
+}
+
+/// A codec a stateful V4L2 memory-to-memory decoder takes (decision 0053):
+/// FFmpeg's name for it ("h264", "mpeg2video") and the largest coded
+/// picture it decodes. Only 8-bit 4:2:0 streams go to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct M2mCodec {
+    pub codec: String,
+    pub max_width: u32,
+    pub max_height: u32,
+}
+
+/// Codecs decoded by V4L2 M2M decoders, for every title opened from now
+/// on with hardware decoding (none: the GPU's decoders, then the CPU).
+static M2M: std::sync::Mutex<Vec<M2mCodec>> = std::sync::Mutex::new(Vec::new());
+
+/// Decode these codecs with a V4L2 M2M decoder first (the Raspberry Pi 3's
+/// firmware decoder): from the policy (`video-decoders.toml`).
+pub fn set_m2m_codecs(codecs: Vec<M2mCodec>) {
+    let mut m = M2M.lock().unwrap();
+    if *m != codecs {
+        if !codecs.is_empty() {
+            let names: Vec<_> = codecs.iter().map(|c| c.codec.as_str()).collect();
+            log::info!("av: {} decoded by V4L2 M2M decoders", names.join(", "));
+        }
+        *m = codecs;
+    }
+}
+
+/// The codecs set with [`set_m2m_codecs`].
+pub fn m2m_codecs() -> Vec<M2mCodec> {
+    M2M.lock().unwrap().clone()
+}
+
+/// Whether `codecs` give a stream of `codec`, `width` x `height` coded, in
+/// `pix_fmt` ("" if unknown), to a V4L2 M2M decoder: the rule the decoder
+/// is chosen by (tav.c).
+pub fn m2m_takes(codecs: &[M2mCodec], codec: &str, width: u32, height: u32, pix_fmt: &str) -> bool {
+    let names: Vec<CString> = codecs
+        .iter()
+        .map(|c| CString::new(c.codec.as_str()).unwrap_or_default())
+        .collect();
+    let raw = raw_m2m(codecs, &names);
+    let (Ok(codec), Ok(pix_fmt)) = (CString::new(codec), CString::new(pix_fmt)) else {
+        return false;
+    };
+    unsafe {
+        tav_m2m_takes(
+            raw.as_ptr(),
+            raw.len() as c_int,
+            codec.as_ptr(),
+            width.min(c_int::MAX as u32) as c_int,
+            height.min(c_int::MAX as u32) as c_int,
+            pix_fmt.as_ptr(),
+        ) != 0
+    }
+}
+
+/// `codecs` for C, their names in `names` (which must outlive the result).
+fn raw_m2m(codecs: &[M2mCodec], names: &[CString]) -> Vec<RawM2m> {
+    codecs
+        .iter()
+        .zip(names)
+        .map(|(c, n)| RawM2m {
+            codec: n.as_ptr(),
+            max_width: c.max_width.min(c_int::MAX as u32) as c_int,
+            max_height: c.max_height.min(c_int::MAX as u32) as c_int,
+        })
+        .collect()
 }
 
 /// The render node hardware decoding opens (decision 0044), for every
@@ -151,6 +230,14 @@ extern "C" {
     ) -> c_int;
     fn tav_plane_release_one(t: *mut tav, hold: c_int);
     fn tav_plane_blocker(t: *mut tav, why: *mut c_char, len: c_int) -> c_int;
+    fn tav_m2m_takes(
+        m2m: *const RawM2m,
+        n: c_int,
+        codec: *const c_char,
+        width: c_int,
+        height: c_int,
+        pix_fmt: *const c_char,
+    ) -> c_int;
     fn tav_open_ex(
         url: *const c_char,
         io: *const RawIo,
@@ -490,8 +577,9 @@ pub const EXTERNAL: usize = 10000;
 /// How a source is opened.
 #[derive(Debug, Clone)]
 pub struct OpenOptions {
-    /// Decode video in hardware when it can: VA-API, or the Pis' V4L2
-    /// decoders (DRM-PRIME frames).
+    /// Decode video in hardware when it can: a V4L2 M2M decoder for the
+    /// codecs [`set_m2m_codecs`] gives it (the Pi 3's), VA-API, or the
+    /// Pis' V4L2 request decoders (DRM-PRIME frames).
     pub hwaccel: bool,
     /// The demuxer ("hevc", "ac3"), when the bytes don't say; None probes.
     pub format: Option<String>,
@@ -697,6 +785,12 @@ impl Media {
         let hw_device = hw_device()
             .map(|d| CString::new(d).map_err(|e| e.to_string()))
             .transpose()?;
+        let m2m = m2m_codecs();
+        let m2m_names = m2m
+            .iter()
+            .map(|c| CString::new(c.codec.as_str()).map_err(|e| e.to_string()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let m2m_raw = raw_m2m(&m2m, &m2m_names);
         let raw = RawOpenOpts {
             hwaccel: o.hwaccel as c_int,
             format: format.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
@@ -706,6 +800,12 @@ impl Media {
             no_audio: !o.audio as c_int,
             protocols: protocols.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
             hw_device: hw_device.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()),
+            m2m: if m2m_raw.is_empty() {
+                std::ptr::null()
+            } else {
+                m2m_raw.as_ptr()
+            },
+            n_m2m: m2m_raw.len() as c_int,
         };
         let mut err = [0 as c_char; 256];
         let t = unsafe { tav_open_ex(url, io, &raw, err.as_mut_ptr(), err.len() as c_int) };
@@ -1400,6 +1500,85 @@ mod tests {
         // 16:9 into 16:9: no bars, picture everywhere.
         let px = |x: usize, y: usize| &frame[(y * 1920 + x) * 4..][..3];
         assert_ne!(px(960, 540), [0, 0, 0]);
+    }
+
+    /// The V4L2 M2M decoder (the Pi 3's, decision 0053) takes the codecs
+    /// the policy gives it, within its size, in 8-bit 4:2:0 only.
+    #[test]
+    fn m2m_takes_listed_codecs_within_limits() {
+        let h264 = [M2mCodec {
+            codec: "h264".into(),
+            max_width: 1920,
+            max_height: 1088,
+        }];
+        assert!(m2m_takes(&h264, "h264", 1920, 1080, "yuv420p"));
+        assert!(m2m_takes(&h264, "h264", 1920, 1088, "yuvj420p"));
+        assert!(
+            m2m_takes(&h264, "h264", 1280, 720, ""),
+            "format unknown: tried"
+        );
+        assert!(!m2m_takes(&h264, "h264", 3840, 2160, "yuv420p"), "too big");
+        assert!(
+            !m2m_takes(&h264, "h264", 1920, 1080, "yuv420p10le"),
+            "10-bit"
+        );
+        assert!(!m2m_takes(&h264, "h264", 1920, 1080, "yuv422p"), "4:2:2");
+        assert!(
+            !m2m_takes(&h264, "hevc", 1920, 1080, "yuv420p"),
+            "not listed"
+        );
+        assert!(!m2m_takes(&[], "h264", 1920, 1080, "yuv420p"));
+    }
+
+    /// With H.264 given to a V4L2 M2M decoder and no such device (a PC, a
+    /// Pi whose decoder doesn't start), the CPU decodes it, as before.
+    #[test]
+    fn without_an_m2m_device_h264_is_decoded_in_software() {
+        let Some(path) = clip(
+            "m2m.mkv",
+            &["testsrc2=size=640x360:rate=25:duration=1"],
+            &[
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+            ],
+        ) else {
+            return;
+        };
+        let o = OpenOptions {
+            hwaccel: true,
+            ..OpenOptions::default()
+        };
+        // Only this test sets the list (no other opens H.264 with hwaccel).
+        set_m2m_codecs(vec![M2mCodec {
+            codec: "h264".into(),
+            max_width: 1920,
+            max_height: 1088,
+        }]);
+        let opened = Media::open_with(path.to_str().unwrap(), &o);
+        set_m2m_codecs(Vec::new());
+        let mut m = opened.unwrap();
+        m.set_video_output(640, 360);
+        let mut frame = vec![0u8; 640 * 360 * 4];
+        let mut videos = 0;
+        while videos < 25 {
+            match m.next_frame().unwrap() {
+                Frame::Video(_) => {
+                    m.video(&mut frame, 640 * 4).unwrap();
+                    videos += 1;
+                }
+                Frame::Audio(_) => {}
+                Frame::End => break,
+            }
+        }
+        assert_eq!(videos, 25);
+        let d = m.info().details;
+        if !d.hw_driver.starts_with("V4L2 M2M") {
+            assert_eq!(d.frame_format, "yuv420p", "{d:?}");
+        }
     }
 
     #[test]

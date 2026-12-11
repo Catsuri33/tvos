@@ -215,6 +215,7 @@ impl app::Host for FakeTv {
             driver: if self.gpu_vrr { "amdgpu" } else { "i915" }.into(),
             render_node: None,
             gpu_compose: false,
+            gpu_tone_map: false,
             ui_renderer: "CPU · a headless run".into(),
             max_bpc: Some((8, 12)),
             hdr_metadata: self.hdr,

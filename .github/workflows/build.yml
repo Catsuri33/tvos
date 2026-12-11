@@ -102,7 +102,7 @@ jobs:
         if: steps.exact.outputs.cache-hit != 'true'
         run: |
           set -eu
-          for board in intel amd nvidia rpi4 rpi5 qemu; do
+          for board in intel amd nvidia rpi3 rpi4 rpi5 qemu; do
             tools/configure.sh "$board"
             make -C "output/$board" source
           done
@@ -140,7 +140,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [intel, amd, nvidia, rpi4, rpi5, qemu]
+        board: [intel, amd, nvidia, rpi3, rpi4, rpi5, qemu]
     env:
       BR2_DL_DIR: ${{ github.workspace }}/dl
       BR2_CCACHE_DIR: ${{ github.workspace }}/ccache

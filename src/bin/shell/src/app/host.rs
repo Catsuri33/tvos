@@ -106,8 +106,11 @@ pub struct DisplayState {
     /// The render node that draws and decodes (decision 0044).
     pub render_node: Option<std::path::PathBuf>,
     /// The GPU draws the UI and can compose video under it: frames the
-    /// display's planes refuse, HDR tone-mapped for an SDR screen.
+    /// display's planes refuse.
     pub gpu_compose: bool,
+    /// And it tone-maps HDR video for an SDR screen there (10-bit
+    /// pictures: not with OpenGL ES 2, decision 0053).
+    pub gpu_tone_map: bool,
     /// What draws the UI, for Settings > Diagnostics.
     pub ui_renderer: String,
     /// The connector's `max bpc` value and the most the driver allows.

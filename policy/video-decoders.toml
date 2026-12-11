@@ -1,0 +1,19 @@
+# Video decoders the player uses beside the GPU's own.
+#
+# The GPU's decoders (VA-API on the PCs, the V4L2 request API on the
+# Raspberry Pi 4 and 5's HEVC decoder: decision 0045) are always tried, and
+# the CPU decodes what they can't.
+#
+# v4l2_m2m: codecs decoded by a stateful V4L2 memory-to-memory decoder
+# first, FFmpeg's `<codec>_v4l2m2m` (decision 0053): a stream of a codec
+# listed here goes to the first V4L2 device that takes it, if its coded
+# size is within the limits and it is 8-bit 4:2:0; else, or if the decoder
+# can't start, it is decoded as if it weren't listed. Codecs by FFmpeg's
+# name: "h264", "hevc", "mpeg2video", "mpeg4", "h263", "vc1", "vp8", "vp9".
+#
+#   v4l2_m2m = [{ codec = "h264", max_width = 1920, max_height = 1088 }]
+#
+# None here: the boards that have one list it in their own copy of this
+# file (the Raspberry Pi 3's firmware decoder: board/rpi3). The Pi 4's
+# H.264 decoder is left alone: the CPU keeps up (decision 0045).
+v4l2_m2m = []

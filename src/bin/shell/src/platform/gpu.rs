@@ -230,6 +230,15 @@ impl GpuWindow {
         self.compositor.borrow().is_some()
     }
 
+    /// And tone-map HDR video there for an SDR screen: 10-bit pictures,
+    /// which OpenGL ES 2 doesn't draw (decision 0053).
+    pub fn can_tone_map(&self) -> bool {
+        self.compositor
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| c.ten_bit())
+    }
+
     /// What draws the video under the UI, in frames drawn with
     /// [`Self::render_composed_and_present`].
     pub fn set_underlay(&self, f: impl Fn(&mut Compositor, (u32, u32)) + 'static) {

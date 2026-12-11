@@ -1,0 +1,4 @@
+# Development variant of the Raspberry Pi 3, after
+# board/common/dev/linux.fragment: the same command line, with root by
+# PARTUUID (board/rpi3/genimage.cfg's disk signature, partition 2).
+CONFIG_CMDLINE="root=PARTUUID=7476f533-02 ro rootwait rootfstype=squashfs console=ttyS0,115200 console=tty0 loglevel=7 init=/sbin/init matte.dev"

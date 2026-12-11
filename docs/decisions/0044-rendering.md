@@ -1,6 +1,6 @@
 # 0044: The UI and video are drawn on the GPU, on every board
 
-**Decision.** On every board (Intel, AMD, QEMU, Raspberry Pi 4 and 5, and
+**Decision.** On every board (Intel, AMD, QEMU, Raspberry Pi 3, 4 and 5, and
 later NVIDIA), the shell and the apps draw their Slint UI on the GPU, with
 OpenGL ES through EGL on GBM, and video is decoded on the GPU wherever the
 hardware can. The CPU paths of today stay, as fallbacks chosen at run
@@ -105,7 +105,9 @@ Done:
   syncing before scanout, tone mapping, whether the shader can import
   them). Two: VA-API (Intel, AMD, NVIDIA through nvidia-vaapi-driver,
   decision 0046) and DRM-PRIME (the Pis' V4L2 request decoder, decision
-  0045). The first whose device opens is used; none, software. Another
+  0045). The first whose device opens is used; none, software. A third,
+  V4L2 M2M (the Pi 3's firmware decoder, decision 0053), is a decoder of
+  its own, chosen by codec from `policy/video-decoders.toml` before them. Another
   kind of hardware is one more backend: nothing else in the player
   changes.
 - **Video on any plane** whose formats take YCbCr, under one for the UI
@@ -140,14 +142,18 @@ Done:
   uploaded as an RGB10_A2 texture and converted by the same shader
   (`tav_video_ex`). If the GPU can't draw the player's frames, the shell
   stops offering GPU composition for the title and the player sends RGB.
+  With OpenGL ES 2 only (the Pi 3's vc4, decision 0053) the same shaders
+  run as GLSL ES 1.00 and only 8-bit pictures are composed: HDR for an
+  SDR screen is then tone-mapped by the CPU.
 - **Apps on the GPU**: `matte-app` draws with FemtoVG on the render node
   into GBM buffers, sent as DMA-BUFs (`gpu-frame`, `release`; the shell
   takes them with `pidfd_getfd`) and shown by the shell as textures, no
   copy. The memfd surface stays; `policy/apps.toml` `software_renderer`
   keeps apps on the CPU.
 - **Images**: Mesa with EGL, GLES and GBM on every board: iris (Intel),
-  radeonsi with VA-API (AMD), virgl (QEMU), v3d and vc4 (Pi, with v3d in
-  their kernels). virgl alone adds 18.8 MB uncompressed to the QEMU image.
+  radeonsi with VA-API (AMD), virgl (QEMU), v3d and vc4 (Pi 4 and 5, with
+  v3d in their kernels), vc4 alone (Pi 3). virgl alone adds 18.8 MB
+  uncompressed to the QEMU image.
   QEMU runs with 3D (`--gpu virgl`) or without (the default); the smoke test
   runs both.
 

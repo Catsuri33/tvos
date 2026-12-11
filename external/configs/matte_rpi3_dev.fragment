@@ -1,0 +1,6 @@
+# Development variant of the Raspberry Pi 3, after dev.fragment
+# (tools/configure.sh): root is found by PARTUUID (an MBR disk, no
+# partition labels), so the kernel's command line is its own; and the
+# board's policy overlay stays.
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/linux.fragment $(BR2_EXTERNAL_MATTE_PATH)/board/rpi3/dev/linux.fragment"
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_MATTE_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/rpi3/rootfs-overlay"

@@ -1,0 +1,126 @@
+# Matte kernel for the Raspberry Pi 3 (Model B, B+ and A+): Raspberry Pi's
+# own kernel (raspberrypi/linux, the same pinned commit as the Pi 4 and 5;
+# decision 0053), built for arm64 on top of board/common/linux.fragment;
+# built-in firmware from firmware.list. `just kernel-config rpi3`
+# regenerates linux.config.
+
+# --- core: the BCM2837 SoC (BCM2837B0 on the B+ and A+), its four
+# Cortex-A53 cores ---
+CONFIG_ARCH_BCM=y
+CONFIG_ARCH_BCM2835=y
+CONFIG_NR_CPUS=4
+CONFIG_PM=y
+
+# The VideoCore firmware: its mailbox, the clocks and power domains it
+# owns.
+CONFIG_MAILBOX=y
+CONFIG_BCM2835_MBOX=y
+CONFIG_RASPBERRYPI_FIRMWARE=y
+CONFIG_RASPBERRYPI_POWER=y
+CONFIG_CLK_RASPBERRYPI=y
+CONFIG_RESET_CONTROLLER=y
+
+# GPIOs, some behind the firmware (the activity LED, the Wi-Fi chip's
+# power), and the regulators wired to them.
+CONFIG_GPIOLIB=y
+CONFIG_GPIO_RASPBERRYPI_EXP=y
+CONFIG_REGULATOR=y
+CONFIG_REGULATOR_FIXED_VOLTAGE=y
+CONFIG_REGULATOR_GPIO=y
+
+# DMA, and the contiguous memory the display and the decoder allocate from
+# (its size: the vc4-kms-v3d overlay, config.txt).
+CONFIG_DMADEVICES=y
+CONFIG_DMA_BCM2835=y
+CONFIG_CMA=y
+CONFIG_DMA_CMA=y
+
+# The Pi 3's boot ROM reads an MBR disk only (no GPT), and an MBR has no
+# partition labels: root is found by the partition's UUID instead, the
+# disk signature genimage.cfg gives it (0x7476f533) and the partition's
+# number. The firmware's own command line is ignored, as on the Pi 4
+# (cgroup_disable=memory would break the app sandbox's memory limits).
+CONFIG_CMDLINE="root=PARTUUID=7476f533-02 ro rootwait rootfstype=squashfs console=ttyS0,115200 quiet loglevel=3 init=/sbin/init"
+CONFIG_CMDLINE_FORCE=y
+
+# --- power, thermal, watchdog: CPU frequency through the firmware, the
+# SoC's temperature sensor; the watchdog also reboots and powers off ---
+CONFIG_CPU_FREQ=y
+CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
+CONFIG_CPUFREQ_DT=y
+CONFIG_ARM_RASPBERRYPI_CPUFREQ=y
+CONFIG_THERMAL=y
+CONFIG_BCM2835_THERMAL=y
+CONFIG_BCM2835_WDT=y
+CONFIG_HW_RANDOM=y
+CONFIG_HW_RANDOM_BCM2835=y
+
+# --- serial: the console on GPIO 14/15 (mini UART, ttyS0); the PL011 UART
+# is the Bluetooth chip's (below) ---
+CONFIG_SERIAL_8250_EXTENDED=y
+CONFIG_SERIAL_8250_SHARE_IRQ=y
+CONFIG_SERIAL_8250_BCM2835AUX=y
+CONFIG_SERIAL_AMBA_PL011=y
+CONFIG_SERIAL_DEV_BUS=y
+
+# --- disks: the SD card (sdhost), MBR partitions; USB drives on the
+# SoC's own USB 2 controller (dwc_otg, Raspberry Pi's driver), behind the
+# board's hub ---
+CONFIG_MMC=y
+CONFIG_MMC_BLOCK=y
+CONFIG_MMC_BCM2835=y
+CONFIG_PARTITION_ADVANCED=y
+CONFIG_MSDOS_PARTITION=y
+CONFIG_USB=y
+CONFIG_USB_DWCOTG=y
+
+# --- display: vc4 drives HDMI (KMS planes) and is also the 3D GPU (its
+# render node draws the UI with OpenGL ES 2, decision 0044); CEC on its
+# HDMI port (/dev/cec0), HDMI audio through ASoC. The HDMI port reads the
+# TV's EDID over the SoC's I2C. ---
+CONFIG_DRM_VC4=y
+CONFIG_DRM_VC4_HDMI_CEC=y
+CONFIG_I2C=y
+CONFIG_I2C_BCM2835=y
+CONFIG_SND_SOC=y
+
+# --- VideoCore services: the analog jack (snd_bcm2835) and the H.264
+# decoder run in the firmware, reached through VCHIQ ---
+CONFIG_BCM_VIDEOCORE=y
+CONFIG_BCM2835_VCHIQ=y
+CONFIG_STAGING=y
+CONFIG_SND_BCM2835=y
+
+# --- video decoding (decision 0053): H.264 up to 1080p in the firmware
+# (bcm2835-codec, stateful V4L2 M2M), its frames exported as DMA-BUFs from
+# the contiguous memory. The Pi 3 has no HEVC decoder. ---
+CONFIG_VIDEO_DEV=y
+CONFIG_MEDIA_CONTROLLER=y
+CONFIG_MEDIA_PLATFORM_SUPPORT=y
+CONFIG_MEDIA_PLATFORM_DRIVERS=y
+CONFIG_V4L_MEM2MEM_DRIVERS=y
+CONFIG_VIDEO_CODEC_BCM2835=y
+
+# --- network: Ethernet is a USB device on the board's hub: the LAN9514
+# (Pi 3 B, 100 Mbit/s) or the LAN7515 (Pi 3 B+, Gigabit over USB 2); the
+# A+ has none ---
+CONFIG_NETDEVICES=y
+CONFIG_USB_NET_DRIVERS=y
+CONFIG_USB_USBNET=y
+CONFIG_USB_NET_SMSC95XX=y
+CONFIG_USB_LAN78XX=y
+CONFIG_MICROCHIP_PHY=y
+
+# --- Wi-Fi: on SDIO (brcmfmac): the BCM43438 (Pi 3 B) or the CYW43455
+# (B+, A+), powered up by its pwrseq ---
+CONFIG_MMC_BCM2835_MMC=y
+CONFIG_MMC_BCM2835_DMA=y
+CONFIG_PWRSEQ_SIMPLE=y
+CONFIG_WLAN_VENDOR_BROADCOM=y
+CONFIG_BRCMFMAC=y
+CONFIG_BRCMFMAC_SDIO=y
+
+# --- Bluetooth: the same chip's radio on the PL011 UART (serdev), BCM
+# protocol; its firmware patch is built in ---
+CONFIG_BT_HCIUART=y
+CONFIG_BT_HCIUART_BCM=y

@@ -68,6 +68,25 @@ pub struct Playback {
     ticker: Option<JoinHandle<()>>,
 }
 
+/// The codecs the board's V4L2 M2M decoder takes (video-decoders.toml,
+/// decision 0053), for every title opened from now on. A policy that can't
+/// be read leaves them to the GPU's decoders and the CPU.
+fn use_m2m_decoders() {
+    match matte_policy::VideoDecoderPolicy::load() {
+        Ok(p) => matte_av::set_m2m_codecs(
+            p.v4l2_m2m
+                .into_iter()
+                .map(|d| matte_av::M2mCodec {
+                    codec: d.codec,
+                    max_width: d.max_width,
+                    max_height: d.max_height,
+                })
+                .collect(),
+        ),
+        Err(e) => log::warn!("video decoders: {e}; the GPU's and the CPU's only"),
+    }
+}
+
 impl Playback {
     pub fn new(emit: impl Fn(PlayerEvent) + Send + Sync + 'static) -> Self {
         let inner = Arc::new(Inner {
@@ -79,6 +98,7 @@ impl Playback {
             alive: AtomicBool::new(true),
         });
         follow_audiod();
+        use_m2m_decoders();
         let titles = Arc::new(AtomicU64::new(0));
         let (tx, rx) = std::sync::mpsc::channel();
         let ticker = {

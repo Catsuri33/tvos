@@ -350,14 +350,16 @@ impl Shell {
         }
         if let Some(d) = self.display() {
             // The GPU composes video only while the TV gets SDR (decision
-            // 0044): in HDR the CPU converts the UI into the signal.
+            // 0044): in HDR the CPU converts the UI into the signal. HDR
+            // video for the SDR screen goes to it only if it tone-maps
+            // (not with OpenGL ES 2: the CPU does, decision 0053).
             let gpu = d.gpu_compose && self.player.signal == DynamicRange::Sdr;
             self.services.player(PlayerCommand::Output {
                 width: d.mode.width,
                 height: d.mode.height,
                 signal: self.player.signal,
                 planes: d.video_planes || gpu,
-                gpu_compose: gpu,
+                gpu_compose: gpu && d.gpu_tone_map,
             });
         }
     }

@@ -1,0 +1,31 @@
+# The Raspberry Pi 3's firmware settings (start.elf reads this from the boot
+# partition, after bootcode.bin). Everything else is the kernel's: its
+# command line is built in (board/rpi3/linux.fragment), so there is no
+# cmdline.txt.
+
+# A 64-bit kernel, the plain Image Buildroot builds.
+arm_64bit=1
+kernel=Image
+
+# The firmware picks the device tree by model (bcm2710-rpi-3-b.dtb;
+# bcm2710-rpi-3-b-plus.dtb for the B+ and the A+). KMS: the kernel's vc4
+# driver owns HDMI, its audio and the 3D GPU; the overlay also sizes the
+# contiguous memory (256 MB) the display, the GPU and the decoder use. The
+# firmware sets up no display of its own.
+dtoverlay=vc4-kms-v3d
+disable_fw_kms_setup=1
+disable_overscan=1
+disable_splash=1
+# The VideoCore's own memory: the H.264 decoder runs there and keeps its
+# working state in it (its pictures are in the kernel's contiguous memory).
+gpu_mem=128
+# No camera or DSI display probing: not a TV's.
+camera_auto_detect=0
+display_auto_detect=0
+
+# The analog jack (snd_bcm2835).
+dtparam=audio=on
+
+# The serial console on GPIO 14/15 (mini UART): its clock held steady.
+enable_uart=1
+boot_delay=0

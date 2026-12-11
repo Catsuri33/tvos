@@ -220,6 +220,27 @@ mod tests {
     }
 
     #[test]
+    fn the_pi_3s_vc4_drives_the_tv_and_draws() {
+        // VideoCore IV: one device, HDMI and the 3D GPU (decision 0053).
+        let sys = FakeSys::new("pi3");
+        sys.device(
+            "soc:gpu",
+            "vc4-drm",
+            &["card0", "renderD128"],
+            &["HDMI-A-1"],
+        );
+        let g = resolve(&sys, "card0");
+        assert_eq!(
+            g.render_node.as_deref(),
+            Some(Path::new("/dev/dri/renderD128"))
+        );
+        assert_eq!(
+            (g.driver.as_str(), g.render_driver.as_str()),
+            ("vc4-drm", "vc4-drm")
+        );
+    }
+
+    #[test]
     fn no_render_node_anywhere() {
         let sys = FakeSys::new("none");
         sys.device("simple", "simple-framebuffer", &["card0"], &["Unknown-1"]);

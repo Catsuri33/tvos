@@ -1,0 +1,12 @@
+# Video decoders of the Raspberry Pi 3 (decision 0053; the format:
+# policy/video-decoders.toml).
+#
+# H.264 in the VideoCore firmware (bcm2835-codec), up to 1080p, High
+# profile, 8-bit 4:2:0: the Pi 3's four Cortex-A53 cores can't decode
+# 1080p H.264 in time. It has no HEVC, VP9 or AV1 decoder: those are the
+# CPU's (720p at most, in practice). MPEG-2 and VC-1 are in the firmware
+# too, but only with a licence key bought for that board, no longer sold:
+# their SD pictures (DVDs) are the CPU's.
+v4l2_m2m = [
+  { codec = "h264", max_width = 1920, max_height = 1088 },
+]

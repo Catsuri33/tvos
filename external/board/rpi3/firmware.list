@@ -1,0 +1,25 @@
+# Firmware built into the Raspberry Pi 3 kernel: tools/kernel-config.sh
+# turns this list into CONFIG_EXTRA_FIRMWARE. The image ships no
+# /lib/firmware (board/common/post-fakeroot.sh), so a file not listed here
+# can't load. The VideoCore's own firmware (bootcode.bin, start.elf) is on
+# the boot partition, not here.
+#
+# Wi-Fi, from LibreELEC's brcmfmac_sdio-firmware-rpi: the Pi 3 B's BCM43438
+# (brcmfmac43430-sdio), and the CYW43455 of the 3 B+ and 3 A+ (the Pi 4's
+# chip). The driver asks for the board's name first
+# (brcmfmac43430-sdio.raspberrypi,3-model-b.txt), then these generic names.
+brcm/brcmfmac43430-sdio.bin
+brcm/brcmfmac43430-sdio.txt
+brcm/brcmfmac43430-sdio.clm_blob
+brcm/brcmfmac43455-sdio.bin
+brcm/brcmfmac43455-sdio.txt
+brcm/brcmfmac43455-sdio.clm_blob
+# Regulatory database (wireless-regdb), so channels and power follow the
+# country the access point announces.
+regulatory.db
+regulatory.db.p7s
+
+# Bluetooth: each chip's patch file (btbcm asks for the board's name first,
+# then these).
+brcm/BCM43430A1.hcd
+brcm/BCM4345C0.hcd

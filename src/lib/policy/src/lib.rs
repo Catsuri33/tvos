@@ -20,6 +20,7 @@ mod live;
 mod storage;
 mod text;
 mod time;
+mod video;
 
 pub use apps::*;
 pub use audio::*;
@@ -30,6 +31,7 @@ pub use live::*;
 pub use storage::*;
 pub use text::*;
 pub use time::*;
+pub use video::*;
 
 #[derive(Debug)]
 pub struct PolicyError {
@@ -226,6 +228,35 @@ mod tests {
         .unwrap();
         assert_eq!(qemu.ui[0].height, 1080);
         assert_eq!(qemu.output_rank("Virtual"), Some(0));
+    }
+
+    #[test]
+    fn video_decoder_policies_from_the_repository() {
+        let dir = repo_policy();
+        let p = VideoDecoderPolicy::load_from(&dir.join("video-decoders.toml")).unwrap();
+        assert!(p.v4l2_m2m.is_empty(), "the GPU's decoders, then the CPU");
+        let rpi3 = VideoDecoderPolicy::load_from(
+            &dir.join("../external/board/rpi3/rootfs-overlay/etc/matte/policy/video-decoders.toml"),
+        )
+        .unwrap();
+        assert_eq!(
+            rpi3.v4l2_m2m,
+            vec![M2mDecoder {
+                codec: "h264".into(),
+                max_width: 1920,
+                max_height: 1088,
+            }]
+        );
+        let path = Path::new("video-decoders.toml");
+        for bad in [
+            "v4l2_m2m = [{ codec = \"h265\", max_width = 1920, max_height = 1088 }]",
+            "v4l2_m2m = [{ codec = \"h264\", max_width = 0, max_height = 1088 }]",
+            "v4l2_m2m = [{ codec = \"h264\", max_width = 1920, max_height = 1088 }, \
+             { codec = \"h264\", max_width = 1280, max_height = 720 }]",
+            "v4l2_m2m = [{ codec = \"h264\" }]",
+        ] {
+            assert!(VideoDecoderPolicy::parse(path, bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

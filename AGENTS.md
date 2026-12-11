@@ -27,7 +27,7 @@ Elsewhere:
 
 - `api/*.varlink`: interface definitions.
 - `policy/`: what the box supports.
-- `external/`: Buildroot external tree. Boards: qemu, amd, intel, rpi4, rpi5, plus `*-dev` variants.
+- `external/`: Buildroot external tree. Boards: qemu, amd, intel, rpi3, rpi4, rpi5, plus `*-dev` variants.
 - `tools/`: dev scripts, every one with `--help`.
 - `tests/`: app and hardware tests.
 - `docs/architecture.md`: the overview.

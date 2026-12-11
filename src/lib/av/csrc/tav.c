@@ -264,8 +264,11 @@ struct hw_backend {
 static const struct hw_backend va_backend;
 #endif
 static const struct hw_backend drm_backend;
+static const struct hw_backend m2m_backend;
 
-/* Tried in this order. */
+/* Tried in this order. A stateful V4L2 M2M decoder (m2m_backend) isn't
+ * among them: it is a decoder of its own, chosen by codec before these
+ * (open_m2m). */
 static const struct hw_backend *const backends[] = {
 #ifdef TAV_VAAPI
     &va_backend,
@@ -299,8 +302,89 @@ static enum AVPixelFormat get_hw_format(AVCodecContext *ctx, const enum AVPixelF
     return fmts[0];
 }
 
-static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwaccel, const char *hw_device) {
+/* The stateful V4L2 M2M decoder FFmpeg has for `id` ("h264_v4l2m2m"),
+ * NULL if none: FFmpeg lists it after the software one, which
+ * avcodec_find_decoder returns. */
+static const AVCodec *m2m_decoder(enum AVCodecID id) {
+    static const char suffix[] = "_v4l2m2m";
+    void *it = NULL;
+    const AVCodec *c;
+    while ((c = av_codec_iterate(&it))) {
+        size_t n = strlen(c->name);
+        if (c->id == id && av_codec_is_decoder(c) && n > sizeof suffix - 1 &&
+            !strcmp(c->name + n - (sizeof suffix - 1), suffix))
+            return c;
+    }
+    return NULL;
+}
+
+/* Whether `m2m` (`n` codecs) gives `codec` (FFmpeg's name, "h264") to a
+ * V4L2 M2M decoder for a stream of this coded size and pixel format
+ * ("yuv420p"; "" if unknown, then tried): within its limits, and 8-bit
+ * 4:2:0, all the firmware decoders take. */
+int tav_m2m_takes(const struct tav_m2m *m2m, int n, const char *codec, int width, int height, const char *pix_fmt) {
+    for (int i = 0; i < n; i++) {
+        if (!m2m[i].codec || strcmp(m2m[i].codec, codec))
+            continue;
+        if (width > m2m[i].max_width || height > m2m[i].max_height)
+            return 0;
+        return !*pix_fmt || !strcmp(pix_fmt, "yuv420p") || !strcmp(pix_fmt, "yuvj420p");
+    }
+    return 0;
+}
+
+/* The video stream `st` opened on the V4L2 M2M decoder the options give
+ * its codec to (decision 0053), its frames DRM-PRIME in linear NV12, as
+ * VA-API's: display planes and the shell's shader take them. <0 if it
+ * can't be (no such decoder in FFmpeg, no device that takes the codec):
+ * the caller goes on as without it. */
+static int open_m2m(struct tav *t, AVStream *st, const struct tav_open_opts *o, AVCodecContext **out) {
+    const AVCodecParameters *p = st->codecpar;
+    const char *fmt = p->format != AV_PIX_FMT_NONE ? av_get_pix_fmt_name(p->format) : NULL;
+    if (!o || !o->n_m2m ||
+        !tav_m2m_takes(o->m2m, o->n_m2m, avcodec_get_name(p->codec_id), p->width, p->height, fmt ? fmt : ""))
+        return AVERROR(ENOTSUP);
+    const AVCodec *codec = m2m_decoder(p->codec_id);
+    if (!codec)
+        return AVERROR_DECODER_NOT_FOUND;
+    AVCodecContext *c = avcodec_alloc_context3(codec);
+    if (!c)
+        return AVERROR(ENOMEM);
+    AVDictionary *opts = NULL;
+    int r = avcodec_parameters_to_context(c, p);
+    if (r < 0)
+        goto fail;
+    c->pkt_timebase = st->time_base;
+    c->opaque = t;
+    t->be = &m2m_backend;
+    c->get_format = get_hw_format;
+    /* As for the GPU's decoders (open_decoder): room for the last frame and
+     * those a display plane holds. Raspberry Pi's FFmpeg adds these to its
+     * capture queue (32 buffers at most). */
+    c->extra_hw_frames = 2 + 8;
+    /* Linear NV12, of the formats the decoder offers (Raspberry Pi's
+     * FFmpeg option): what vc4's planes scan out and the shader imports. */
+    av_dict_set(&opts, "pixel_format", "nv12", 0);
+    t->hw_active = 1;
+    r = avcodec_open2(c, codec, &opts);
+    av_dict_free(&opts);
+    if (r < 0)
+        goto fail;
+    *out = c;
+    return 0;
+fail:
+    av_dict_free(&opts);
+    avcodec_free_context(&c);
+    t->be = NULL;
+    t->hw_active = 0;
+    return r;
+}
+
+static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwaccel, const struct tav_open_opts *o) {
     AVStream *st = t->fmt->streams[idx];
+    const char *hw_device = o ? o->hw_device : NULL;
+    if (hwaccel && st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && open_m2m(t, st, o, out) == 0)
+        return 0;
     const AVCodec *codec = avcodec_find_decoder(st->codecpar->codec_id);
     if (!codec)
         return AVERROR_DECODER_NOT_FOUND;
@@ -490,7 +574,7 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
         if (t->synth_fps.num <= 0 || t->synth_fps.den <= 0)
             t->synth_fps = (AVRational){25, 1};
     }
-    if (t->vi >= 0 && (r = open_decoder(t, t->vi, &t->vdec, hwaccel, o->hw_device)) < 0)
+    if (t->vi >= 0 && (r = open_decoder(t, t->vi, &t->vdec, hwaccel, o)) < 0)
         goto fail;
     if (t->ai >= 0 && (r = open_decoder(t, t->ai, &t->adec, 0, NULL)) < 0)
         goto fail;
@@ -1940,6 +2024,25 @@ static const struct hw_backend drm_backend = {
     .format = AV_PIX_FMT_DRM_PRIME,
     .describe = drm_describe,
     .export_surface = plane_surface_drm,
+};
+
+/* A stateful V4L2 memory-to-memory decoder (decision 0053): the Raspberry
+ * Pi 3's firmware decoder (bcm2835-codec), through Raspberry Pi's FFmpeg,
+ * which opens its own V4L2 device and DRM context (no device of ours). Its
+ * frames are DMA-BUFs in linear NV12 (open_m2m), each back in the
+ * decoder's queue once let go of: done when handed out, as the request
+ * API's. */
+static void m2m_describe(tav *t, char *out, int len) {
+    snprintf(out, len, "V4L2 M2M (%s)", t->vdec->codec->name);
+}
+
+static const struct hw_backend m2m_backend = {
+    .name = "V4L2 M2M",
+    .device = AV_HWDEVICE_TYPE_DRM,
+    .format = AV_PIX_FMT_DRM_PRIME,
+    .describe = m2m_describe,
+    .export_surface = plane_surface_drm,
+    .shader_imports = 1,
 };
 
 /* HDR frame `f` for an SDR screen: 0 if the decoding hardware tone-maps it

@@ -54,8 +54,8 @@ screenshots: build
       "tv net-demo input-demo audio-demo open:settings:setup shot:shots/setup-welcome.png ok ok ok shot:shots/setup-time-zone.png"
 
 # Configure a board's Buildroot output directory: qemu, amd, intel, nvidia,
-# rpi4, rpi5, or a development variant (amd-dev, intel-dev, nvidia-dev,
-# rpi4-dev, rpi5-dev).
+# rpi3, rpi4, rpi5, or a development variant (amd-dev, intel-dev,
+# nvidia-dev, rpi3-dev, rpi4-dev, rpi5-dev).
 configure board="qemu":
     {{q}}tools/configure.sh {{board}}
 
@@ -85,7 +85,7 @@ image-userspace board="qemu":
 
 # Regenerate a board's full kernel config from its fragments, with a clean
 # copy of the kernel Buildroot downloaded (its build trees aren't clean):
-# the board's pinned tarball (rpi4, rpi5: Raspberry Pi's kernel), or the latest
+# the board's pinned tarball (rpi3, rpi4, rpi5: Raspberry Pi's kernel), or the latest
 # mainline one.
 kernel-config board="qemu":
     #!/bin/sh

@@ -63,6 +63,7 @@ don't include the artwork shown above: Home has a plain background.
 | `intel` | Intel integrated graphics, Skylake (2015) to Meteor Lake / Arrow Lake | GPU (Mesa iris) | GPU (VA-API) |
 | `amd` | Ryzen with a Radeon 780M; other GPUs need their firmware added | GPU (Mesa radeonsi) | GPU (VA-API, Mesa) |
 | `nvidia` | NVIDIA graphics card, Turing (GTX 16xx, RTX 20xx) and newer; carries NVIDIA's driver ([notes](external/board/nvidia/README.md)), untested on hardware | GPU (NVIDIA's OpenGL ES) | GPU (NVDEC through VA-API) |
+| `rpi3` | Raspberry Pi 3 Model B, B+, A+ (SD card or USB drive) | GPU (Mesa vc4, OpenGL ES 2) | H.264 on the firmware's decoder (untested on hardware), the rest on the CPU |
 | `rpi4` | Raspberry Pi 4, Pi 400, Compute Module 4 (SD card or USB drive) | GPU (Mesa v3d) | HEVC on the SoC's decoder (untested on hardware), H.264 on the CPU |
 | `rpi5` | Raspberry Pi 5, Pi 500, Compute Module 5 (SD card, USB or NVMe drive) | GPU (Mesa v3d) | HEVC on the SoC's decoder (untested on hardware), H.264 on the CPU |
 | `qemu` | Virtual machine | GPU with `--gpu virgl` (Mesa virgl), else CPU | CPU |
@@ -74,7 +75,9 @@ when it can't (no driver, EGL failing): `renderer` in
 Settings > Diagnostics says which draws
 ([0044](docs/decisions/0044-rendering.md)). The GPU paths have run in QEMU
 and on an Intel Meteor Lake PC; the AMD and Raspberry Pi ones haven't run
-on hardware yet.
+on hardware yet. The `rpi3` board's GPU has OpenGL ES 2 only: it draws the
+UI and composes 8-bit video, and HDR is tone-mapped by the CPU
+([0053](docs/decisions/0053-raspberry-pi-3.md)).
 
 Wi-Fi works only on the `intel` board, with an Intel AX200, AX201, AX210 or
 AX211 card; so does that card's Bluetooth. The `amd` board has no Wi-Fi driver
@@ -85,7 +88,10 @@ but hasn't run on hardware yet; the player decodes HEVC with the Pi's
 decoder through Raspberry Pi's FFmpeg patches, H.264 on the CPU
 ([notes](external/board/rpi4/README.md)). The same goes for the `rpi5`
 board, whose only hardware decoder is HEVC
-([notes](external/board/rpi5/README.md)).
+([notes](external/board/rpi5/README.md)). The `rpi3` board decodes H.264
+up to 1080p with the firmware's decoder, which its CPU can't, and has
+Wi-Fi, Bluetooth and HDMI-CEC built in; it hasn't run on hardware either
+([notes](external/board/rpi3/README.md)).
 
 Matte runs from the USB stick and installs nothing on the PC's internal disk,
 but it mounts the partitions it can read there, read-only, and shows them in
@@ -227,7 +233,7 @@ just smoke              # boot it headless, drive it with keys, check it,
                         # without 3D and with virgl
 just libvirt            # install it as a VM in virt-manager
 
-just image intel        # or amd, rpi4, rpi5
+just image intel        # or amd, rpi3, rpi4, rpi5
 just efi-test intel     # boot it under UEFI in QEMU (no GPU there)
 just flash intel /dev/sdX
 ```
@@ -243,7 +249,7 @@ CPU, memory, load and temperature in a corner of the screen:
 
 ![Home with Show UI frame rate and Show system stats on, both in the top left corner](docs/system-stats.png)
 
-`just image intel-dev`, `amd-dev`, `rpi4-dev` and `rpi5-dev` build development variants,
+`just image intel-dev`, `amd-dev`, `rpi3-dev`, `rpi4-dev` and `rpi5-dev` build development variants,
 with logs on screen and kept on the stick. They and the QEMU image have a
 root shell on the serial port; the release images have no shell at all.
 

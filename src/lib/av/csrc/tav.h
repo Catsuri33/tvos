@@ -130,6 +130,18 @@ int64_t tav_subtitle_sig(tav *t);
  * 1 if anything was, its rows in [*y0, *y1). */
 int tav_subtitle_draw(tav *t, uint8_t *dst, int stride, int *y0, int *y1);
 
+/* A codec for a stateful V4L2 M2M decoder: FFmpeg's name for it ("h264",
+ * "mpeg2video"), and the largest picture it decodes (coded size, in
+ * pixels). Only 8-bit 4:2:0 streams go to it. */
+struct tav_m2m {
+    const char *codec;
+    int max_width, max_height;
+};
+
+/* Whether `m2m` (`n` codecs) gives a stream of `codec` (FFmpeg's name), of
+ * this coded size and pixel format ("" if unknown), to a V4L2 M2M decoder. */
+int tav_m2m_takes(const struct tav_m2m *m2m, int n, const char *codec, int width, int height, const char *pix_fmt);
+
 /* How a source is opened. `format`: the demuxer to use, when it can't be
  * told from the bytes ("hevc", "ac3", "srt"); NULL probes. `fps_*`: the
  * frame rate of raw video, which has no timestamps (0: the demuxer's).
@@ -146,9 +158,15 @@ struct tav_open_opts {
     /* The render node to decode on ("/dev/dri/renderD129"): the GPU that
      * drives the screen. NULL: libva's default, the first one. */
     const char *hw_device;
+    /* Codecs a stateful V4L2 memory-to-memory decoder takes (FFmpeg's
+     * `<codec>_v4l2m2m`, the Raspberry Pi 3's firmware decoder: decision
+     * 0053), tried before the GPU's when `hwaccel` is on; `n_m2m` of them. */
+    const struct tav_m2m *m2m;
+    int n_m2m;
 };
 
-/* `hwaccel`: decode video in hardware when it can (VA-API, else DRM-PRIME). */
+/* `hwaccel`: decode video in hardware when it can (a V4L2 M2M decoder the
+ * options list, else VA-API, else DRM-PRIME). */
 /* `io` (may be NULL): read the title through it, not from `url`; it must
  * outlive the tav. */
 tav *tav_open(const char *url, const struct tav_io *io, int hwaccel, char *err, int errlen);

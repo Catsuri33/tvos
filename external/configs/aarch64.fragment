@@ -1,4 +1,4 @@
-# The 64-bit Arm boards (Raspberry Pi 4 and 5): their toolchain and kernel image.
+# The 64-bit Arm boards (Raspberry Pi 3, 4 and 5): their toolchain and kernel image.
 # Between common.fragment and the board's defconfig (tools/configure.sh),
 # for a defconfig that says BR2_aarch64=y. The board picks its CPU and its
 # kernel source.
@@ -14,8 +14,11 @@ BR2_LINUX_KERNEL_IMAGE=y
 # patches (external/patches/rpi), for the HEVC decoder through the V4L2
 # request API, its frames DRM-PRIME buffers in Broadcom's SAND layout.
 # FFmpeg finds the decoder's media device with libudev's API: libudev-zero
-# gives it by reading sysfs, with no udev daemon (decision 0006).
+# gives it by reading sysfs, with no udev daemon (decision 0006). The
+# stateful V4L2 M2M decoders too (the Pi 3's H.264, decision 0053), with
+# the same patches' DRM-PRIME output; FFmpeg would detect them, they are
+# asked for so that a build without them fails.
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_MATTE_PATH)/patches/rpi"
 BR2_PACKAGE_LIBDRM=y
 BR2_PACKAGE_LIBUDEV_ZERO=y
-BR2_PACKAGE_FFMPEG_EXTRACONF="--disable-avfilter --disable-avdevice --disable-network --enable-sand --enable-v4l2-request --enable-libudev --enable-libdrm"
+BR2_PACKAGE_FFMPEG_EXTRACONF="--disable-avfilter --disable-avdevice --disable-network --enable-sand --enable-v4l2-request --enable-v4l2-m2m --enable-libudev --enable-libdrm"

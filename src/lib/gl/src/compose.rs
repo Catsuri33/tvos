@@ -17,7 +17,11 @@
 //!
 //! It draws with OpenGL ES 3 inside FemtoVG's frame (Slint's
 //! `BeforeRendering`), after the clear and before the UI, and leaves the GL
-//! state it touched as it found it.
+//! state it touched as it found it. On a GPU with OpenGL ES 2 only (the
+//! Raspberry Pi 3's VideoCore IV, decision 0053) the same shaders run as
+//! GLSL ES 1.00, and only 8-bit pictures are drawn: BGRX, NV12 surfaces,
+//! subtitles and the UI plane's final pass; 10-bit ones (P010, XV30, the
+//! HDR final pass) are refused, and the CPU makes those.
 //!
 //! Where the frame FemtoVG drew can't be shown as it is, a final pass makes
 //! the one the display shows ([`Compositor::begin_target`]): the UI copied
@@ -201,6 +205,12 @@ pub struct Compositor {
     bound: Option<(usize, usize, Option<glow::Framebuffer>)>,
     /// Into a window's frame (1) or a buffer's (-1, rows top-down).
     y_dir: f32,
+    /// OpenGL ES 3, or 2 only.
+    es: Es,
+    /// Uploads can skip into a row (UNPACK_ROW_LENGTH: ES 3, or ES 2 with
+    /// GL_EXT_unpack_subimage); else a picture narrower than its rows goes
+    /// up a row at a time.
+    row_length: bool,
 }
 
 const VERTEX: &str = r#"#version 300 es
@@ -216,6 +226,91 @@ void main() {
     gl_Position = vec4(p.x * 2.0 - 1.0, (1.0 - p.y * 2.0) * y_dir, 0.0, 1.0);
 }
 "#;
+
+/// [`VERTEX`] for OpenGL ES 2 (GLSL ES 1.00 has no `gl_VertexID`): the
+/// corner from a buffer of the four, attribute [`Es::corner`].
+const VERTEX_100: &str = r#"#version 100
+attribute vec2 corner;
+uniform vec2 screen;
+uniform vec4 dst;
+uniform vec4 src;
+uniform float y_dir;
+varying vec2 uv;
+void main() {
+    vec2 c = corner;
+    uv = src.xy + c * src.zw;
+    vec2 p = (dst.xy + c * dst.zw) / screen;
+    gl_Position = vec4(p.x * 2.0 - 1.0, (1.0 - p.y * 2.0) * y_dir, 0.0, 1.0);
+}
+"#;
+
+/// The corners, in the order `gl_VertexID` gives them in [`VERTEX`].
+const CORNERS: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+
+/// A fragment shader below as GLSL ES 1.00, for OpenGL ES 2: `texture2D`,
+/// `varying` in, `gl_FragColor` out, and high precision where the GPU has
+/// it (the shaders are written so that nothing else differs).
+fn glsl_100(fragment: &str) -> String {
+    fragment
+        .replacen(
+            "#version 300 es\nprecision highp float;\n",
+            "#version 100\n\
+             #ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n\
+             #else\nprecision mediump float;\n#endif\n\
+             #define color gl_FragColor\n",
+            1,
+        )
+        .replace("\nin vec2 uv;\n", "\nvarying vec2 uv;\n")
+        .replace("\nout vec4 color;\n", "\n")
+        .replace("texture(", "texture2D(")
+}
+
+/// The OpenGL ES the context has (decision 0053).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Es {
+    /// 3: the shaders as written, 10-bit textures.
+    Three,
+    /// 2 only: the shaders as GLSL ES 1.00, the corners from a buffer of
+    /// ours on attribute `corner`, 8-bit textures; no separate read and
+    /// draw framebuffers.
+    Two { corners: glow::Buffer, corner: u32 },
+}
+
+impl Es {
+    /// Where a framebuffer is bound to draw into, and its binding.
+    fn draw_fb(self) -> (u32, u32) {
+        match self {
+            Es::Three => (glow::DRAW_FRAMEBUFFER, glow::DRAW_FRAMEBUFFER_BINDING),
+            Es::Two { .. } => (glow::FRAMEBUFFER, glow::FRAMEBUFFER_BINDING),
+        }
+    }
+
+    /// Where a framebuffer is bound to read from, and its binding.
+    fn read_fb(self) -> (u32, u32) {
+        match self {
+            Es::Three => (glow::READ_FRAMEBUFFER, glow::READ_FRAMEBUFFER_BINDING),
+            Es::Two { .. } => (glow::FRAMEBUFFER, glow::FRAMEBUFFER_BINDING),
+        }
+    }
+
+    /// Draw the quad of the bound program (TRIANGLE_STRIP, four corners).
+    /// With ES 2, our attribute is on only for the draw, and the buffer
+    /// bound before is bound again.
+    unsafe fn quad(self, gl: &glow::Context) {
+        match self {
+            Es::Three => gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4),
+            Es::Two { corners, corner } => {
+                let saved = gl.get_parameter_buffer(glow::ARRAY_BUFFER_BINDING);
+                gl.bind_buffer(glow::ARRAY_BUFFER, Some(corners));
+                gl.enable_vertex_attrib_array(corner);
+                gl.vertex_attrib_pointer_f32(corner, 2, glow::FLOAT, false, 0, 0);
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                gl.disable_vertex_attrib_array(corner);
+                gl.bind_buffer(glow::ARRAY_BUFFER, saved);
+            }
+        }
+    }
+}
 
 /// BGRX (or premultiplied BGRA) bytes uploaded as RGBA: swapped back.
 const RGB: &str = r#"#version 300 es
@@ -413,14 +508,22 @@ const YUV_UNIFORMS: &[&str] = &[
 
 unsafe fn program(
     gl: &glow::Context,
+    es: Es,
     fragment: &str,
     uniforms: &[&str],
 ) -> Result<Program, String> {
     let p = gl.create_program()?;
     let mut shaders = Vec::new();
+    let (vertex, fragment) = match es {
+        Es::Three => (VERTEX, fragment.to_string()),
+        Es::Two { corner, .. } => {
+            gl.bind_attrib_location(p, corner, "corner");
+            (VERTEX_100, glsl_100(fragment))
+        }
+    };
     for (kind, src) in [
-        (glow::VERTEX_SHADER, VERTEX),
-        (glow::FRAGMENT_SHADER, fragment),
+        (glow::VERTEX_SHADER, vertex),
+        (glow::FRAGMENT_SHADER, fragment.as_str()),
     ] {
         let s = gl.create_shader(kind)?;
         gl.shader_source(s, src);
@@ -498,8 +601,9 @@ struct Saved {
 }
 
 impl Compositor {
-    /// The programs, in `g`'s context (current). Fails without OpenGL ES 3
-    /// or without EGL's DMA-BUF import (then video is composed by the CPU).
+    /// The programs, in `g`'s context (current). Fails without OpenGL ES 2
+    /// or 3, or without EGL's DMA-BUF import (then video is composed by the
+    /// CPU). With ES 2, 8-bit pictures only ([`Self::ten_bit`]).
     pub fn new(g: &Gles) -> Result<Self, String> {
         if !g.egl_extensions.contains("EGL_EXT_image_dma_buf_import") {
             return Err("EGL can't import DMA-BUFs".into());
@@ -510,18 +614,49 @@ impl Compositor {
         }
         let gl = unsafe { glow::Context::from_loader_function_cstr(|n| g.get_proc_address(n)) };
         let v = gl.version();
-        if !v.is_embedded || v.major < 3 {
+        if !v.is_embedded || v.major < 2 {
             return Err(format!(
-                "OpenGL ES 3 needed, this is {}.{}",
+                "OpenGL ES 2 or 3 needed, this is {}.{}",
                 v.major, v.minor
             ));
         }
-        let (rgb, yuv, ui) = unsafe {
-            (
-                program(&gl, RGB, RGB_UNIFORMS)?,
-                program(&gl, YUV, YUV_UNIFORMS)?,
-                program(&gl, UI, UI_UNIFORMS)?,
-            )
+        let es = if v.major >= 3 {
+            Es::Three
+        } else {
+            unsafe {
+                // The last attribute: FemtoVG's are the first ones.
+                let max = gl.get_parameter_i32(glow::MAX_VERTEX_ATTRIBS);
+                let corners = gl.create_buffer()?;
+                let saved = gl.get_parameter_buffer(glow::ARRAY_BUFFER_BINDING);
+                gl.bind_buffer(glow::ARRAY_BUFFER, Some(corners));
+                let bytes: Vec<u8> = CORNERS.iter().flat_map(|c| c.to_ne_bytes()).collect();
+                gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &bytes, glow::STATIC_DRAW);
+                gl.bind_buffer(glow::ARRAY_BUFFER, saved);
+                Es::Two {
+                    corners,
+                    corner: max.max(1) as u32 - 1,
+                }
+            }
+        };
+        let row_length =
+            es == Es::Three || gl.supported_extensions().contains("GL_EXT_unpack_subimage");
+        let programs = unsafe {
+            (|| {
+                Ok::<_, String>((
+                    program(&gl, es, RGB, RGB_UNIFORMS)?,
+                    program(&gl, es, YUV, YUV_UNIFORMS)?,
+                    program(&gl, es, UI, UI_UNIFORMS)?,
+                ))
+            })()
+        };
+        let (rgb, yuv, ui) = match programs {
+            Ok(p) => p,
+            Err(e) => {
+                if let Es::Two { corners, .. } = es {
+                    unsafe { gl.delete_buffer(corners) };
+                }
+                return Err(e);
+            }
         };
         Ok(Self {
             gl,
@@ -538,7 +673,16 @@ impl Compositor {
             targets: Vec::new(),
             bound: None,
             y_dir: 1.0,
+            es,
+            row_length,
         })
+    }
+
+    /// It draws 10-bit pictures: P010 surfaces, the CPU's XV30, HDR
+    /// tone-mapped for an SDR screen, the final pass into an HDR signal.
+    /// Not with OpenGL ES 2 (decision 0053): the CPU makes those.
+    pub fn ten_bit(&self) -> bool {
+        self.es == Es::Three
     }
 
     /// Import a decoder surface (NV12 or P010, `planes[0]` luma,
@@ -553,6 +697,9 @@ impl Compositor {
     ) -> Result<Surface, String> {
         let (luma, chroma, ten_bit) = match fourcc {
             NV12 => (R8, GR88, false),
+            P010 if !self.ten_bit() => {
+                return Err("can't draw P010 with OpenGL ES 2".into());
+            }
             P010 => (R16, GR1616, true),
             f => {
                 return Err(format!(
@@ -692,10 +839,11 @@ impl Compositor {
             let active = gl.get_parameter_i32(glow::ACTIVE_TEXTURE);
             gl.active_texture(glow::TEXTURE0);
             let saved_tex = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
-            let saved_read = gl.get_parameter_framebuffer(glow::READ_FRAMEBUFFER_BINDING);
-            let r = Self::screen_texture(gl, &mut self.ui_frame, size, false).map(|t| {
+            let (read, binding) = self.es.read_fb();
+            let saved_read = gl.get_parameter_framebuffer(binding);
+            let r = Self::screen_texture(gl, self.es, &mut self.ui_frame, size, false).map(|t| {
                 gl.bind_texture(glow::TEXTURE_2D, Some(t));
-                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+                gl.bind_framebuffer(read, None);
                 gl.copy_tex_sub_image_2d(
                     glow::TEXTURE_2D,
                     0,
@@ -707,7 +855,7 @@ impl Compositor {
                     size.1 as i32,
                 );
             });
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, saved_read);
+            gl.bind_framebuffer(read, saved_read);
             gl.bind_texture(glow::TEXTURE_2D, saved_tex);
             gl.active_texture(active as u32);
             r?;
@@ -782,11 +930,12 @@ impl Compositor {
             for t in self.dead.drain(..) {
                 gl.delete_texture(t);
             }
-            let saved = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+            let (draw, binding) = self.es.draw_fb();
+            let saved = gl.get_parameter_framebuffer(binding);
             let mut cc = [0f32; 4];
             gl.get_parameter_f32_slice(glow::COLOR_CLEAR_VALUE, &mut cc);
             let scissor = gl.is_enabled(glow::SCISSOR_TEST);
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.targets[ti].bos[bi].fbo));
+            gl.bind_framebuffer(draw, Some(self.targets[ti].bos[bi].fbo));
             gl.disable(glow::SCISSOR_TEST);
             gl.color_mask(true, true, true, true);
             gl.clear_color(clear[0], clear[1], clear[2], clear[3]);
@@ -827,7 +976,7 @@ impl Compositor {
             gl.uniform_4_f32(p.loc[2].as_ref(), 0.0, 1.0, 1.0, -1.0);
             gl.uniform_1_i32(p.loc[3].as_ref(), 0);
             gl.uniform_1_i32(p.loc[4].as_ref(), signal as i32);
-            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            self.es.quad(gl);
             let e = gl.get_error();
             self.restore(saved);
             match e {
@@ -844,7 +993,7 @@ impl Compositor {
         let (ti, bi, saved) = self.bound.take().ok_or("no final pass under way")?;
         self.y_dir = 1.0;
         unsafe {
-            self.gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, saved);
+            self.gl.bind_framebuffer(self.es.draw_fb().0, saved);
             self.gl.flush();
         }
         let b = &mut self.targets[ti].bos[bi];
@@ -1015,17 +1164,18 @@ impl Compositor {
                     return Err(e);
                 }
             };
-            let saved = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(fbo));
+            let (draw, binding) = self.es.draw_fb();
+            let saved = gl.get_parameter_framebuffer(binding);
+            gl.bind_framebuffer(draw, Some(fbo));
             gl.framebuffer_texture_2d(
-                glow::DRAW_FRAMEBUFFER,
+                draw,
                 glow::COLOR_ATTACHMENT0,
                 glow::TEXTURE_2D,
                 Some(plane.texture),
                 0,
             );
-            let status = gl.check_framebuffer_status(glow::DRAW_FRAMEBUFFER);
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, saved);
+            let status = gl.check_framebuffer_status(draw);
+            gl.bind_framebuffer(draw, saved);
             if status != glow::FRAMEBUFFER_COMPLETE {
                 gl.delete_framebuffer(fbo);
                 self.dead.push(plane.texture);
@@ -1089,13 +1239,17 @@ impl Compositor {
     }
 
     /// A screen-sized RGBA texture in `slot`, made (again) for `size`:
-    /// 8 bits a colour, or 10 (`deep`).
+    /// 8 bits a colour, or 10 (`deep`, not with ES 2).
     unsafe fn screen_texture(
         gl: &glow::Context,
+        es: Es,
         slot: &mut ScreenTexture,
         size: (u32, u32),
         deep: bool,
     ) -> Result<glow::Texture, String> {
+        if deep && es != Es::Three {
+            return Err("10-bit textures need OpenGL ES 3".into());
+        }
         if let Some((t, s, d)) = slot {
             if *s == size && *d == deep {
                 return Ok(*t);
@@ -1107,8 +1261,11 @@ impl Compositor {
         gl.bind_texture(glow::TEXTURE_2D, Some(t));
         let (internal, kind) = if deep {
             (glow::RGB10_A2, glow::UNSIGNED_INT_2_10_10_10_REV)
-        } else {
+        } else if es == Es::Three {
             (glow::RGBA8, glow::UNSIGNED_BYTE)
+        } else {
+            // ES 2 has no sized formats.
+            (glow::RGBA, glow::UNSIGNED_BYTE)
         };
         gl.tex_image_2d(
             glow::TEXTURE_2D,
@@ -1135,33 +1292,60 @@ impl Compositor {
 
     /// Rows `rows` of `pixels` (`stride` bytes a row, 4 bytes a pixel:
     /// 8-bit colours, or 10-bit if `deep`) into the bound texture.
+    /// `row_length`: in one go, skipping what is past `width` in each row;
+    /// else a row at a time if there is any (ES 2 without
+    /// GL_EXT_unpack_subimage).
     unsafe fn upload(
         gl: &glow::Context,
+        row_length: bool,
         width: u32,
         pixels: &[u8],
         stride: usize,
         rows: (u32, u32),
         deep: bool,
     ) {
+        let kind = if deep {
+            glow::UNSIGNED_INT_2_10_10_10_REV
+        } else {
+            glow::UNSIGNED_BYTE
+        };
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-        gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, (stride / 4) as i32);
-        let from = rows.0 as usize * stride;
-        gl.tex_sub_image_2d(
-            glow::TEXTURE_2D,
-            0,
-            0,
-            rows.0 as i32,
-            width as i32,
-            (rows.1 - rows.0) as i32,
-            glow::RGBA,
-            if deep {
-                glow::UNSIGNED_INT_2_10_10_10_REV
-            } else {
-                glow::UNSIGNED_BYTE
-            },
-            glow::PixelUnpackData::Slice(Some(&pixels[from..])),
-        );
-        gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
+        let tight = stride == width as usize * 4;
+        if row_length || tight {
+            if !tight {
+                gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, (stride / 4) as i32);
+            }
+            let from = rows.0 as usize * stride;
+            gl.tex_sub_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                0,
+                rows.0 as i32,
+                width as i32,
+                (rows.1 - rows.0) as i32,
+                glow::RGBA,
+                kind,
+                glow::PixelUnpackData::Slice(Some(&pixels[from..])),
+            );
+            if !tight {
+                gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
+            }
+            return;
+        }
+        for y in rows.0..rows.1 {
+            let from = y as usize * stride;
+            gl.tex_sub_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                0,
+                y as i32,
+                width as i32,
+                1,
+                glow::RGBA,
+                kind,
+                glow::PixelUnpackData::Slice(Some(&pixels[from..from + width as usize * 4])),
+            );
+        }
     }
 
     /// The YUV program's conversion: code range, matrix, transfer, curve,
@@ -1205,6 +1389,7 @@ impl Compositor {
         subtitles: Option<Subtitles<'_>>,
     ) -> Result<(), String> {
         let gl = &self.gl;
+        let (es, row_length) = (self.es, self.row_length);
         for t in self.dead.drain(..) {
             gl.delete_texture(t);
         }
@@ -1223,10 +1408,10 @@ impl Compositor {
             }) => {
                 gl.active_texture(glow::TEXTURE0);
                 let created = self.frame.is_none_or(|(_, s, d)| s != *size || d != *deep);
-                let t = Self::screen_texture(gl, &mut self.frame, *size, *deep)?;
+                let t = Self::screen_texture(gl, es, &mut self.frame, *size, *deep)?;
                 gl.bind_texture(glow::TEXTURE_2D, Some(t));
                 if *new || created {
-                    Self::upload(gl, size.0, pixels, *stride, (0, size.1), *deep);
+                    Self::upload(gl, row_length, size.0, pixels, *stride, (0, size.1), *deep);
                 }
                 let p = &self.rgb;
                 gl.use_program(Some(p.program));
@@ -1236,7 +1421,7 @@ impl Compositor {
                 gl.uniform_4_f32(p.loc[2].as_ref(), 0.0, 0.0, 1.0, 1.0);
                 gl.uniform_1_i32(p.loc[3].as_ref(), 0);
                 gl.uniform_1_f32(p.loc[4].as_ref(), 1.0);
-                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                es.quad(gl);
             }
             Some(Frame::Packed {
                 size,
@@ -1247,10 +1432,10 @@ impl Compositor {
             }) => {
                 gl.active_texture(glow::TEXTURE0);
                 let created = self.frame.is_none_or(|(_, s, d)| s != *size || !d);
-                let t = Self::screen_texture(gl, &mut self.frame, *size, true)?;
+                let t = Self::screen_texture(gl, es, &mut self.frame, *size, true)?;
                 gl.bind_texture(glow::TEXTURE_2D, Some(t));
                 if *new || created {
-                    Self::upload(gl, size.0, pixels, *stride, (0, size.1), true);
+                    Self::upload(gl, row_length, size.0, pixels, *stride, (0, size.1), true);
                 }
                 let p = &self.yuv;
                 gl.use_program(Some(p.program));
@@ -1264,7 +1449,7 @@ impl Compositor {
                 Self::yuv_uniforms(gl, p, draw, 10);
                 gl.uniform_1_f32(p.loc[13].as_ref(), 0.0);
                 gl.uniform_1_i32(p.loc[14].as_ref(), 1);
-                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                es.quad(gl);
             }
             Some(Frame::Yuv(s, d)) => {
                 let p = &self.yuv;
@@ -1302,7 +1487,7 @@ impl Compositor {
                 Self::yuv_uniforms(gl, p, d, bits);
                 gl.uniform_1_f32(p.loc[13].as_ref(), 0.5 / sw);
                 gl.uniform_1_i32(p.loc[14].as_ref(), 0);
-                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                es.quad(gl);
             }
         }
         if let Some(Subtitles {
@@ -1315,11 +1500,11 @@ impl Compositor {
             if rows.1 > rows.0 {
                 gl.active_texture(glow::TEXTURE0);
                 let created = self.subs.is_none_or(|(_, s, _)| s != screen);
-                let t = Self::screen_texture(gl, &mut self.subs, screen, false)?;
+                let t = Self::screen_texture(gl, es, &mut self.subs, screen, false)?;
                 gl.bind_texture(glow::TEXTURE_2D, Some(t));
                 let rows = (rows.0.min(screen.1), rows.1.min(screen.1));
                 if new || created {
-                    Self::upload(gl, screen.0, px, stride, rows, false);
+                    Self::upload(gl, row_length, screen.0, px, stride, rows, false);
                 }
                 gl.enable(glow::BLEND);
                 gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
@@ -1333,7 +1518,7 @@ impl Compositor {
                 gl.uniform_4_f32(p.loc[2].as_ref(), 0.0, y0 / h, 1.0, (y1 - y0) / h);
                 gl.uniform_1_i32(p.loc[3].as_ref(), 0);
                 gl.uniform_1_f32(p.loc[4].as_ref(), 0.0);
-                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                es.quad(gl);
             }
         }
         match gl.get_error() {
@@ -1360,6 +1545,9 @@ impl Drop for Compositor {
             gl.delete_program(self.rgb.program);
             gl.delete_program(self.yuv.program);
             gl.delete_program(self.ui.program);
+            if let Es::Two { corners, .. } = self.es {
+                gl.delete_buffer(corners);
+            }
         }
     }
 }
@@ -1387,6 +1575,33 @@ mod tests {
             (r[0] - 1.0).abs() < 1e-3 && r[1].abs() < 1e-3 && r[2].abs() < 1e-3,
             "{r:?}"
         );
+    }
+
+    /// The shaders as GLSL ES 1.00 for OpenGL ES 2 (decision 0053):
+    /// nothing of GLSL ES 3.00 left.
+    #[test]
+    fn shaders_for_opengl_es_2() {
+        for f in [RGB, YUV, UI] {
+            let s = glsl_100(f);
+            assert!(s.starts_with("#version 100\n"), "{s}");
+            assert!(s.contains("#define color gl_FragColor"));
+            assert!(s.contains("varying vec2 uv;"));
+            for es3 in ["#version 300", "texture(", "\nin ", "\nout ", "gl_VertexID"] {
+                assert!(!s.contains(es3), "{es3} left in:\n{s}");
+            }
+            // One precision statement, in the #ifdef.
+            assert_eq!(s.matches("precision highp float;").count(), 1);
+        }
+        assert!(
+            !VERTEX_100.contains("gl_VertexID") && VERTEX_100.contains("attribute vec2 corner;")
+        );
+        // The buffer's corners are gl_VertexID's: (id & 1, id >> 1).
+        for id in 0..4usize {
+            assert_eq!(
+                (CORNERS[id * 2], CORNERS[id * 2 + 1]),
+                ((id & 1) as f32, (id >> 1) as f32)
+            );
+        }
     }
 
     #[test]

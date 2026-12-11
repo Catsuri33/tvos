@@ -151,7 +151,7 @@ Stated plainly so nothing pretends otherwise:
   sandboxed yet (decisions 0022, 0028, 0029).
 * **UI sounds.**
 * **Updates** (A/B with RAUC or SWUpdate).
-* **Hardware decoding on the Raspberry Pi.** The `rpi4` board's kernel
-  has its HEVC and H.264 decoders, the `rpi5` board's its HEVC decoder;
-  the player still decodes on the CPU there (decisions 0042, 0043). Neither
-  board has run on hardware yet.
+* **Hardware decoding on the Raspberry Pi.** The `rpi4` and `rpi5` boards
+  decode HEVC on the SoC's decoder (decision 0045), the `rpi3` board H.264
+  on its firmware's (decision 0053); none of the three has run on hardware
+  yet.

@@ -6,7 +6,8 @@
 #               compressed: write it to a USB stick or a disk with
 #               `xz -d` then tools/flash.sh. nvidia's comes with NVIDIA's
 #               licence for the driver libraries in it (decision 0046).
-#   rpi4, rpi5  disk.img (the Pi's boot partition, squashfs root, data),
+#   rpi3, rpi4, rpi5
+#               disk.img (the Pi's boot partition, squashfs root, data),
 #               the same way, to an SD card or a USB drive (rpi5: or NVMe).
 #   qemu        bzImage, rootfs.squashfs, data.ext4, the EDID firmware
 #               and run-qemu.sh, in a tar.zst: unpack and run run-qemu.sh.

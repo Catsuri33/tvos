@@ -3,7 +3,7 @@
 # architecture's fragment (aarch64.fragment when the board's defconfig says
 # BR2_aarch64=y, x86.fragment otherwise), then matte_<board>_defconfig,
 # assembled into output/<board>/matte.defconfig.
-# `<board>-dev` (amd-dev, intel-dev, nvidia-dev, rpi4-dev, rpi5-dev) is the development
+# `<board>-dev` (amd-dev, intel-dev, nvidia-dev, rpi3-dev, rpi4-dev, rpi5-dev) is the development
 # variant: the same plus external/configs/dev.fragment (boot logs on screen
 # and on the data partition, a root shell on the serial port) and the
 # board's own matte_<board>_dev.fragment if it has one, built in its own

@@ -1,0 +1,53 @@
+# Matte for the Raspberry Pi 3 (Model B, B+ and A+), booted by the Pi's
+# own firmware (bootcode.bin) from the SD card or a USB drive. On top of
+# common.fragment and aarch64.fragment (tools/configure.sh). See
+# board/rpi3/README.md and docs/decisions/0053-raspberry-pi-3.md.
+
+BR2_aarch64=y
+BR2_cortex_a53=y
+
+# No shell in release images (development builds add busybox).
+BR2_SYSTEM_BIN_SH_NONE=y
+# BR2_PACKAGE_BUSYBOX is not set
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_MATTE_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/rpi3/rootfs-overlay"
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_MATTE_PATH)/board/rpi3/post-image.sh"
+BR2_PACKAGE_HOST_GENIMAGE=y
+BR2_PACKAGE_HOST_DOSFSTOOLS=y
+BR2_PACKAGE_HOST_MTOOLS=y
+
+# Raspberry Pi's kernel (decisions 0042, 0053): raspberrypi/linux, the same
+# pinned rpi-7.3.y commit as the Pi 4 and 5 (keep the pins together). It
+# has the firmware's H.264 decoder (bcm2835-codec) and the dwc_otg USB
+# driver the Pi 3's device trees use. Built from board/rpi3/linux.config
+# like the other boards' kernels, with the Pi 3's device trees and the KMS
+# overlay.
+BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="$(call github,raspberrypi,linux,d4dfeecf3609b52faf631d8390be8f5fe0411763)/linux-d4dfeecf3609b52faf631d8390be8f5fe0411763.tar.gz"
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_MATTE_PATH)/board/rpi3/linux.config"
+BR2_LINUX_KERNEL_DTS_SUPPORT=y
+BR2_LINUX_KERNEL_INTREE_DTS_NAME="broadcom/bcm2710-rpi-3-b broadcom/bcm2710-rpi-3-b-plus"
+BR2_LINUX_KERNEL_DTB_OVERLAY_SUPPORT=y
+BR2_LINUX_KERNEL_INTREE_DTSO_NAMES="overlays/vc4-kms-v3d"
+
+# The Pi 3 has no EEPROM: its boot ROM loads bootcode.bin from the boot
+# partition, which loads the VideoCore firmware (start.elf, fixup.dat) and
+# config.txt. The device trees and the overlay come from the kernel above,
+# not the firmware repository's copies; no cmdline.txt (the kernel's own,
+# board/rpi3/linux.fragment).
+BR2_PACKAGE_RPI_FIRMWARE=y
+BR2_PACKAGE_RPI_FIRMWARE_BOOTCODE_BIN=y
+BR2_PACKAGE_RPI_FIRMWARE_VARIANT_PI=y
+BR2_PACKAGE_RPI_FIRMWARE_CONFIG_FILE="$(BR2_EXTERNAL_MATTE_PATH)/board/rpi3/config.txt"
+BR2_PACKAGE_RPI_FIRMWARE_CMDLINE_FILE=""
+# BR2_PACKAGE_RPI_FIRMWARE_INSTALL_DTB_OVERLAYS is not set
+
+# Wi-Fi and Bluetooth firmware for the BCM43438 and the CYW43455, built into
+# the kernel (board/rpi3/firmware.list), with the regulatory database.
+BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI=y
+BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI_BT=y
+BR2_PACKAGE_BRCMFMAC_SDIO_FIRMWARE_RPI_WIFI=y
+BR2_PACKAGE_WIRELESS_REGDB=y
+
+# The UI drawn by the GPU (decisions 0044, 0053): Mesa's vc4, the Pi 3's
+# one GPU, which drives the display and draws (OpenGL ES 2).
+BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_VC4=y
