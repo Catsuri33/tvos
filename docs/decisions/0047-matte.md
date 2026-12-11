@@ -45,4 +45,6 @@ updated.
 ## What didn't, on purpose
 
 - The GitHub repository, and other people's apps and repositories
-  (`tvos-jellyfin`, `tvos-encore`): their names are theirs.
+  (`tvos-encore`): their names are theirs. Jellyfin chose to follow: it
+  is now `DimMarr/matte-jellyfin`, image `ghcr.io/dimmarr/matte-jellyfin`
+  from its 0.4.3, which the official repository points at.

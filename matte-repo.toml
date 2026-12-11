@@ -15,13 +15,13 @@ homepage = "https://github.com/RichardDorian/tvos"
 
 [[apps]]
 id = "dev.dimmarr.jellyfin"
-oci = "ghcr.io/dimmarr/tvos-jellyfin"
+oci = "ghcr.io/dimmarr/matte-jellyfin"
 name = "Jellyfin"
 summary = "Your own Jellyfin server's films and shows"
 description = "Sign in with the remote or with your phone, browse your films and shows, search, and play them with the system player, at their own refresh rate and in HDR. Your server's Next up shows on Home."
 color = "#6B4FC8"
 mono = "Je"
-icon = "https://raw.githubusercontent.com/DimMarr/tvos-jellyfin/main/jellyfin-tile.png"
+icon = "https://raw.githubusercontent.com/DimMarr/matte-jellyfin/main/jellyfin-tile.png"
 categories = ["video"]
 # The key DimMarr's release workflow signs with (their cosign.pub).
 keys = [{ id = "2026-12", pem = """

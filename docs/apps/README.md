@@ -8,7 +8,7 @@ over it. Files, Settings, Live TV and the App Store are apps like any other, in
 `src/apps/` ([decision 0022](../decisions/0022-apps.md)); the App Store
 installs the others from repositories ([decisions 0028](../decisions/0028-app-store-repositories.md)
 and [0029](../decisions/0029-app-packages.md)), such as
-[Jellyfin](https://github.com/DimMarr/tvos-jellyfin).
+[Jellyfin](https://github.com/DimMarr/matte-jellyfin).
 
 The API is the `matte-app` crate (`src/lib/app`) and the build helper
 `matte-app-build` (`src/lib/app-build`). An app can live in its own

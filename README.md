@@ -29,7 +29,7 @@ with its reasons: see the [decision records](docs/decisions/).
 > [!WARNING]
 > Matte is experimental. It comes with Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store;
 > the App Store installs the other apps, so far
-> [Jellyfin](https://github.com/DimMarr/tvos-jellyfin) (your own server's
+> [Jellyfin](https://github.com/DimMarr/matte-jellyfin) (your own server's
 > films and shows). There are no streaming services' apps yet (apps can be
 > written: see [docs/apps](docs/apps/)), no media library of the box's own
 > and no automatic updates. See [what's missing](#not-yet).
@@ -131,7 +131,7 @@ PC's boot menu, often F12, F10 or Esc.
 | **Live TV** | A guide of every channel channel providers publish, as Google TV's Live tab: what is on now, filters, favourites, channels down and time across; the focused channel playing muted in a corner; zapping, a now/next banner and a channel list over the picture; pausing live TV, rewinding and going back to live (kept in memory, or on disk by policy); On now on Home. IPTV, the first provider, reads M3U playlists (an address or a USB drive) and their XMLTV guide; MPEG-TS over HTTP and HLS (AES-128 too) play ([0034](docs/decisions/0034-live-tv.md), [docs/apps/live-tv.md](docs/apps/live-tv.md)) |
 | **Apps** | Each app its own process drawing its own UI, on the GPU when the shell does (its buffers shown as they are, no copy), with the system's player, rows on Home and links between apps; Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store come with the system, the others live in their own repositories; data kept in LocalStorage and CacheStorage, emptied when the disk runs short ([0022](docs/decisions/0022-apps.md), [0031](docs/decisions/0031-app-storage.md), [docs/apps](docs/apps/)) |
 | **App Store** | Installs, updates and removes apps from repositories: [matte-repo.toml](matte-repo.toml), the official one, and those the viewer adds; each app from its latest GitHub release, checked with its SHA-256 ([0028](docs/decisions/0028-app-store-repositories.md), [0029](docs/decisions/0029-app-packages.md)) |
-| **Jellyfin** | From the App Store: films and shows from a Jellyfin server, played directly by the system's player and resumed where they were left ([0024](docs/decisions/0024-jellyfin.md), [DimMarr/tvos-jellyfin](https://github.com/DimMarr/tvos-jellyfin)) |
+| **Jellyfin** | From the App Store: films and shows from a Jellyfin server, played directly by the system's player and resumed where they were left ([0024](docs/decisions/0024-jellyfin.md), [DimMarr/matte-jellyfin](https://github.com/DimMarr/matte-jellyfin)) |
 | **Encore** | From the App Store: Spotify on the TV, made for the remote (Home, search, your library, albums, artists, playlists, podcasts, Now Playing and Up Next), or the TV as a Spotify Connect speaker, with Spotify's own Soloist player; apps can play sound they make themselves while they stay on screen ([0041](docs/decisions/0041-encore.md), [GhadiSaab/tvos-encore](https://github.com/GhadiSaab/tvos-encore)) |
 
 ### Not yet

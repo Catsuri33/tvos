@@ -4,7 +4,7 @@ The App Store installs an app from its GitHub repository's latest release
 ([decision 0029](../decisions/0029-app-packages.md)), once a repository
 lists it ([The repository](repository.md)). A release holds the package
 and a `matte-package.toml` that describes it.
-[Jellyfin](https://github.com/DimMarr/tvos-jellyfin) is a complete example
+[Jellyfin](https://github.com/DimMarr/matte-jellyfin) is a complete example
 (`tools/package.sh`, `.github/workflows/release.yml`, `matte-repo.toml`).
 
 ## The package
