@@ -776,28 +776,52 @@ impl Shell {
     /// Screen off (`cec_standby`: the TV too, Power > Sleep; not for the
     /// screen saver). What plays pauses: nobody is watching.
     fn sleep(&mut self, cec_standby: bool) {
-        if self.player.state == Some(PlaybackState::Playing) {
-            self.services.player(PlayerCommand::Pause);
-            // Paused, with its controls, when the screen is on again.
-            self.show_controls();
-        }
+        self.pause_unwatched();
         self.flush_settings();
         self.asleep = true;
         self.host.set_blank(true);
+        self.cec_quiet(CecRequest::Power { on: false });
         if cec_standby {
             self.cec(CecRequest::Standby, "");
-            self.tv_standby = true;
-            // Asleep for good: the sleep timer has nothing left to do (the
-            // screen saver leaves it running, the TV still on).
-            self.sleep_timer = None;
-            if self
-                .nav
-                .dialog
-                .is_some_and(|d| d.kind == DialogKind::SleepSoon)
-            {
-                self.nav.dialog = None;
-            }
+            self.tv_off();
         }
+    }
+
+    /// What plays pauses: nobody is watching (asleep, or the TV shows
+    /// another input). Paused, with its controls, when they look again.
+    fn pause_unwatched(&mut self) {
+        if self.player.state == Some(PlaybackState::Playing) {
+            self.services.player(PlayerCommand::Pause);
+            self.show_controls();
+        }
+    }
+
+    /// The TV is in standby (we sent it there, or it went): waking wakes
+    /// it too.
+    fn tv_off(&mut self) {
+        self.tv_standby = true;
+        // Asleep for good: the sleep timer has nothing left to do (the
+        // screen saver leaves it running, the TV still on).
+        self.sleep_timer = None;
+        if self
+            .nav
+            .dialog
+            .is_some_and(|d| d.kind == DialogKind::SleepSoon)
+        {
+            self.nav.dialog = None;
+        }
+    }
+
+    /// The TV went to standby over HDMI-CEC: the box sleeps with it
+    /// (`cec_follow_tv_standby`).
+    fn tv_went_to_standby(&mut self) {
+        if !self.store.get().cec_follow_tv_standby {
+            return;
+        }
+        if !self.asleep {
+            self.sleep(false);
+        }
+        self.tv_off();
     }
 
     /// Screen on again, and the TV over HDMI-CEC:
@@ -810,6 +834,7 @@ impl Shell {
     fn wake(&mut self) {
         self.asleep = false;
         self.host.set_blank(false);
+        self.cec_quiet(CecRequest::Power { on: true });
         let standby = std::mem::take(&mut self.tv_standby);
         if standby || self.store.get().cec_take_over_input {
             // Quiet: a box without CEC (or a desktop) wakes all the same.
@@ -842,6 +867,19 @@ impl Shell {
     pub(super) fn save_failed(&mut self, e: impl std::fmt::Display) {
         log::error!("settings: can't save: {e}");
         self.toast("Couldn't save the change. Try again.", 2);
+    }
+
+    /// A CEC request whose failure only goes to the log: a box without
+    /// CEC (or a desktop) works all the same.
+    fn cec_quiet(&mut self, req: CecRequest) {
+        self.request("cecd", req, |r: Result<CecResponse, String>| {
+            match r {
+                Ok(CecResponse::Error { message }) => log::debug!("cec: {message}"),
+                Err(e) => log::debug!("cec: {e}"),
+                Ok(_) => {}
+            }
+            None
+        });
     }
 
     fn cec(&mut self, req: CecRequest, ok_text: &'static str) {
@@ -979,6 +1017,26 @@ impl Shell {
             },
             Update::DevLost => self.batteries = None,
             Update::Shell(ShellMessage::Action { action }) => return self.action(action),
+            Update::Shell(ShellMessage::Key {
+                action,
+                repeat,
+                release,
+            }) => {
+                return self.input(matte_input::InputEvent {
+                    action: Some(action),
+                    repeat,
+                    release,
+                    ..Default::default()
+                })
+            }
+            Update::Shell(ShellMessage::TvStandby) => self.tv_went_to_standby(),
+            Update::Shell(ShellMessage::SourceLost) => self.pause_unwatched(),
+            Update::Shell(ShellMessage::SourceSelected) => {
+                if self.asleep {
+                    self.last_input = Instant::now();
+                    self.wake();
+                }
+            }
             Update::Shell(ShellMessage::Toast { text }) => self.toast(text, 1),
             Update::PlayerConnected(c) => {
                 self.player.connected = c;

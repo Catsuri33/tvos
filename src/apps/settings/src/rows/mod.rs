@@ -36,6 +36,7 @@ pub(super) enum RowId {
     /// The Bluetooth switch.
     BtEnabled,
     TakeOverInput,
+    FollowTvStandby,
     Resolution,
     RefreshRate,
     /// Opens this device's settings page.
@@ -463,6 +464,9 @@ impl Settings {
             RowId::TakeOverInput => self
                 .store
                 .update(move |s| s.cec_take_over_input = !s.cec_take_over_input),
+            RowId::FollowTvStandby => self
+                .store
+                .update(move |s| s.cec_follow_tv_standby = !s.cec_follow_tv_standby),
             RowId::WifiNetwork(ssid) => {
                 self.wifi_pick(&ssid);
                 Ok(())

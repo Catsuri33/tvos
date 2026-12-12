@@ -118,6 +118,10 @@ impl Settings {
         r.kind = kind::SWITCH;
         r.on = s.cec_take_over_input;
         r.description = "When the box wakes, also switch the TV to this input.".into();
+        let r = rows.push(RowId::FollowTvStandby, "Sleep when the TV turns off", "");
+        r.kind = kind::SWITCH;
+        r.on = s.cec_follow_tv_standby;
+        r.description = "When the TV goes to standby, the box goes to sleep too.".into();
         rows.finish()
     }
 }

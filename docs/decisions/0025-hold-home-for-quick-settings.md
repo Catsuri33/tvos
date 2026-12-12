@@ -18,5 +18,7 @@ Home's release (as OK's); the desktop window reports its Home key's and
 the `h` shortcut's; headless scripts have `home-tap` and `home-hold`.
 Asleep, Home only wakes the box, as any key does.
 
-**HDMI-CEC.** cecd forwards presses only: from the TV's remote, Home goes
-Home at once and a hold isn't seen. Menu still opens Quick settings there.
+**HDMI-CEC.** cecd forwards releases too once the TV has sent one
+(decision 0058): holding Home on the TV's remote opens Quick settings. A
+TV that never reports releases gets each press with its release at once:
+Home goes Home and Menu opens Quick settings.

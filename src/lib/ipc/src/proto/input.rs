@@ -119,6 +119,23 @@ impl Action {
 pub enum ShellMessage {
     /// A remote action from a source the shell does not read itself (CEC).
     Action { action: Action },
+    /// A remote key from a source the shell does not read itself (CEC), as
+    /// an evdev key comes: `repeat` while held (repeating actions only),
+    /// and `release` when OK or Home goes up (a press or a hold).
+    Key {
+        action: Action,
+        #[serde(default)]
+        repeat: bool,
+        #[serde(default)]
+        release: bool,
+    },
+    /// The TV went to standby (CEC `<Standby>`).
+    TvStandby,
+    /// The TV switched away from our input to another source (CEC
+    /// `<Active Source>` or `<Routing Change>`).
+    SourceLost,
+    /// The TV switched to our input (CEC `<Set Stream Path>`).
+    SourceSelected,
     /// Show a toast. Toasts never take focus.
     Toast { text: String },
 }

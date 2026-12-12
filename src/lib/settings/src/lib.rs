@@ -412,6 +412,9 @@ pub struct Settings {
     /// "Active Source"). Off by default: never pull the TV away from what
     /// someone else is watching unless asked.
     pub cec_take_over_input: bool,
+    /// Whether the TV going to standby (CEC) puts the box to sleep too,
+    /// pausing what plays. On by default: nobody watches a TV that is off.
+    pub cec_follow_tv_standby: bool,
     /// Wi-Fi on. Off powers the radio down (netd tells iwd): no scanning,
     /// no connection, saved networks kept.
     pub wifi_enabled: bool,
@@ -494,6 +497,7 @@ impl Default for Settings {
             ui_refresh_hz: None,
             ui_resolution: None,
             cec_take_over_input: false,
+            cec_follow_tv_standby: true,
             wifi_enabled: true,
             vpn_active: None,
             vpn_at_startup: None,

@@ -31,7 +31,8 @@ address in its EDID, cecd gives it to the kernel so it can claim a
 playback address on the bus. cecd reads the EDID again whenever a display
 is plugged, unplugged or changes (DRM uevents) and changes the address when the box moves to another HDMI input. It keeps the last
 address while no single connected display supplies one. cecd owns CEC, maps its wire operands, and
-sends the same actions to the shell. Many TVs forward keys to their
+sends the same actions to the shell, with repeats and releases once the
+TV reports releases (decision 0058). Many TVs forward keys to their
 active source. cecd announces Active Source when the TV selects our
 physical address with Set Stream Path, or when the shell requests One
 Touch Play. It answers Request Active Source while that address is

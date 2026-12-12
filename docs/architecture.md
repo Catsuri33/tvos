@@ -130,7 +130,10 @@ HDMI-CEC stays in cecd. It brings up Pulse-Eight serial adapters, reads
 `/dev/cec*` and maps received operands through `cec.toml` to the same
 shell actions. It sets the Pulse-Eight physical address from the
 display's EDID whenever a display is plugged or changes (DRM uevents) and answers Request Active Source while the
-box is selected. See [decision 0018](decisions/0018-input-devices.md).
+box is selected. It tells the shell when the TV goes to standby, switches
+to another source or to ours, and reports the box's power state. See
+decisions [0018](decisions/0018-input-devices.md) and
+[0058](decisions/0058-following-the-tv.md).
 
 ## What this build does not do yet
 

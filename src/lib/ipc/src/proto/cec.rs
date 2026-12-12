@@ -17,6 +17,11 @@ pub enum CecRequest {
         up: bool,
     },
     Mute,
+    /// The box's own power state, for `<Report Power Status>`: `false`
+    /// while it sleeps (screen off).
+    Power {
+        on: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
