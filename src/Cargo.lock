@@ -3330,9 +3330,11 @@ dependencies = [
  "libc",
  "log",
  "matte-dbus",
+ "matte-http",
  "matte-ipc",
  "matte-policy",
  "matte-settings",
+ "matte-tailscale",
  "matte-wireguard",
  "zbus",
 ]
