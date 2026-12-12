@@ -173,6 +173,9 @@ export component AppWindow inherits Window {
     // The icon of the app that sent it, if an app did.
     in property <bool> toast-has-icon;
     in property <image> toast-icon;
+    // A tile of grain over the whole UI (issue #99), or none (headless
+    // renders, the CPU renderer): see the Image at the end.
+    in property <image> grain;
 
     property <bool> overlay: root.quick-open || root.dialog-open;
 
@@ -548,6 +551,23 @@ export component AppWindow inherits Window {
                     font-weight: 600;
                 }
             }
+        }
+
+        // Grain against banding (issue #99). A display takes 8 bits per
+        // colour, so a dark gradient or a shadow's soft edge on the ground
+        // has only a handful of levels to cross: they show as bands. Every
+        // other pixel of this tile adds one level where the screen is dark
+        // (white at 1/255: no change from mid-grey up), which breaks the
+        // bands' edges into a grain too fine to see. Above everything; not
+        // over video, where the picture has grain of its own.
+        Image {
+            width: parent.width;
+            height: parent.height;
+            visible: !root.player-video;
+            source: root.grain;
+            horizontal-tiling: repeat;
+            vertical-tiling: repeat;
+            image-rendering: pixelated;
         }
     }
 

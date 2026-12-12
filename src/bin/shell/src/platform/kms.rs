@@ -1056,6 +1056,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     let app = AppWindow::new()?;
+    // Grain against banding where the GPU draws (issue #99). The CPU
+    // renderer goes without: blending it over every redrawn pixel would
+    // cost frames there.
+    if matches!(&ui, Ui::Gpu(_)) {
+        app.set_grain(super::grain());
+    }
     app.show()?;
     let host = Rc::new(KmsHost {
         display,

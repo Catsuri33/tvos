@@ -87,6 +87,10 @@ colour; 1 a focused key or button, 2 a focused card or a toast, 3 a panel
 or dialog), and text over a picture sits on a scrim (`Theme.scrim-bottom`,
 `Theme.scrim-left`, `Theme.scrim-full` behind a dialog). Nothing else is a
 gradient: no tinted fills, no glows.
+An 8-bit screen has only a few levels across a dark gradient or a
+shadow's soft edge, which show as bands: where the GPU draws, the shell
+lays a fine grain over the whole UI (one level up on every other dark
+pixel), so an app's gradients and shadows don't band either.
 
 Draw at 1920x1080 with `Theme.margin-x` and `Theme.margin-y` around the
 edges (the TV's safe area). On a 4K screen the app draws at twice the
