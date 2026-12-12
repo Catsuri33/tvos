@@ -25,7 +25,7 @@ X11 or Wayland, no PipeWire. A custom kernel, our own init and a handful of
 Rust services do the work, in a download of under 80 MB.
 
 > [!WARNING]
-> Matte is experimental. It comes with Live TV, Files, CD/DVD/Blu-ray, IPTV, Settings (including read-only disk and partition usage) and the App Store;
+> Matte is experimental. It comes with Live TV, Files, CD/DVD/Blu-ray, IPTV, Settings (including how full each drive is) and the App Store;
 > the App Store installs the other apps, so far
 > [Jellyfin](https://github.com/DimMarr/matte-jellyfin) (your own server's
 > films and shows). There are no streaming services' apps yet (apps can be

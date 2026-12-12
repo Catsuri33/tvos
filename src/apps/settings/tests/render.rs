@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn render(name: &str, script: &str) -> PathBuf {
+    render_with(name, script, &[])
+}
+
+fn render_with(name: &str, script: &str, env: &[(&str, &Path)]) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join(format!("{name}.png"));
@@ -20,6 +24,7 @@ fn render(name: &str, script: &str) -> PathBuf {
         .env("MATTE_POLICY_DIR", repo.join("policy"))
         .env("MATTE_DATA_DIR", dir.join(format!("data-{name}")))
         .env("MATTE_ZONEINFO", dir.join("zoneinfo"))
+        .envs(env.iter().copied())
         .status()
         .expect("run matte-settings");
     assert!(status.success());
@@ -49,9 +54,43 @@ fn settings_focused_row_is_white() {
 }
 
 #[test]
-fn storage_shows_a_summary_card() {
-    let p = render("storage", "open:settings:storage");
-    assert_eq!(pixel(&p, 850, 200), [0x21, 0x1F, 0x1D]);
+fn storage_shows_the_system_on_the_internal_storage_bar() {
+    // One internal disk (vda), its partition mounted at / (any machine's
+    // root answers statvfs), standing in for the system's sysfs.
+    use std::os::unix::fs::symlink;
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render/storage-root");
+    let _ = std::fs::remove_dir_all(&root);
+    let disk = root.join("devices/vda");
+    let part = disk.join("vda1");
+    let class = root.join("sys/class/block");
+    let devnos = root.join("sys/dev/block");
+    for d in [&part, &class, &devnos] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(disk.join("size"), "2000\n").unwrap();
+    std::fs::write(disk.join("removable"), "0\n").unwrap();
+    std::fs::write(part.join("size"), "1000\n").unwrap();
+    std::fs::write(part.join("partition"), "1\n").unwrap();
+    symlink(&disk, class.join("vda")).unwrap();
+    symlink(&part, class.join("vda1")).unwrap();
+    symlink(&part, devnos.join("254:1")).unwrap();
+    std::fs::write(
+        root.join("mountinfo"),
+        "20 1 254:1 / / ro,relatime - erofs /dev/vda1 ro\n",
+    )
+    .unwrap();
+
+    // The drives are read off the UI thread: their cards come with a
+    // frame after the page's first.
+    let first = root.join("first.png");
+    let p = render_with(
+        "storage",
+        &format!("open:settings:storage shot:{} wait:500", first.display()),
+        &[("MATTE_STORAGE_ROOT", &root)],
+    );
+    // The card, and the start of its bar in System's grey (Theme.text-2).
+    assert_eq!(pixel(&p, 1200, 220), [0x21, 0x1F, 0x1D]);
+    assert_eq!(pixel(&p, 762, 291), [0xB4, 0xAD, 0xA3]);
 }
 
 #[test]

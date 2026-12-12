@@ -217,7 +217,13 @@ pub struct Settings {
     /// keys come from a desktop window or a script instead.
     input_devices: Option<Vec<matte_input::InputDevice>>,
     batteries: Vec<Battery>,
-    storage_disks: usize,
+    /// Storage: the drives last read from sysfs (the cards shown), whether
+    /// a read is running (off the UI thread: a slow drive can't stall the
+    /// UI), and whether another is wanted after it.
+    storage: storage::Inventory,
+    storage_cards: usize,
+    storage_scanning: bool,
+    storage_again: bool,
     /// The hardware video decoders (Diagnostics); `None` until looked for.
     decoders: Option<Vec<decoders::Device>>,
     /// Every app, from the shell.
@@ -387,7 +393,10 @@ fn main() {
         input_devices: None,
         batteries: vec![],
         decoders: None,
-        storage_disks: 0,
+        storage: storage::Inventory::default(),
+        storage_cards: 0,
+        storage_scanning: false,
+        storage_again: false,
         apps: Vec::new(),
         app_page: None,
         app_usage: None,
@@ -521,7 +530,7 @@ impl Settings {
     fn counts(&self) -> Counts {
         Counts {
             setting_rows: if self.nav.settings_cat == CAT_STORAGE && self.setup.is_none() {
-                if self.storage_disks > 1 { self.storage_disks } else { 0 }
+                self.storage_cards
             } else {
                 self.page_rows().2.len()
             },
@@ -601,6 +610,8 @@ impl Settings {
             Update::Volumes(v) => {
                 s.vpn_volumes(v);
                 if s.nav.settings_cat == CAT_STORAGE {
+                    // The names of the drives now, then read them again.
+                    s.show_storage();
                     s.refresh_storage();
                 }
             }
@@ -807,12 +818,40 @@ impl Settings {
         }
     }
 
+    /// Read the drives again, off the UI thread; their cards follow.
     fn refresh_storage(&mut self) {
-        if let Some(ui) = self.ui.upgrade() {
-            let disks = storage::overviews(&storage::scan(), self.volumes());
-            self.storage_disks = disks.len();
-            ui.set_storage_disks(Rc::new(VecModel::from(disks)).into());
+        if self.storage_scanning {
+            self.storage_again = true;
+            return;
         }
+        self.storage_scanning = true;
+        std::thread::Builder::new()
+            .name("storage".into())
+            .spawn(|| {
+                let inventory = storage::scan();
+                later(move |s| s.storage_scanned(inventory));
+            })
+            .expect("spawn");
+    }
+
+    fn storage_scanned(&mut self, inventory: storage::Inventory) {
+        self.storage_scanning = false;
+        self.storage = inventory;
+        self.show_storage();
+        if std::mem::take(&mut self.storage_again) {
+            self.refresh_storage();
+        }
+    }
+
+    /// The cards from the drives last read, named after the volumes now.
+    fn show_storage(&mut self) {
+        let cards = storage::overviews(&self.storage, self.volumes());
+        self.storage_cards = cards.len();
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_storage_disks(Rc::new(VecModel::from(cards)).into());
+        }
+        let c = self.counts();
+        self.nav.clamp(&c);
     }
 
     /// Push the state to the window.

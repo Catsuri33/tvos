@@ -16,18 +16,15 @@ pub struct Disk {
     pub name: String,
     pub model: String,
     pub removable: bool,
-    pub total_bytes: u64,
     pub partitions: Vec<Partition>,
 }
 
+/// A partition (or a disk with a filesystem on all of it), and its use
+/// when mounted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Partition {
     pub name: String,
-    pub label: Option<String>,
-    pub filesystem: Option<String>,
     pub mountpoint: Option<String>,
-    pub read_only: bool,
-    pub total_bytes: u64,
     pub used_bytes: Option<u64>,
     pub free_bytes: Option<u64>,
 }
@@ -36,9 +33,6 @@ pub struct Partition {
 struct Mount {
     devno: String,
     mountpoint: String,
-    filesystem: String,
-    source: String,
-    read_only: bool,
 }
 
 #[derive(Debug)]
@@ -47,10 +41,20 @@ struct BlockNode {
     parent: String,
     is_partition: bool,
     path: PathBuf,
-    bytes: u64,
 }
 
+/// The drives as the kernel sees them. `MATTE_STORAGE_ROOT` stands in for
+/// the system's (`sys/class/block`, `sys/dev/block` and `mountinfo` in
+/// it), for tests.
 pub fn scan() -> Inventory {
+    if let Some(root) = std::env::var_os("MATTE_STORAGE_ROOT") {
+        let root = Path::new(&root);
+        return scan_at(
+            &root.join("sys/class/block"),
+            &root.join("sys/dev/block"),
+            &root.join("mountinfo"),
+        );
+    }
     scan_at(
         Path::new("/sys/class/block"),
         Path::new("/sys/dev/block"),
@@ -78,7 +82,9 @@ fn scan_at(class_block: &Path, dev_block: &Path, mountinfo: &Path) -> Inventory 
         let Ok(path) = std::fs::canonicalize(entry.path()) else {
             continue;
         };
-        if virtual_block(&name, &path) {
+        // Nothing in it (an empty card reader slot, a drive without a
+        // disc): not storage to show.
+        if virtual_block(&name, &path) || read_number(&entry.path().join("size")) == 0 {
             continue;
         }
         let is_partition = entry.path().join("partition").exists();
@@ -90,7 +96,6 @@ fn scan_at(class_block: &Path, dev_block: &Path, mountinfo: &Path) -> Inventory 
         } else {
             name.clone()
         };
-        let bytes = read_number(&entry.path().join("size")).saturating_mul(512);
         nodes.insert(
             name.clone(),
             BlockNode {
@@ -98,7 +103,6 @@ fn scan_at(class_block: &Path, dev_block: &Path, mountinfo: &Path) -> Inventory 
                 parent,
                 is_partition,
                 path,
-                bytes,
             },
         );
     }
@@ -123,7 +127,6 @@ fn scan_at(class_block: &Path, dev_block: &Path, mountinfo: &Path) -> Inventory 
                     std::fs::read_link(parent.join("subsystem"))
                         .is_ok_and(|subsystem| subsystem.ends_with("usb"))
                 }),
-            total_bytes: node.bytes,
             partitions,
         });
     }
@@ -135,24 +138,15 @@ fn partition(node: &BlockNode, by_device: &HashMap<String, Vec<Mount>>) -> Parti
     let Some(mount) = by_device.get(&node.name).and_then(|v| preferred_mount(v)) else {
         return Partition {
             name: node.name.clone(),
-            label: None,
-            filesystem: None,
             mountpoint: None,
-            read_only: false,
-            total_bytes: node.bytes,
             used_bytes: None,
             free_bytes: None,
         };
     };
-    let usage = filesystem_usage(Path::new(&mount.mountpoint));
-    let (total_bytes, used_bytes, free_bytes) = usage.unwrap_or((node.bytes, None, None));
+    let (used_bytes, free_bytes) = filesystem_usage(Path::new(&mount.mountpoint)).unzip();
     Partition {
         name: node.name.clone(),
-        label: (!mount.source.starts_with("/dev/")).then(|| mount.source.clone()),
-        filesystem: Some(mount.filesystem.clone()),
         mountpoint: Some(mount.mountpoint.clone()),
-        read_only: mount.read_only,
-        total_bytes,
         used_bytes,
         free_bytes,
     }
@@ -174,15 +168,11 @@ fn preferred_mount(mounts: &[Mount]) -> Option<&Mount> {
 fn parse_mountinfo(text: &str) -> Vec<Mount> {
     text.lines()
         .filter_map(|line| {
-            let (left, right) = line.split_once(" - ")?;
+            let (left, _) = line.split_once(" - ")?;
             let fields: Vec<_> = left.split_whitespace().collect();
-            let fs: Vec<_> = right.split_whitespace().collect();
             Some(Mount {
                 devno: fields.get(2)?.to_string(),
                 mountpoint: unescape_mount(fields.get(4)?),
-                read_only: fields.get(5)?.split(',').any(|o| o == "ro"),
-                filesystem: fs.first()?.to_string(),
-                source: unescape_mount(fs.get(1)?),
             })
         })
         .collect()
@@ -202,8 +192,12 @@ fn block_name(dev_block: &Path, devno: &str) -> Option<String> {
         .map(|s| s.to_string_lossy().into_owned())
 }
 
+/// Block devices that aren't a drive's storage: virtual ones, optical
+/// drives (the Discs app's), and an eMMC's boot and RPMB areas.
 fn virtual_block(name: &str, path: &Path) -> bool {
     name.starts_with("loop")
+        || name.starts_with("sr")
+        || (name.starts_with("mmcblk") && (name.contains("boot") || name.contains("rpmb")))
         || name.starts_with("ram")
         || name.starts_with("zram")
         || name.starts_with("dm-")
@@ -236,7 +230,8 @@ fn disk_model(node: &BlockNode) -> String {
     }
 }
 
-fn filesystem_usage(path: &Path) -> Option<(u64, Option<u64>, Option<u64>)> {
+/// A mounted filesystem's used and available bytes.
+fn filesystem_usage(path: &Path) -> Option<(u64, u64)> {
     let path = CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
@@ -250,7 +245,7 @@ fn filesystem_usage(path: &Path) -> Option<(u64, Option<u64>, Option<u64>)> {
     let total = block_size.saturating_mul(stat.f_blocks as u64);
     let free = block_size.saturating_mul(stat.f_bfree as u64);
     let available = block_size.saturating_mul(stat.f_bavail as u64);
-    Some((total, Some(total.saturating_sub(free)), Some(available)))
+    Some((total.saturating_sub(free), available))
 }
 
 fn natural_device_order(a: &str, b: &str) -> std::cmp::Ordering {
@@ -386,16 +381,14 @@ mod tests {
     use slint::Model;
 
     #[test]
-    fn mountinfo_decodes_paths_and_tracks_read_only_filesystems() {
+    fn mountinfo_decodes_paths_and_device_numbers() {
         let mounts = parse_mountinfo(
             "24 1 8:17 / /run/media/My\\040Drive rw,nosuid - exfat /dev/sdb1 rw\n25 1 8:2 / /data ro,relatime - ext4 /dev/sda2 ro",
         );
         assert_eq!(mounts.len(), 2);
         assert_eq!(mounts[0].mountpoint, "/run/media/My Drive");
         assert_eq!(mounts[0].devno, "8:17");
-        assert!(!mounts[0].read_only);
-        assert!(mounts[1].read_only);
-        assert_eq!(mounts[1].source, "/dev/sda2");
+        assert_eq!(mounts[1].mountpoint, "/data");
     }
 
     #[test]
@@ -417,11 +410,7 @@ mod tests {
     fn usage_groups_internal_space_into_one_bar() {
         let partition = Partition {
             name: "vda1".into(),
-            label: None,
-            filesystem: Some("ext4".into()),
             mountpoint: Some("/".into()),
-            read_only: false,
-            total_bytes: 100,
             used_bytes: Some(40),
             free_bytes: Some(60),
         };
@@ -429,7 +418,6 @@ mod tests {
             name: "vda".into(),
             model: "Example".into(),
             removable: false,
-            total_bytes: 200,
             partitions: vec![
                 partition.clone(),
                 Partition {
@@ -494,7 +482,6 @@ mod tests {
         let disk = &inventory.disks[0];
         assert_eq!(disk.name, "nvme0n1");
         assert_eq!(disk.model, "Example NVMe");
-        assert_eq!(disk.total_bytes, 100 * 512);
         assert_eq!(disk.partitions.len(), 1);
         let partition = &disk.partitions[0];
         assert_eq!(partition.name, "nvme0n1p1");
@@ -502,9 +489,42 @@ mod tests {
             partition.mountpoint.as_deref(),
             Some(mounted.to_str().unwrap())
         );
-        assert_eq!(partition.filesystem.as_deref(), Some("ext4"));
-        assert!(!partition.read_only);
         assert!(partition.used_bytes.is_some());
+        assert!(partition.free_bytes.is_some());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn empty_slots_optical_drives_and_emmc_boot_areas_are_not_storage() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("matte-storage-skip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let class = root.join("sys/class/block");
+        let devnos = root.join("sys/dev/block");
+        std::fs::create_dir_all(&class).unwrap();
+        std::fs::create_dir_all(&devnos).unwrap();
+        // name, sectors, removable
+        for (name, size, removable) in [
+            ("sda", "1000", "0"),
+            ("sdb", "0", "1"),
+            ("sr0", "2000", "1"),
+            ("mmcblk0", "1000", "0"),
+            ("mmcblk0boot0", "100", "0"),
+            ("mmcblk0rpmb", "100", "0"),
+        ] {
+            let dir = root.join("devices").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("size"), size).unwrap();
+            std::fs::write(dir.join("removable"), removable).unwrap();
+            symlink(&dir, class.join(name)).unwrap();
+        }
+        std::fs::write(root.join("mountinfo"), "").unwrap();
+
+        let inventory = scan_at(&class, &devnos, &root.join("mountinfo"));
+        let names: Vec<_> = inventory.disks.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["mmcblk0", "sda"]);
 
         let _ = std::fs::remove_dir_all(root);
     }

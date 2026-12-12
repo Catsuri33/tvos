@@ -18,7 +18,15 @@ place. In order, most used first:
    Power off), then Advanced, a page for what hardly anyone changes (Time
    server, decision 0035). Power button: Sleep (default), Power off or Show
    menu.
-7. **Diagnostics**: what the TV, the hardware video decoders (VA-API, V4L2),
+7. **Storage**: the drives, read-only. One card for the internal
+   storage, its bar split into System (`/`, `/boot`), Apps & data
+   (`/data`), Other and Available; one card per external drive (named
+   after its volume label, else its model), Used and Available. Read from
+   sysfs, the mount table and `statvfs`, off the UI thread, each time the
+   page opens or a drive comes or goes. Optical drives, empty slots and an
+   eMMC's boot areas aren't shown. Nothing can be changed here: mounting
+   and ejecting stay with Files.
+8. **Diagnostics**: what the TV, the hardware video decoders (VA-API, V4L2),
    audio devices and Bluetooth report,
    then init's services, each restartable.
 
