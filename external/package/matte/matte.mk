@@ -23,11 +23,13 @@ MATTE_DEPENDENCIES = host-rustc ffmpeg alsa-lib libass libdvdread-nocss libblura
 ifeq ($(BR2_PACKAGE_LIBVA),y)
 MATTE_DEPENDENCIES += libva
 endif
+# src/fuzz isn't in the workspace, and once cargo fuzz has run its target/
+# and corpus weigh gigabytes (src/target doesn't match src/fuzz/target).
 MATTE_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 	--exclude buildroot --exclude output --exclude 'output-*' \
 	--exclude src/target --exclude .git --exclude docs --exclude tests \
 	--exclude dl --exclude shots --exclude target-data --exclude tools \
-	--exclude examples
+	--exclude examples --exclude src/fuzz
 
 # Buildroot copies the tree with rsync but without --delete: a file deleted
 # or renamed in it since the last build stays in the build's copy (a crate
