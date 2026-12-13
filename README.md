@@ -2,6 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="brand/lockup-chalk.svg">
+  <source media="(prefers-color-scheme: light)" srcset="brand/lockup.svg">
   <img src="brand/lockup.svg" width="340" alt="Matte">
 </picture>
 
