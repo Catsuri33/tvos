@@ -78,10 +78,11 @@ jobs:
           merge-multiple: true
 
       - uses: oras-project/setup-oras@v1
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@v4
         with:
           # cosign 3: tools/push-system.sh passes --use-signing-config=false,
-          # which cosign 2 rejects. The installer defaults to cosign 2.
+          # which cosign 2 rejects. Installer v4: v3 looks for a .sig cosign 3
+          # releases no longer ship (they ship .sigstore.json bundles).
           cosign-release: v3.1.6
 
       - name: Push and sign
