@@ -79,6 +79,10 @@ jobs:
 
       - uses: oras-project/setup-oras@v1
       - uses: sigstore/cosign-installer@v3
+        with:
+          # cosign 3: tools/push-system.sh passes --use-signing-config=false,
+          # which cosign 2 rejects. The installer defaults to cosign 2.
+          cosign-release: v3.1.6
 
       - name: Push and sign
         env:
