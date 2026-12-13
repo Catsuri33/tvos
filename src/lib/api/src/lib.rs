@@ -17,6 +17,7 @@ pub mod player;
 pub mod service;
 pub mod storage;
 pub mod ui;
+pub mod update;
 
 pub use rpc::{CallError, Empty, Fault, Reply, Request};
 pub use wire::{Connection, Error, Message};

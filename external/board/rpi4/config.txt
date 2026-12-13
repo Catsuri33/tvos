@@ -1,8 +1,10 @@
-# The Raspberry Pi 4's firmware settings (start4.elf reads this from the
-# boot partition). Everything else is the kernel's: its command line is
-# built in (board/rpi4/linux.fragment), so there is no cmdline.txt.
+# The Raspberry Pi 4's firmware settings, common.txt on the boot partition
+# (decision 0054): config.txt, which the firmware reads, includes it and
+# names the system that starts with os_prefix (a/ or b/: its kernel, device
+# trees, overlays and cmdline.txt), and tryboot.txt names the other for a
+# system update's trial. Both are written by matte-updated.
 
-# A 64-bit kernel, the plain Image Buildroot builds.
+# A 64-bit kernel, the plain Image Buildroot builds (in a/ or b/).
 arm_64bit=1
 kernel=Image
 

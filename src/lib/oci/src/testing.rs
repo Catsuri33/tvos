@@ -141,6 +141,18 @@ fn serve(
             None => reply(&mut c, "404 Not Found", "application/json", not_found, ""),
         };
     }
+    if rest.ends_with("/tags/list") {
+        let tags: Vec<String> = index(dir)["manifests"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["annotations"]["org.opencontainers.image.ref.name"].as_str())
+            .map(str::to_string)
+            .collect();
+        let body = serde_json::to_vec(&serde_json::json!({ "name": "repo", "tags": tags }))
+            .unwrap_or_default();
+        return reply(&mut c, "200 OK", "application/json", &body, "");
+    }
     if let Some((_, digest)) = rest.rsplit_once("/blobs/") {
         blobs.lock().unwrap().push(digest.to_string());
         return match blob(dir, digest) {

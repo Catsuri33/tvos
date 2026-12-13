@@ -1,0 +1,10 @@
+[package]
+name = "matte-disk"
+description = "GPT and MBR partition tables read and edited in place, and the block device ioctls around them (decision 0054)"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true

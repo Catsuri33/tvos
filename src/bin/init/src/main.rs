@@ -7,7 +7,8 @@
 //! 3. starts the services listed in /etc/matte/services.toml in file order,
 //!    the shell first, so the UI is on screen before anything else,
 //! 4. supervises them: restarts with backoff, captures their logs,
-//! 5. answers requests on init.sock (status, restart, poweroff, reboot),
+//! 5. answers requests on init.sock (status, restart, poweroff, reboot,
+//!    the Raspberry Pi's one-time "tryboot" reboot of a system update),
 //! 6. shuts down cleanly: TERM in reverse order, KILL stragglers, sync,
 //!    remount read-only, then power off or reboot.
 //!
@@ -18,6 +19,7 @@ mod config;
 mod console;
 mod control;
 mod devlog;
+mod grow;
 mod kmod;
 mod logs;
 mod mounts;
@@ -59,8 +61,7 @@ struct Service {
 
 enum Control {
     Restart(String),
-    Poweroff,
-    Reboot,
+    Halt(Halt),
 }
 
 fn is_pid1() -> bool {
@@ -195,9 +196,9 @@ fn main() {
         let sig = unsafe { libc::sigtimedwait(&mask, &mut info, &timeout) };
         match sig {
             libc::SIGTERM | libc::SIGUSR2 | libc::SIGPWR => {
-                shutdown(&mut services, &cfg.mount, false)
+                shutdown(&mut services, &cfg.mount, Halt::PowerOff)
             }
-            libc::SIGINT | libc::SIGUSR1 => shutdown(&mut services, &cfg.mount, true),
+            libc::SIGINT | libc::SIGUSR1 => shutdown(&mut services, &cfg.mount, Halt::Reboot),
             _ => {}
         }
 
@@ -230,8 +231,7 @@ fn main() {
 
         for c in rx.try_iter() {
             match c {
-                Control::Poweroff => shutdown(&mut services, &cfg.mount, false),
-                Control::Reboot => shutdown(&mut services, &cfg.mount, true),
+                Control::Halt(h) => shutdown(&mut services, &cfg.mount, h),
                 Control::Restart(name) => {
                     if let Some(svc) = services.iter_mut().find(|s| s.spec.name == name) {
                         match svc.pid {
@@ -338,6 +338,28 @@ mod tests {
             "dbus, then iwd, then netd"
         );
         assert!(cfg.dir.iter().any(|d| d.path == "/run/dbus"));
+        // Decision 0054: data grows on first boot; efivarfs where there is
+        // UEFI, quietly skipped elsewhere.
+        let data = cfg.mount.iter().find(|m| m.target == "/data").unwrap();
+        assert!(data.grow);
+        let efi = cfg.mount.iter().find(|m| m.fstype == "efivarfs").unwrap();
+        assert!(efi.optional);
+        assert!(pos("updated") > pos("netd"));
+        assert!(cfg.dir.iter().any(|d| d.path == "/data/update"));
+    }
+
+    #[test]
+    fn ext4_geometry_reads_32_and_64_bit_counts() {
+        let mut sb = [0u8; 1024];
+        assert_eq!(grow::ext4_geometry(&sb), None);
+        sb[0x38..0x3A].copy_from_slice(&0xEF53u16.to_le_bytes());
+        sb[0x18..0x1C].copy_from_slice(&2u32.to_le_bytes()); // 4096
+        sb[0x04..0x08].copy_from_slice(&65536u32.to_le_bytes());
+        assert_eq!(grow::ext4_geometry(&sb), Some((4096, 65536)));
+        sb[0x150..0x154].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(grow::ext4_geometry(&sb), Some((4096, 65536)));
+        sb[0x60..0x64].copy_from_slice(&0x80u32.to_le_bytes());
+        assert_eq!(grow::ext4_geometry(&sb), Some((4096, (1 << 32) + 65536)));
     }
 
     fn temp_dir(what: &str) -> PathBuf {
@@ -408,6 +430,8 @@ mod tests {
             options: String::new(),
             fallback_tmpfs: false,
             ext4_features: vec![],
+            grow: false,
+            optional: false,
         };
         assert_eq!(
             remount_order(&[m("/data"), m("/data/media"), m("/var")]),

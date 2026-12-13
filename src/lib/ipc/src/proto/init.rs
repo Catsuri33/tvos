@@ -14,6 +14,9 @@ pub enum InitRequest {
     },
     Poweroff,
     Reboot,
+    /// Reboot once into what the Raspberry Pi firmware's tryboot.txt names
+    /// (`reboot(2)` with `0 tryboot`): a system update's trial boot.
+    RebootTryboot,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

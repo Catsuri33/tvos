@@ -1,0 +1,11 @@
+# System updates (decision 0054): where matte-updated looks for releases.
+# An OCI repository with one image index per version (semver tags), one
+# manifest per board, signed with cosign by a key in update-keys/.
+# A manufacturer hosting its own builds changes this line.
+reference = "ghcr.io/richarddorian/matte-system"
+
+# Hosts reached over plain HTTP (a local test registry), never in a release.
+# insecure = ["192.168.1.10:5000"]
+
+# Hours between two checks, give or take a tenth.
+check_hours = 6

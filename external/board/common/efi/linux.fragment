@@ -3,14 +3,20 @@
 # tools/kernel-config.sh.
 
 CONFIG_NR_CPUS=32
-# The firmware boots the kernel directly (EFI stub, no bootloader, no menu);
-# its command line is built in. rootwait: a USB stick shows up after the
-# kernel is ready to mount root, so it must wait for it.
+# The firmware boots the kernel directly (EFI stub, no bootloader, no menu).
+# Its command line is built in and names slot A; the boot entries
+# matte-updated makes ("Matte A", "Matte B") add their slot's root= and
+# matte.slot= after it, and the last one wins (decision 0054; x86 puts the
+# built-in line first unless CMDLINE_OVERRIDE). rootwait: a USB stick shows
+# up after the kernel is ready to mount root, so it must wait for it.
+# panic=10: a system that can't start restarts, so a failed update's trial
+# comes back to the previous system. efivarfs: the boot entries.
 CONFIG_EFI=y
 CONFIG_EFI_STUB=y
 CONFIG_CMDLINE_BOOL=y
-CONFIG_CMDLINE="root=PARTLABEL=rootfs ro rootwait rootfstype=squashfs console=ttyS0,115200 quiet loglevel=3 init=/sbin/init"
+CONFIG_CMDLINE="root=PARTLABEL=system_a matte.slot=a ro rootwait rootfstype=squashfs console=ttyS0,115200 quiet loglevel=3 panic=10 init=/sbin/init"
 CONFIG_EFI_PARTITION=y
+CONFIG_EFIVAR_FS=y
 CONFIG_PARTITION_ADVANCED=y
 
 # --- power and thermal ---

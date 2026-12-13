@@ -26,6 +26,14 @@ on:
         description: Keep the images as artifacts for a release job.
         type: boolean
         default: false
+      system-layers:
+        description: Keep each board's system update layers (rootfs.squashfs, matte.efi or kernel.tar) as artifacts (decision 0054).
+        type: boolean
+        default: false
+      version:
+        description: The system version written into the image (/etc/matte/version); empty for the workspace's.
+        type: string
+        default: ""
 
 jobs:
   keys:
@@ -188,6 +196,8 @@ jobs:
           tools/configure.sh --fragment external/configs/ccache.fragment ${{ matrix.board }}
 
       - name: Build
+        env:
+          MATTE_VERSION: ${{ inputs.version }}
         run: make -C output/${{ matrix.board }}
 
       - name: Compiler cache statistics
@@ -223,7 +233,7 @@ jobs:
         run: |
           set -eu
           board=${{ matrix.board }}
-          tag=${{ github.ref_name }}
+          tag=${{ inputs.version || github.ref_name }}
           images=output/$board/images
           mkdir -p dist
           if [ "$board" = qemu ]; then
@@ -252,5 +262,30 @@ jobs:
         with:
           name: image-${{ matrix.board }}
           path: dist/*
+          retention-days: 7
+          compression-level: 0
+
+      # A system update's two layers (decision 0054), for
+      # tools/push-system.sh. No qemu: it has no second system.
+      - name: Collect the system layers
+        if: inputs.system-layers && matrix.board != 'qemu'
+        run: |
+          set -eu
+          board=${{ matrix.board }}
+          images=output/$board/images
+          mkdir -p "system/$board"
+          cp "$images/rootfs.squashfs" "system/$board/"
+          case "$board" in
+            rpi*) cp "$images/kernel.tar" "system/$board/" ;;
+            *)    cp "$images/matte.efi" "system/$board/" ;;
+          esac
+          ls -lh "system/$board"
+
+      - name: Keep the system layers
+        if: inputs.system-layers && matrix.board != 'qemu'
+        uses: actions/upload-artifact@v4
+        with:
+          name: system-${{ matrix.board }}
+          path: system
           retention-days: 7
           compression-level: 0

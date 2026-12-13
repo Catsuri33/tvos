@@ -3193,6 +3193,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "matte-disk"
+version = "0.2.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "matte-display"
 version = "0.2.0"
 dependencies = [
@@ -3248,6 +3255,7 @@ version = "0.2.0"
 dependencies = [
  "libc",
  "log",
+ "matte-disk",
  "matte-ipc",
  "serde",
  "toml 0.8.23",
@@ -3383,6 +3391,14 @@ dependencies = [
  "matte-ipc",
  "serde",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "matte-release"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3533,6 +3549,26 @@ dependencies = [
  "matte-picture",
  "png 0.17.16",
  "slint",
+]
+
+[[package]]
+name = "matte-updated"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "matte-api",
+ "matte-app-trust",
+ "matte-disk",
+ "matte-ipc",
+ "matte-oci",
+ "matte-release",
+ "matte-watch",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "toml 0.8.23",
 ]
 
 [[package]]

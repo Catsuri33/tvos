@@ -1,7 +1,9 @@
 #!/bin/sh
-# UEFI boards (amd, intel): EFI system partition holding the kernel (EFI
-# stub, built-in cmdline), squashfs root, ext4 data partition, assembled by
-# genimage into disk.img.
+# UEFI boards (amd, intel, nvidia): the EFI system partition holding slot
+# A's kernel (EFI stub, built-in cmdline) and its fallback copy, two
+# squashfs roots (B empty), the ext4 data partition, assembled by genimage
+# into disk.img (decision 0054). matte.efi and rootfs.squashfs are also a
+# system update's two layers.
 set -eu
 BINARIES_DIR="${BINARIES_DIR:?}"
 cp "$BINARIES_DIR/bzImage" "$BINARIES_DIR/matte.efi"

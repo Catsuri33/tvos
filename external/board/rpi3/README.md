@@ -25,23 +25,25 @@ boards: `just hw-logs` copies them with the card plugged into a PC).
 
 ## The disk
 
-MBR, three partitions: `boot` (FAT, 64 MiB: `bootcode.bin`, the
-VideoCore firmware `start.elf` and `fixup.dat`, [`config.txt`](config.txt),
-the kernel `Image`, the device trees of the Pi 3 B and B+ (the A+ uses the
-B+'s), and the `vc4-kms-v3d` overlay), `rootfs` (squashfs, read-only) and
-`data` (ext4, settings and apps). Not GPT as on the other boards: the
-Pi 3's boot ROM reads MBR only. With no partition labels, the kernel finds
-root by `PARTUUID=7476f533-02` (the disk signature in
-[`genimage.cfg`](genimage.cfg), partition 2).
+MBR, four partitions (decision 0054): `boot` (FAT, 256 MiB: `bootcode.bin`, the VideoCore firmware `start.elf` and `fixup.dat`, `common.txt`, from
+[`config.txt`](config.txt), the settings; `config.txt`, which includes it
+and names the system that starts with `os_prefix`; and each system's
+folder, `a/` and `b/`: the kernel `Image`, the device trees, the KMS
+overlay, `cmdline.txt`), `system_a` and `system_b` (squashfs, read-only,
+2 GiB each; B is empty until the first update) and `data` (ext4, settings
+and apps, grown to the end of the card or drive on first boot). Not GPT as on the other boards: the Pi 3's boot ROM reads MBR only. With no partition labels, the kernel finds root by `PARTUUID=7476f533-02` for A, `-03` for B (the disk signature in [`genimage.cfg`](genimage.cfg)).
+
+The Pi 3 has no tryboot: an update switches `config.txt` to the other system directly, with no automatic rollback. A system that doesn't start means flashing the card again.
 
 The 3 B+ and 3 A+ boot from USB out of the box; a 3 B needs its USB boot
 bit set once (`program_usb_boot_mode=1` in `config.txt`, from Raspberry
 Pi OS).
 
-The kernel's command line is built in (`CONFIG_CMDLINE_FORCE`): there is no
-`cmdline.txt`, and what the firmware adds to the command line (among it
-`cgroup_disable=memory`, which would break the app sandbox's limits) is
-ignored.
+The command line is the slot's `cmdline.txt` (`a/cmdline.txt`,
+`b/cmdline.txt`), made from the kernel's built-in one: what the firmware
+puts in front of it is kept, and its `cgroup_disable=memory` (which would
+break the app sandbox's limits) is undone by `cgroup_enable=memory` at
+the end. Not yet checked on hardware.
 
 ## What works, what doesn't
 

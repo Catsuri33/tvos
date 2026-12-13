@@ -57,11 +57,15 @@ pub(super) fn control_server(tx: mpsc::Sender<Control>, status: Arc<Mutex<Status
                             }
                         }
                         InitRequest::Poweroff => {
-                            send(Control::Poweroff);
+                            send(Control::Halt(Halt::PowerOff));
                             InitResponse::Ok
                         }
                         InitRequest::Reboot => {
-                            send(Control::Reboot);
+                            send(Control::Halt(Halt::Reboot));
+                            InitResponse::Ok
+                        }
+                        InitRequest::RebootTryboot => {
+                            send(Control::Halt(Halt::Tryboot));
                             InitResponse::Ok
                         }
                     };

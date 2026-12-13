@@ -195,6 +195,62 @@ fn an_index_without_this_box_is_not_found() {
     assert!(matches!(src.manifest(), Err(Error::NotFound(_))));
 }
 
+/// A system image index (decision 0054): one manifest per board, three of
+/// them amd64.
+#[test]
+fn an_index_gives_this_board_its_manifest() {
+    let dir = tempdir("boards");
+    let l = Layout::create(&dir, "0.2.0").unwrap();
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        a => a,
+    };
+    let mut entries = Vec::new();
+    let mut digests = Vec::new();
+    for board in ["intel", "amd", "nvidia"] {
+        let layer = l.put_blob(board.as_bytes()).unwrap();
+        let m = serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 2, "mediaType": OCI_MANIFEST,
+            "artifactType": "application/vnd.matte.system.v1",
+            "config": {"mediaType": "application/vnd.oci.empty.v1+json", "digest": layer, "size": board.len()},
+            "layers": [],
+            "annotations": {"org.matte.board": board},
+        }))
+        .unwrap();
+        let d = l.put_manifest(&m, None).unwrap();
+        entries.push(serde_json::json!({
+            "mediaType": OCI_MANIFEST, "digest": d, "size": m.len(),
+            "platform": {"architecture": arch, "os": "linux"},
+            "annotations": {"org.matte.board": board},
+        }));
+        digests.push(d);
+    }
+    let index = serde_json::to_vec(&serde_json::json!({
+        "schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": entries,
+    }))
+    .unwrap();
+    l.put_manifest(&index, Some("0.2.0")).unwrap();
+    l.put_manifest(&index, Some("0.3.0-nightly.20261213")).unwrap();
+    let reg = TestRegistry::start(&dir, true);
+    let reference = format!("{}/example/system:0.2.0", reg.host);
+    for (i, board) in ["intel", "amd", "nvidia"].iter().enumerate() {
+        let mut src = open(&reference, std::slice::from_ref(&reg.host)).unwrap();
+        src.set_board(board);
+        assert_eq!(src.manifest().unwrap().digest, digests[i], "{board}");
+        // A layout picks the same.
+        let mut lay = open(&format!("oci:{}:0.2.0", dir.display()), &[]).unwrap();
+        lay.set_board(board);
+        assert_eq!(lay.manifest().unwrap().digest, digests[i], "{board}");
+    }
+    let mut src = open(&reference, std::slice::from_ref(&reg.host)).unwrap();
+    src.set_board("rpi4");
+    assert!(matches!(src.manifest(), Err(Error::NotFound(_))));
+    let mut tags = src.tags().unwrap();
+    tags.sort();
+    assert_eq!(tags, ["0.2.0", "0.3.0-nightly.20261213"]);
+}
+
 fn tempdir(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("matte-oci-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);

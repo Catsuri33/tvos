@@ -94,6 +94,10 @@ pub(super) enum RowId {
     BtPair(String),
     BtScan,
     RestartService(String),
+    /// Look for an update now.
+    UpdateCheck,
+    /// Restart into the update that is ready.
+    UpdateRestart,
     Restart,
     Poweroff,
     /// Opens a page of System.
@@ -153,6 +157,31 @@ pub(super) fn surround_description(m: SurroundMode) -> &'static str {
             "Decodes everything here and sends multichannel PCM. Never a bitstream."
         }
         SurroundMode::Stereo => "Decodes everything to two channels.",
+    }
+}
+
+/// The update channels, in the Choice screen's order (decision 0054).
+pub(super) const UPDATE_CHANNELS: [matte_api::update::Channel; 3] = [
+    matte_api::update::Channel::Stable,
+    matte_api::update::Channel::Beta,
+    matte_api::update::Channel::Nightly,
+];
+
+pub(super) fn update_channel_label(c: matte_api::update::Channel) -> &'static str {
+    use matte_api::update::Channel;
+    match c {
+        Channel::Stable => "Stable",
+        Channel::Beta => "Beta",
+        Channel::Nightly => "Nightly",
+    }
+}
+
+pub(super) fn update_channel_description(c: matte_api::update::Channel) -> &'static str {
+    use matte_api::update::Channel;
+    match c {
+        Channel::Stable => "Tested releases.",
+        Channel::Beta => "Release candidates, a few weeks early.",
+        Channel::Nightly => "Built every night. May break.",
     }
 }
 
@@ -592,6 +621,15 @@ impl Settings {
                 self.flash(format!("Restarting {name}"), 1);
                 Ok(())
             }
+            RowId::UpdateCheck => {
+                crate::services::update_call(matte_api::update::CHECK, matte_api::Empty {});
+                Ok(())
+            }
+            RowId::UpdateRestart => {
+                crate::services::update_call(matte_api::update::REBOOT, matte_api::Empty {});
+                self.flash("Restarting", 1);
+                Ok(())
+            }
             // The shell's power menu, on that choice: the viewer confirms.
             RowId::Restart => {
                 self.app.system(SystemRequest::PowerMenu {
@@ -751,6 +789,7 @@ impl Settings {
             }
             CAT_SYSTEM => match self.system_page() {
                 Some(SystemPage::Advanced) => self.advanced_rows(),
+                Some(SystemPage::Updates) => self.update_rows(),
                 Some(SystemPage::Zones) => self.zone_rows(None),
                 Some(SystemPage::Region(r)) => self.zone_rows(Some(&r)),
                 None => self.system_rows(),

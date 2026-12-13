@@ -28,6 +28,8 @@ members = [
     "lib/api",
     "lib/sandbox",
     "lib/sdk",
+    "lib/disk",
+    "lib/release",
     "apps/files",
     "apps/settings",
     "apps/store",
@@ -45,6 +47,7 @@ members = [
     "bin/appctl",
     "bin/appd",
     "bin/storaged",
+    "bin/updated",
 ]
 
 [workspace.package]
@@ -82,6 +85,8 @@ matte-appstore = { path = "lib/appstore" }
 matte-api = { path = "lib/api" }
 matte-sandbox = { path = "lib/sandbox" }
 matte-sdk = { path = "lib/sdk" }
+matte-disk = { path = "lib/disk" }
+matte-release = { path = "lib/release" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -136,4 +141,7 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.matte-init]
+opt-level = "s"
+
+[profile.release.package.matte-updated]
 opt-level = "s"

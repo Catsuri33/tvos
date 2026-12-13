@@ -38,10 +38,17 @@ CONFIG_DMA_CMA=y
 # The Pi 3's boot ROM reads an MBR disk only (no GPT), and an MBR has no
 # partition labels: root is found by the partition's UUID instead, the
 # disk signature genimage.cfg gives it (0x7476f533) and the partition's
-# number. The firmware's own command line is ignored, as on the Pi 4
-# (cgroup_disable=memory would break the app sandbox's memory limits).
-CONFIG_CMDLINE="root=PARTUUID=7476f533-02 ro rootwait rootfstype=squashfs console=ttyS0,115200 quiet loglevel=3 init=/sbin/init"
-CONFIG_CMDLINE_FORCE=y
+# number (02 for slot A, 03 for B).
+# The command line comes from the slot's cmdline.txt (decision 0054:
+# a/cmdline.txt or b/cmdline.txt, names the slot's root and matte.slot),
+# after what the firmware puts first; it ends with cgroup_enable=memory,
+# which undoes the firmware's cgroup_disable=memory (the app sandbox's
+# memory limits need it). board/common/rpi/post-image.sh makes cmdline.txt
+# from this built-in line, which names slot A and is only used if the
+# firmware passes none. panic=10: a system that can't start restarts,
+# so a failed update's trial comes back to the previous system.
+CONFIG_CMDLINE="root=PARTUUID=7476f533-02 matte.slot=a ro rootwait rootfstype=squashfs console=ttyS0,115200 quiet loglevel=3 panic=10 init=/sbin/init"
+CONFIG_CMDLINE_FROM_BOOTLOADER=y
 
 # --- power, thermal, watchdog: CPU frequency through the firmware, the
 # SoC's temperature sensor; the watchdog also reboots and powers off ---

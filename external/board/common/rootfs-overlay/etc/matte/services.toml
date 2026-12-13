@@ -25,6 +25,9 @@ fallback_tmpfs = true
 # Sandboxed apps need fs-verity and project quotas (decision 0038): a data
 # partition made before them gets the features at its next boot.
 ext4_features = ["verity", "quota", "project"]
+# The image ships it small: on first boot it grows to the end of the disk
+# (decision 0054).
+grow = true
 
 # Installed apps (decisions 0022, 0028): their programs run from here, so
 # this folder alone is mounted again without noexec (still nosuid,nodev).
@@ -42,6 +45,15 @@ target = "/sys/fs/cgroup"
 fstype = "cgroup2"
 options = "noexec"
 
+# UEFI variables, where the board boots with UEFI: matte-updated writes the
+# boot entries of the two systems (decision 0054). Skipped on the Pis.
+[[mount]]
+source = "efivarfs"
+target = "/sys/firmware/efi/efivars"
+fstype = "efivarfs"
+options = "noexec"
+optional = true
+
 # appd's state (decision 0038): installed sandboxed apps, their data, its
 # database and keys. Root only; each app's data/cache is its own uid's.
 [[dir]]
@@ -53,6 +65,12 @@ mode = "0711"
 # pairings on the data partition, private to root.
 [[dir]]
 path = "/run/dbus"
+
+# System updates' state (decision 0054): the channel, the trial, the
+# versions that failed. Root only.
+[[dir]]
+path = "/data/update"
+mode = "0700"
 
 [[dir]]
 path = "/data/iwd"
@@ -141,3 +159,11 @@ exec = ["/usr/bin/matte-audiod"]
 [[service]]
 name = "cecd"
 exec = ["/usr/bin/matte-cecd"]
+
+# System updates (decision 0054): checks the registry, writes the other
+# system's partition in the background, tries it at a reboot and keeps it
+# once Home is shown. After netd: it needs the network, nothing waits for it.
+[[service]]
+name = "updated"
+exec = ["/usr/bin/matte-updated"]
+ready_path = "/run/matte/update.varlink"

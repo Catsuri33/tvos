@@ -1,0 +1,96 @@
+# Nightly system updates (decision 0054): every night main changed, build
+# every board and push the result to ghcr.io/<owner>/matte-system as
+# X.Y.Z-nightly.YYYYMMDD, signed like a release, for boxes on the nightly
+# channel. X.Y.Z is the release after the newest stable tag (0.3.0 once
+# 0.2.0 is out), so nightlies sort above the stable they follow. Only the
+# registry: no git tag, no GitHub release, no disk images. `nightly` moves
+# with it, for people browsing the registry.
+name: Nightly
+
+on:
+  schedule:
+    - cron: "41 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      changed: ${{ steps.v.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute
+        id: v
+        env:
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -eu
+          # The newest stable tag, then its next minor release; else the
+          # workspace's version.
+          stable=$(git tag -l '[0-9]*.[0-9]*.[0-9]*' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+          if [ -n "$stable" ]; then
+            next=$(echo "$stable" | awk -F. '{print $1"."$2+1".0"}')
+          else
+            next=$(sed -n 's/^version = "\(.*\)"$/\1/p' src/Cargo.toml | head -n1)
+          fi
+          echo "version=$next-nightly.$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          if [ "$MANUAL" = true ] || [ -n "$(git log --since='25 hours ago' --format=%H -n1 origin/main)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: version
+    if: needs.version.outputs.changed == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      system-layers: true
+      version: ${{ needs.version.outputs.version }}
+
+  system:
+    name: Push the nightly
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect the system layers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: system-*
+          path: system
+          merge-multiple: true
+
+      - uses: oras-project/setup-oras@v1
+      - uses: sigstore/cosign-installer@v3
+
+      - name: Push and sign
+        env:
+          COSIGN_SYSTEM_KEY: ${{ secrets.COSIGN_SYSTEM_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_SYSTEM_PASSWORD }}
+          VERSION: ${{ needs.version.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          repo="ghcr.io/$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')/matte-system"
+          printf '%s' "$TOKEN" | oras login ghcr.io -u "$ACTOR" --password-stdin
+          printf '%s' "$TOKEN" | cosign login ghcr.io -u "$ACTOR" --password-stdin
+          tools/push-system.sh --alias nightly "$repo" "$VERSION" system

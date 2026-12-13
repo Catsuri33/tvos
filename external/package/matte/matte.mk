@@ -43,7 +43,8 @@ MATTE_POST_RSYNC_HOOKS += MATTE_RSYNC_DELETE
 
 # appd, storaged: sandboxed apps (decisions 0037 to 0039); appctl is their
 # command line (install, list, launch, logs; no signing on the box).
-MATTE_BINS = init shell player netd btd devd audiod cecd files settings store discs tv iptv appd storaged appctl
+# updated: system updates (decision 0054).
+MATTE_BINS = init shell player netd btd devd audiod cecd files settings store discs tv iptv appd storaged appctl updated
 
 # The system's apps (decision 0022): each app's manifest, in its own
 # folder under /usr/share/matte/apps; their programs are in /usr/bin. The

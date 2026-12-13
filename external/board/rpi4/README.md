@@ -25,17 +25,19 @@ boards: `just hw-logs` copies them with the card plugged into a PC).
 
 ## The disk
 
-GPT, three partitions: `boot` (FAT, 64 MiB: the VideoCore firmware
-`start4.elf` and `fixup4.dat`, [`config.txt`](config.txt), the kernel
-`Image`, the device trees of the Pi 4, Pi 400 and CM4, and the
-`vc4-kms-v3d-pi4` overlay), `rootfs` (squashfs, read-only) and `data` (ext4,
-settings and apps). The Pi 4's bootloader reads GPT; a board that has never had its EEPROM
-updated may need that first (Raspberry Pi Imager, "Bootloader").
+GPT, four partitions (decision 0054): `boot` (FAT, 256 MiB: the VideoCore firmware `start4.elf` and `fixup4.dat`, `common.txt`, from
+[`config.txt`](config.txt), the settings; `config.txt`, which includes it
+and names the system that starts with `os_prefix`; and each system's
+folder, `a/` and `b/`: the kernel `Image`, the device trees, the KMS
+overlay, `cmdline.txt`), `system_a` and `system_b` (squashfs, read-only,
+2 GiB each; B is empty until the first update) and `data` (ext4, settings
+and apps, grown to the end of the card or drive on first boot). The Pi 4's bootloader reads GPT; a board that has never had its EEPROM updated may need that first (Raspberry Pi Imager, "Bootloader"). An update is tried with the firmware's tryboot (`tryboot.txt`, one boot).
 
-The kernel's command line is built in (`CONFIG_CMDLINE_FORCE`): there is no
-`cmdline.txt`, and what the firmware adds to the command line (among it
-`cgroup_disable=memory`, which would break the app sandbox's limits) is
-ignored.
+The command line is the slot's `cmdline.txt` (`a/cmdline.txt`,
+`b/cmdline.txt`), made from the kernel's built-in one: what the firmware
+puts in front of it is kept, and its `cgroup_disable=memory` (which would
+break the app sandbox's limits) is undone by `cgroup_enable=memory` at
+the end. Not yet checked on hardware.
 
 ## What works, what doesn't
 

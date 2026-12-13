@@ -31,12 +31,15 @@ pub(super) enum ChoiceKind {
     Wifi(String),
     /// Whether to remove a saved VPN (its id).
     VpnRemove(String),
+    /// Which system updates the box takes (decision 0054).
+    UpdateChannel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ChoiceValue {
     Hdr(HdrMode),
     ToneMapping(ToneMapping),
+    UpdateChannel(matte_api::update::Channel),
     FrameRate(FrameRateMatching),
     Surround(SurroundMode),
     AudioDelay(i32),
@@ -335,6 +338,21 @@ impl Settings {
                             tone_mapping_description(t).into(),
                             None,
                             ChoiceValue::ToneMapping(t),
+                        )
+                    })
+                    .collect(),
+            ),
+            ChoiceKind::UpdateChannel => (
+                "Update channel",
+                "Which updates this box takes. It never goes back to an older version.",
+                UPDATE_CHANNELS
+                    .into_iter()
+                    .map(|c| {
+                        opt(
+                            update_channel_label(c),
+                            update_channel_description(c).into(),
+                            None,
+                            ChoiceValue::UpdateChannel(c),
                         )
                     })
                     .collect(),
@@ -657,6 +675,10 @@ impl Settings {
         let current_value = match kind {
             ChoiceKind::Hdr => Some(ChoiceValue::Hdr(self.effective_hdr())),
             ChoiceKind::ToneMapping => Some(ChoiceValue::ToneMapping(s.tone_mapping)),
+            ChoiceKind::UpdateChannel => self
+                .updater
+                .as_ref()
+                .map(|u| ChoiceValue::UpdateChannel(u.channel)),
             ChoiceKind::FrameRate => {
                 Some(ChoiceValue::FrameRate(self.effective_frame_rate_matching()))
             }
@@ -778,6 +800,17 @@ impl Settings {
         let res = match o.value {
             ChoiceValue::Hdr(v) => self.store.update(move |s| s.hdr = v),
             ChoiceValue::ToneMapping(v) => self.store.update(move |s| s.tone_mapping = v),
+            ChoiceValue::UpdateChannel(c) => {
+                crate::services::update_call(
+                    matte_api::update::SET_CHANNEL,
+                    matte_api::update::SetChannel { channel: c },
+                );
+                // Shown at once; matte-updated's status follows.
+                if let Some(u) = self.updater.as_mut() {
+                    u.channel = c;
+                }
+                Ok(())
+            }
             ChoiceValue::FrameRate(v) => self.store.update(move |s| s.match_frame_rate = v),
             ChoiceValue::Surround(v) => self.update_audio_device(move |d| d.surround = v),
             ChoiceValue::AudioDelay(v) => self.update_audio_device(move |d| d.delay_ms = v),

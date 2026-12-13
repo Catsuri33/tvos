@@ -14,7 +14,11 @@ mod registry;
 pub mod testing;
 
 pub use layout::Layout;
-pub use registry::Registry;
+pub use registry::{for_this_box, Registry};
+
+/// The annotation of an index entry that names the board a system image
+/// is for (decision 0054).
+pub const BOARD_ANNOTATION: &str = "org.matte.board";
 
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -116,6 +120,13 @@ pub trait Source {
         let mut v = Vec::with_capacity(size as usize);
         self.blob_to(digest, size, &mut v)?;
         Ok(v)
+    }
+    /// Take an index's manifest for this board too, not only for this
+    /// architecture (system images, decision 0054).
+    fn set_board(&mut self, _board: &str) {}
+    /// The repository's tags.
+    fn tags(&mut self) -> Result<Vec<String>, Error> {
+        Err(Error::NotFound(format!("tags of {}", self.describe())))
     }
     /// Where it comes from, for messages.
     fn describe(&self) -> String;

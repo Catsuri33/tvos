@@ -1,0 +1,13 @@
+[package]
+name = "matte-release"
+description = "System release versions (semver) and update channels: which version a box takes (decision 0054)"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -180,6 +180,9 @@ pub struct Shell {
     notifications_version: u64,
     notifications_shown: Option<(u64, i64)>,
     asleep: bool,
+    /// What `/run/matte/{asleep,playing}` say now (decision 0054: the
+    /// update service restarts the box only when nobody is watching).
+    markers: (bool, bool),
     /// The box sent the TV to standby when it went to sleep: waking wakes
     /// the TV again.
     tv_standby: bool,
@@ -327,6 +330,7 @@ impl Shell {
             notifications_version: 0,
             notifications_shown: None,
             asleep: false,
+            markers: (false, false),
             tv_standby: false,
             save_error_shown: false,
             save_retry_at: None,
@@ -474,7 +478,32 @@ impl Shell {
         self.setup_check();
     }
 
+    /// `asleep` and `playing` in the run directory, while they hold, for
+    /// matte-updated (decision 0054).
+    fn sync_markers(&mut self) {
+        let now = (
+            self.asleep,
+            self.player.state == Some(PlaybackState::Playing),
+        );
+        if now == self.markers {
+            return;
+        }
+        self.markers = now;
+        let dir = matte_ipc::run_dir();
+        for (name, on) in [("asleep", now.0), ("playing", now.1)] {
+            let p = dir.join(name);
+            let _ = if on {
+                std::fs::write(&p, b"")
+            } else {
+                std::fs::remove_file(&p)
+            };
+        }
+    }
+
     pub fn splash_done(&mut self) {
+        // The UI is up: a system update's trial boot can be kept
+        // (decision 0054).
+        let _ = std::fs::write(matte_ipc::run_dir().join("home-shown"), b"");
         self.nav.splash_done();
         self.setup_check();
         self.sync();
@@ -1376,6 +1405,7 @@ impl Shell {
     /// timer for the next deadline.
     pub fn sync(&mut self) {
         self.housekeeping();
+        self.sync_markers();
         self.sync_window();
     }
 

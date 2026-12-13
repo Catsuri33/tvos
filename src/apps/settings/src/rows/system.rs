@@ -5,8 +5,17 @@ use super::*;
 impl Settings {
     pub(crate) fn system_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
-        rows.info("Version", format!("Matte {}", env!("CARGO_PKG_VERSION")))
-            .header = "ABOUT".into();
+        let (version, summary) = match &self.updater {
+            Some(u) => (u.version.clone(), update_summary(u)),
+            None => (env!("CARGO_PKG_VERSION").to_string(), String::new()),
+        };
+        let r = rows.push(
+            RowId::System(SystemPage::Updates),
+            "Version",
+            format!("Matte {version}"),
+        );
+        r.header = "ABOUT".into();
+        r.description = summary.into();
         rows.info("Kernel", self.kernel.as_str());
         let up = std::fs::read_to_string("/proc/uptime")
             .ok()
@@ -69,6 +78,60 @@ impl Settings {
         let r = rows.push(RowId::System(SystemPage::Advanced), "Advanced", "");
         r.header = "MORE".into();
         r.description = "Time server".into();
+        rows.finish()
+    }
+
+    /// System > Updates (decision 0054): the version, the channel, the
+    /// update found and its progress.
+    pub(super) fn update_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
+        use matte_api::update::State;
+        let mut rows = Rows::default();
+        let Some(u) = &self.updater else {
+            rows.info("Updates", "Not available")
+                .description = "The update service isn't running.".into();
+            return rows.finish();
+        };
+        if let Some(v) = &u.rolled_back {
+            let r = rows.info("Last update", "Didn't start");
+            r.tone = tone::WARNING;
+            r.description = format!("{v} went back to {}.", u.version).into();
+        }
+        let (value, tone_now) = match u.state {
+            State::Idle => ("Up to date".to_string(), tone::SUCCESS),
+            State::Checking => ("Checking…".into(), 0),
+            State::Downloading => (
+                format!("Downloading {}%", u.progress.unwrap_or(0) / 10),
+                0,
+            ),
+            State::Ready => ("Ready".into(), tone::SUCCESS),
+            State::Trial => ("Starting the new version".into(), 0),
+            State::Failed => ("Didn't work".into(), tone::WARNING),
+        };
+        let r = rows.push(RowId::UpdateCheck, "Check now", value);
+        r.header = format!("MATTE {}", u.version).into();
+        r.kind = kind::ACTION;
+        r.tone = tone_now;
+        r.description = match (u.state, &u.reason, &u.available) {
+            (State::Failed, Some(why), _) => format!("{why}."),
+            (State::Downloading | State::Ready, _, Some(v)) => format!("Matte {v}."),
+            _ => u
+                .checked_at
+                .map(|t| format!("Last checked {}.", ago(t)))
+                .unwrap_or_default(),
+        }
+        .into();
+        if u.state == State::Ready {
+            let r = rows.push(RowId::UpdateRestart, "Restart to update", "");
+            r.kind = kind::ACTION;
+            r.description = "Or it updates on its own while the TV is off.".into();
+        }
+        let r = rows.push(
+            RowId::Choice(ChoiceKind::UpdateChannel),
+            "Channel",
+            update_channel_label(u.channel),
+        );
+        r.header = "CHANNEL".into();
+        r.description = update_channel_description(u.channel).into();
         rows.finish()
     }
 
@@ -322,5 +385,31 @@ impl Settings {
         );
         r.header = "KEYBOARD".into();
         r.description = "For keyboards without their own, chosen under Devices.".into();
+    }
+}
+
+/// One line under System > Version.
+fn update_summary(u: &matte_api::update::Status) -> String {
+    use matte_api::update::State;
+    match (u.state, &u.available) {
+        (State::Ready, Some(v)) => format!("Matte {v} is ready: restart to update."),
+        (State::Downloading, Some(v)) => format!("Downloading Matte {v}."),
+        _ if u.rolled_back.is_some() => "The last update didn't start.".into(),
+        _ => String::new(),
+    }
+}
+
+/// "5 min ago", "3 h ago", "2 days ago".
+fn ago(t: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(t);
+    let s = (now - t).max(0);
+    match s {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", s / 60),
+        3600..=86399 => format!("{} h ago", s / 3600),
+        _ => format!("{} days ago", s / 86400),
     }
 }

@@ -20,6 +20,9 @@ pub struct Registry {
     client: Client,
     auth: RegistryAuth,
     rt: tokio::runtime::Runtime,
+    /// Take an index's manifest for this board (`org.matte.board`), not
+    /// just this architecture: system updates (decision 0054).
+    board: Option<String>,
 }
 
 impl Registry {
@@ -66,6 +69,7 @@ impl Registry {
             client,
             auth,
             rt,
+            board: None,
         })
     }
 
@@ -90,7 +94,8 @@ impl Registry {
     /// returned digest is that manifest's: the one signatures are for.
     fn pull(&self, r: &Reference, expect: Option<&str>) -> Result<Fetched, Error> {
         let f = self.pull_raw(r, expect)?;
-        let Some(digest) = for_this_box(&f.bytes, std::env::consts::ARCH)? else {
+        let Some(digest) = for_this_box(&f.bytes, std::env::consts::ARCH, self.board.as_deref())?
+        else {
             return Ok(f);
         };
         let m = self.pull_raw(&self.at_digest(&digest), Some(&digest))?;
@@ -114,8 +119,10 @@ fn is_index(bytes: &[u8]) -> bool {
 }
 
 /// If `bytes` is an OCI index, the digest of its manifest for `arch`
-/// (Rust's name: x86_64, aarch64) on Linux; `None` if it isn't an index.
-pub(crate) fn for_this_box(bytes: &[u8], arch: &str) -> Result<Option<String>, Error> {
+/// (Rust's name: x86_64, aarch64) on Linux, and for `board` when given (its
+/// `org.matte.board` annotation: intel, amd and nvidia are all amd64);
+/// `None` if it isn't an index.
+pub fn for_this_box(bytes: &[u8], arch: &str, board: Option<&str>) -> Result<Option<String>, Error> {
     if !is_index(bytes) {
         return Ok(None);
     }
@@ -134,14 +141,16 @@ pub(crate) fn for_this_box(bytes: &[u8], arch: &str) -> Result<Option<String>, E
             m["mediaType"] == OCI_MANIFEST
                 && m["platform"]["architecture"] == platform
                 && m["platform"]["os"] == "linux"
+                && board.is_none_or(|b| m["annotations"][BOARD_ANNOTATION] == b)
         })
         .and_then(|m| m["digest"].as_str())
         .filter(|d| valid_digest(d))
         .map(|d| Some(d.to_string()))
         .ok_or_else(|| {
-            Error::NotFound(format!(
-                "no manifest for this box ({platform}) in the index"
-            ))
+            Error::NotFound(match board {
+                Some(b) => format!("no manifest for this box ({b}, {platform}) in the index"),
+                None => format!("no manifest for this box ({platform}) in the index"),
+            })
         })
 }
 
@@ -239,6 +248,37 @@ impl Source for Registry {
             Ok::<(), Error>(())
         })?;
         c.finish()
+    }
+
+    fn set_board(&mut self, board: &str) {
+        self.board = Some(board.to_string());
+    }
+
+    fn tags(&mut self) -> Result<Vec<String>, Error> {
+        let r = self.reference.clone();
+        let mut out: Vec<String> = Vec::new();
+        // Pages of 1000, at most 20 of them.
+        for _ in 0..20 {
+            let last = out.last().cloned();
+            let page = self
+                .rt
+                .block_on(self.client.list_tags(&r, &self.auth, Some(1000), last.as_deref()))
+                .map_err(map_err)?;
+            let n = page.tags.len();
+            let fresh: Vec<String> = page
+                .tags
+                .into_iter()
+                .filter(|t| last.as_deref().is_none_or(|l| t.as_str() > l))
+                .collect();
+            if fresh.is_empty() {
+                break;
+            }
+            out.extend(fresh);
+            if n < 1000 {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     fn describe(&self) -> String {

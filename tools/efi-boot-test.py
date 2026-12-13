@@ -21,6 +21,11 @@ _ap.add_argument("board", help="amd, intel, nvidia, or their -dev variants")
 _ap.add_argument("out", help="where screenshots and logs go")
 _ap.add_argument("--ovmf-code", metavar="PATH", help="the OVMF code firmware")
 _ap.add_argument("--ovmf-vars", metavar="PATH", help="the OVMF variables template")
+_ap.add_argument("--trial", action="store_true",
+                 help="release images: also a system update's trial that fails (decision 0054). "
+                      "Slot B gets the same system, made the ready update; it is tried at once, "
+                      "never shows Home (QEMU has no GPU for the shell), and the box must come "
+                      "back to slot A by itself and record the version as failed. About 8 minutes.")
 ARGS = _ap.parse_args()
 
 BOARD, OUT = ARGS.board, ARGS.out
@@ -32,6 +37,51 @@ SERIAL = os.path.join(OUT, "serial.log")
 DISK = os.path.join(OUT, "disk.img")   # a copy: the test never touches the build output
 QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"matte-efi-{BOARD}.sock")
 shutil.copy(os.path.join(IMAGES, "disk.img"), DISK)
+TRIAL_VERSION = "99.0.0-rc.1"
+
+
+def partition(n):
+    """(start, size) in bytes of partition n (1-based) of the disk copy."""
+    table = json.loads(subprocess.run(["sfdisk", "-J", DISK], capture_output=True, text=True).stdout)
+    p = table["partitiontable"]["partitions"][n - 1]
+    return p["start"] * 512, p["size"] * 512
+
+
+def prepare_trial():
+    """Slot B: the same root and kernel; data: the ready update and the
+    test's restart-now (decision 0054). The layout: boot, system_a,
+    system_b, data."""
+    start, size = partition(3)
+    root = open(os.path.join(IMAGES, "rootfs.squashfs"), "rb").read()
+    assert len(root) <= size, "rootfs.squashfs is larger than system_b"
+    with open(DISK, "r+b") as d:
+        d.seek(start)
+        d.write(root)
+    start, _ = partition(1)
+    subprocess.run([os.path.join("output", BOARD, "host", "bin", "mcopy"), "-o",
+                    "-i", f"{DISK}@@{start}", os.path.join(IMAGES, "matte.efi"),
+                    "::EFI/matte/matte-b.efi"], check=True)
+    start, size = partition(4)
+    data = os.path.join(OUT, "data-in.ext4")
+    with open(DISK, "rb") as src, open(data, "wb") as dst:
+        src.seek(start)
+        dst.write(src.read(size))
+    state = os.path.join(OUT, "state.json")
+    with open(state, "w") as f:
+        json.dump({"channel": "stable", "ready": {"version": TRIAL_VERSION, "slot": "b"}}, f)
+    open(os.path.join(OUT, "restart-now"), "w").close()
+    for cmd in ("mkdir /update", f"write {state} /update/state.json",
+                f"write {OUT}/restart-now /update/restart-now"):
+        subprocess.run([os.path.join(HOST, "debugfs"), "-w", "-R", cmd, data],
+                       capture_output=True, check=True)
+    with open(DISK, "r+b") as d, open(data, "rb") as src:
+        d.seek(start)
+        d.write(src.read())
+
+
+if ARGS.trial:
+    assert not DEV, "--trial is for release images"
+    prepare_trial()
 
 
 def ovmf(given, option, candidates):
@@ -87,7 +137,9 @@ qemu = subprocess.Popen([
     "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0",
     "-netdev", "user,id=n", "-device", "e1000e,netdev=n",
     "-vga", "std", "-display", "none",
-    "-serial", f"file:{SERIAL}", "-monitor", "none", "-no-reboot",
+    "-serial", f"file:{SERIAL}", "-monitor", "none",
+    # A trial restarts the box twice; otherwise a reboot ends the test.
+    *([] if ARGS.trial else ["-no-reboot"]),
     "-qmp", f"unix:{QMP},server=on,wait=off",
 ])
 try:
@@ -97,6 +149,11 @@ try:
         check(wait_serial("netd info: eth0: 10.0.2.15", 30), "netd configured the Intel e1000e NIC over DHCP")
         check(wait_serial('system disks ["sda"]', 10), "devd treats the boot stick as the system disk")
         check(wait_serial("no DRM device with a connected output", 10), "shell reports the missing GPU")
+    if ARGS.trial:
+        check(wait_serial(f"restarting into {TRIAL_VERSION} (slot B)", 30), "the ready update is tried at once")
+        check(wait_serial(f"trying {TRIAL_VERSION} on slot B", 90), "BootNext started slot B")
+        check(wait_serial("Home was never shown", 420), "the trial gives up: no Home in five minutes")
+        check(wait_serial(f"update {TRIAL_VERSION} didn't start", 120), "back on slot A by itself, the version recorded as failed")
     else:
         check(wait_serial("simple-framebuffer", 10) or wait_serial("simpledrm", 10),
               "kernel log on the firmware framebuffer (simpledrm)")
@@ -127,13 +184,13 @@ finally:
     qemu.wait()
 
 if DEV:
-    # Read the logs back from the stick's data partition (GPT partition 3).
-    table = json.loads(subprocess.run(["sfdisk", "-J", DISK], capture_output=True, text=True).stdout)
-    part = table["partitiontable"]["partitions"][2]
+    # Read the logs back from the stick's data partition (GPT partition 4,
+    # decision 0054).
+    start, size = partition(4)
     data = os.path.join(OUT, "data.ext4")
     with open(DISK, "rb") as src, open(data, "wb") as dst:
-        src.seek(part["start"] * 512)
-        dst.write(src.read(part["size"] * 512))
+        src.seek(start)
+        dst.write(src.read(size))
     # The power was pulled, as on a real box that hangs: replay the ext4
     # journal first, as mounting the stick on another computer would.
     subprocess.run([os.path.join(HOST, "e2fsck"), "-p", data], capture_output=True)

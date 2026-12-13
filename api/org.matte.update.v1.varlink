@@ -1,0 +1,50 @@
+# System updates (decision 0054): served by matte-updated on
+# /run/matte/update.varlink to Settings. Root only: not for sandboxed apps.
+#
+# Updates are found, written to the other system and tried on their own;
+# these calls only show it and hurry it along. Monitor follows the status
+# (decision 0020: events, not polling).
+interface org.matte.update.v1
+
+type Status (
+  # The running system: its slot ("a" or "b"), version and board.
+  slot: string,
+  version: string,
+  board: string,
+  channel: (stable, beta, nightly),
+  # idle: nothing to do; checking: reading the registry; downloading:
+  # writing the other system, progress in thousandths; ready: written,
+  # tried at the next restart; trial: this boot tries a new version, kept
+  # once Home has been shown for a minute; failed: see reason.
+  state: (idle, checking, downloading, ready, trial, failed),
+  progress: ?int,
+  reason: ?string,
+  # The newer version found, being written, or ready.
+  available: ?string,
+  # The last check that reached the registry, in seconds since 1970.
+  checked_at: ?int,
+  # A version that didn't start: the box went back to this one.
+  rolled_back: ?string
+)
+
+method GetStatus() -> (status: Status)
+
+# Follow another channel. Never a downgrade: a box on a newer version
+# than the channel offers waits for one newer still.
+method SetChannel(channel: (stable, beta, nightly)) -> ()
+
+# Look for an update now.
+method Check() -> ()
+
+# Download and write the update found now, at full speed.
+method Apply() -> ()
+
+# Restart into the update now (state ready only).
+method Reboot() -> ()
+
+# The status now, then after every change. Call with "more".
+method Monitor() -> (status: Status)
+
+error NothingToApply ()
+error NotReady ()
+error Busy ()

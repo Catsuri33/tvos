@@ -188,6 +188,9 @@ pub(super) fn early_mounts(cfg: &Config) {
         }
     }
     for m in &cfg.mount {
+        if m.optional && !Path::new(&m.target).is_dir() {
+            continue;
+        }
         let mut flags = libc::MS_NOATIME | libc::MS_NOSUID | libc::MS_NODEV;
         let mut data = Vec::new();
         let mut bind = false;
@@ -232,7 +235,12 @@ pub(super) fn early_mounts(cfg: &Config) {
             add_ext4_features(&source, &m.ext4_features);
         }
         match mount(&source, &m.target, &m.fstype, flags, &data.join(",")) {
-            Ok(()) => log::info!("mounted {source} on {}", m.target),
+            Ok(()) => {
+                log::info!("mounted {source} on {}", m.target);
+                if m.grow && source.starts_with("/dev/") {
+                    grow::once(&source, Path::new(&m.target));
+                }
+            }
             Err(e) if m.fallback_tmpfs => {
                 log::error!(
                     "mount {} on {}: {e}; using tmpfs, changes will not persist",

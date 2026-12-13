@@ -27,16 +27,19 @@ card plugged into a PC).
 
 ## The disk
 
-GPT, three partitions: `boot` (FAT, 64 MiB: [`config.txt`](config.txt), the
-kernel `Image`, the device trees of the Pi 5 (C1 and D0 steppings), Pi 500,
-CM5 and CM5 Lite, and the `vc4-kms-v3d-pi5` overlay; no VideoCore firmware,
-it's in the EEPROM), `rootfs` (squashfs, read-only) and `data` (ext4,
-settings and apps).
+GPT, four partitions (decision 0054): `boot` (FAT, 256 MiB: no VideoCore firmware (it's in the EEPROM), `common.txt`, from
+[`config.txt`](config.txt), the settings; `config.txt`, which includes it
+and names the system that starts with `os_prefix`; and each system's
+folder, `a/` and `b/`: the kernel `Image`, the device trees, the KMS
+overlay, `cmdline.txt`), `system_a` and `system_b` (squashfs, read-only,
+2 GiB each; B is empty until the first update) and `data` (ext4, settings
+and apps, grown to the end of the card or drive on first boot). An update is tried with the firmware's tryboot (`tryboot.txt`, one boot).
 
-The kernel's command line is built in (`CONFIG_CMDLINE_FORCE`): there is no
-`cmdline.txt`, and what the firmware adds to the command line (among it
-`cgroup_disable=memory`, which would break the app sandbox's limits) is
-ignored.
+The command line is the slot's `cmdline.txt` (`a/cmdline.txt`,
+`b/cmdline.txt`), made from the kernel's built-in one: what the firmware
+puts in front of it is kept, and its `cgroup_disable=memory` (which would
+break the app sandbox's limits) is undone by `cgroup_enable=memory` at
+the end. Not yet checked on hardware.
 
 Booting from USB or NVMe is the EEPROM's `BOOT_ORDER` (Raspberry Pi Imager,
 "Bootloader"). With a power supply other than the official 5 A one, the

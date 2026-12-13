@@ -3,7 +3,7 @@
 Matte, a minimal Linux OS for the TV: Buildroot image + a Rust userspace (no systemd, no udev, no PipeWire).
 Internal names follow the brand too: `matte-*` crates, `@matte`, `org.matte.*`, `/etc/matte` (decision 0047). The brand is in `docs/brand.md`.
 Apps are installed from the App Store (Catalogue); the base image stays minimal.
-~93k lines of Rust/Slint in 43 crates. Docs and ADRs are in English.
+~95k lines of Rust/Slint in 46 crates. Docs and ADRs are in English.
 
 ## Layout
 
@@ -15,11 +15,12 @@ Apps are installed from the App Store (Catalogue); the base image stays minimal.
   - `player`: thin wrapper over `lib/playback`.
   - `appd` / `appctl`: install and run OCI apps.
   - `audiod`, `btd` (BlueZ), `cecd`, `devd` (hotplug, USB), `netd` (links, DHCP, time, VPN), `storaged` (drives for apps).
+  - `updated`: A/B system updates, trial boots, rollback (ADR 0054).
 - `lib/` shared crates:
   - IPC and APIs: `ipc` (internal messages and socket), `api` (varlink, ADR 0039), `sdk` (client for sandboxed apps).
   - App system: `app` (app SDK, Slint on the shell's screen), `app-build`, `app-manifest`, `app-trust` (cosign), `appstore`, `oci`, `sandbox` (crun).
   - Media: `playback` (Video Playback API), `av` (FFmpeg / VA-API / ALSA), `media` (clock, pacing, probing), `alsa`, `disc`, `live`, `picture`.
-  - Platform: `display` (KMS, EDID, mode policy), `input` (evdev), `http` (incl. HLS, timeshift), `storage`, `settings`, `policy`, `dbus`, `watch`, `wireguard`.
+  - Platform: `display` (KMS, EDID, mode policy), `input` (evdev), `http` (incl. HLS, timeshift), `storage`, `settings`, `policy`, `dbus`, `watch`, `wireguard`, `disk` (GPT/MBR edits), `release` (versions, update channels).
 - `apps/` first-party apps: `files`, `settings` (8k), `store` (4k), `discs`, `tv`, `iptv`.
 - `ui/` shell Slint files.
 

@@ -1,0 +1,8 @@
+The public keys that sign system releases (decision 0054): one <id>.pem
+each, an ECDSA P-256 SubjectPublicKeyInfo PEM (cosign generate-key-pair's
+cosign.pub). Only a release signed by one of these, and not listed in
+`revoked`, is installed. Rotate by adding the new key in a release signed
+by the old one; revoke by listing the old id in `revoked`.
+
+The private key is the repository secret COSIGN_SYSTEM_KEY (with its
+password in COSIGN_SYSTEM_PASSWORD); CI signs releases and nightlies.

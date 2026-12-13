@@ -1,8 +1,11 @@
-# The Raspberry Pi 5's firmware settings (its EEPROM bootloader reads this
-# from the boot partition). Everything else is the kernel's: its command
-# line is built in (board/rpi5/linux.fragment), so there is no cmdline.txt.
+# The Raspberry Pi 5's firmware settings, common.txt on the boot partition
+# (decision 0054): config.txt, which the firmware reads, includes it and
+# names the system that starts with os_prefix (a/ or b/: its kernel, device
+# trees, overlays and cmdline.txt), and tryboot.txt names the other for a
+# system update's trial. Both are written by matte-updated.
 
-# The plain Image Buildroot builds, not the default kernel_2712.img.
+# The plain Image Buildroot builds (in a/ or b/), not the default
+# kernel_2712.img.
 kernel=Image
 
 # The firmware picks the device tree by model (bcm2712-rpi-5-b.dtb, or

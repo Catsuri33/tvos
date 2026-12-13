@@ -15,6 +15,9 @@ const REF_NAME: &str = "org.opencontainers.image.ref.name";
 pub struct Layout {
     dir: PathBuf,
     tag: String,
+    /// Set: an index is resolved to this board's manifest, as a registry
+    /// does (otherwise a layout's tag is the manifest itself).
+    board: Option<String>,
 }
 
 impl Layout {
@@ -29,6 +32,7 @@ impl Layout {
         Ok(Self {
             dir: dir.to_path_buf(),
             tag: tag.to_string(),
+            board: None,
         })
     }
 
@@ -132,10 +136,29 @@ impl Source for Layout {
             .index()?
             .into_iter()
             .find(|m| m["annotations"][REF_NAME] == tag);
-        match entry.and_then(|e| e["digest"].as_str().map(str::to_string)) {
+        let Some(d) = entry.and_then(|e| e["digest"].as_str().map(str::to_string)) else {
+            return Ok(None);
+        };
+        let f = self.read_manifest(&d)?;
+        let Some(board) = self.board.as_deref() else {
+            return Ok(Some(f));
+        };
+        match crate::for_this_box(&f.bytes, std::env::consts::ARCH, Some(board))? {
             Some(d) => self.read_manifest(&d).map(Some),
-            None => Ok(None),
+            None => Ok(Some(f)),
         }
+    }
+
+    fn set_board(&mut self, board: &str) {
+        self.board = Some(board.to_string());
+    }
+
+    fn tags(&mut self) -> Result<Vec<String>, Error> {
+        Ok(self
+            .index()?
+            .iter()
+            .filter_map(|m| m["annotations"][REF_NAME].as_str().map(str::to_string))
+            .collect())
     }
 
     fn referrers(

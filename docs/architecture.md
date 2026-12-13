@@ -13,7 +13,7 @@ settings we control; own the code wherever policy lives.
 | Kernel | tinyconfig + shared and per-board fragments, no modules; firmware built in | `external/board/{common,*}/linux.fragment`, `firmware.list` |
 | PID 1 | `matte-init`: mounts, ordered start, supervision, shutdown | `/etc/matte/services.toml` |
 | Policy | display modes, audio formats, storage, keymaps | `policy/*.toml` |
-| Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd` | our code |
+| Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd`, `updated` | our code |
 | Apps | Files, Live TV, DVD/Blu-ray, IPTV, Settings, the App Store, installed apps: processes the shell starts, each drawing its own UI | `/usr/share/matte/apps`, `/data/apps`, `policy/apps.toml` |
 | Third-party daemons | `dbus-daemon`, `iwd` (Wi-Fi), `bluetoothd` (BlueZ), `bluealsa` (A2DP) | started and supervised by init; driven by netd, btd and audiod |
 | UI | Slint, used only as a renderer; we own KMS and evdev | `src/ui/*.slint` |
@@ -55,6 +55,10 @@ settings we control; own the code wherever policy lives.
   shared frame ring and sends position and stream info; the shell shows
   each frame when it is due and decides display mode changes (decisions
   0003, 0004, 0007).
+* updated keeps the system up to date (decision 0054): two systems, A and
+  B, on partitions 2 and 3; it writes a signed release from the registry
+  to the one not running, restarts into it when nobody is watching, and
+  keeps it once Home has been shown, else the old one starts again.
 * A service that exits is restarted by init with backoff (100 ms doubling
   to 10 s). The shell is started first so the splash is on screen within a
   second of the kernel handing over.
@@ -70,6 +74,8 @@ settings we control; own the code wherever policy lives.
    a step at a time, Home kept away until it is done (decision 0045).
 5. Panics are drawn by the kernel's DRM panic handler instead of a frozen
    frame.
+6. The firmware starts system A or B (decision 0054); the first boot also
+   grows the data partition to the end of the disk.
 
 ## The UI
 
@@ -153,7 +159,9 @@ Stated plainly so nothing pretends otherwise:
   repositories (Jellyfin so far) into `/data/apps`. Installed apps aren't
   sandboxed yet (decisions 0022, 0028, 0029).
 * **UI sounds.**
-* **Updates** (A/B with RAUC or SWUpdate).
+* **System updates on hardware.** A/B with automatic rollback, from signed
+  OCI releases ([decision 0054](decisions/0054-system-updates.md)), tested
+  so far in unit tests only; the Pi 3 has no automatic rollback.
 * **Hardware decoding on the Raspberry Pi.** The `rpi4` and `rpi5` boards
   decode HEVC on the SoC's decoder (decision 0045), the `rpi3` board H.264
   on its firmware's (decision 0053); none of the three has run on hardware

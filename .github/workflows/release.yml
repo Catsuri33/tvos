@@ -12,6 +12,12 @@
 #   qemu        bzImage, rootfs.squashfs, data.ext4, the EDID firmware
 #               and run-qemu.sh, in a tar.zst: unpack and run run-qemu.sh.
 #
+# And the system update (decision 0054): every board's layers pushed to
+# ghcr.io/<owner>/matte-system:<tag> as one image index, signed with the
+# system key (the COSIGN_SYSTEM_KEY and COSIGN_SYSTEM_PASSWORD secrets). A
+# stable tag also moves `latest`, an -rc or -beta one `beta`; boxes never
+# read those, they compute the version from the tags.
+#
 # Release images only (no development variants: no shell, logs stay in
 # RAM). Home's featured pictures aren't in git, so released images show
 # Home on its plain ground.
@@ -35,6 +41,8 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       upload: true
+      system-layers: true
+      version: ${{ github.ref_name }}
 
   release:
     name: Publish release
@@ -62,3 +70,43 @@ jobs:
             gh release create "$TAG" --verify-tag --title "Matte $TAG" --generate-notes
           fi
           gh release upload "$TAG" dist/* --clobber
+
+  system:
+    name: Push the system update
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect the system layers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: system-*
+          path: system
+          merge-multiple: true
+
+      - uses: oras-project/setup-oras@v1
+      - uses: sigstore/cosign-installer@v3
+
+      - name: Push and sign
+        env:
+          COSIGN_SYSTEM_KEY: ${{ secrets.COSIGN_SYSTEM_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_SYSTEM_PASSWORD }}
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          repo="ghcr.io/$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')/matte-system"
+          printf '%s' "$TOKEN" | oras login ghcr.io -u "$ACTOR" --password-stdin
+          printf '%s' "$TOKEN" | cosign login ghcr.io -u "$ACTOR" --password-stdin
+          case "$TAG" in
+            *-rc.*|*-beta.*) alias=beta ;;
+            *-*)             alias="" ;;
+            *)               alias=latest ;;
+          esac
+          tools/push-system.sh ${alias:+--alias "$alias"} "$repo" "$TAG" system

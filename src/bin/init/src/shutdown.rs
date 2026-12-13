@@ -2,8 +2,26 @@
 
 use super::*;
 
-pub(super) fn shutdown(services: &mut [Service], mounts: &[MountSpec], reboot: bool) -> ! {
-    log::info!("{}", if reboot { "rebooting" } else { "powering off" });
+/// How the box goes down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Halt {
+    PowerOff,
+    Reboot,
+    /// A reboot with the argument `0 tryboot`: the Raspberry Pi 4 and 5's
+    /// firmware then reads tryboot.txt instead of config.txt, for that one
+    /// boot (a system update's trial, decision 0054).
+    Tryboot,
+}
+
+pub(super) fn shutdown(services: &mut [Service], mounts: &[MountSpec], halt: Halt) -> ! {
+    log::info!(
+        "{}",
+        match halt {
+            Halt::PowerOff => "powering off",
+            Halt::Reboot => "rebooting",
+            Halt::Tryboot => "rebooting once into the other system (tryboot)",
+        }
+    );
     // Each service leads its own session (setsid): its whole process group
     // is asked to stop, children included.
     for s in services.iter_mut().rev() {
@@ -82,11 +100,27 @@ pub(super) fn shutdown(services: &mut [Service], mounts: &[MountSpec], reboot: b
             }
         }
         libc::sync();
-        libc::reboot(if reboot {
-            libc::RB_AUTOBOOT
-        } else {
-            libc::RB_POWER_OFF
-        });
+        match halt {
+            Halt::PowerOff => {
+                libc::reboot(libc::RB_POWER_OFF);
+            }
+            Halt::Reboot => {
+                libc::reboot(libc::RB_AUTOBOOT);
+            }
+            Halt::Tryboot => {
+                let arg = c"0 tryboot";
+                libc::syscall(
+                    libc::SYS_reboot,
+                    libc::LINUX_REBOOT_MAGIC1,
+                    libc::LINUX_REBOOT_MAGIC2,
+                    libc::LINUX_REBOOT_CMD_RESTART2,
+                    arg.as_ptr(),
+                );
+                // A kernel that refuses the argument: a plain reboot, the
+                // update is then tried at no boot and stays pending.
+                libc::reboot(libc::RB_AUTOBOOT);
+            }
+        }
     }
     loop {
         std::thread::sleep(Duration::from_secs(1));

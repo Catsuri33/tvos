@@ -62,6 +62,7 @@ pub fn start() {
         },
         || Update::DevLost,
     );
+    follow_updates();
     // The shell writes settings too (volume, audio output, the menus' mode).
     let path = matte_settings::data_dir().join("settings.toml");
     if let Err(e) =
@@ -131,5 +132,42 @@ pub fn request<Req, Resp>(
                 .map_err(|e| format!("{service}: {e}"))
         })();
         done(r);
+    });
+}
+
+/// matte-updated's status, through its Monitor (varlink, decision 0054).
+fn follow_updates() {
+    use matte_api::{rpc, update as api, Empty};
+    std::thread::Builder::new()
+        .name("updated".into())
+        .spawn(|| loop {
+            matte_watch::wait_for(api::SOCKET.as_ref(), None);
+            if let Ok(mut c) = matte_api::Connection::connect(api::SOCKET.as_ref()) {
+                if rpc::send_call(&mut c, api::MONITOR, &Empty {}, true, &[]).is_ok() {
+                    while let Ok(r) = rpc::recv_reply::<api::StatusReply>(&mut c) {
+                        let s = r.parameters.status;
+                        crate::later(move |st| st.update(Update::Updater(Some(s))));
+                    }
+                }
+            }
+            crate::later(|st| st.update(Update::Updater(None)));
+            std::thread::sleep(Duration::from_secs(2));
+        })
+        .expect("spawn");
+}
+
+/// A call to matte-updated, on its own thread; a failure is only logged
+/// (the status it follows shows what happened).
+pub fn update_call<P: serde::Serialize + Send + 'static>(method: &'static str, p: P) {
+    use matte_api::rpc;
+    std::thread::spawn(move || {
+        let r = matte_api::Connection::connect(matte_api::update::SOCKET.as_ref())
+            .map_err(|e| e.to_string())
+            .and_then(|mut c| {
+                rpc::call::<_, matte_api::Empty>(&mut c, method, &p, &[]).map_err(|e| e.to_string())
+            });
+        if let Err(e) = r {
+            log::warn!("{method}: {e}");
+        }
     });
 }

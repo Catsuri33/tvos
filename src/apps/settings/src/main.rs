@@ -137,6 +137,8 @@ pub enum BtPage {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SystemPage {
     Advanced,
+    /// System updates (decision 0054).
+    Updates,
     /// Time zone: the regions.
     Zones,
     /// One region's cities.
@@ -177,6 +179,8 @@ pub enum Update {
     DevLost,
     /// settings.toml changed (another process wrote it).
     SettingsFile,
+    /// matte-updated's status; None: it isn't running.
+    Updater(Option<matte_api::update::Status>),
 }
 
 pub struct Settings {
@@ -204,6 +208,8 @@ pub struct Settings {
     vpn: vpn::VpnUi,
     init_services: Option<Vec<ServiceStatus>>,
     cec: Option<CecStatus>,
+    /// System updates (decision 0054).
+    updater: Option<matte_api::update::Status>,
     /// Remotes, keyboards and controllers the shell reads; `None` where
     /// keys come from a desktop window or a script instead.
     input_devices: Option<Vec<matte_input::InputDevice>>,
@@ -367,6 +373,7 @@ fn main() {
         vpn: Default::default(),
         init_services: None,
         cec: None,
+        updater: None,
         input_devices: None,
         batteries: vec![],
         decoders: None,
@@ -568,6 +575,7 @@ impl Settings {
             Update::SettingsFile => {
                 s.store.refresh();
             }
+            Update::Updater(u) => s.updater = u,
         });
     }
 

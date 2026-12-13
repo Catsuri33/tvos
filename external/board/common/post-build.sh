@@ -21,3 +21,15 @@ rmdir "$TARGET_DIR/etc/init.d" 2>/dev/null || true
 # matte-init must be PID 1.
 test -x "$TARGET_DIR/usr/bin/matte-init"
 test -L "$TARGET_DIR/sbin/init"
+
+# What system this is, for matte-updated (decision 0054): the board, from
+# the kernel configuration the defconfig names, and the version, from CI
+# (MATTE_VERSION: a release tag, or X.Y.Z-nightly.YYYYMMDD) or else the
+# workspace's.
+BOARD=$(sed -n 's|^BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE=".*/board/\([^/]*\)/linux.config"$|\1|p' "${BR2_CONFIG:?}")
+test -n "$BOARD"
+VERSION="${MATTE_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$BR2_EXTERNAL_MATTE_PATH/../src/Cargo.toml" | head -n1)}"
+test -n "$VERSION"
+mkdir -p "$TARGET_DIR/etc/matte"
+printf '%s\n' "$BOARD" > "$TARGET_DIR/etc/matte/board"
+printf '%s\n' "$VERSION" > "$TARGET_DIR/etc/matte/version"

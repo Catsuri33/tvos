@@ -106,6 +106,15 @@ pub(super) struct MountSpec {
     /// them (a data partition made before sandboxed apps, decision 0038).
     #[serde(default)]
     pub(super) ext4_features: Vec<String>,
+    /// Grow the partition to the end of its disk, then the ext4 filesystem
+    /// on it, once (the image ships a small data partition; decision 0054).
+    /// Done after mounting; `<target>/.grown` marks it done.
+    #[serde(default)]
+    pub(super) grow: bool,
+    /// Skip it, quietly, when the target doesn't exist (efivarfs, on the
+    /// boards that boot without UEFI).
+    #[serde(default)]
+    pub(super) optional: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
