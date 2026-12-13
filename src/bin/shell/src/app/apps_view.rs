@@ -19,7 +19,7 @@ const CARD: (f32, f32) = (420.0, 237.0);
 /// App tile pictures, at the size of a focused tile (`AppTile` shows less
 /// of them unfocused): on Home 208x117 grown 10%; in All apps a sixth of
 /// the row less the gaps, 16:9, grown 8% (allapps.slint).
-const HOME_TILE: (f32, f32) = (208.0 * 1.1, 117.0 * 1.1);
+pub(super) const HOME_TILE: (f32, f32) = (208.0 * 1.1, 117.0 * 1.1);
 /// App icons beside a toast or a notification (`Toast`, quick.slint).
 const TOAST_ICON: (f32, f32) = (36.0, 36.0);
 const GRID_TILE: (f32, f32) = (
@@ -134,6 +134,8 @@ impl Shell {
                     has_picture: img.is_some(),
                     picture: at(HOME_TILE),
                     grid_picture: at(GRID_TILE),
+                    installing: false,
+                    progress: -1.0,
                 }
             })
             .collect();

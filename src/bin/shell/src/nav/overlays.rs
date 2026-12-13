@@ -38,13 +38,15 @@ impl Nav {
     pub(super) fn handle_dialog(&mut self, mut d: Dialog, action: Action) -> Vec<Effect> {
         let len = match d.kind {
             DialogKind::Power => POWER_COUNT,
-            DialogKind::ConfirmMode | DialogKind::SleepSoon => 2,
+            DialogKind::ConfirmMode | DialogKind::SleepSoon | DialogKind::Uninstall => 2,
             DialogKind::AppOptions {
                 from_home: true, ..
             } => 3,
             DialogKind::AppOptions {
-                from_home: false, ..
-            } => 2,
+                from_home: false,
+                uninstall,
+                ..
+            } => 2 + uninstall as usize,
         };
         match action {
             Action::Up | Action::Down => {
@@ -74,21 +76,31 @@ impl Nav {
                 self.dialog = None;
                 vec![Effect::SleepSoon(d.focus == SLEEP_NOW)]
             }
+            Action::Ok if d.kind == DialogKind::Uninstall => {
+                self.dialog = None;
+                if d.focus == UNINSTALL_YES {
+                    vec![Effect::Uninstall]
+                } else {
+                    vec![Effect::Moved]
+                }
+            }
             Action::Ok if matches!(d.kind, DialogKind::AppOptions { .. }) => {
                 self.dialog = None;
-                let from_home = matches!(
-                    d.kind,
-                    DialogKind::AppOptions {
-                        from_home: true,
-                        ..
-                    }
-                );
+                let DialogKind::AppOptions {
+                    from_home,
+                    uninstall,
+                    ..
+                } = d.kind
+                else {
+                    return vec![];
+                };
                 match (from_home, d.focus) {
                     (true, 0) => {
                         self.home_moving = true;
                         vec![Effect::AppOption(AppChoice::Move)]
                     }
                     (true, 1) | (false, 0) => vec![Effect::AppOption(AppChoice::ToggleHome)],
+                    (false, 1) if uninstall => vec![Effect::AppOption(AppChoice::Uninstall)],
                     _ => vec![Effect::Moved],
                 }
             }

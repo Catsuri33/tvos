@@ -124,7 +124,8 @@ impl Nav {
 
     /// Moving a tile along Home's row: Left and Right move it (not past the
     /// All apps tile), OK keeps the new place, Back puts it back, Down
-    /// takes it off Home.
+    /// takes it off Home, Up uninstalls it (a sandboxed app's, after a
+    /// question: the shell decides).
     pub(super) fn handle_moving(&mut self, action: Action, c: &Counts) -> Vec<Effect> {
         match action {
             Action::Left | Action::Right => {
@@ -149,6 +150,7 @@ impl Nav {
                 self.home_moving = false;
                 vec![Effect::MoveRemove]
             }
+            Action::Up => vec![Effect::MoveUninstall],
             _ => vec![],
         }
     }

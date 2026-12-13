@@ -735,6 +735,7 @@ fn app_options_and_moving_on_home() {
         kind: DialogKind::AppOptions {
             from_home: true,
             on_home: true,
+            uninstall: false,
         },
         focus: 0,
     });
@@ -745,6 +746,7 @@ fn app_options_and_moving_on_home() {
         kind: DialogKind::AppOptions {
             from_home: true,
             on_home: true,
+            uninstall: false,
         },
         focus: 0,
     });
@@ -756,10 +758,12 @@ fn app_options_and_moving_on_home() {
     assert!(n.handle(Action::Left, &c).is_empty(), "already first");
     assert_eq!(n.handle(Action::Right, &c), vec![Effect::MoveApp(1)]);
     assert_eq!(n.home_app, 1, "focus moves with it");
-    assert!(
-        n.handle(Action::Up, &c).is_empty(),
-        "nothing else while moving"
+    assert_eq!(
+        n.handle(Action::Up, &c),
+        vec![Effect::MoveUninstall],
+        "Up asks to uninstall"
     );
+    assert!(n.home_moving, "the shell ends moving if it asks");
     assert!(
         !n.quick_open && n.handle(Action::Menu, &c).is_empty(),
         "not even Quick settings"
@@ -780,6 +784,7 @@ fn app_options_and_moving_on_home() {
         kind: DialogKind::AppOptions {
             from_home: true,
             on_home: true,
+            uninstall: false,
         },
         focus: 1,
     });
@@ -794,10 +799,39 @@ fn app_options_and_moving_on_home() {
         kind: DialogKind::AppOptions {
             from_home: false,
             on_home: false,
+            uninstall: false,
         },
         focus: 1,
     });
     assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Moved], "Cancel");
+    // A sandboxed app's: Uninstall before Cancel, then a question.
+    n.dialog = Some(Dialog {
+        kind: DialogKind::AppOptions {
+            from_home: false,
+            on_home: false,
+            uninstall: true,
+        },
+        focus: 0,
+    });
+    n.handle(Action::Down, &c);
+    n.handle(Action::Down, &c);
+    assert!(n.handle(Action::Down, &c).is_empty(), "three options");
+    n.handle(Action::Up, &c);
+    assert_eq!(
+        n.handle(Action::Ok, &c),
+        vec![Effect::AppOption(AppChoice::Uninstall)]
+    );
+    n.dialog = Some(Dialog {
+        kind: DialogKind::Uninstall,
+        focus: UNINSTALL_CANCEL,
+    });
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Moved], "Cancel first");
+    n.dialog = Some(Dialog {
+        kind: DialogKind::Uninstall,
+        focus: UNINSTALL_CANCEL,
+    });
+    n.handle(Action::Up, &c);
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Uninstall]);
     // Home while moving: moving ends.
     n.go_home();
     n.home_moving = true;

@@ -28,6 +28,7 @@ mod apps_view;
 mod audio_stream;
 mod featured_view;
 mod home_apps;
+mod installs;
 mod host;
 mod keyboard_view;
 mod live_view;
@@ -146,6 +147,8 @@ pub struct Shell {
     setup: setup::SetupGate,
     /// The app whose options are open.
     app_menu: Option<String>,
+    /// Installs appd runs (decision 0060).
+    installs: installs::Installs,
     /// A tile is being moved along Home's row.
     home_move: Option<Moving>,
     /// Remotes, keyboards and controllers read from evdev; `None` where
@@ -310,6 +313,7 @@ impl Shell {
             ok_held_since: None,
             home_held_since: None,
             app_menu: None,
+            installs: Default::default(),
             setup: Default::default(),
             home_move: None,
             input_devices: None,
@@ -643,13 +647,19 @@ impl Shell {
             Effect::LaunchApp(i) => self.launch_index(i),
             Effect::LaunchHome(i) => {
                 if let Some(id) = self.home_ids.get(i).cloned() {
-                    self.launch(&id, None);
+                    if self.is_pending(&id) {
+                        self.pending_pressed(&id);
+                    } else {
+                        self.launch(&id, None);
+                    }
                 }
             }
             Effect::AppOption(choice) => self.app_option(choice),
             Effect::MoveApp(d) => self.move_app(d),
             Effect::MoveDone(keep) => self.move_done(keep),
             Effect::MoveRemove => self.move_remove(),
+            Effect::MoveUninstall => self.move_uninstall(),
+            Effect::Uninstall => self.uninstall(),
             Effect::AppAction(a) => self.app_action(a),
             Effect::OpenUri(uri) => self.open_uri(uri),
             Effect::OpenCard { row, card } => self.open_card(row, card),
@@ -767,9 +777,12 @@ impl Shell {
                     opt("Cancel".into(), false),
                 ],
             ),
-            DialogKind::AppOptions { from_home, on_home } => {
-                self.app_options_content(from_home, on_home)
-            }
+            DialogKind::AppOptions {
+                from_home,
+                on_home,
+                uninstall,
+            } => self.app_options_content(from_home, on_home, uninstall),
+            DialogKind::Uninstall => self.uninstall_content(),
             DialogKind::ConfirmMode => {
                 let Some(c) = &self.mode_confirm else {
                     return (String::new(), String::new(), vec![]);
@@ -1031,6 +1044,7 @@ impl Shell {
                 self.app_exited(generation, ok, how)
             }
             Update::AppsInstalled => self.apps_reload(),
+            Update::Jobs { jobs, all } => self.jobs_changed(jobs, all),
             Update::SettingsFile => self.settings_file_changed(),
             Update::Dev(ev) => match ev {
                 DevEvent::Connected { name, .. } => self.flash(format!("{name} connected"), 0),
@@ -1457,6 +1471,14 @@ impl Shell {
         ui.set_home_top(n.home_top as i32);
         ui.set_home_app(n.home_app as i32);
         ui.set_home_moving(n.home_moving);
+        ui.set_home_can_uninstall(
+            n.home_moving
+                && self
+                    .home_ids
+                    .get(n.home_app)
+                    .and_then(|id| self.apps.registry.get(id))
+                    .is_some_and(|a| a.sandboxed),
+        );
         ui.set_home_row(n.home_card.0 as i32);
         ui.set_home_card(n.home_card.1 as i32);
         ui.set_all_apps_focus(n.all_apps as i32);

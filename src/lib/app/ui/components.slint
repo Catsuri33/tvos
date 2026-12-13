@@ -96,6 +96,51 @@ export component FocusRing {
 // (`pic-w` x `pic-h`, the app makes it so): the tile shows less of it when
 // it isn't, rather than scale it, since the renderer scales by picking
 // pixels.
+// A circular progress: `value` 0 to 1 fills it clockwise from the top;
+// below 0, a quarter turns round (an end not known: converting). With
+// Reduce motion it steps instead of turning.
+export component ProgressRing {
+    in property <float> value: -1;
+    in property <color> track: #FFFFFF40;
+    in property <color> fill: #FFFFFF;
+    in property <length> size: 56px;
+    in property <length> thickness: 5px;
+    width: root.size;
+    height: root.size;
+    // In the path's 100x100 box: the radius, and the ends of the arc.
+    property <float> r: 50 - root.thickness / root.size * 50;
+    property <float> t: mod(animation-tick() / 1ms, 1200) / 1200;
+    property <float> spin: Theme.reduce-motion ? floor(root.t * 4) / 4 : root.t;
+    property <float> from: root.value >= 0 ? 0 : root.spin;
+    property <float> to: root.value >= 0 ? root.from + clamp(root.value, 0, 0.9999) : root.from + 0.25;
+    property <float> x0: 50 + root.r * sin(root.from * 360deg);
+    property <float> y0: 50 - root.r * cos(root.from * 360deg);
+    property <float> x1: 50 + root.r * sin(root.to * 360deg);
+    property <float> y1: 50 - root.r * cos(root.to * 360deg);
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        commands: "M 50 " + (50 - root.r) + " A " + root.r + " " + root.r + " 0 1 1 " + (50 - 0.01) + " " + (50 - root.r) + " Z";
+        stroke: root.track;
+        stroke-width: root.thickness;
+        fill: transparent;
+    }
+    if root.value != 0: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        commands: "M " + root.x0 + " " + root.y0 + " A " + root.r + " " + root.r + " 0 "
+            + (root.to - root.from > 0.5 ? "1" : "0") + " 1 " + root.x1 + " " + root.y1;
+        stroke: root.fill;
+        stroke-width: root.thickness;
+        stroke-line-cap: round;
+        fill: transparent;
+    }
+}
+
 export component AppTile {
     in property <string> label;
     in property <color> color;
@@ -107,6 +152,10 @@ export component AppTile {
     in property <bool> focused;
     in property <float> grow-factor: 1.1;
     in property <bool> outline: false; // "All apps" style tile
+    // Being installed (decision 0060): dimmed, under a ring of `progress`
+    // (below 0: converting, an end not known).
+    in property <bool> installing: false;
+    in property <float> progress: -1;
     property <float> s: root.focused ? root.grow-factor : 1.0;
     animate s { duration: Theme.focus-move; easing: Theme.ease; }
     out property <length> pic-w: round(root.width * root.grow-factor / 1phx) * 1phx;
@@ -141,7 +190,7 @@ export component AppTile {
             size: 44px;
             color: #FFFFFF;
         }
-        if root.icon == "" && !root.has-picture && !root.outline: Text {
+        if root.icon == "" && !root.has-picture && !root.outline && !root.installing: Text {
             text: root.mono;
             color: #FFFFFF;
             font-family: Theme.display-font;
@@ -149,6 +198,14 @@ export component AppTile {
             font-weight: 600;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+        if root.installing: Rectangle {
+            border-radius: Theme.radius-tile;
+            background: #00000080;
+            ProgressRing {
+                value: root.progress;
+                size: 56px * root.s;
+            }
         }
         if root.outline: VerticalLayout {
             alignment: center;

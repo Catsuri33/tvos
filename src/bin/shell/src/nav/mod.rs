@@ -115,7 +115,11 @@ pub enum DialogKind {
     AppOptions {
         from_home: bool,
         on_home: bool,
+        /// A sandboxed app: Uninstall too (decision 0060).
+        uninstall: bool,
     },
+    /// "Uninstall this app?": Uninstall or Cancel, Cancel focused.
+    Uninstall,
     /// The sleep timer's last minute (decision 0049): Keep watching or
     /// Sleep now; it sleeps on its own at zero.
     SleepSoon,
@@ -128,7 +132,13 @@ pub enum AppChoice {
     Move,
     /// Put it on Home, or take it off.
     ToggleHome,
+    /// Ask before uninstalling it (decision 0060).
+    Uninstall,
 }
+
+/// The uninstall dialog's buttons: Cancel, the safe one, focused first.
+pub const UNINSTALL_YES: usize = 0;
+pub const UNINSTALL_CANCEL: usize = 1;
 
 /// Confirm dialog buttons. "Go back" is focused first: if the TV shows
 /// nothing at the new rate, pressing OK blindly still gets the picture back.
@@ -210,6 +220,11 @@ pub enum Effect {
     /// Down while moving: the tile goes back where it was and off Home
     /// (it stays in All apps).
     MoveRemove,
+    /// Up while moving: uninstall it, if it is a sandboxed app (the shell
+    /// asks first; otherwise the tile keeps moving).
+    MoveUninstall,
+    /// The uninstall dialog's Uninstall.
+    Uninstall,
     /// An action for the app on screen.
     AppAction(Action),
     /// Open a URI with the app that handles it.

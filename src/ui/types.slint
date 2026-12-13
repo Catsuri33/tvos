@@ -23,6 +23,10 @@ export struct AppEntry {
     has-picture: bool,
     picture: image,
     grid-picture: image,
+    // Being installed or updated (decision 0060): a ring of `progress`, 0
+    // to 1; below 0, converting.
+    installing: bool,
+    progress: float,
 }
 
 // A card in one of Home's rows: a title an app published.

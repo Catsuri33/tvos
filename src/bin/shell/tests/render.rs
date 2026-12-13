@@ -331,3 +331,19 @@ fn the_gpu_draws_what_the_cpu_draws() {
         assert!(far < n / 200, "{name}: {far} pixels far off");
     }
 }
+
+#[test]
+fn an_app_being_installed_is_on_home_with_its_progress() {
+    // After the six system apps: its colour, dimmed, under a ring half
+    // full (its right side drawn).
+    let p = render("install-pending", "boot install-demo:0.5 wait:400");
+    let blue = pixel(&p, 1560, 800);
+    assert!(near(blue, [0x10, 0x30, 0x60]), "the tile, dimmed: {blue:?}");
+    let ring = (1658..1672).map(|x| pixel(&p, x, 839)).max().unwrap();
+    assert!(ring.iter().all(|&c| c > 200), "the ring's right: {ring:?}");
+    let left = (1608..1622).map(|x| pixel(&p, x, 839)).max().unwrap();
+    assert!(left.iter().all(|&c| c < 200), "not its left yet: {left:?}");
+    // It failed: the tile goes (the toast says why).
+    let p = render("install-failed", "boot install-demo:0.5 install-demo:failed wait:300");
+    assert!(!near(pixel(&p, 1560, 800), [0x10, 0x30, 0x60]));
+}

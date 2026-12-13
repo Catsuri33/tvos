@@ -71,6 +71,8 @@ export component AppWindow inherits Window {
     in property <int> home-app;
     // The focused app tile is being moved along the row.
     in property <bool> home-moving;
+    // The tile being moved is a sandboxed app's: Up uninstalls it.
+    in property <bool> home-can-uninstall;
     in property <[AppEntry]> home-apps;
     in property <[FeaturedItem]> featured;
     in property <int> featured-index;
@@ -216,6 +218,7 @@ export component AppWindow inherits Window {
                 top-focus: root.home-top;
                 app-focus: root.home-app;
                 moving: root.home-moving;
+                can-uninstall: root.home-can-uninstall;
                 apps: root.home-apps;
                 featured: root.featured;
                 featured-index: root.featured-index;

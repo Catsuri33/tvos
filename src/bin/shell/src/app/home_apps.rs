@@ -24,12 +24,15 @@ impl Shell {
         if self.home_move.is_some() {
             return; // being arranged: the row is the viewer's until OK or Back
         }
+        // Apps being installed come last, until they are (decision 0060).
+        let pending = self.pending_ids();
         let all: Vec<&str> = self
             .apps
             .registry
             .apps
             .iter()
             .map(|a| a.manifest.id.as_str())
+            .chain(pending.iter().map(String::as_str))
             .collect();
         let s = self.store.get();
         let ids = crate::apps::home_list(&all, &s.home_order, &s.home_hidden);
@@ -45,13 +48,7 @@ impl Shell {
         let tiles: Vec<AppEntry> = self
             .home_ids
             .iter()
-            .filter_map(|id| {
-                self.apps
-                    .tiles
-                    .iter()
-                    .find(|(t, _)| t == id)
-                    .map(|(_, e)| e.clone())
-            })
+            .filter_map(|id| self.home_tile(id))
             .collect();
         self.m_home_apps.set_vec(tiles);
     }
@@ -64,9 +61,11 @@ impl Shell {
             return None;
         }
         match n.screen {
-            Screen::Home if n.home_zone == HomeZone::Apps => {
-                self.home_ids.get(n.home_app).map(|id| (id.clone(), true))
-            }
+            Screen::Home if n.home_zone == HomeZone::Apps => self
+                .home_ids
+                .get(n.home_app)
+                .filter(|id| !self.is_pending(id))
+                .map(|id| (id.clone(), true)),
             Screen::AllApps => self
                 .apps
                 .registry
@@ -162,9 +161,14 @@ impl Shell {
             return;
         }
         let on_home = self.home_ids.contains(&id);
+        let uninstall = self.apps.registry.get(&id).is_some_and(|a| a.sandboxed);
         self.app_menu = Some(id);
         self.nav.dialog = Some(Dialog {
-            kind: DialogKind::AppOptions { from_home, on_home },
+            kind: DialogKind::AppOptions {
+                from_home,
+                on_home,
+                uninstall,
+            },
             focus: 0,
         });
         self.last_input = Instant::now();
@@ -175,6 +179,7 @@ impl Shell {
         &self,
         from_home: bool,
         on_home: bool,
+        uninstall: bool,
     ) -> (String, String, Vec<DialogOption>) {
         let name = self
             .app_menu
@@ -192,18 +197,21 @@ impl Shell {
                 "It stays in All apps.".into(),
                 vec![opt("Move"), opt("Remove from Home"), opt("Cancel")],
             )
-        } else if on_home {
-            (
-                name,
-                "It stays here, in All apps.".into(),
-                vec![opt("Remove from Home"), opt("Cancel")],
-            )
         } else {
-            (
-                name,
-                "Back on Home, at the end of the row.".into(),
-                vec![opt("Add to Home"), opt("Cancel")],
-            )
+            let (body, toggle) = if on_home {
+                ("It stays here, in All apps.", "Remove from Home")
+            } else {
+                ("Back on Home, at the end of the row.", "Add to Home")
+            };
+            let mut options = vec![opt(toggle)];
+            if uninstall {
+                options.push(DialogOption {
+                    label: "Uninstall".into(),
+                    danger: true,
+                });
+            }
+            options.push(opt("Cancel"));
+            (name, body.into(), options)
         }
     }
 
@@ -213,6 +221,7 @@ impl Shell {
             return;
         };
         match choice {
+            AppChoice::Uninstall => self.ask_uninstall(id),
             AppChoice::Move => {
                 self.home_move = Some(Moving {
                     before: self.home_ids.clone(),

@@ -586,6 +586,42 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
                 volume_method: Some(VolumeMethod::Software),
             };
             with_shell(|s| s.update(services::Update::Audio(Some(status))));
+        } else if let Some(f) = step.strip_prefix("install-demo:") {
+            // An app store's install (decision 0060): downloaded that
+            // fraction of it, below 0 converting, "done" or "failed".
+            let mut job = matte_api::appd::Job {
+                job: 1,
+                installer: "matte.store".into(),
+                reference: "ghcr.io/example/player@sha256:00".into(),
+                id: Some("com.example.player".into()),
+                name: Some("Player".into()),
+                version: Some("1.0.0".into()),
+                color: Some("#2060C0".into()),
+                mono: Some("Pl".into()),
+                banner: None,
+                state: matte_api::apps::State::Downloading,
+                downloaded: 0,
+                total: 1000,
+                error: None,
+            };
+            match f {
+                "done" => job.state = matte_api::apps::State::Done,
+                "failed" => {
+                    job.state = matte_api::apps::State::Failed;
+                    job.error = Some("the download stopped".into());
+                }
+                f => match f.parse::<f32>().unwrap_or(0.0) {
+                    x if x < 0.0 => job.state = matte_api::apps::State::Installing,
+                    x => job.downloaded = (x * 1000.0) as i64,
+                },
+            }
+            with_shell(|s| {
+                s.update(services::Update::Jobs {
+                    jobs: vec![job],
+                    all: false,
+                })
+            });
+            advance(400);
         } else if let Some(n) = step.strip_prefix("battery-demo:") {
             // The first N of these devices.
             let batteries: Vec<_> = matte_settings::batteries::demo()

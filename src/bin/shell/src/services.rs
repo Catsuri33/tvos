@@ -51,6 +51,12 @@ pub enum Update {
     SettingsFile,
     /// appd installed, updated, rolled back or removed an app.
     AppsInstalled,
+    /// appd's installs (decision 0060): every one (`all`, connected
+    /// again), or those that changed.
+    Jobs {
+        jobs: Vec<matte_api::appd::Job>,
+        all: bool,
+    },
 }
 
 pub type Sink = Arc<dyn Fn(Update) + Send + Sync>;
@@ -113,6 +119,7 @@ impl Services {
         spawn_shell_server(sink.clone());
         watch_settings(sink.clone());
         watch_appd(sink.clone());
+        watch_jobs(sink.clone());
         let (player_tx, player_rx) = mpsc::channel();
         spawn_player(sink, player_rx);
         Self { player_tx }
@@ -229,6 +236,33 @@ fn watch_appd(sink: Sink) {
                 }
                 std::thread::sleep(Duration::from_secs(2));
             }
+        });
+}
+
+/// appd's `Jobs`: Home shows each install's progress. Connected again
+/// after a lost connection, every job comes again.
+fn watch_jobs(sink: Sink) {
+    use matte_api::{appd, rpc, Connection, Empty};
+    let _ = std::thread::Builder::new()
+        .name("appd jobs".into())
+        .spawn(move || loop {
+            let watch = Connection::connect(std::path::Path::new(matte_api::APPD_SOCKET))
+                .ok()
+                .and_then(|mut c| {
+                    rpc::send_call(&mut c, appd::JOBS, &Empty {}, true, &[]).ok()?;
+                    Some(c)
+                });
+            if let Some(mut c) = watch {
+                let mut all = true;
+                while let Ok(r) = rpc::recv_reply::<appd::JobsReply>(&mut c) {
+                    sink(Update::Jobs {
+                        jobs: r.parameters.jobs,
+                        all,
+                    });
+                    all = false;
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
         });
 }
 
