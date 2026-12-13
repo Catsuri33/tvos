@@ -1974,6 +1974,7 @@ impl Store {
         let mut warning = String::new();
         let mut shots = Vec::new();
         let mut permissions: Option<Vec<PermissionRow>> = None;
+        let mut official = false;
         let (name, summary, description, source, tile, id, offered) = match self.screen.clone() {
             Screen::App(loc, id) => {
                 let Some(a) = self.store_app(&loc, &id) else {
@@ -2001,7 +2002,12 @@ impl Store {
                         .map(|f| f.to_uppercase().chain(c).collect())
                         .unwrap_or_default()
                 }));
-                facts.push(format!("From {repo_name}"));
+                // Matte's own repositories show as a blue seal by the name.
+                if self.repo(&loc).is_some_and(|r| r.builtin) {
+                    official = true;
+                } else {
+                    facts.push(format!("From {repo_name}"));
+                }
                 (status, tone) = match (&i, &release) {
                     (Some(i), _) if i.source == AppSource::System => {
                         ("Part of the system".into(), 1)
@@ -2139,6 +2145,7 @@ impl Store {
             }
         }
         ui.set_name(name.into());
+        ui.set_official(official);
         ui.set_summary(summary.into());
         update_model(
             &self.m_facts,

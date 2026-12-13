@@ -179,6 +179,8 @@ export component StoreScreen {
 
     // The page
     in property <string> name;
+    // From a repository that comes with Matte: a blue seal by its name.
+    in property <bool> official;
     in property <string> summary;
     in property <[string]> facts;
     in property <string> description;
@@ -476,14 +478,34 @@ export component StoreScreen {
             y: Theme.margin-y + 80px;
             width: root.width - self.x - Theme.margin-x;
             spacing: 12px;
-            Text {
-                text: root.name;
-                overflow: elide;
-                color: Theme.text;
-                font-family: Theme.display-font;
-                font-size: 64px;
-                font-weight: 600;
-                letter-spacing: -0.5px;
+            HorizontalLayout {
+                spacing: 18px;
+                alignment: start;
+                Text {
+                    text: root.name;
+                    overflow: elide;
+                    color: Theme.text;
+                    font-family: Theme.display-font;
+                    font-size: 64px;
+                    font-weight: 600;
+                    letter-spacing: -0.5px;
+                }
+                if root.official: Rectangle {
+                    width: 44px;
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.seal;
+                        filled: true;
+                        size: 44px;
+                        color: Theme.accent;
+                    }
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.seal-check;
+                        size: 44px;
+                        color: Theme.ground;
+                    }
+                }
             }
             Text {
                 text: root.summary;

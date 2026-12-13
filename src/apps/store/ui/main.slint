@@ -23,6 +23,7 @@ export component StoreWindow inherits Window {
     in property <string> empty-text;
     in property <bool> loading;
     in property <string> name;
+    in property <bool> official;
     in property <string> summary;
     in property <[string]> facts;
     in property <string> description;
@@ -63,6 +64,7 @@ export component StoreWindow inherits Window {
         empty-text: root.empty-text;
         loading: root.loading;
         name: root.name;
+        official: root.official;
         summary: root.summary;
         facts: root.facts;
         description: root.description;
