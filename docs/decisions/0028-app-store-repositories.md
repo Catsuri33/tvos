@@ -61,6 +61,11 @@ of this repository.
   fails the whole repository, listed in the store's settings with why.
 - The `id` in the index must be the `app.toml`'s in the package; the
   installer checks it.
+- Latest releases are looked up ahead of the viewer: those of the apps
+  installed at once, the focused card's next, then the others one at a
+  time. They are kept in `releases.json`, so a page opens on its release
+  at once; one older than an hour is looked up again behind it, and kept
+  if that fails.
 - Search runs across every repository at once, over what their indexes
   already hold (no request): an app's name, summary, description,
   categories, id and repository. Every word typed must be found; apps

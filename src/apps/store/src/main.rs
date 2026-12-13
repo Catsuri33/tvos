@@ -27,7 +27,7 @@ use fetch::Cache;
 use repo::{Index, Source, StoreApp};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use matte_app::{
@@ -137,8 +137,13 @@ enum Lookup {
     Failed(String),
 }
 
+/// How long a latest release looked up is taken as it is without asking
+/// again: a page opens on it at once, and it is checked again behind it
+/// once older.
+const RELEASES_FRESH: std::time::Duration = std::time::Duration::from_secs(3600);
+
 /// A release that can be installed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Found {
     version: String,
     /// What is downloaded, in bytes.
@@ -147,6 +152,23 @@ struct Found {
     reference: String,
     /// A sandboxed app's permissions (its manifest's).
     permissions: Vec<String>,
+}
+
+/// A latest release kept in `releases.json`, so that the store opens
+/// with the releases it already looked up.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptRelease {
+    location: String,
+    id: String,
+    /// When it was looked up, in seconds since the epoch.
+    checked: u64,
+    found: Found,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// The latest release of `oci`, from the system: what its `latest` tag
@@ -213,6 +235,14 @@ struct Store {
     origin: HashMap<String, String>,
     /// Latest releases, by (repository, id).
     releases: HashMap<(String, String), Lookup>,
+    /// When each release found was looked up (seconds since the epoch).
+    checked: HashMap<(String, String), u64>,
+    /// The lookups under way. A release found before stays shown meanwhile.
+    looking: HashSet<(String, String)>,
+    /// The releases still to look up ahead of the viewer (issue #85), one
+    /// at a time, and the one under way.
+    prefetch: VecDeque<(String, StoreApp)>,
+    prefetching: Option<(String, String)>,
     /// Pictures by URL: `None` while fetched or if it failed.
     pictures: HashMap<PictureKey, Option<slint::Image>>,
     /// The window's scale the pictures were made for: another, and they
@@ -352,6 +382,10 @@ fn main() {
         installed: None,
         origin: read_json(&data.join("installed.json")),
         releases: HashMap::new(),
+        checked: HashMap::new(),
+        looking: HashSet::new(),
+        prefetch: VecDeque::new(),
+        prefetching: None,
         pictures: HashMap::new(),
         pictures_scale: 1.0,
         tiles: RefCell::new(HashMap::new()),
@@ -376,6 +410,11 @@ fn main() {
     // What was kept first: the store opens with it, even offline.
     for i in 0..store.repos.len() {
         store.read_kept(i);
+    }
+    for k in read_json::<Vec<KeptRelease>>(&data.join("releases.json")) {
+        let key = (k.location, k.id);
+        store.checked.insert(key.clone(), k.checked);
+        store.releases.insert(key, Lookup::Found(k.found));
     }
     STORE.with(|s| *s.borrow_mut() = Some(store));
     app.on_event(|e| with(|s| s.event(e)));
@@ -510,6 +549,24 @@ impl Store {
         write_json(&self.data().join("repositories.json"), &mine);
     }
 
+    /// The releases found, for the next time the store opens.
+    fn save_releases(&self) {
+        let kept: Vec<KeptRelease> = self
+            .releases
+            .iter()
+            .filter_map(|(k, l)| match l {
+                Lookup::Found(f) => Some(KeptRelease {
+                    location: k.0.clone(),
+                    id: k.1.clone(),
+                    checked: self.checked.get(k).copied().unwrap_or(0),
+                    found: f.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        write_json(&self.data().join("releases.json"), &kept);
+    }
+
     fn save_origin(&self) {
         write_json(&self.data().join("installed.json"), &self.origin);
     }
@@ -591,10 +648,56 @@ impl Store {
             if let Some(icon) = &a.icon {
                 self.want_picture(icon, GRID_TILE);
             }
+            if self.fresh(location, &a.id) {
+                continue;
+            }
             if self.installed(&a.id).is_some() && self.from(&a.id, location) {
                 self.look_up(location, a);
+            } else if self.installed.is_some() {
+                // Looked up before the viewer opens it: its page is ready.
+                self.prefetch.push_back((location.to_string(), a.clone()));
             }
         }
+        self.prefetch_next();
+    }
+
+    /// The next release to look up ahead of the viewer, once the last one
+    /// is done: one at a time, so the system isn't asked for every app at
+    /// once.
+    fn prefetch_next(&mut self) {
+        if self.prefetching.is_some() {
+            return;
+        }
+        while let Some((loc, a)) = self.prefetch.pop_front() {
+            let key = (loc.clone(), a.id.clone());
+            if self.fresh(&loc, &a.id) || self.looking.contains(&key) {
+                continue;
+            }
+            self.prefetching = Some(key);
+            self.look_up(&loc, &a);
+            return;
+        }
+    }
+
+    /// The card focused on the grid: its release first, as it is the one
+    /// likely opened next.
+    fn prefetch_focused(&mut self) {
+        if let Some(Item::App(loc, a)) = self.items().get(self.focus).cloned() {
+            if !self.fresh(&loc, &a.id) {
+                self.look_up(&loc, &a);
+            }
+        }
+    }
+
+    /// Whether `id`'s latest release from `location` was found less than
+    /// `RELEASES_FRESH` ago.
+    fn fresh(&self, location: &str, id: &str) -> bool {
+        let key = (location.to_string(), id.to_string());
+        self.found(location, id).is_some()
+            && self
+                .checked
+                .get(&key)
+                .is_some_and(|t| now().saturating_sub(*t) < RELEASES_FRESH.as_secs())
     }
 
     /// The window's scale: pictures are made at their size times it, so
@@ -685,10 +788,13 @@ impl Store {
     /// Look for app `a`'s latest release.
     fn look_up(&mut self, location: &str, a: &StoreApp) {
         let key = (location.to_string(), a.id.clone());
-        if matches!(self.releases.get(&key), Some(Lookup::Looking)) {
+        if !self.looking.insert(key.clone()) {
             return;
         }
-        self.releases.insert(key.clone(), Lookup::Looking);
+        // A release found before stays shown while it is checked again.
+        if !matches!(self.releases.get(&key), Some(Lookup::Found(_))) {
+            self.releases.insert(key.clone(), Lookup::Looking);
+        }
         log::info!("store: looking up {} from {}", a.id, a.source.place());
         if matte_app::headless() {
             return; // never the network without a shell
@@ -703,8 +809,23 @@ impl Store {
                 Err(e) => log::warn!("store: {}: {e}", a.id),
             }
             later(move |s| {
-                s.releases
-                    .insert(key, r.map_or_else(Lookup::Failed, Lookup::Found));
+                s.looking.remove(&key);
+                match r {
+                    Ok(found) => {
+                        s.checked.insert(key.clone(), now());
+                        s.releases.insert(key.clone(), Lookup::Found(found));
+                        s.save_releases();
+                    }
+                    // Offline, say: the release found before still holds.
+                    Err(_) if matches!(s.releases.get(&key), Some(Lookup::Found(_))) => {}
+                    Err(e) => {
+                        s.releases.insert(key.clone(), Lookup::Failed(e));
+                    }
+                }
+                if s.prefetching.as_ref() == Some(&key) {
+                    s.prefetching = None;
+                    s.prefetch_next();
+                }
             });
         });
     }
@@ -977,6 +1098,9 @@ impl Store {
                     Action::Back => self.app.close(),
                     _ => {}
                 }
+                if self.focus != f {
+                    self.prefetch_focused();
+                }
             }
             Screen::Repositories => {
                 // The repositories, the sign-ins, then Add a repository and
@@ -1034,8 +1158,9 @@ impl Store {
         self.button = 0;
         match item {
             Item::App(loc, a) => {
-                // Its latest release, again if the last lookup failed.
-                if !matches!(self.release(&loc, &a.id), Some(Lookup::Found(_))) {
+                // Its latest release: the one kept shows at once, looked up
+                // again behind it once old; again if the last lookup failed.
+                if !self.fresh(&loc, &a.id) {
                     self.look_up(&loc, &a);
                 }
                 if let Some(icon) = &a.icon {
@@ -1200,6 +1325,7 @@ impl Store {
         log::info!("store: search {:?}", self.query);
         self.focus = 0;
         self.on_search = self.items().is_empty();
+        self.prefetch_focused();
     }
 
     fn ask(&mut self) {
