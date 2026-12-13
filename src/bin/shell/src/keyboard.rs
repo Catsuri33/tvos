@@ -105,11 +105,15 @@ pub enum Dir {
     Right,
 }
 
-/// Move focus (row, col); `None` at an edge.
+/// Move focus (row, col). Left and Right wrap round to the row's other
+/// end; `None` above the top row, below the bottom one, or across a row
+/// of one key.
 pub fn step(rows: &[Vec<Cap>], (r, c): (usize, usize), dir: Dir) -> Option<(usize, usize)> {
+    let len = rows[r].len();
     match dir {
-        Dir::Left => (c > 0).then(|| (r, c - 1)),
-        Dir::Right => (c + 1 < rows[r].len()).then(|| (r, c + 1)),
+        Dir::Left | Dir::Right if len < 2 => None,
+        Dir::Left => Some((r, (c + len - 1) % len)),
+        Dir::Right => Some((r, (c + 1) % len)),
         Dir::Up | Dir::Down => {
             let to = if dir == Dir::Up {
                 r.checked_sub(1)?
@@ -168,7 +172,19 @@ mod tests {
             r[up.0][up.1]
         );
         assert_eq!(step(&r, (0, 0), Dir::Up), None);
-        assert_eq!(step(&r, (4, 3), Dir::Right), None);
+    }
+
+    #[test]
+    fn left_and_right_wrap_round_the_row() {
+        let r = rows(Page::Letters, false);
+        let last = r[1].len() - 1;
+        // 'q' left -> the row's last key; that key right -> 'q'.
+        assert_eq!(step(&r, (1, 0), Dir::Left), Some((1, last)));
+        assert_eq!(step(&r, (1, last), Dir::Right), Some((1, 0)));
+        // The bottom row too, Done right -> its first key.
+        let end = r[4].len() - 1;
+        assert_eq!(step(&r, (4, end), Dir::Right), Some((4, 0)));
+        assert_eq!(step(&r, (1, 3), Dir::Right), Some((1, 4)));
     }
 
     #[test]
