@@ -58,6 +58,8 @@ for f in $FRAGMENTS; do
     EXTRA="$EXTRA $ROOT/$f"
 done
 mkdir -p "$OUT"
+# make runs from buildroot/: a relative --out must not be read from there.
+OUT="$(cd "$OUT" && pwd)"
 # shellcheck disable=SC2086
 cat "$CONFIGS/common.fragment" "$ARCH_FRAGMENT" "$DEFCONFIG" $DEV $EXTRA > "$OUT/matte.defconfig"
 exec make -C "$ROOT/buildroot" BR2_EXTERNAL="$ROOT/external" O="$OUT" BR2_DEFCONFIG="$OUT/matte.defconfig" defconfig
