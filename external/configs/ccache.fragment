@@ -1,7 +1,8 @@
 # Compiler cache, for builds that come back often (CI, or a PC that builds
 # several boards): `tools/configure.sh --fragment
 # external/configs/ccache.fragment <board>`. The toolchain wrapper calls ccache for every
-# C and C++ compile, the kernel's included; Rust isn't cached. The cache
+# C and C++ compile, the kernel's included. (Rust goes through sccache when
+# RUSTC_WRAPPER is set: package/matte/matte.mk.) The cache
 # goes to $BR2_CCACHE_DIR if it is set, ~/.buildroot-ccache otherwise.
 # Images are the same with or without it.
 BR2_CCACHE=y

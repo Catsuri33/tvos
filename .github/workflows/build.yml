@@ -3,13 +3,15 @@
 # development variants (tools/configure.sh <board>-dev), still in
 # output/<board> and named after the board.
 #
-# Two caches make a build fast:
+# Three caches make a build fast:
 #
 #   dl-<buildroot>-<inputs>   Buildroot's downloads for every board, the
 #                             crates of src/Cargo.lock included (cargo
 #                             fetches them into dl/br-cargo-home).
 #   ccache-<board>-<run>      the compiler cache: every C and C++ compile,
 #                             the kernel's included.
+#   sccache-<board>-<run>     the same for Rust: every crate of the
+#                             workspace's (sccache, RUSTC_WRAPPER).
 #
 # GitHub lets a run restore caches made on its own branch or tag, or on
 # the default branch, never another tag's. So only runs on main save
@@ -158,6 +160,12 @@ jobs:
     env:
       BR2_DL_DIR: ${{ github.workspace }}/dl
       BR2_CCACHE_DIR: ${{ github.workspace }}/ccache
+      # Rust's compiler cache, on disk like ccache's (not sccache's GitHub
+      # backend: thousands of cache entries outside the keys this workflow
+      # manages). Library crates are cached; binaries and build scripts
+      # still link.
+      SCCACHE_DIR: ${{ github.workspace }}/sccache
+      SCCACHE_CACHE_SIZE: 2G
     steps:
       # A Buildroot output is ~12 GB plus the downloads and the compiler
       # cache; the runner's preinstalled SDKs take most of its disk.
@@ -196,6 +204,22 @@ jobs:
           key: ccache-${{ matrix.board }}-${{ github.run_id }}
           restore-keys: ccache-${{ matrix.board }}-
 
+      - name: Restore the Rust compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: sccache
+          key: sccache-${{ matrix.board }}-${{ github.run_id }}
+          restore-keys: sccache-${{ matrix.board }}-
+
+      # matte.mk passes RUSTC_WRAPPER on to cargo.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: sccache
+      - name: Wrap rustc with sccache
+        run: |
+          mkdir -p "$SCCACHE_DIR"
+          echo "RUSTC_WRAPPER=$(command -v sccache)" >> "$GITHUB_ENV"
+
       # The one place the version is (tools/version.sh): the crates, the
       # matte package and /etc/matte/version all read it from there.
       - name: Set the version
@@ -219,6 +243,8 @@ jobs:
           ccache=output/${{ matrix.board }}/host/bin/ccache
           [ -x "$ccache" ] && CCACHE_DIR="$BR2_CCACHE_DIR" "$ccache" --show-stats || true
           du -sh "$BR2_CCACHE_DIR" || true
+          sccache --show-stats || true
+          du -sh "$SCCACHE_DIR" || true
 
       # Saved even when the build failed or timed out: what it compiled
       # makes the next run shorter.
@@ -239,6 +265,24 @@ jobs:
           KEEP: ccache-${{ matrix.board }}-${{ github.run_id }}
         run: |
           gh cache list --key "ccache-${{ matrix.board }}-" --limit 100 --json key --jq ".[].key | select(. != \"$KEEP\")" \
+            | xargs -r -n1 gh cache delete || true
+
+      - name: Save the Rust compiler cache
+        id: save-sccache
+        if: ${{ always() && inputs.warm-caches }}
+        uses: actions/cache/save@v4
+        with:
+          path: sccache
+          key: sccache-${{ matrix.board }}-${{ github.run_id }}
+
+      - name: Delete this board's older Rust compiler caches
+        if: ${{ always() && steps.save-sccache.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEEP: sccache-${{ matrix.board }}-${{ github.run_id }}
+        run: |
+          gh cache list --key "sccache-${{ matrix.board }}-" --limit 100 --json key --jq ".[].key | select(. != \"$KEEP\")" \
             | xargs -r -n1 gh cache delete || true
 
       - name: Package

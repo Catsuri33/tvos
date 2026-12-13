@@ -59,11 +59,16 @@ MATTE_APPS = files settings store discs tv iptv
 # src/apps.
 MATTE_APP_FILES = $(foreach a,$(MATTE_APPS),$(a)/banner.png $(a)/icon.png)
 
+# RUSTC_WRAPPER from the environment (sccache: CI's board builds, or
+# `RUSTC_WRAPPER=sccache just image`) goes to cargo: crates compiled for a
+# board are reused by its next build, and by other boards of the same
+# architecture where nothing in their command line differs.
 define MATTE_BUILD_CMDS
 	cd $(@D)/src && \
 	$(TARGET_MAKE_ENV) \
 		$(TARGET_CONFIGURE_OPTS) \
 		$(PKG_CARGO_ENV) \
+		$(if $(RUSTC_WRAPPER),RUSTC_WRAPPER="$(RUSTC_WRAPPER)") \
 		cargo build --release --locked --workspace --no-default-features
 endef
 
