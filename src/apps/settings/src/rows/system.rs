@@ -211,8 +211,8 @@ impl Settings {
         rows.finish()
     }
 
-    /// Settings > Apps: every app, where it comes from and what it opens;
-    /// then the folders that hold no app the system could load.
+    /// Settings > Apps: the apps installed, then the system's, each with
+    /// where it comes from and what it opens.
     pub(crate) fn app_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         use matte_app::AppSource;
         let mut rows = Rows::default();
@@ -221,20 +221,31 @@ impl Settings {
             r.description = "The system hasn't listed any app yet.".into();
             return rows.finish();
         }
-        for (source, header, origin) in [
-            (AppSource::System, "SYSTEM APPS", "Comes with Matte"),
-            (AppSource::Sandboxed, "SANDBOXED APPS", "Signed, sandboxed"),
-            (AppSource::Installed, "INSTALLED APPS", "Installed"),
+        // What the viewer installed first, sandboxed then the old
+        // packages (/data/apps), each saying which; then what comes with
+        // Matte.
+        let origin = |source: AppSource| match source {
+            AppSource::System => "Comes with Matte",
+            AppSource::Sandboxed => "Signed, sandboxed",
+            AppSource::Installed => "Installed",
+        };
+        for (header, sources) in [
+            (
+                "INSTALLED APPS",
+                &[AppSource::Sandboxed, AppSource::Installed][..],
+            ),
+            ("SYSTEM APPS", &[AppSource::System][..]),
         ] {
-            let list: Vec<&matte_app::AppInfo> =
-                self.apps.iter().filter(|a| a.source == source).collect();
-            if list.is_empty() && source == AppSource::Sandboxed {
-                continue;
-            }
+            let list: Vec<&matte_app::AppInfo> = sources
+                .iter()
+                .flat_map(|s| self.apps.iter().filter(move |a| a.source == *s))
+                .collect();
             if list.is_empty() {
-                let r = rows.info("None installed", "");
-                r.header = header.into();
-                r.description = "Apps in /data/apps show here.".into();
+                if sources[0] != AppSource::System {
+                    let r = rows.info("None installed", "");
+                    r.header = header.into();
+                    r.description = "The apps you install from the App Store show here.".into();
+                }
                 continue;
             }
             for (n, a) in list.iter().enumerate() {
@@ -252,7 +263,7 @@ impl Settings {
                             format!("Version {}", a.version),
                         );
                         // The rest is on its page.
-                        let mut parts = vec![format!("{origin} · {}", a.id)];
+                        let mut parts = vec![format!("{} · {}", origin(a.source), a.id)];
                         if a.running {
                             parts.push("Open now".into());
                         }
