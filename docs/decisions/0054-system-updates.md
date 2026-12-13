@@ -102,6 +102,14 @@ application/vnd.matte.system.v1`, the annotations `org.matte.board` and
 nightly.yml every night main changed. The first install is still the disk
 image of each board (`disk.img.xz`); updates never use it.
 
+Nightlies are the development variant (`<board>-dev`: a root shell on the
+serial port, boot logs kept on the data partition), stable, beta and rc
+the plain one (decided 2026-12-13). Both carry the same board name, so a
+box takes whichever variant its channel's newest version is: a box on
+nightly switches to the plain variant when a beta or rc outranks the
+nightlies, and back with the next nightly; a development stick on beta or
+stable becomes the plain variant at its first update.
+
 **Signatures.** cosign, key-based, simple signing, no transparency log,
 exactly as for apps (decision 0036, `matte-app-trust`): `--recursive`
 signs the index and each board's manifest, and the box checks its board's

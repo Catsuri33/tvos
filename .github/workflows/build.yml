@@ -1,5 +1,7 @@
 # Build every board's release image with Buildroot. Called by release.yml
-# (on a tag) and cache.yml (on main).
+# (on a tag) and cache.yml (on main), and by nightly.yml with `dev`: the
+# development variants (tools/configure.sh <board>-dev), still in
+# output/<board> and named after the board.
 #
 # Two caches make a build fast:
 #
@@ -34,6 +36,10 @@ on:
         description: The system version written into the image (/etc/matte/version); empty for the workspace's.
         type: string
         default: ""
+      dev:
+        description: Build the development variants (serial root shell, logs on the data partition); no qemu.
+        type: boolean
+        default: false
 
 jobs:
   keys:
@@ -148,7 +154,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [intel, amd, nvidia, rpi3, rpi4, rpi5, qemu]
+        board: ${{ fromJSON(inputs.dev && '["intel","amd","nvidia","rpi3","rpi4","rpi5"]' || '["intel","amd","nvidia","rpi3","rpi4","rpi5","qemu"]') }}
     env:
       BR2_DL_DIR: ${{ github.workspace }}/dl
       BR2_CCACHE_DIR: ${{ github.workspace }}/ccache
@@ -193,7 +199,8 @@ jobs:
       - name: Configure
         run: |
           mkdir -p "$BR2_CCACHE_DIR"
-          tools/configure.sh --fragment external/configs/ccache.fragment ${{ matrix.board }}
+          tools/configure.sh --fragment external/configs/ccache.fragment \
+            --out output/${{ matrix.board }} ${{ matrix.board }}${{ inputs.dev && '-dev' || '' }}
 
       - name: Build
         env:

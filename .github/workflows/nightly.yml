@@ -1,5 +1,7 @@
 # Nightly system updates (decision 0054): every night main changed, build
-# every board and push the result to ghcr.io/<owner>/matte-system as
+# every board's development variant (a root shell on the serial port, boot
+# logs on the data partition; releases are the plain variant) and push the
+# result to ghcr.io/<owner>/matte-system as
 # X.Y.Z-nightly.YYYYMMDD, signed like a release, for boxes on the nightly
 # channel. X.Y.Z is the release after the newest stable tag (0.3.0 once
 # 0.2.0 is out), so nightlies sort above the stable they follow. Only the
@@ -58,6 +60,7 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       system-layers: true
+      dev: true
       version: ${{ needs.version.outputs.version }}
 
   system:
