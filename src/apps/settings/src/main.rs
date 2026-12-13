@@ -225,9 +225,10 @@ pub struct Settings {
     app_usage: Option<(String, app_page::Usage)>,
     /// The open page's app as appd describes it (a sandboxed app).
     app_appd: Option<matte_api::appd::App>,
-    /// Clear local storage was pressed once on this app's page: the next
-    /// OK on it clears. Any other key disarms it.
-    clear_armed: Option<String>,
+    /// Clear local storage or Uninstall was pressed once on this app's
+    /// page (the row, the app): the next OK on it does it. Any other key
+    /// disarms it.
+    armed: Option<(RowId, String)>,
     /// Apps' icons, by file and size in physical pixels (`None`: being
     /// decoded, or it didn't load).
     app_icons: std::collections::HashMap<(String, (u32, u32)), Option<slint::Image>>,
@@ -385,7 +386,7 @@ fn main() {
         app_page: None,
         app_usage: None,
         app_appd: None,
-        clear_armed: None,
+        armed: None,
         app_icons: Default::default(),
         choice: None,
         bt: None,
@@ -521,17 +522,21 @@ impl Settings {
 
     fn action(&mut self, action: Action) {
         let c = self.counts();
-        // Clear local storage asks for a second OK, right after the first.
-        let armed = self.clear_armed.take();
+        // Clear local storage and Uninstall ask for a second OK, right
+        // after the first.
+        let armed = self.armed.take();
         for e in self.nav.handle(action, &c) {
             match e {
                 nav::Effect::Moved => {}
                 nav::Effect::ActivateSetting { row }
-                    if self.rows.get(row) == Some(&RowId::AppClearLocal)
-                        && armed.is_some()
-                        && armed == self.app_sub_page() =>
+                    if armed.as_ref().is_some_and(|(r, app)| {
+                        self.rows.get(row) == Some(r) && self.app_sub_page().as_ref() == Some(app)
+                    }) =>
                 {
-                    self.clear_app(app_page::Clear::Local)
+                    match self.rows.get(row) {
+                        Some(RowId::AppUninstall) => self.uninstall_app(),
+                        _ => self.clear_app(app_page::Clear::Local),
+                    }
                 }
                 nav::Effect::ActivateSetting { row } => self.activate_row(row),
                 nav::Effect::CloseSubPage if self.nav.settings_cat == CAT_NETWORK => {

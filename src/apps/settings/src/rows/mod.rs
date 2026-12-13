@@ -118,6 +118,9 @@ pub(super) enum RowId {
     AppClearLocal,
     /// On a sandboxed app's page: back to the version before.
     AppRollBack,
+    /// On a sandboxed app's page: uninstalls it, with its data (a second
+    /// OK does; decision 0060).
+    AppUninstall,
     /// Setup's Continue: the next step (decision 0045).
     SetupNext,
 }
@@ -663,8 +666,8 @@ impl Settings {
                 Ok(())
             }
             // The first OK: the row asks for another (see `action`).
-            RowId::AppClearLocal => {
-                self.clear_armed = self.app_sub_page();
+            r @ (RowId::AppClearLocal | RowId::AppUninstall) => {
+                self.armed = self.app_sub_page().map(|app| (r, app));
                 Ok(())
             }
         };

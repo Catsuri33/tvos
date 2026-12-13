@@ -95,7 +95,9 @@ app's own files in it) and its cache. Two buttons empty them:
   the app starts again as if just installed, signed out.
 
 Neither is offered while the app is open (under Settings): it would find
-its files gone under it. An app must therefore cope with an empty store at
+its files gone under it. A sandboxed app can also be **uninstalled**
+there, after a second OK, open or not (it is stopped first), with both of
+its stores ([decision 0060](../decisions/0060-installing-apps.md)). An app must therefore cope with an empty store at
 start, as it does on its first run.
 
 ## Where they are

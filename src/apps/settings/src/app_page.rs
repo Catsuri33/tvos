@@ -1,7 +1,7 @@
 //! Settings > Apps > an app: what it is, what it takes on the disk, and
 //! clearing its cache or its local storage (decision 0031). A sandboxed
-//! app (decision 0038) also shows its permissions, and can go back to the
-//! version before (appd keeps it).
+//! app (decision 0038) also shows its permissions, can go back to the
+//! version before (appd keeps it), and can be uninstalled (decision 0060).
 //!
 //! Sizes are measured, and folders emptied, on threads: a cache of
 //! thousands of pictures takes a moment. An app that is open (under
@@ -76,6 +76,7 @@ pub fn permission_label(p: &str) -> String {
         "network" => "The internet and your network".into(),
         "storage.shared.media:ro" => "Your drives (read)".into(),
         "storage.shared.media:rw" => "Your drives (read and change)".into(),
+        "apps.install" => "Installs and uninstalls apps".into(),
         p => p.into(),
     }
 }
@@ -229,6 +230,38 @@ impl Settings {
                         }
                     }
                     s.measure_app(id);
+                });
+            });
+        if let Err(e) = spawned {
+            log::warn!("apps: {e}");
+        }
+    }
+
+    /// Uninstall the open (sandboxed) app with appd, on a thread, then say
+    /// so. The list follows the shell's news of it.
+    pub(super) fn uninstall_app(&mut self) {
+        let Some(id) = self.app_sub_page() else {
+            return;
+        };
+        let Some(a) = self.app_info(&id) else { return };
+        let name = a.name.clone();
+        let spawned = std::thread::Builder::new()
+            .name("app-uninstall".into())
+            .spawn(move || {
+                use matte_api::appd;
+                let r = appd::call::<_, matte_api::Empty>(appd::UNINSTALL, &appd::Id { id: id.clone() });
+                later(move |s| match r {
+                    Ok(_) => {
+                        log::info!("apps: {id} uninstalled");
+                        s.flash(format!("{name} is uninstalled"), 0);
+                    }
+                    Err(e) => {
+                        log::error!("apps: {id}: can't uninstall: {e}");
+                        s.toast(
+                            format!("Couldn't uninstall {name}: {}", appd::reason(&e)),
+                            2,
+                        );
+                    }
                 });
             });
         if let Err(e) = spawned {
@@ -390,6 +423,29 @@ impl Settings {
         r.description = "Emptied by itself when space runs short.".into();
         rows.info("Total", size(Usage::total));
 
+        // Any sandboxed app, open or not (appd stops it first); never
+        // one that comes with Matte.
+        if a.source == AppSource::Sandboxed {
+            let armed = self.armed.as_ref() == Some(&(RowId::AppUninstall, id.to_string()));
+            let r = rows.push(
+                RowId::AppUninstall,
+                if armed {
+                    "Press OK again to uninstall"
+                } else {
+                    "Uninstall"
+                },
+                "",
+            );
+            r.header = "UNINSTALL".into();
+            r.kind = kind::ACTION;
+            r.tone = tone::DANGER;
+            r.description = format!(
+                "Removes {} from the box, with everything it kept.",
+                a.name
+            )
+            .into();
+        }
+
         // An open app would find its files gone under it.
         let close_first = |rows: &mut Rows, label: &str| {
             let r = rows.info(label, "Close it first");
@@ -423,7 +479,7 @@ impl Settings {
             a.name
         )
         .into();
-        let armed = self.clear_armed.as_deref() == Some(id);
+        let armed = self.armed.as_ref() == Some(&(RowId::AppClearLocal, id.to_string()));
         let r = rows.push(
             RowId::AppClearLocal,
             if armed {
@@ -496,6 +552,7 @@ mod tests {
         assert!(u.local >= 20_000 && u.local < 30_000, "{u:?}");
         assert!(u.cache >= 10_000 && u.cache < 20_000, "{u:?}");
         assert_eq!(permission_label("network"), "The internet and your network");
+        assert_eq!(permission_label("apps.install"), "Installs and uninstalls apps");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
