@@ -52,6 +52,12 @@ impl Registry {
             max_concurrent_download: 1,
             ..Default::default()
         };
+        // rustls has no crypto of its own here (Cargo.toml): ring, for the
+        // whole process. An error means a provider is already installed.
+        // (Deprecated since rustls 0.23.48 for having no post-quantum key
+        // exchange, like the system's other TLS client, ureq in matte-http.)
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         // Not Client::new: it falls back to a default client, which panics
         // when it can't be built either. (Roots: the system's CA bundle,
         // ca-certificates in the image.)

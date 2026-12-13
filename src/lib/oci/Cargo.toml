@@ -14,6 +14,11 @@ sha2.workspace = true
 # The registry protocol and its token auth: not ours to write (the plan).
 # Async; driven from a current-thread runtime of its own, so the rest of
 # Matte stays blocking (decision 0020).
-oci-client = { version = "0.18", default-features = false, features = ["rustls-tls"] }
+# TLS with ring, the crypto the rest of the system uses (matte-http,
+# matte-store): `rustls-tls` would pull aws-lc, a second crypto library
+# and the slowest C build in the workspace. The provider is installed in
+# registry.rs.
+oci-client = { version = "0.18", default-features = false, features = ["rustls-tls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tokio = { version = "1", default-features = false, features = ["rt", "time"] }
 futures-util = { version = "0.3", default-features = false }
