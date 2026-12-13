@@ -26,16 +26,6 @@ name: Release
 on:
   push:
     tags: ["*"]
-  # TEMPORARY: push the system update of a tag whose run built the layers
-  # but failed to push them, from that run's artifacts. Remove once used.
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Release tag the layers were built for
-        required: true
-      run-id:
-        description: ID of the Release run whose system-* artifacts to push
-        required: true
 
 permissions:
   contents: read
@@ -48,7 +38,6 @@ jobs:
   # The images, from build.yml, with main's download and compiler caches
   # (a tag can't save caches another tag could use: cache.yml keeps them).
   build:
-    if: github.event_name == 'push'
     uses: ./.github/workflows/build.yml
     with:
       upload: true
@@ -85,12 +74,10 @@ jobs:
   system:
     name: Push the system update
     needs: build
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.build.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
-      actions: read
     steps:
       - uses: actions/checkout@v4
 
@@ -100,8 +87,6 @@ jobs:
           pattern: system-*
           path: system
           merge-multiple: true
-          run-id: ${{ inputs.run-id || github.run_id }}
-          github-token: ${{ github.token }}
 
       - uses: oras-project/setup-oras@v1
       - uses: sigstore/cosign-installer@v4.1.4
@@ -115,7 +100,7 @@ jobs:
         env:
           COSIGN_SYSTEM_KEY: ${{ secrets.COSIGN_SYSTEM_KEY }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_SYSTEM_PASSWORD }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ github.ref_name }}
           OWNER: ${{ github.repository_owner }}
           ACTOR: ${{ github.actor }}
           TOKEN: ${{ github.token }}
