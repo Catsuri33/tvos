@@ -79,6 +79,11 @@ jobs:
           ./configure --disable-lz4 --disable-lzma --without-selinux
           make -j"$(nproc)"
           sudo install -m755 mkfs/mkfs.erofs /usr/local/bin/mkfs.erofs
+      # The crates and target/ from the last run on this branch (or main):
+      # only what changed is compiled again.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
       - name: Test
         working-directory: src
         env:
@@ -103,11 +108,13 @@ jobs:
         with:
           manifest-path: src/Cargo.toml
           command: check advisories bans sources
+      # A prebuilt binary: `cargo install` compiled it on every run.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
       - name: cargo audit
         working-directory: src
-        run: |
-          cargo install --locked cargo-audit
-          cargo audit
+        run: cargo audit
 
   fuzz:
     name: Fuzz (short)
@@ -117,10 +124,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
+      # Prebuilt (through cargo-binstall), not compiled on every run.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      # The fuzz targets' dependencies, built with the sanitizer flags.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src/fuzz
       - name: Fuzz each target for a minute
         working-directory: src/fuzz
         run: |
-          cargo install --locked cargo-fuzz
           for t in $(cargo fuzz list); do
             cargo fuzz run "$t" -- -max_total_time=60
           done
