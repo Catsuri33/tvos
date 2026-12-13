@@ -257,6 +257,9 @@ jobs:
           key: ccache-${{ matrix.board }}-${{ github.run_id }}
 
       # Only once the new one is saved: never leave a board without one.
+      # The save step succeeds without saving anything when the job failed
+      # before the cache was restored (it only warns that the path doesn't
+      # exist), so check the new key is really there.
       - name: Delete this board's older compiler caches
         if: ${{ always() && steps.save-ccache.outcome == 'success' }}
         env:
@@ -264,6 +267,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           KEEP: ccache-${{ matrix.board }}-${{ github.run_id }}
         run: |
+          if ! gh cache list --key "$KEEP" --json key --jq '.[].key' | grep -qxF "$KEEP"; then
+            echo "::warning::$KEEP wasn't saved: keeping this board's older caches"
+            exit 0
+          fi
           gh cache list --key "ccache-${{ matrix.board }}-" --limit 100 --json key --jq ".[].key | select(. != \"$KEEP\")" \
             | xargs -r -n1 gh cache delete || true
 
@@ -275,6 +282,7 @@ jobs:
           path: sccache
           key: sccache-${{ matrix.board }}-${{ github.run_id }}
 
+      # Only once the new one is saved (see the compiler cache's).
       - name: Delete this board's older Rust compiler caches
         if: ${{ always() && steps.save-sccache.outcome == 'success' }}
         env:
@@ -282,6 +290,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           KEEP: sccache-${{ matrix.board }}-${{ github.run_id }}
         run: |
+          if ! gh cache list --key "$KEEP" --json key --jq '.[].key' | grep -qxF "$KEEP"; then
+            echo "::warning::$KEEP wasn't saved: keeping this board's older caches"
+            exit 0
+          fi
           gh cache list --key "sccache-${{ matrix.board }}-" --limit 100 --json key --jq ".[].key | select(. != \"$KEEP\")" \
             | xargs -r -n1 gh cache delete || true
 
