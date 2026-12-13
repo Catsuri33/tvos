@@ -5,7 +5,7 @@
 // with what each holds or why it failed, and adds or removes one.
 
 import { Theme, Icons } from "@matte/theme.slint";
-import { AppTile, Icon, Hint, ActivityIndicator, ProgressBar } from "@matte/components.slint";
+import { AppTile, Icon, Hint, ActivityIndicator, ProgressBar, SectionHeader } from "@matte/components.slint";
 
 export struct CardData {
     name: string,
@@ -30,6 +30,13 @@ export struct ButtonData {
     value: string,
     icon: string,
     danger: bool,
+}
+
+// A permission an app asks for, on its page.
+export struct PermissionRow {
+    title: string,
+    detail: string,
+    icon: string,
 }
 
 export struct RepoRow {
@@ -188,7 +195,11 @@ export component StoreScreen {
     in property <[ButtonData]> buttons;
     in property <int> button;
     in property <[image]> shots;
-    // "Remove <app>?": open, which button is focused (0 Cancel, 1 Remove).
+    // What it may do (its release's permissions); none: an empty list and
+    // `permissions-known`.
+    in property <[PermissionRow]> permissions;
+    in property <bool> permissions-known;
+    // "Uninstall <app>?": open, which button is focused (0 Cancel, 1 Uninstall).
     in property <bool> dialog;
     in property <int> dialog-focus;
     in property <string> dialog-title;
@@ -567,6 +578,55 @@ export component StoreScreen {
                 font-size: 24px;
                 wrap: word-wrap;
             }
+            if root.permissions-known: VerticalLayout {
+                spacing: 14px;
+                padding-top: 8px;
+                SectionHeader { text: "PERMISSIONS"; }
+                if root.permissions.length == 0: HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.check;
+                        size: 26px;
+                        color: Theme.success;
+                    }
+                    Text {
+                        text: "None: it sees only its own data";
+                        color: Theme.text-2;
+                        font-family: Theme.ui-font;
+                        font-size: 22px;
+                        font-weight: 500;
+                    }
+                }
+                for p in root.permissions: HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    Icon {
+                        y: 4px;
+                        data: p.icon;
+                        size: 26px;
+                        color: Theme.text-2;
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: p.title;
+                            color: Theme.text;
+                            font-family: Theme.ui-font;
+                            font-size: 22px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: p.detail;
+                            color: Theme.text-3;
+                            font-family: Theme.ui-font;
+                            font-size: 20px;
+                            font-weight: 500;
+                        }
+                    }
+                }
+            }
             if root.source != "": HorizontalLayout {
                 spacing: 10px;
                 alignment: start;
@@ -610,7 +670,7 @@ export component StoreScreen {
             Hint { icon: Icons.chevron-left; label: "App Store"; }
         }
 
-        // "Remove <app>?", over the page; Cancel is focused first.
+        // "Uninstall <app>?", over the page; Cancel is focused first.
         if root.dialog: Rectangle {
             background: #000000B3;
             Rectangle {
@@ -652,7 +712,7 @@ export component StoreScreen {
                         focused: root.active && root.dialog-focus == 0;
                     }
                     Button {
-                        data: { label: "Remove", danger: true };
+                        data: { label: "Uninstall", danger: true };
                         focused: root.active && root.dialog-focus == 1;
                     }
                 }

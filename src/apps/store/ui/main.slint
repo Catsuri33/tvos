@@ -1,9 +1,9 @@
 // The App Store's window: its screen on the design system's ground.
 
 import { Theme, Icons } from "@matte/theme.slint";
-import { StoreScreen, CardData, ButtonData, RepoRow } from "screen.slint";
+import { StoreScreen, CardData, ButtonData, RepoRow, PermissionRow } from "screen.slint";
 
-export { Icons, CardData, ButtonData, RepoRow }
+export { Icons, CardData, ButtonData, RepoRow, PermissionRow }
 
 export component StoreWindow inherits Window {
     preferred-width: 1920px;
@@ -35,6 +35,8 @@ export component StoreWindow inherits Window {
     in property <[ButtonData]> buttons;
     in property <int> button;
     in property <[image]> shots;
+    in property <[PermissionRow]> permissions;
+    in property <bool> permissions-known;
     in property <bool> dialog;
     in property <int> dialog-focus;
     in property <string> dialog-title;
@@ -72,6 +74,8 @@ export component StoreWindow inherits Window {
         buttons: root.buttons;
         button: root.button;
         shots: root.shots;
+        permissions: root.permissions;
+        permissions-known: root.permissions-known;
         dialog: root.dialog;
         dialog-focus: root.dialog-focus;
         dialog-title: root.dialog-title;

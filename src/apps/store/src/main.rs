@@ -201,8 +201,8 @@ enum Do {
     Update,
     /// Open the installed app (the shell starts it over the App Store).
     Open,
-    /// The ⋯ button: a dialog that asks before removing.
-    More,
+    /// The bin button: a dialog that asks before uninstalling.
+    Uninstall,
     Remove,
 }
 
@@ -266,13 +266,14 @@ struct Store {
     /// Sign-ins appd keeps (issue #103): host and user name, never the
     /// secret. Read when Repositories opens.
     accounts: Vec<(String, String)>,
-    /// "Remove <app>?" is open, with Cancel (0) or Remove (1) focused.
+    /// "Uninstall <app>?" is open, with Cancel (0) or Uninstall (1) focused.
     dialog: Option<usize>,
     job: Option<Job>,
     m_cards: Rc<VecModel<CardData>>,
     m_facts: Rc<VecModel<SharedString>>,
     m_buttons: Rc<VecModel<ButtonData>>,
     m_shots: Rc<VecModel<slint::Image>>,
+    m_perms: Rc<VecModel<PermissionRow>>,
     m_repos: Rc<VecModel<RepoRow>>,
 }
 
@@ -352,11 +353,13 @@ fn main() {
     let m_facts = Rc::new(VecModel::default());
     let m_buttons = Rc::new(VecModel::default());
     let m_shots = Rc::new(VecModel::default());
+    let m_perms = Rc::new(VecModel::default());
     let m_repos = Rc::new(VecModel::default());
     ui.set_cards(ModelRc::from(m_cards.clone()));
     ui.set_facts(ModelRc::from(m_facts.clone()));
     ui.set_buttons(ModelRc::from(m_buttons.clone()));
     ui.set_shots(ModelRc::from(m_shots.clone()));
+    ui.set_permissions(ModelRc::from(m_perms.clone()));
     ui.set_repos(ModelRc::from(m_repos.clone()));
 
     let data = app.data_dir().to_path_buf();
@@ -405,6 +408,7 @@ fn main() {
         m_facts,
         m_buttons,
         m_shots,
+        m_perms,
         m_repos,
     };
     // What was kept first: the store opens with it, even offline.
@@ -460,13 +464,35 @@ fn info(id: &str, version: &str) -> AppInfo {
 }
 
 /// A sandboxed app's permission, as the viewer reads it.
-fn permission(p: &str) -> &str {
-    match p {
-        "network" => "Uses the internet",
-        "storage.shared.media:ro" => "Reads your drives",
-        "storage.shared.media:rw" => "Reads and changes your drives",
-        "apps.install" => "Installs and removes apps",
-        p => p,
+/// A permission as its page lists it: what it allows, said plainly.
+fn permission(p: &str, icons: &Icons) -> PermissionRow {
+    let (title, detail, icon) = match p {
+        "network" => (
+            "Uses the internet",
+            "Reaches servers on the internet and on your network",
+            icons.get_wifi(),
+        ),
+        "storage.shared.media:ro" => (
+            "Reads your drives",
+            "Sees the files of the USB drives and disks plugged in",
+            icons.get_drive(),
+        ),
+        "storage.shared.media:rw" => (
+            "Reads and changes your drives",
+            "Adds, changes and deletes files on the drives plugged in",
+            icons.get_drive(),
+        ),
+        "apps.install" => (
+            "Installs and uninstalls apps",
+            "Asks the system for apps, and removes the ones it installed",
+            icons.get_download(),
+        ),
+        p => (p, "", icons.get_lock()),
+    };
+    PermissionRow {
+        title: title.into(),
+        detail: detail.into(),
+        icon,
     }
 }
 
@@ -943,9 +969,9 @@ impl Store {
                     Some(i) if i.source == AppSource::System => vec![Do::Open],
                     Some(_) if !self.from(id, loc) => vec![Do::Open],
                     Some(i) if release.is_some_and(|r| repo::older(&i.version, &r.version)) => {
-                        vec![Do::Open, Do::Update, Do::More]
+                        vec![Do::Open, Do::Update, Do::Uninstall]
                     }
-                    Some(_) => vec![Do::Open, Do::More],
+                    Some(_) => vec![Do::Open, Do::Uninstall],
                     None if a
                         .min_os
                         .as_deref()
@@ -957,7 +983,7 @@ impl Store {
                     None => vec![],
                 }
             }
-            Screen::Unlisted(id) if self.installed(id).is_some() => vec![Do::Open, Do::More],
+            Screen::Unlisted(id) if self.installed(id).is_some() => vec![Do::Open, Do::Uninstall],
             _ => vec![],
         }
     }
@@ -1121,7 +1147,7 @@ impl Store {
             Screen::App(..) | Screen::Unlisted(_) => {
                 let n = self.actions().len();
                 if let Some(f) = self.dialog {
-                    // "Remove <app>?": Cancel or Remove; Back is Cancel.
+                    // "Uninstall <app>?": Cancel or Uninstall; Back is Cancel.
                     match action {
                         Action::Left | Action::Right => self.dialog = Some(1 - f),
                         Action::Ok => {
@@ -1418,7 +1444,7 @@ impl Store {
                 self.app.system(SystemRequest::OpenApp { id });
                 return;
             }
-            Do::More => {
+            Do::Uninstall => {
                 self.dialog = Some(0);
                 return;
             }
@@ -1880,6 +1906,7 @@ impl Store {
         let (mut status, mut tone) = (String::new(), 0);
         let mut warning = String::new();
         let mut shots = Vec::new();
+        let mut permissions: Option<Vec<PermissionRow>> = None;
         let (name, summary, description, source, tile, id, offered) = match self.screen.clone() {
             Screen::App(loc, id) => {
                 let Some(a) = self.store_app(&loc, &id) else {
@@ -1893,15 +1920,12 @@ impl Store {
                     facts.push(format!("Version {}", r.version));
                     facts.push(size(r.size));
                     if matches!(a.source, Source::Oci(_)) {
-                        facts.push(match r.permissions.len() {
-                            0 => "No permissions".to_string(),
-                            _ => r
-                                .permissions
+                        permissions = Some(
+                            r.permissions
                                 .iter()
-                                .map(|p| permission(p))
-                                .collect::<Vec<_>>()
-                                .join(" · "),
-                        });
+                                .map(|p| permission(p, &icons))
+                                .collect(),
+                        );
                     }
                 }
                 facts.extend(a.categories.iter().map(|c| {
@@ -1963,11 +1987,14 @@ impl Store {
                     (None, Some(Lookup::Failed(e))) => (format!("Can't install it: {e}"), 2),
                     (None, Some(Lookup::Found(_))) => (String::new(), 0),
                 };
-                if i.is_none() {
+                // The repositories that come with Matte are its own: no
+                // warning for their apps.
+                let official = self.repo(&loc).is_some_and(|r| r.builtin);
+                if i.is_none() && !official {
                     warning = match &a.source {
                         Source::Oci(_) => format!(
                             "Matte doesn't review the apps of repositories. This one is signed by {}, as {repo_name} says, \
-                             and runs in its own sandbox: it reaches only what its permissions above allow.",
+                             and runs in its own sandbox: it reaches only what its permissions below allow.",
                             a.source.maker()
                         ),
                     };
@@ -2051,6 +2078,8 @@ impl Store {
         ui.set_progress(progress);
         ui.set_busy(busy);
         update_model(&self.m_shots, shots);
+        ui.set_permissions_known(permissions.is_some());
+        update_model(&self.m_perms, permissions.unwrap_or_default());
         let buttons: Vec<ButtonData> = self
             .actions()
             .iter()
@@ -2072,9 +2101,10 @@ impl Store {
                     icon: icons.get_play(),
                     ..Default::default()
                 },
-                // An icon alone: what is in it is less used.
-                Do::More => ButtonData {
-                    icon: icons.get_more(),
+                // An icon alone, in red: it asks before uninstalling.
+                Do::Uninstall => ButtonData {
+                    icon: icons.get_trash(),
+                    danger: true,
                     ..Default::default()
                 },
                 Do::Remove => ButtonData::default(),
@@ -2083,6 +2113,6 @@ impl Store {
         update_model(&self.m_buttons, buttons);
         ui.set_dialog(self.dialog.is_some());
         ui.set_dialog_focus(self.dialog.unwrap_or(0) as i32);
-        ui.set_dialog_title(format!("Remove {}?", ui.get_name()).into());
+        ui.set_dialog_title(format!("Uninstall {}?", ui.get_name()).into());
     }
 }
