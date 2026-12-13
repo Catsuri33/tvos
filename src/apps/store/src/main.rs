@@ -19,6 +19,7 @@
 
 mod fetch;
 mod repo;
+mod search;
 
 slint::include_modules!();
 
@@ -115,6 +116,8 @@ enum Screen {
 #[derive(Debug, Clone, PartialEq)]
 enum Ask {
     Repository,
+    /// What to look for in every repository.
+    Search,
     /// Signing in to a registry or GitHub: its host, then the user name,
     /// then the password or token.
     Host,
@@ -219,6 +222,10 @@ struct Store {
     tiles: RefCell<HashMap<PictureKey, Option<CardData>>>,
     screen: Screen,
     focus: usize,
+    /// The search bar, above the grid, has the focus.
+    on_search: bool,
+    /// What the grid is narrowed to (empty: every app).
+    query: String,
     button: usize,
     row: usize,
     /// Remove was pressed once: OK again does it.
@@ -350,6 +357,8 @@ fn main() {
         tiles: RefCell::new(HashMap::new()),
         screen: Screen::Grid,
         focus: 0,
+        on_search: false,
+        query: String::new(),
         button: 0,
         row: 0,
         confirm: false,
@@ -729,8 +738,27 @@ impl Store {
             .cloned()
     }
 
-    /// The cards, in order.
+    /// The cards, in order. Searching: the apps of every repository that
+    /// match, the best first, and nothing else.
     fn items(&self) -> Vec<Item> {
+        let terms = search::terms(&self.query);
+        if !terms.is_empty() {
+            let mut found: Vec<(u8, Item)> = self
+                .repos
+                .iter()
+                .flat_map(|r| {
+                    let name = r.name();
+                    let terms = &terms;
+                    r.index.iter().flat_map(|i| &i.apps).filter_map(move |a| {
+                        search::rank(a, &name, terms)
+                            .map(|n| (n, Item::App(r.location.clone(), a.clone())))
+                    })
+                })
+                .collect();
+            // Stable: repositories and their apps keep their order.
+            found.sort_by_key(|(n, _)| *n);
+            return found.into_iter().map(|(_, i)| i).collect();
+        }
         let mut items = Vec::new();
         for r in &self.repos {
             for a in r.index.iter().flat_map(|i| &i.apps) {
@@ -835,8 +863,11 @@ impl Store {
             Event::TextEntered { id, text } if Some(id) == self.asking => {
                 self.asking = None;
                 let what = std::mem::replace(&mut self.ask_for, Ask::Repository);
-                if let Some(t) = text {
-                    self.signing_in(what, t);
+                match (what, text) {
+                    (Ask::Search, Some(t)) => self.search(&t),
+                    (Ask::Search, None) => {}
+                    (what, Some(t)) => self.signing_in(what, t),
+                    (_, None) => {}
                 }
             }
             Event::Preferences(p) => {
@@ -853,7 +884,8 @@ impl Store {
     /// `installed:<id>@<version>`, `release:<id>@<version>` (its latest
     /// release, from the first repository), `oci-release:<id>@<version>`
     /// (the same, a signed OCI artifact), `busy:<id>@<percent>`,
-    /// `typed:<text>` (a repository typed in).
+    /// `typed:<text>` (a repository typed in), `search:<text>` (typed in
+    /// the search bar, `+` for a space).
     fn script_step(&mut self, step: &str) -> bool {
         let (kind, arg) = step.split_once(':').unwrap_or((step, ""));
         let at = |arg: &str| -> (String, String) {
@@ -907,6 +939,7 @@ impl Store {
                 });
             }
             "typed" => self.add_repo(arg),
+            "search" => self.search(&arg.replace('+', " ")),
             // The repositories being read for the first time.
             "loading" => {
                 for r in &mut self.repos {
@@ -923,10 +956,19 @@ impl Store {
             self.confirm = false;
         }
         match self.screen.clone() {
+            Screen::Grid if self.on_search => match action {
+                Action::Ok => self.ask_search(),
+                Action::Down if !self.items().is_empty() => self.on_search = false,
+                Action::Back if !self.query.is_empty() => self.search(""),
+                Action::Back => self.app.close(),
+                _ => {}
+            },
             Screen::Grid => {
                 let n = self.items().len();
                 let f = self.focus;
                 match action {
+                    Action::Up if f < COLS => self.on_search = true,
+                    Action::Back if !self.query.is_empty() => self.search(""),
                     Action::Left if f % COLS > 0 => self.focus -= 1,
                     Action::Right if f % COLS < COLS - 1 && f + 1 < n => self.focus += 1,
                     Action::Up if f >= COLS => self.focus -= COLS,
@@ -1058,6 +1100,7 @@ impl Store {
                 "Sign in",
             ),
             Ask::Repository => return self.ask(),
+            Ask::Search => return self.ask_search(),
         };
         self.ask_for = what;
         self.asking = Some(self.app.text_input(TextRequest {
@@ -1105,6 +1148,7 @@ impl Store {
                 });
             }
             Ask::Repository => self.add_repo(&text),
+            Ask::Search => self.search(&text),
         }
     }
 
@@ -1135,6 +1179,29 @@ impl Store {
     }
 
     /// Open the system keyboard for a repository.
+    /// The system keyboard for the search bar, what is searched in it.
+    fn ask_search(&mut self) {
+        self.ask_for = Ask::Search;
+        self.asking = Some(self.app.text_input(TextRequest {
+            title: "Search".into(),
+            subtitle: "The apps of every repository".into(),
+            initial: self.query.clone(),
+            max_len: 100,
+            done_label: "Search".into(),
+            empty_hint: "Empty: every app again".into(),
+            ..Default::default()
+        }));
+    }
+
+    /// Narrow the grid to the apps matching `query` (all of them when it
+    /// is blank). The first found has the focus; none, the bar keeps it.
+    fn search(&mut self, query: &str) {
+        self.query = query.split_whitespace().collect::<Vec<_>>().join(" ");
+        log::info!("store: search {:?}", self.query);
+        self.focus = 0;
+        self.on_search = self.items().is_empty();
+    }
+
     fn ask(&mut self) {
         self.ask_for = Ask::Repository;
         self.asking = Some(self.app.text_input(TextRequest {
@@ -1529,7 +1596,14 @@ impl Store {
             })
             .collect();
         update_model(&self.m_cards, cards.clone());
-        ui.set_focused(self.focus as i32);
+        ui.set_focused(if self.on_search {
+            -1
+        } else {
+            self.focus as i32
+        });
+        ui.set_search_focused(self.on_search);
+        ui.set_query(self.query.as_str().into());
+        let searching = !self.query.is_empty();
         let n_apps = items.iter().filter(|i| matches!(i, Item::App(..))).count();
         let n_installed = self
             .installed
@@ -1542,6 +1616,20 @@ impl Store {
         ui.set_subtitle(
             if loading {
                 String::new()
+            } else if searching {
+                let n = self.repos.iter().filter(|r| r.index.is_some()).count();
+                format!(
+                    "{} for “{}”  ·  in {}",
+                    match n_apps {
+                        1 => "1 app".to_string(),
+                        n => format!("{n} apps"),
+                    },
+                    self.query,
+                    match n {
+                        1 => "1 repository".to_string(),
+                        n => format!("{n} repositories"),
+                    }
+                )
             } else {
                 format!(
                     "{}  ·  {n_installed} installed",
@@ -1557,6 +1645,11 @@ impl Store {
         ui.set_empty_text(
             if n_apps > 0 {
                 String::new()
+            } else if searching && !loading {
+                format!(
+                    "No app matches “{}”. Back shows every app again.",
+                    self.query
+                )
             } else if self.repos.iter().any(|r| r.loading) {
                 "Reading the repositories…".into()
             } else if let Some(r) = self.repos.iter().find(|r| r.error.is_some()) {

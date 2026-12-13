@@ -160,7 +160,11 @@ export component StoreScreen {
     // The grid
     in property <string> subtitle;
     in property <[CardData]> cards;
+    // -1: the search bar has the focus (`search-focused`).
     in property <int> focused;
+    in property <bool> search-focused;
+    // What the grid is narrowed to; empty: every app.
+    in property <string> query;
     in property <string> empty-text;
     // The repositories are being read: `empty-text` says so, after an
     // ActivityIndicator.
@@ -224,6 +228,51 @@ export component StoreScreen {
                 font-family: Theme.ui-font;
                 font-size: 26px;
                 font-weight: 500;
+            }
+        }
+
+        // The search bar, across the apps of every repository: OK opens
+        // the system keyboard, Up from the first row reaches it.
+        bar := Rectangle {
+            property <bool> f: root.active && root.search-focused;
+            property <float> s: self.f ? 1.04 : 1.0;
+            animate s { duration: Theme.focus-move; easing: Theme.ease; }
+            x: root.width - Theme.margin-x - self.width;
+            y: Theme.margin-y + 38px;
+            width: 640px;
+            height: 72px;
+            Rectangle {
+                width: parent.width * parent.s;
+                height: parent.height * parent.s;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: self.height / 2;
+                background: parent.f ? Theme.focus : Theme.surface-2;
+                border-width: root.query != "" && !parent.f ? 2px : 0px;
+                border-color: Theme.accent;
+                drop-shadow-offset-y: parent.f ? Theme.shadow-1-y : 0px;
+                drop-shadow-blur: parent.f ? Theme.shadow-1-blur : 0px;
+                drop-shadow-color: parent.f ? Theme.shadow-1 : transparent;
+            }
+            HorizontalLayout {
+                padding-left: 28px;
+                padding-right: 32px;
+                spacing: 16px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    data: Icons.search;
+                    size: 28px;
+                    color: bar.f ? Theme.ground : root.query != "" ? Theme.accent : Theme.text-3;
+                }
+                Text {
+                    text: root.query != "" ? root.query : "Search every repository";
+                    overflow: elide;
+                    color: bar.f ? (root.query != "" ? Theme.ground : Theme.on-focus-2) : (root.query != "" ? Theme.text : Theme.text-3);
+                    font-family: Theme.ui-font;
+                    font-size: 26px;
+                    font-weight: root.query != "" ? 600 : 500;
+                    vertical-alignment: center;
+                }
             }
         }
 
@@ -376,8 +425,8 @@ export component StoreScreen {
             height: 36px;
             spacing: 40px;
             alignment: start;
-            Hint { key: "OK"; label: "Open"; }
-            Hint { icon: Icons.chevron-left; label: "Back"; }
+            Hint { key: "OK"; label: root.search-focused ? "Search" : "Open"; }
+            Hint { icon: Icons.chevron-left; label: root.query != "" ? "Every app" : "Back"; }
         }
     }
 

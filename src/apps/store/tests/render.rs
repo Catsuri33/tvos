@@ -140,6 +140,75 @@ fn adds_a_repository() {
     );
 }
 
+/// Inside the search bar, top right, clear of its text.
+const SEARCH_BAR: (u32, u32) = (1920 - 96 - 40, 54 + 38 + 36);
+
+#[test]
+fn searches_every_repository() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("store-render");
+    std::fs::create_dir_all(&dir).unwrap();
+    let index = dir.join("search.toml");
+    let key = r#"keys = [{ id = "k", pem = """
+-----BEGIN PUBLIC KEY-----
+x
+-----END PUBLIC KEY-----
+""" }]"#;
+    std::fs::write(
+        &index,
+        format!(
+            r##"format = 2
+name = "Two"
+[[apps]]
+id = "org.example.player"
+oci = "ghcr.io/example/player"
+name = "Player"
+summary = "Plays things"
+color = "#C0392B"
+categories = ["video"]
+{key}
+[[apps]]
+id = "org.example.radio"
+oci = "ghcr.io/example/radio"
+name = "Radio"
+summary = "Music from the air"
+color = "#1DB954"
+categories = ["music"]
+{key}
+"##
+        ),
+    )
+    .unwrap();
+    let render = |name, script| render_index(name, &index, script);
+
+    // Up from the first row: the search bar.
+    let (p, _) = render("search-bar", "up");
+    assert_eq!(pixel(&p, SEARCH_BAR.0, SEARCH_BAR.1), WHITE, "bar focused");
+
+    // Found by its category: Radio alone, first, focused.
+    let (p, log) = render("search-grid", "search:music");
+    assert!(log.contains("store: search \"music\""), "{log}");
+    assert_eq!(
+        pixel(&p, CARD_1.0 - 120, CARD_1.1),
+        [0x1D, 0xB9, 0x54],
+        "Radio's tile first"
+    );
+    let (_, log) = render("search", "search:music ok");
+    assert!(
+        log.contains("store: looking up org.example.radio"),
+        "its page opens: {log}"
+    );
+
+    // Nothing matches: the bar keeps the focus; Back shows every app.
+    let (p, _) = render("search-none", "search:no+such+app");
+    assert_eq!(pixel(&p, SEARCH_BAR.0, SEARCH_BAR.1), WHITE, "bar focused");
+    let (p, _) = render("search-back", "search:music back");
+    assert_eq!(
+        pixel(&p, CARD_1.0 - 120, CARD_1.1),
+        [0xC0, 0x39, 0x2B],
+        "Player first again"
+    );
+}
+
 /// A format 2 repository: a sandboxed app, its permissions on its page,
 /// and installing it (through appd, which headless runs never reach).
 #[test]

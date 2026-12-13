@@ -61,6 +61,10 @@ of this repository.
   fails the whole repository, listed in the store's settings with why.
 - The `id` in the index must be the `app.toml`'s in the package; the
   installer checks it.
+- Search runs across every repository at once, over what their indexes
+  already hold (no request): an app's name, summary, description,
+  categories, id and repository. Every word typed must be found; apps
+  whose name starts with it come first.
 
 **Trust.** No signatures yet. Trust is the repository's URL and HTTPS, and
 installed apps aren't sandboxed (decision 0022): the install screen says
@@ -68,6 +72,6 @@ the viewer trusts the repository and the app's author. Checksums come with
 the package manifest. Keys can come with a later `format`.
 
 **Not yet.** The package format and the installer, updates, signatures,
-repositories on other forges, search across repositories, ratings.
+repositories on other forges, ratings.
 
 The file is documented in [docs/apps/repository.md](../apps/repository.md).
