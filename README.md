@@ -12,7 +12,7 @@
 ![Status: experimental](https://img.shields.io/badge/status-experimental-orange)
 ![Platform: x86-64](https://img.shields.io/badge/platform-x86--64-blue)
 
-[Try it](#try-it-in-a-virtual-machine) · [Install it](#install-it-on-a-pc) · [Features](#what-works) · [How it works](#how-it-works) · [Build it](#build-it)
+[Try it](#try-it-in-a-virtual-machine) · [Install it](#install-it-on-a-pc) · [Features](#what-works) · [How it works](#how-it-works) · [Build it](CONTRIBUTING.md)
 
 ![The Matte home screen: a featured film full screen, the apps row below](docs/home.png)
 
@@ -203,91 +203,12 @@ flowchart TD
 
 [docs/architecture.md](docs/architecture.md) has the whole picture.
 
-## Build it
+## Build it and contribute
 
-Clone with the pinned Buildroot submodule and install
-[just](https://github.com/casey/just):
-
-```sh
-git clone --recurse-submodules https://github.com/RichardDorian/tvos.git
-cd matte
-just            # list every task
-```
-
-**On your PC.** Needs Rust 1.95 or newer, a C compiler, and the development
-headers of FFmpeg, libass, alsa-lib, libbluray and libdvdread (libva is
-optional).
-
-```sh
-just test         # unit tests
-just run-desktop  # every service on this PC, the shell in a window
-just screenshots  # render the UI into shots/
-```
-
-**Images.** Needs [Buildroot's host packages](https://buildroot.org/downloads/manual/manual.html#requirement)
-and 15 to 20 GB of disk per board. The first build is long.
-
-```sh
-just image              # QEMU image
-just run-qemu           # boot it in a window (--gpu virgl: with a 3D GPU)
-just smoke              # boot it headless, drive it with keys, check it,
-                        # without 3D and with virgl
-just libvirt            # install it as a VM in virt-manager
-
-just image intel        # or amd, rpi3, rpi4, rpi5
-just efi-test intel     # boot it under UEFI in QEMU (no GPU there)
-just flash intel /dev/sdX
-```
-
-Every script and recipe takes options, not environment variables, and
-`--help` says which: `just run-qemu --cpus 4 --mem 4G`, `--net bridge`,
-`--audio pa`, `--data other.ext4`... While the VM runs,
-`tools/vm-top.py` in another terminal shows its CPU, memory and disks
-live. On the box itself, Settings > Diagnostics > Show system stats puts
-CPU, memory, load and temperature in a corner of the screen:
-
-![Settings, Diagnostics: Show system stats on, its figures in the top left corner](docs/diagnostics.png)
-
-![Home with Show UI frame rate and Show system stats on, both in the top left corner](docs/system-stats.png)
-
-`just image intel-dev`, `amd-dev`, `rpi3-dev`, `rpi4-dev` and `rpi5-dev` build development variants,
-with logs on screen and kept on the stick. They and the QEMU image have a
-root shell on the serial port; the release images have no shell at all.
-
-Pushing a tag builds every board's image and attaches it to a
-[release](.github/workflows/release.yml).
-
-<details>
-<summary>Repository layout</summary>
-
-```
-buildroot/   Buildroot, pinned, never edited
-external/    BR2_EXTERNAL: defconfigs, boards (kernel configs, images), packages
-src/         Rust workspace
-  bin/       init, shell, player, netd, btd, devd, audiod, cecd
-  apps/      the system's apps: files, tv, discs, iptv, settings, store
-  lib/       display, media, av, playback, disc, live, alsa, dbus, input, ipc,
-             http, policy, settings, storage, picture, watch, wireguard,
-             app (the app SDK, with the design system's .slint files), app-build
-  ui/        the shell's .slint screens
-examples/    an app built outside the workspace
-policy/      what the box supports, as data
-assets/      fonts, featured titles
-docs/        architecture, decision records, the app API (docs/apps)
-tools/       configure, flash, test and development scripts
-tests/       media expectations, hardware test plans
-```
-
-</details>
-
-## Contributing
-
-[Issues](https://github.com/RichardDorian/tvos/issues) and pull requests are
-welcome. Reports from real hardware are especially useful: say which board
-image, PC, GPU and TV or receiver you use, and what Settings > Diagnostics
-shows. Before a pull request, run `just test`, and `just smoke` if it changes
-what the box does. A change to a documented behaviour updates its decision
-record too.
+Building from source, the development images, the repository layout and how
+to send changes are in [CONTRIBUTING.md](CONTRIBUTING.md). Reports from real
+hardware are especially welcome: open an
+[issue](https://github.com/RichardDorian/tvos/issues).
 
 ## License
 
