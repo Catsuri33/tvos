@@ -3,7 +3,6 @@
 Matte, a minimal Linux OS for the TV: Buildroot image + a Rust userspace (no systemd, no udev, no PipeWire).
 Internal names follow the brand too: `matte-*` crates, `@matte`, `org.matte.*`, `/etc/matte` (decision 0047). The brand is in `docs/brand.md`.
 Apps are installed from the App Store (Catalogue); the base image stays minimal.
-~95k lines of Rust/Slint in 46 crates. Docs and ADRs are in English.
 
 ## Layout
 
@@ -11,7 +10,7 @@ Apps are installed from the App Store (Catalogue); the base image stays minimal.
 
 - `bin/` daemons + UI:
   - `init`: PID 1, starts the listed services.
-  - `shell`: UI, owns the display (16k lines, the biggest).
+  - `shell`: UI, owns the display and reads input.
   - `player`: thin wrapper over `lib/playback`.
   - `appd` / `appctl`: install and run OCI apps.
   - `audiod`, `btd` (BlueZ), `cecd`, `devd` (hotplug, USB), `netd` (links, DHCP, time, VPN), `storaged` (drives for apps).
@@ -20,20 +19,24 @@ Apps are installed from the App Store (Catalogue); the base image stays minimal.
   - IPC and APIs: `ipc` (internal messages and socket), `api` (varlink, ADR 0039), `sdk` (client for sandboxed apps).
   - App system: `app` (app SDK, Slint on the shell's screen), `app-build`, `app-manifest`, `app-trust` (cosign), `appstore`, `oci`, `sandbox` (crun).
   - Media: `playback` (Video Playback API), `av` (FFmpeg / VA-API / ALSA), `media` (clock, pacing, probing), `alsa`, `disc`, `live`, `picture`.
-  - Platform: `display` (KMS, EDID, mode policy), `input` (evdev), `http` (incl. HLS, timeshift), `storage`, `settings`, `policy`, `dbus`, `watch`, `wireguard`, `disk` (GPT/MBR edits), `release` (versions, update channels).
-- `apps/` first-party apps: `files`, `settings` (8k), `store` (4k), `discs`, `tv`, `iptv`.
+  - Graphics and input: `display` (KMS, EDID, mode policy), `gl` (GLES on EGL/GBM), `input` (evdev).
+  - Platform: `http`, `storage`, `settings`, `policy`, `dbus`, `watch`, `wireguard`, `disk` (GPT/MBR edits), `release` (versions, update channels).
+- `apps/` first-party apps: `files`, `settings`, `store`, `discs`, `tv`, `iptv`.
 - `ui/` shell Slint files.
 
 Elsewhere:
 
 - `api/*.varlink`: interface definitions.
 - `policy/`: what the box supports.
-- `external/`: Buildroot external tree. Boards: qemu, amd, intel, rpi3, rpi4, rpi5, plus `*-dev` variants.
+- `external/`: Buildroot external tree. Boards live in `external/board/`, their defconfigs (and `dev` fragments) in `external/configs/`.
+- `examples/`: sample apps (native and sandboxed OCI).
+- `matte-repo.toml`: the official app repository the App Store reads.
+- `assets/` (fonts, sounds, splash, demo media) and `brand/` (logos).
 - `tools/`: dev scripts, every one with `--help`.
 - `tests/`: app and hardware tests.
-- `docs/architecture.md`: the overview.
+- `docs/architecture.md`: the overview. `docs/apps/`: the app platform.
 - `docs/decisions/NNNN-*.md`: ADRs. List titles with `grep -m1 '^#' docs/decisions/*.md`, then read only the one you need.
-- `docs/restructure.md` and `docs/legacy-app-system.md` are long and historical: read them only when asked.
+- Historical docs (`docs/restructure.md`, `docs/legacy-app-system.md`): read them only when asked.
 
 ## Never read or search
 
@@ -59,28 +62,16 @@ tools/agent-run.sh cargo clippy -p matte-<crate>   # the same summary for any ot
 
 Before a PR: `just test`, plus `just smoke` if boot or services changed. A change to a documented behaviour updates its decision record too.
 
-## Big files (read by range only)
+## Git
 
-Over 1.1k lines:
+History stays linear: rebase, never merge. PRs are not squashed, so every commit lands on `main` as it is.
 
-- `lib/av/src/lib.rs` (2.2k)
-- `apps/store/src/main.rs` (1.7k)
-- `lib/playback/src/engine/pipeline.rs`
-- `lib/display/src/kms.rs`
-- `bin/shell/src/app/mod.rs`
-- `apps/settings/src/vpn.rs`
-- `bin/netd/src/vpn.rs`
-- `bin/shell/src/apps/sandbox.rs`
-- `lib/input/src/evdev.rs`
-- `bin/shell/src/app/{live_view,player}.rs`
-- `apps/tv/src/main.rs`
-- `lib/alsa/src/lib.rs`
-
-Locate symbols first: `grep -n 'fn \|struct \|enum \|impl ' FILE`, then read a range.
-Many other files are 700 to 1,000 lines: check `wc -l` before reading a whole file.
+- Each commit must be reviewable on its own: one coherent change, with a clear message, that builds and passes its tests.
+- If a change belongs in an existing commit on the branch (a fix, a follow-up, a forgotten file), edit that commit (`git commit --fixup <sha>` then `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash <base>`, or `--amend` for the last one) instead of adding a new one.
 
 ## Keeping context small
 
+- Check `wc -l` before reading a whole file. For a long one, locate symbols first (`grep -n 'fn \|struct \|enum \|impl ' FILE`), then read a range.
 - Search before reading: `rg -n PATTERN src/` (it honours `.ignore`), or `grep -rn PATTERN src/ --include='*.rs' --exclude-dir=target`.
 - Diffs: `git diff --stat` first, then the files that matter.
 - Pipe other noisy output (CI logs, scripts) through `tail -n 40` or `grep -E 'error|warning|FAILED|panicked'`.
