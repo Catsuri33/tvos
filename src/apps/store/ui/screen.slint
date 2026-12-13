@@ -5,7 +5,7 @@
 // with what each holds or why it failed, and adds or removes one.
 
 import { Theme, Icons } from "@matte/theme.slint";
-import { AppTile, Icon, Hint, ActivityIndicator, ProgressBar, SectionHeader } from "@matte/components.slint";
+import { AppTile, Icon, IconButton, Hint, ActivityIndicator, ProgressBar, SectionHeader } from "@matte/components.slint";
 
 export struct CardData {
     name: string,
@@ -15,9 +15,7 @@ export struct CardData {
     mono: string,
     picture: image,
     has-picture: bool,
-    // The "Repositories" card: an outlined tile.
-    special: bool,
-    // Under the summary: "Installed", "Update available", "Get"... tone 0
+    // Under the summary: "Installed", "Update available"... tone 0
     // neutral, 1 success, 2 warning, 3 accent.
     badge: string,
     badge-tone: int,
@@ -167,9 +165,11 @@ export component StoreScreen {
     // The grid
     in property <string> subtitle;
     in property <[CardData]> cards;
-    // -1: the search bar has the focus (`search-focused`).
+    // -1: the header has the focus, the search bar (`search-focused`) or
+    // the gear that opens the store's settings (`settings-focused`).
     in property <int> focused;
     in property <bool> search-focused;
+    in property <bool> settings-focused;
     // What the grid is narrowed to; empty: every app.
     in property <string> query;
     in property <string> empty-text;
@@ -242,13 +242,23 @@ export component StoreScreen {
             }
         }
 
+        // The store's settings (its repositories, the sign-ins), right of
+        // the search bar.
+        IconButton {
+            x: root.width - Theme.margin-x - self.width;
+            y: Theme.margin-y + 38px;
+            size: 72px;
+            icon: Icons.gear;
+            focused: root.active && root.settings-focused;
+        }
+
         // The search bar, across the apps of every repository: OK opens
         // the system keyboard, Up from the first row reaches it.
         bar := Rectangle {
             property <bool> f: root.active && root.search-focused;
             property <float> s: self.f ? 1.04 : 1.0;
             animate s { duration: Theme.focus-move; easing: Theme.ease; }
-            x: root.width - Theme.margin-x - self.width;
+            x: root.width - Theme.margin-x - 72px - 24px - self.width;
             y: Theme.margin-y + 38px;
             width: 640px;
             height: 72px;
@@ -377,15 +387,6 @@ export component StoreScreen {
                     focused: card.f;
                     grow-factor: 1.06;
                 }
-                if c.special && !card.f: Rectangle {
-                    x: 0;
-                    y: 0;
-                    width: root.tile-w;
-                    height: root.tile-h;
-                    border-radius: Theme.radius-tile;
-                    border-width: 2px;
-                    border-color: Theme.line;
-                }
                 if c.progress >= 0: Rectangle {
                     x: 20px;
                     y: root.tile-h - 28px;
@@ -436,7 +437,7 @@ export component StoreScreen {
             height: 36px;
             spacing: 40px;
             alignment: start;
-            Hint { key: "OK"; label: root.search-focused ? "Search" : "Open"; }
+            Hint { key: "OK"; label: root.search-focused ? "Search" : root.settings-focused ? "Settings" : "Open"; }
             Hint { icon: Icons.chevron-left; label: root.query != "" ? "Every app" : "Back"; }
         }
     }
@@ -728,9 +729,9 @@ export component StoreScreen {
             width: 1300px;
             spacing: 8px;
             Breadcrumb { text: "App Store"; }
-            Title { text: "Repositories"; }
+            Title { text: "Settings"; }
             Text {
-                text: "Only add ones you trust.";
+                text: "The repositories the store lists apps from, and your sign-ins. Only add repositories you trust.";
                 color: Theme.text-3;
                 font-family: Theme.ui-font;
                 font-size: 24px;

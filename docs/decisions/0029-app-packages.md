@@ -71,13 +71,14 @@ stays, with *Remove* only.
 **The App Store's screens.** A grid of cards like All apps: each app's
 tile (the repository's picture), name, summary and a word on where it
 stands (*Installed*, *Update available*, the progress while it
-downloads; nothing for an app not installed); the last card opens *Repositories*. An app's page has its tile
+downloads; nothing for an app not installed); a gear right of the search
+bar opens the store's *Settings*. An app's page has its tile
 large, its version, size, categories and repository, its buttons in a row,
 its description and two screenshots. An installed app's buttons are
 *Open*, *Update* when there is one, and a bin (*Uninstall*). A
 sandboxed app's page lists its permissions, each with what it allows. The
 warning that Matte doesn't review an app isn't shown for the apps of the
-repositories that come with Matte (`policy/store.toml`). *Repositories* lists each with what
+repositories that come with Matte (`policy/store.toml`). *Settings* lists the repositories, each with what
 it holds or why it fails, adds one with the system keyboard, and removes
 the ones the viewer added (OK twice).
 

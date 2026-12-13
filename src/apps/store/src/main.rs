@@ -100,7 +100,14 @@ enum Item {
     App(String, StoreApp),
     /// Installed from a repository that no longer lists it.
     Unlisted(String),
-    Repositories,
+}
+
+/// The grid's header, above the cards: what has the focus there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Head {
+    Search,
+    /// The gear: the store's settings (its repositories and sign-ins).
+    Settings,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,7 +116,8 @@ enum Screen {
     /// An app's page: its repository's location, its id.
     App(String, String),
     Unlisted(String),
-    Repositories,
+    /// The store's own settings: its repositories, the sign-ins.
+    Settings,
 }
 
 /// What the system keyboard is asked for.
@@ -252,8 +260,8 @@ struct Store {
     tiles: RefCell<HashMap<PictureKey, Option<CardData>>>,
     screen: Screen,
     focus: usize,
-    /// The search bar, above the grid, has the focus.
-    on_search: bool,
+    /// The search bar or the gear, above the grid, has the focus.
+    head: Option<Head>,
     /// What the grid is narrowed to (empty: every app).
     query: String,
     button: usize,
@@ -394,7 +402,7 @@ fn main() {
         tiles: RefCell::new(HashMap::new()),
         screen: Screen::Grid,
         focus: 0,
-        on_search: false,
+        head: None,
         query: String::new(),
         button: 0,
         row: 0,
@@ -925,7 +933,6 @@ impl Store {
             .collect();
         unlisted.sort();
         items.extend(unlisted.into_iter().cloned().map(Item::Unlisted));
-        items.push(Item::Repositories);
         items
     }
 
@@ -1103,9 +1110,12 @@ impl Store {
             self.confirm = false;
         }
         match self.screen.clone() {
-            Screen::Grid if self.on_search => match action {
-                Action::Ok => self.ask_search(),
-                Action::Down if !self.items().is_empty() => self.on_search = false,
+            Screen::Grid if self.head.is_some() => match action {
+                Action::Ok if self.head == Some(Head::Search) => self.ask_search(),
+                Action::Ok => self.open_settings(),
+                Action::Right => self.head = Some(Head::Settings),
+                Action::Left => self.head = Some(Head::Search),
+                Action::Down if !self.items().is_empty() => self.head = None,
                 Action::Back if !self.query.is_empty() => self.search(""),
                 Action::Back => self.app.close(),
                 _ => {}
@@ -1114,7 +1124,7 @@ impl Store {
                 let n = self.items().len();
                 let f = self.focus;
                 match action {
-                    Action::Up if f < COLS => self.on_search = true,
+                    Action::Up if f < COLS => self.head = Some(Head::Search),
                     Action::Back if !self.query.is_empty() => self.search(""),
                     Action::Left if f % COLS > 0 => self.focus -= 1,
                     Action::Right if f % COLS < COLS - 1 && f + 1 < n => self.focus += 1,
@@ -1128,7 +1138,7 @@ impl Store {
                     self.prefetch_focused();
                 }
             }
-            Screen::Repositories => {
+            Screen::Settings => {
                 // The repositories, the sign-ins, then Add a repository and
                 // Sign in.
                 let (r, a) = (self.repos.len(), self.accounts.len());
@@ -1140,7 +1150,11 @@ impl Store {
                     Action::Ok if self.row == r + a + 1 => self.ask_sign_in(Ask::Host),
                     Action::Ok if self.row >= r => self.sign_out(self.row - r),
                     Action::Ok => self.remove_repo(self.row),
-                    Action::Back => self.screen = Screen::Grid,
+                    Action::Back => {
+                        // Back on the gear it was opened with.
+                        self.screen = Screen::Grid;
+                        self.head = Some(Head::Settings);
+                    }
                     _ => {}
                 }
             }
@@ -1198,12 +1212,14 @@ impl Store {
                 self.screen = Screen::App(loc, a.id);
             }
             Item::Unlisted(id) => self.screen = Screen::Unlisted(id),
-            Item::Repositories => {
-                self.row = 0;
-                self.screen = Screen::Repositories;
-                self.read_accounts();
-            }
         }
+    }
+
+    /// The gear: the store's settings, on its first row.
+    fn open_settings(&mut self) {
+        self.row = 0;
+        self.screen = Screen::Settings;
+        self.read_accounts();
     }
 
     /// The sign-ins appd keeps, read again (on a thread: appd may be slow).
@@ -1350,7 +1366,7 @@ impl Store {
         self.query = query.split_whitespace().collect::<Vec<_>>().join(" ");
         log::info!("store: search {:?}", self.query);
         self.focus = 0;
-        self.on_search = self.items().is_empty();
+        self.head = self.items().is_empty().then_some(Head::Search);
         self.prefetch_focused();
     }
 
@@ -1386,7 +1402,7 @@ impl Store {
         log::info!("store: adding repository {location}");
         self.repos.push(Repository::new(&location, false));
         self.save_repos();
-        self.screen = Screen::Repositories;
+        self.screen = Screen::Settings;
         self.row = self.repos.len() - 1;
         let i = self.repos.len() - 1;
         if !matte_app::headless() {
@@ -1728,28 +1744,16 @@ impl Store {
                             .unwrap_or_default()
                     }
                 }
-                Item::Repositories => CardData {
-                    name: "Repositories".into(),
-                    summary: match self.repos.len() {
-                        1 => "1 repository · add another".to_string(),
-                        n => format!("{n} repositories · add another"),
-                    }
-                    .into(),
-                    color: rgb("#181715"),
-                    icon: icons.get_link(),
-                    special: true,
-                    progress: -1.0,
-                    ..Default::default()
-                },
             })
             .collect();
         update_model(&self.m_cards, cards.clone());
-        ui.set_focused(if self.on_search {
+        ui.set_focused(if self.head.is_some() {
             -1
         } else {
             self.focus as i32
         });
-        ui.set_search_focused(self.on_search);
+        ui.set_search_focused(self.head == Some(Head::Search));
+        ui.set_settings_focused(self.head == Some(Head::Settings));
         ui.set_query(self.query.as_str().into());
         let searching = !self.query.is_empty();
         let n_apps = items.iter().filter(|i| matches!(i, Item::App(..))).count();
@@ -1807,7 +1811,7 @@ impl Store {
                     r.error.clone().unwrap_or_default()
                 )
             } else {
-                "No repository lists an app yet. Add one in Repositories.".into()
+                "No repository lists an app yet. Add one in Settings, at the top right.".into()
             }
             .into(),
         );
@@ -1894,7 +1898,7 @@ impl Store {
         ui.set_screen(match self.screen {
             Screen::Grid => 0,
             Screen::App(..) | Screen::Unlisted(_) => 1,
-            Screen::Repositories => 2,
+            Screen::Settings => 2,
         });
         ui.set_button(self.button as i32);
 
@@ -2034,7 +2038,7 @@ impl Store {
                     0,
                 )
             }
-            Screen::Grid | Screen::Repositories => return,
+            Screen::Grid | Screen::Settings => return,
         };
         let mut progress = -1.0;
         // Under way with nothing to measure: the bar sweeps.

@@ -119,21 +119,23 @@ fn opens_updates_or_removes_an_installed_app() {
 
 #[test]
 fn adds_a_repository() {
-    // The last card opens Repositories.
-    let (p, _) = render("repositories", "right right ok");
+    // The gear, right of the search bar, opens the store's settings.
+    let (p, _) = render("gear", "up right");
+    assert_eq!(pixel(&p, GEAR.0, GEAR.1), WHITE, "gear focused");
+    let (p, _) = render("repositories", "up right ok");
     assert_eq!(
         pixel(&p, 96 + 650, 54 + 230 + 48),
         WHITE,
         "the first row focused"
     );
-    let (_, log) = render("add", "right right ok typed:DimMarr/tvos-jellyfin");
+    let (_, log) = render("add", "up right ok typed:DimMarr/tvos-jellyfin");
     assert!(
         log.contains("store: adding repository DimMarr/tvos-jellyfin"),
         "{log}"
     );
-    let (_, log) = render("add-bad", "right right ok typed:not-a-repository");
+    let (_, log) = render("add-bad", "up right ok typed:not-a-repository");
     assert!(!log.contains("store: adding repository"), "{log}");
-    let (_, log) = render("add-twice", "right right ok typed:RichardDorian/tvos");
+    let (_, log) = render("add-twice", "up right ok typed:RichardDorian/tvos");
     assert!(
         !log.contains("store: adding repository"),
         "already there: {log}"
@@ -141,7 +143,9 @@ fn adds_a_repository() {
 }
 
 /// Inside the search bar, top right, clear of its text.
-const SEARCH_BAR: (u32, u32) = (1920 - 96 - 40, 54 + 38 + 36);
+const SEARCH_BAR: (u32, u32) = (1920 - 96 - 72 - 24 - 40, 54 + 38 + 36);
+/// The middle of the gear, right of the search bar.
+const GEAR: (u32, u32) = (1920 - 96 - 36 + 20, 54 + 38 + 36);
 
 #[test]
 fn searches_every_repository() {

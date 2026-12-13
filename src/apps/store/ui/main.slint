@@ -18,6 +18,7 @@ export component StoreWindow inherits Window {
     in property <[CardData]> cards;
     in property <int> focused;
     in property <bool> search-focused;
+    in property <bool> settings-focused;
     in property <string> query;
     in property <string> empty-text;
     in property <bool> loading;
@@ -57,6 +58,7 @@ export component StoreWindow inherits Window {
         cards: root.cards;
         focused: root.focused;
         search-focused: root.search-focused;
+        settings-focused: root.settings-focused;
         query: root.query;
         empty-text: root.empty-text;
         loading: root.loading;
