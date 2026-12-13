@@ -27,12 +27,12 @@ test -x "$TARGET_DIR/usr/bin/matte-init"
 test -L "$TARGET_DIR/sbin/init"
 
 # What system this is, for matte-updated (decision 0054): the board, from
-# the kernel configuration the defconfig names, and the version, from CI
-# (MATTE_VERSION: a release tag, or X.Y.Z-nightly.YYYYMMDD) or else the
-# workspace's.
+# the kernel configuration the defconfig names, and the version, from
+# src/Cargo.toml (tools/version.sh; CI sets it to the release tag or
+# X.Y.Z-nightly.YYYYMMDD first).
 BOARD=$(sed -n 's|^BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE=".*/board/\([^/]*\)/linux.config"$|\1|p' "${BR2_CONFIG:?}")
 test -n "$BOARD"
-VERSION="${MATTE_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$BR2_EXTERNAL_MATTE_PATH/../src/Cargo.toml" | head -n1)}"
+VERSION=$("$BR2_EXTERNAL_MATTE_PATH/../tools/version.sh")
 test -n "$VERSION"
 mkdir -p "$TARGET_DIR/etc/matte"
 printf '%s\n' "$BOARD" > "$TARGET_DIR/etc/matte/board"

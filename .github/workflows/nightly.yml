@@ -45,7 +45,7 @@ jobs:
           if [ -n "$stable" ]; then
             next=$(echo "$stable" | awk -F. '{print $1"."$2+1".0"}')
           else
-            next=$(sed -n 's/^version = "\(.*\)"$/\1/p' src/Cargo.toml | head -n1)
+            next=$(tools/version.sh)
           fi
           echo "version=$next-nightly.$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
           if [ "$MANUAL" = true ] || [ -n "$(git log --since='25 hours ago' --format=%H -n1 origin/main)" ]; then

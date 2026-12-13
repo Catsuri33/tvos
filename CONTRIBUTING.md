@@ -68,7 +68,10 @@ temperature in a corner of the screen:
 ![Home with Show UI frame rate and Show system stats on, both in the top left corner](docs/system-stats.png)
 
 Pushing a tag builds every board's image and attaches it to a
-[release](.github/workflows/release.yml).
+[release](.github/workflows/release.yml). The tag is the version, semver
+(`0.3.0`, `0.3.0-beta.4`, `0.3.0-rc.1`): CI writes it into `src/Cargo.toml`
+with `tools/version.sh` before building, the one place the whole project
+reads it from. Nothing to bump by hand.
 
 ## Finding your way
 

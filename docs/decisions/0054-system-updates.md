@@ -141,9 +141,13 @@ nightlies are numbered as the next release (`0.3.0-nightly.*` after
 moving tags (`latest`, `beta`, `nightly`) are for people; boxes compute
 the version. A version whose trial failed is not offered again.
 
-The version and board are in the image: `/etc/matte/version` (CI's
-`MATTE_VERSION`, else the workspace's) and `/etc/matte/board`, both
-written by `post-build.sh`.
+The version and board are in the image: `/etc/matte/version` and
+`/etc/matte/board`, both written by `post-build.sh`. The version has one
+source, `[workspace.package]` in `src/Cargo.toml`, read and written by
+`tools/version.sh`: CI sets it to the tag (or the nightly's number), semver
+checked, before it builds, so the crates (`CARGO_PKG_VERSION`), the matte
+package and the image all say the same version. The change is not
+committed.
 
 ## matte-updated
 

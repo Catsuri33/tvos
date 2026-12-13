@@ -196,6 +196,14 @@ jobs:
           key: ccache-${{ matrix.board }}-${{ github.run_id }}
           restore-keys: ccache-${{ matrix.board }}-
 
+      # The one place the version is (tools/version.sh): the crates, the
+      # matte package and /etc/matte/version all read it from there.
+      - name: Set the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: tools/version.sh "$VERSION"
+
       - name: Configure
         run: |
           mkdir -p "$BR2_CCACHE_DIR"
@@ -203,8 +211,6 @@ jobs:
             --out output/${{ matrix.board }} ${{ matrix.board }}${{ inputs.dev && '-dev' || '' }}
 
       - name: Build
-        env:
-          MATTE_VERSION: ${{ inputs.version }}
         run: make -C output/${{ matrix.board }}
 
       - name: Compiler cache statistics

@@ -52,6 +52,8 @@ members = [
 ]
 
 [workspace.package]
+# The system's version, the only place it is set (tools/version.sh): CI
+# replaces it with the release's before building.
 version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-or-later"

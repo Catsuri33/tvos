@@ -10,7 +10,9 @@
 #
 ################################################################################
 
-MATTE_VERSION = 0.2.0
+# The system's version, from src/Cargo.toml (tools/version.sh): CI sets it
+# to the release's before building.
+MATTE_VERSION := $(shell $(BR2_EXTERNAL_MATTE_PATH)/../tools/version.sh)
 MATTE_SITE = $(BR2_EXTERNAL_MATTE_PATH)/..
 MATTE_SITE_METHOD = local
 MATTE_LICENSE = GPL-3.0+
