@@ -65,7 +65,8 @@ of this repository.
   installed at once, the focused card's next, then the others one at a
   time. They are kept in `releases.json`, so a page opens on its release
   at once; one older than an hour is looked up again behind it, and kept
-  if that fails.
+  if that fails. Install is offered before the release is known: pressed
+  then, it waits for the lookup and asks for what it finds.
 - Search runs across every repository at once, over what their indexes
   already hold (no request): an app's name, summary, description,
   categories, id and repository. Every word typed must be found; apps

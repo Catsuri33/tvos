@@ -74,13 +74,23 @@ fn lists_the_official_repositorys_apps() {
 
 #[test]
 fn installs_the_latest_release() {
-    // No release known yet: the page looks for it, and offers nothing.
-    let (_, log) = render("looking", "ok ok");
+    // No release known yet: the page looks for it, and offers Install
+    // all the same; pressed, it waits for the release, then asks for it.
+    let (p, log) = render("looking", "ok");
     assert!(
         log.contains("store: looking up dev.dimmarr.jellyfin"),
         "{log}"
     );
-    assert!(!log.contains("store: Install"), "{log}");
+    assert_eq!(pixel(&p, BUTTON_1.0, BUTTON_1.1), WHITE, "Install focused");
+    let asked = |log: &str| log.lines().any(|l| l.ends_with("store: Install dev.dimmarr.jellyfin"));
+    let (_, log) = render("waiting", "ok ok");
+    assert!(
+        log.contains("store: Install dev.dimmarr.jellyfin once its latest release is known"),
+        "{log}"
+    );
+    assert!(!asked(&log), "{log}");
+    let (_, log) = render("found", "ok ok release:dev.dimmarr.jellyfin@0.1.0");
+    assert!(asked(&log), "asked for once found: {log}");
 
     let (p, _) = render("page", "release:dev.dimmarr.jellyfin@0.1.0 ok");
     assert_eq!(pixel(&p, BUTTON_1.0, BUTTON_1.1), WHITE, "Install focused");

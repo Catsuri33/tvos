@@ -225,6 +225,9 @@ struct Job {
     number: Option<i64>,
     /// Converting: the download is done, the end not known.
     converting: bool,
+    /// Install pressed before its latest release was known: it is being
+    /// looked up, and asked for once found.
+    waiting: bool,
     /// The repository it comes from (for `installed.json`) and its name.
     location: Option<String>,
     name: String,
@@ -695,6 +698,25 @@ impl Store {
         self.prefetch_next();
     }
 
+    /// A lookup ended: the install waiting for it goes on, or says why it
+    /// can't.
+    fn release_known(&mut self, key: &(String, String)) {
+        let Some(job) = self
+            .job
+            .clone()
+            .filter(|j| j.waiting && j.id == key.1 && j.location.as_ref() == Some(&key.0))
+        else {
+            return;
+        };
+        match self.releases.get(key).cloned() {
+            Some(Lookup::Found(r)) => {
+                self.ask_system(job.what, job.id, job.location, job.name, Some(r));
+            }
+            Some(Lookup::Failed(e)) => self.done(&key.1, Err(e)),
+            _ => {}
+        }
+    }
+
     /// The next release to look up ahead of the viewer, once the last one
     /// is done: one at a time, so the system isn't asked for every app at
     /// once.
@@ -856,6 +878,7 @@ impl Store {
                         s.releases.insert(key.clone(), Lookup::Failed(e));
                     }
                 }
+                s.release_known(&key);
                 if s.prefetching.as_ref() == Some(&key) {
                     s.prefetching = None;
                     s.prefetch_next();
@@ -986,8 +1009,8 @@ impl Store {
                     {
                         vec![]
                     }
-                    None if release.is_some() => vec![Do::Install],
-                    None => vec![],
+                    // Its release not known yet: Install looks it up first.
+                    None => vec![Do::Install],
                 }
             }
             Screen::Unlisted(id) if self.installed(id).is_some() => vec![Do::Open, Do::Uninstall],
@@ -1077,7 +1100,9 @@ impl Store {
                     reference: format!("ghcr.io/o/{id}@sha256:{}", "0".repeat(64)),
                     permissions: vec!["network".into()],
                 };
-                self.releases.insert((loc, id), Lookup::Found(found));
+                let key = (loc, id);
+                self.releases.insert(key.clone(), Lookup::Found(found));
+                self.release_known(&key);
             }
             "busy" => {
                 let (id, pct) = at(arg);
@@ -1088,6 +1113,7 @@ impl Store {
                     total: 100,
                     number: None,
                     converting: false,
+                    waiting: false,
                     location: None,
                     name: id,
                 });
@@ -1466,11 +1492,44 @@ impl Store {
             }
             _ => {}
         }
-        let reference = match (what, release) {
-            (Do::Remove, _) => None,
-            (_, Some(r)) => Some(r),
-            (_, None) => return,
+        let reference = match (what, release, &location) {
+            (Do::Remove, _, _) => None,
+            (_, Some(r), _) => Some(r),
+            (_, None, Some(loc)) => {
+                // Looked up first, then asked for (`release_known`).
+                let Some(a) = self.store_app(loc, &id) else {
+                    return;
+                };
+                log::info!("store: {what:?} {id} once its latest release is known");
+                self.job = Some(Job {
+                    id: id.clone(),
+                    what,
+                    done: 0,
+                    total: 0,
+                    number: None,
+                    converting: false,
+                    waiting: true,
+                    location: location.clone(),
+                    name,
+                });
+                self.look_up(loc, &a);
+                return;
+            }
+            (_, None, None) => return,
         };
+        self.ask_system(what, id, location, name, reference);
+    }
+
+    /// Have the system install `reference` (or uninstall `id` without
+    /// one), and follow it as this store's job.
+    fn ask_system(
+        &mut self,
+        what: Do,
+        id: String,
+        location: Option<String>,
+        name: String,
+        reference: Option<Found>,
+    ) {
         self.job = Some(Job {
             id: id.clone(),
             what,
@@ -1478,6 +1537,7 @@ impl Store {
             total: reference.as_ref().map_or(0, |r| r.size),
             number: None,
             converting: false,
+            waiting: false,
             location: location.clone(),
             name: name.clone(),
         });
@@ -1537,6 +1597,7 @@ impl Store {
                 total: 0,
                 number: Some(j.job),
                 converting: false,
+                waiting: false,
                 location,
                 name: j.name.clone().unwrap_or_else(|| id.clone()),
             });
@@ -2048,6 +2109,7 @@ impl Store {
                 busy = j.what == Do::Remove || j.converting || j.number.is_none();
                 status = match j.what {
                     Do::Remove => "Removing…".into(),
+                    _ if j.waiting => "Looking for its latest release…".into(),
                     _ if j.converting => "Installing…".into(),
                     _ if j.number.is_none() => "Asking the system…".into(),
                     _ => format!("Downloading  ·  {} of {}", size(j.done), size(j.total)),
