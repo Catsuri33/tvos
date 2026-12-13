@@ -49,7 +49,7 @@ then empty.
 |---|---|---|
 | `id` | required | Unique in this repository; lowercase letters, digits, dots and dashes, reverse domain style (as in [`app.toml`](manifest.md)). The package's `app.toml` must have the same. |
 | `oci` | required | Format 2: the OCI repository of a sandboxed app, `ghcr.io/owner/app` (no tag). The store has the system install what its `latest` tag points to, by digest ([Publishing a sandboxed app](oci-publishing.md)). |
-| `source` | | `github:owner/repo`, a package ([Releasing an app](package.md)): no longer installed, the entry is left out with why. |
+| `source` | | `github:owner/repo`, a package ([Releasing an app](package.md)): no longer installed: the app is listed, its page says why it can't be installed. |
 | `keys` | with `oci` | Its cosign public keys: `[{ id = "2026-12", pem = """…""" }]`, `revoked = true` on one that may no longer sign. appd checks every install and launch with them ([decision 0036](../decisions/0036-app-signatures.md)). |
 | `name` | required | On the tile and in the store. |
 | `summary` | required | One line, on the tile. |
@@ -83,7 +83,8 @@ repository is [`matte-repo.toml`](../../matte-repo.toml) in this repository.
 - The header is wrong or the file can't be read: the whole repository
   fails, listed in the store's settings with why.
 - An `[[apps]]` entry is wrong (bad id, missing key, unknown category, an
-  `id` a system app has): that entry is skipped, with why; the rest loads.
+  `id` a system app has): that entry can't be installed; the rest loads.
+  With a valid id of its own it is still listed, its page saying why.
 - The same `id` twice in one file: the second is skipped.
 - The same `id` in two repositories: both are listed, with their
   repository; an installed app keeps the repository it came from.

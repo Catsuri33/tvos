@@ -685,7 +685,7 @@ impl Store {
             if let Some(icon) = &a.icon {
                 self.want_picture(icon, GRID_TILE);
             }
-            if self.fresh(location, &a.id) {
+            if self.fresh(location, &a.id) || matches!(a.source, Source::Unavailable(_)) {
                 continue;
             }
             if self.installed(&a.id).is_some() && self.from(&a.id, location) {
@@ -843,6 +843,9 @@ impl Store {
 
     /// Look for app `a`'s latest release.
     fn look_up(&mut self, location: &str, a: &StoreApp) {
+        if matches!(a.source, Source::Unavailable(_)) {
+            return; // nothing to look up: it can't be installed
+        }
         let key = (location.to_string(), a.id.clone());
         if !self.looking.insert(key.clone()) {
             return;
@@ -859,6 +862,7 @@ impl Store {
         spawn("lookup", move || {
             let r = match &a.source {
                 Source::Oci(oci) => oci_latest(oci, &a.id),
+                Source::Unavailable(why) => Err(why.clone()),
             };
             match &r {
                 Ok(r) => log::info!("store: {}: latest release {}", a.id, r.version),
@@ -1009,6 +1013,8 @@ impl Store {
                     {
                         vec![]
                     }
+                    // Its page says why instead.
+                    None if matches!(a.source, Source::Unavailable(_)) => vec![],
                     // Its release not known yet: Install looks it up first.
                     None => vec![Do::Install],
                 }
@@ -2029,6 +2035,12 @@ impl Store {
                         format!("Version {} is installed and up to date", i.version),
                         1,
                     ),
+                    (None, _) if matches!(a.source, Source::Unavailable(_)) => {
+                        let Source::Unavailable(why) = &a.source else {
+                            unreachable!()
+                        };
+                        (format!("Can't be installed. {why}"), 2)
+                    }
                     (None, _)
                         if a.min_os
                             .as_deref()
@@ -2058,6 +2070,7 @@ impl Store {
                              and runs in its own sandbox: it reaches only what its permissions below allow.",
                             a.source.maker()
                         ),
+                        Source::Unavailable(_) => String::new(),
                     };
                 }
                 shots = a

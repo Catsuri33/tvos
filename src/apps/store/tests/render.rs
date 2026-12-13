@@ -98,6 +98,16 @@ fn installs_the_latest_release() {
     assert!(log.contains("store: Install dev.dimmarr.jellyfin"), "{log}");
 }
 
+/// Encore is still an old package: listed all the same, its page says
+/// why instead of offering Install, and nothing is looked up.
+#[test]
+fn shows_an_app_that_cant_be_installed() {
+    let (p, log) = render("unavailable", "right ok ok");
+    assert!(!log.contains("looking up dev.ghadisaab.encore"), "{log}");
+    assert!(!log.contains("store: Install"), "{log}");
+    assert_ne!(pixel(&p, BUTTON_1.0, BUTTON_1.1), WHITE, "no Install");
+}
+
 #[test]
 fn opens_updates_or_removes_an_installed_app() {
     // Installed: Open first, focused, so OK opens it.

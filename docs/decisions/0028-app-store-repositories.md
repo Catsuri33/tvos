@@ -56,8 +56,9 @@ of this repository.
   never move to another.
 - An `id` that a system app has is dropped, as `apps.toml` already refuses
   it.
-- A bad `[[apps]]` entry is skipped with its reason, not fatal: the rest of
-  the repository loads. A file that can't be read or has a bad header
+- A bad `[[apps]]` entry can't be installed, not fatal: the rest of the
+  repository loads. With an id of its own it is still listed, with what
+  of it reads; its page says why instead of offering Install. A file that can't be read or has a bad header
   fails the whole repository, listed in the store's settings with why.
 - The `id` in the index must be the `app.toml`'s in the package; the
   installer checks it.

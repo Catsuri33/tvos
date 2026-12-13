@@ -89,7 +89,8 @@ pub struct Index {
     pub description: String,
     pub homepage: Option<String>,
     pub apps: Vec<StoreApp>,
-    /// Entries left out, each with why.
+    /// Entries that can't be installed, each with why. Those with an id
+    /// of their own are in `apps` all the same (`Source::Unavailable`).
     pub skipped: Vec<String>,
 }
 
@@ -100,6 +101,9 @@ pub struct Index {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
     Oci(String),
+    /// An entry that can't be installed, kept so that the store still
+    /// shows it: why, as its page says instead of Install.
+    Unavailable(String),
 }
 
 impl Source {
@@ -107,6 +111,7 @@ impl Source {
     pub fn maker(&self) -> &str {
         match self {
             Source::Oci(r) => r.split('/').nth(1).unwrap_or(r),
+            Source::Unavailable(_) => "",
         }
     }
 
@@ -114,6 +119,7 @@ impl Source {
     pub fn place(&self) -> String {
         match self {
             Source::Oci(r) => r.clone(),
+            Source::Unavailable(_) => String::new(),
         }
     }
 }
@@ -221,6 +227,7 @@ pub fn parse(url: &str, text: &str, system: &HashSet<String>) -> Result<Index, S
             .map(String::from)
             .unwrap_or_else(|| format!("entry {}", n + 1));
         let r = value
+            .clone()
             .try_into::<RawApp>()
             .map_err(|e| e.message().to_string())
             .and_then(|a| app(url, a, format.unwrap_or(1)));
@@ -232,7 +239,14 @@ pub fn parse(url: &str, text: &str, system: &HashSet<String>) -> Result<Index, S
                 skipped.push(format!("{label}: a system app has this id"))
             }
             Ok(a) => apps.push(a),
-            Err(e) => skipped.push(format!("{label}: {e}")),
+            Err(e) => {
+                if let Some(a) = unavailable(url, &value, &e)
+                    .filter(|a| !apps.iter().any(|o| o.id == a.id) && !system.contains(&a.id))
+                {
+                    apps.push(a);
+                }
+                skipped.push(format!("{label}: {e}"));
+            }
         }
     }
     Ok(Index {
@@ -350,6 +364,68 @@ fn app(url: &str, a: RawApp, format: i64) -> Result<StoreApp, String> {
         categories: a.categories,
         prerelease,
         min_os: a.min_os,
+    })
+}
+
+/// An entry that can't be installed (`why`), as the store shows it all
+/// the same: what of it reads, defaults for the rest. None without an id.
+fn unavailable(url: &str, value: &toml::Value, why: &str) -> Option<StoreApp> {
+    let text = |k: &str| value.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
+    let id = text("id");
+    if !app_id(id) {
+        return None;
+    }
+    let name = match text("name") {
+        "" => id,
+        n => n,
+    };
+    let color = match text("color") {
+        c if c.len() == 7
+            && c.starts_with('#')
+            && c[1..].chars().all(|c| c.is_ascii_hexdigit()) =>
+        {
+            c
+        }
+        _ => "#2D2A27",
+    };
+    let strings = |k: &str| -> Vec<String> {
+        value
+            .get(k)
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect()
+    };
+    let why = if value.get("source").is_some() && value.get("oci").is_none() {
+        "Its maker still publishes it as an old package: Matte now installs only signed, sandboxed apps.".to_string()
+    } else {
+        format!("Its repository lists it wrong ({why}).")
+    };
+    Some(StoreApp {
+        id: id.into(),
+        source: Source::Unavailable(why),
+        name: name.into(),
+        summary: text("summary").into(),
+        description: text("description").into(),
+        color: color.into(),
+        mono: match text("mono") {
+            "" => name.chars().take(2).collect(),
+            m => m.into(),
+        },
+        icon: Some(text("icon"))
+            .filter(|i| !i.is_empty())
+            .and_then(|i| resolve(url, i).ok()),
+        screenshots: strings("screenshots")
+            .iter()
+            .filter_map(|p| resolve(url, p).ok())
+            .collect(),
+        categories: strings("categories")
+            .into_iter()
+            .filter(|c| CATEGORIES.contains(&c.as_str()))
+            .collect(),
+        prerelease: false,
+        min_os: None,
     })
 }
 
@@ -524,13 +600,20 @@ min_os = "0.4"
             entry("ghkeys", &format!("source = \"github:o/r\"\n{key}")),
         );
         let i = parse(URL, &text, &system()).unwrap();
-        assert_eq!(
-            i.apps
-                .iter()
-                .map(|a| (a.id.as_str(), a.source.clone()))
-                .collect::<Vec<_>>(),
-            [("oci", Source::Oci("ghcr.io/o/app".into()))]
-        );
+        let installable: Vec<_> = i
+            .apps
+            .iter()
+            .filter(|a| matches!(a.source, Source::Oci(_)))
+            .map(|a| (a.id.as_str(), a.source.clone()))
+            .collect();
+        assert_eq!(installable, [("oci", Source::Oci("ghcr.io/o/app".into()))]);
+        // The others are shown all the same, with why they can't be.
+        let why = |id: &str| match &i.apps.iter().find(|a| a.id == id).unwrap().source {
+            Source::Unavailable(w) => w.clone(),
+            s => panic!("{id}: {s:?}"),
+        };
+        assert!(why("gh").contains("old package"));
+        assert!(why("nokeys").contains("signing keys"));
         assert_eq!(i.skipped.len(), 5, "{:?}", i.skipped);
         assert!(i.skipped.iter().any(|s| s.contains("packages")));
         // Format 1 has no oci.
@@ -578,9 +661,21 @@ min_os = "0.4"
         );
         let i = parse(URL, &text, &system()).unwrap();
         assert_eq!(
-            i.apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            i.apps
+                .iter()
+                .filter(|a| matches!(a.source, Source::Oci(_)))
+                .map(|a| a.id.as_str())
+                .collect::<Vec<_>>(),
             ["good"]
         );
+        // Shown, but not installable: those with an id of their own; not
+        // the second "good", the system app's id or a bad id.
+        assert_eq!(
+            i.apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["good", "cat", "pic", "typo", "src"]
+        );
+        let pic = i.apps.iter().find(|a| a.id == "pic").unwrap();
+        assert_eq!(pic.icon, None, "its bad picture left out");
         assert_eq!(i.skipped.len(), 7, "{:?}", i.skipped);
         assert!(i.skipped[1].contains("system app"));
 

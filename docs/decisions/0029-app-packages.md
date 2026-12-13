@@ -3,7 +3,7 @@
 **Superseded** for installing by [decision 0060](0060-installing-apps.md):
 the system installs apps, signed OCI artifacts only; the App Store no
 longer downloads or unpacks packages, and a repository entry with
-`source = "github:…"` is left out.
+`source = "github:…"` is listed, its page saying it can't be installed.
 
 **Decision.** This is the package half of [decision 0028](0028-app-store-repositories.md):
 what an app's release publishes, and how the App Store (`matte.store`,
