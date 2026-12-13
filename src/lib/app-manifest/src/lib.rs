@@ -94,6 +94,10 @@ pub enum Permission {
     SharedMediaWrite,
     #[serde(rename = "network")]
     Network,
+    /// Ask the system to install, update and uninstall apps (decision
+    /// 0060): an app store. The `apps` socket.
+    #[serde(rename = "apps.install")]
+    InstallApps,
 }
 
 impl Permission {
@@ -105,6 +109,7 @@ impl Permission {
             Permission::SharedMediaRead => "storage.shared.media:ro",
             Permission::SharedMediaWrite => "storage.shared.media:rw",
             Permission::Network => "network",
+            Permission::InstallApps => "apps.install",
         }
     }
 
@@ -130,6 +135,9 @@ pub enum Api {
     Player,
     Content,
     Notify,
+    /// `org.matte.apps.v1`, with the `apps.install` permission (decision
+    /// 0060). Served by appd itself.
+    Apps,
 }
 
 impl Api {
@@ -141,12 +149,13 @@ impl Api {
             Api::Player => "player",
             Api::Content => "content",
             Api::Notify => "notify",
+            Api::Apps => "apps",
         }
     }
 
-    /// Served by the shell (the rest by their own service).
+    /// Served by the shell (the rest by their own service, or appd).
     pub fn shells(self) -> bool {
-        !matches!(self, Api::Storage)
+        !matches!(self, Api::Storage | Api::Apps)
     }
 }
 
@@ -180,7 +189,8 @@ impl Manifest {
 
     /// The API sockets the app gets: `ui` and `lifecycle` always, `storage`
     /// with a shared-storage permission, `player`, `content` and `notify`
-    /// when `min_api` names them (decision 0040).
+    /// when `min_api` names them (decision 0040), `apps` with
+    /// `apps.install` (decision 0060).
     pub fn apis(&self) -> Vec<Api> {
         let mut v = vec![Api::Ui, Api::Lifecycle];
         if self.media_access() != Access::None {
@@ -190,6 +200,9 @@ impl Manifest {
             if self.min_api.contains_key(a.name()) {
                 v.push(a);
             }
+        }
+        if self.has(Permission::InstallApps) {
+            v.push(Api::Apps);
         }
         v
     }

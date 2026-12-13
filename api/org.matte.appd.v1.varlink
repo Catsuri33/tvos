@@ -28,10 +28,12 @@ type Inspected (
 # payload.
 method Inspect(reference: string) -> (app: Inspected)
 
-# Install or update from an OCI reference. With "more", progress replies
-# (downloaded bytes) come first.
+# Install or update from an OCI reference, for the system (matte-appctl):
+# queued like an app's (decision 0060), this call follows it. With "more",
+# progress replies (downloaded bytes) come first.
 method Install(reference: string) -> (app: ?App, downloaded: ?int, total: ?int)
 
+# Any sandboxed app (Settings, Home), stopped first if it runs.
 method Uninstall(id: string) -> ()
 method ClearData(id: string) -> ()
 method Rollback(id: string) -> (version: string)
@@ -53,6 +55,29 @@ method Exits() -> (id: string, code: ?int, signal: ?int, oom: bool)
 # With "more": the id of each app installed, updated, rolled back or
 # uninstalled (the shell reads its apps again).
 method Changes() -> (id: string)
+
+# An install of any caller (decision 0060), for Home: the app's tile shows
+# its progress. color, mono and banner (a PNG file appd wrote) come with
+# the manifest.
+type Job (
+  job: int,
+  installer: string,
+  reference: string,
+  id: ?string,
+  name: ?string,
+  version: ?string,
+  color: ?string,
+  mono: ?string,
+  banner: ?string,
+  state: (queued, downloading, installing, done, failed),
+  downloaded: int,
+  total: int,
+  error: ?string
+)
+
+# Every install queued, under way or ended in the last hour. With "more":
+# all of them first, then each one again when it changes.
+method Jobs() -> (jobs: []Job)
 
 # The keys of a repository changed (the App Store refreshed it).
 method SetRepositoryKeys(repository: string, text: string) -> ()

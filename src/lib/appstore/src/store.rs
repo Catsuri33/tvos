@@ -224,6 +224,7 @@ impl Store {
                 let rec = self.db.apps.entry(id.clone()).or_insert_with(|| AppRecord {
                     source: String::new(),
                     repository: None,
+                    installed_by: None,
                     versions: Default::default(),
                     current: cur.clone(),
                     previous: None,
@@ -294,10 +295,13 @@ impl Store {
         Ok(())
     }
 
-    /// Install or update from `src`, checked with `keys` (the repository's
-    /// keys for an id). `progress` gets (downloaded, total).
+    /// Install or update from `src` for `installer` (the app that asked),
+    /// checked with `keys` (the repository's keys for an id). An app
+    /// another installer installed is refused (decision 0060). `progress`
+    /// gets (downloaded, total).
     pub fn install(
         &mut self,
+        installer: &str,
         src: &mut dyn Source,
         keys: &dyn Fn(&str) -> Result<Vec<PublicKey>, trust::Error>,
         converter: &dyn Converter,
@@ -314,6 +318,11 @@ impl Store {
                 "{id} is built for {:?}, not this box",
                 m.arch
             )));
+        }
+        if let Some(rec) = self.db.apps.get(&id) {
+            if rec.installer() != installer {
+                return Err(Error::Owner(id, rec.installer().to_string()));
+            }
         }
         let from = self.db.apps.get(&id).map(|a| a.current.clone());
         if let (Some(f), Some(rec)) = (&from, self.db.apps.get(&id)) {
@@ -376,12 +385,14 @@ impl Store {
         let rec = self.db.apps.entry(id.clone()).or_insert_with(|| AppRecord {
             source: String::new(),
             repository: None,
+            installed_by: None,
             versions: Default::default(),
             current: m.version.clone(),
             previous: None,
             unproven: false,
         });
         rec.source = src.describe();
+        rec.installed_by = Some(installer.to_string());
         rec.versions.insert(
             m.version.clone(),
             VersionRecord {

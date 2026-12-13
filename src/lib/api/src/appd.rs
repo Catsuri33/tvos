@@ -24,6 +24,7 @@ pub const SET_CREDENTIAL: &str = "org.matte.appd.v1.SetCredential";
 pub const REMOVE_CREDENTIAL: &str = "org.matte.appd.v1.RemoveCredential";
 pub const CREDENTIALS: &str = "org.matte.appd.v1.Credentials";
 pub const AUTHORIZATION: &str = "org.matte.appd.v1.Authorization";
+pub const JOBS: &str = "org.matte.appd.v1.Jobs";
 
 pub const ERROR_NO_SUCH_APP: &str = "org.matte.appd.v1.NoSuchApp";
 pub const ERROR_NOT_VERIFIED: &str = "org.matte.appd.v1.NotVerified";
@@ -187,6 +188,38 @@ impl std::fmt::Debug for AuthorizationReply {
             if self.header.is_some() { "***" } else { "none" }
         )
     }
+}
+
+/// An install of any caller, for Home (decision 0060).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Job {
+    pub job: i64,
+    pub installer: String,
+    pub reference: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mono: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<String>,
+    pub state: crate::apps::State,
+    pub downloaded: i64,
+    pub total: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobsReply {
+    pub jobs: Vec<Job>,
 }
 
 /// One call to appd on [`crate::APPD_SOCKET`], on its own connection (the

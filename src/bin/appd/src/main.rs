@@ -1,14 +1,18 @@
 //! `matte-appd`: installs, checks and runs sandboxed OCI apps (decisions
-//! 0035 to 0039). A service of `services.toml`, root.
+//! 0035 to 0039), for any app store that asks (decision 0060). A service of
+//! `services.toml`, root.
 //!
 //! ```text
 //! matte-appd [--root /data/appd] [--run /run/appd] [--socket /run/matte/appd.varlink]
 //!           [--service-dir /run/matte] [--crun /usr/bin/crun] [--mkfs /usr/bin/mkfs.erofs]
 //!           [--system-apps /usr/share/matte/apps] [--unprivileged]
+//!           [--insecure <host>]...     (plain HTTP to that registry: tests only)
 //! matte-appd --unpack <mkfs.erofs>        (the unpack worker, started by appd)
 //! ```
 
+mod apps_api;
 mod credentials;
+mod jobs;
 mod keys;
 mod runner;
 mod server;
@@ -27,6 +31,7 @@ struct Args {
     mkfs: PathBuf,
     system_apps: PathBuf,
     unprivileged: bool,
+    insecure: Vec<String>,
 }
 
 fn args() -> Args {
@@ -39,6 +44,7 @@ fn args() -> Args {
         mkfs: "/usr/bin/mkfs.erofs".into(),
         system_apps: "/usr/share/matte/apps".into(),
         unprivileged: false,
+        insecure: Vec::new(),
     };
     let v: Vec<String> = std::env::args().skip(1).collect();
     let mut it = v.iter();
@@ -53,6 +59,7 @@ fn args() -> Args {
             "--mkfs" => a.mkfs = val(),
             "--system-apps" => a.system_apps = val(),
             "--unprivileged" => a.unprivileged = true,
+            "--insecure" => a.insecure.push(val().to_string_lossy().into_owned()),
             other => {
                 eprintln!("matte-appd: unknown argument {other}");
                 std::process::exit(2);
@@ -161,7 +168,18 @@ fn main() {
         system_apps: system,
         service_dir: a.service_dir.clone(),
         as_root,
+        jobs: jobs::Jobs::load(&a.root.join("jobs.json"), &a.run.join("jobs")),
+        app_listeners: Mutex::new(Default::default()),
+        insecure: a.insecure.clone(),
     });
+    {
+        let appd = appd.clone();
+        std::thread::Builder::new()
+            .name("jobs".into())
+            .spawn(move || appd.run_jobs())
+            .expect("spawn");
+    }
+    appd.serve_system_apps(&a.run);
     if let Some(dir) = a.socket.parent() {
         let _ = std::fs::create_dir_all(dir);
     }

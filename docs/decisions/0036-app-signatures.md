@@ -40,7 +40,9 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...
   every bad entry (decision 0028).
 - A box reads the keys from the repository the app was installed from and
   keeps a copy (`/data/appd/keys.json`) so launches don't need the network.
-  The copy follows the repository on every refresh.
+  The copy follows the repository on every refresh. Each app store hands
+  over its own repositories, and its apps are checked with those only
+  (decision 0060).
 - **Format 1 repositories** still load, with their apps installable through
   the old path only until phase 6.
 

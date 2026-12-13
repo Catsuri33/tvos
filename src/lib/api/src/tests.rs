@@ -47,6 +47,7 @@ fn every_idl_names_its_interface_and_parses() {
         (idl::UI, ui::INTERFACE),
         (idl::STORAGE, storage::INTERFACE),
         (idl::APPD, appd::INTERFACE),
+        (idl::APPS, apps::INTERFACE),
         (idl::SERVICE, service::INTERFACE),
         (idl::PLAYER, player::INTERFACE),
         (idl::CONTENT, content::INTERFACE),
@@ -456,6 +457,68 @@ fn service_matches_its_idl() {
 }
 
 #[test]
+fn apps_matches_its_idl() {
+    use apps::*;
+    let i = idl::parse(idl::APPS);
+    let app = App {
+        id: "a".into(),
+        name: "A".into(),
+        version: "1.0.0".into(),
+        mine: true,
+    };
+    assert_eq!(keys(&app), set(i.type_fields("App").unwrap()));
+    let job = Job {
+        job: 1,
+        reference: "r".into(),
+        id: Some("a".into()),
+        name: Some("A".into()),
+        version: Some("1.0.0".into()),
+        state: State::Failed,
+        downloaded: 1,
+        total: 2,
+        error: Some("e".into()),
+    };
+    assert_eq!(keys(&job), set(i.type_fields("Job").unwrap()));
+    let r = Reference {
+        reference: "r".into(),
+    };
+    let id = Id { id: "a".into() };
+    check_method(
+        &i,
+        INSPECT,
+        &r,
+        &InspectReply {
+            manifest: "m".into(),
+            digest: "d".into(),
+            payload_size: 1,
+        },
+    );
+    check_method(&i, INSTALL, &r, &InstallReply { job: 1 });
+    check_method(&i, UNINSTALL, &id, &Empty {});
+    check_method(&i, LIST, &Empty {}, &ListReply { apps: vec![app] });
+    check_method(&i, JOBS, &Empty {}, &JobsReply { jobs: vec![job] });
+    check_method(
+        &i,
+        SET_REPOSITORY_KEYS,
+        &SetRepositoryKeys {
+            repository: "r".into(),
+            text: "t".into(),
+        },
+        &Empty {},
+    );
+    for e in [
+        ERROR_NO_SUCH_APP,
+        ERROR_NOT_YOURS,
+        ERROR_NOT_PINNED,
+        ERROR_NOT_VERIFIED,
+        ERROR_FAILED,
+    ] {
+        check_error(&i, e);
+    }
+    assert_eq!(i.methods.len(), 6);
+}
+
+#[test]
 fn appd_matches_its_idl() {
     use appd::*;
     let i = idl::parse(idl::APPD);
@@ -539,6 +602,23 @@ fn appd_matches_its_idl() {
         &Empty {},
     );
     check_method(&i, CHANGES, &Empty {}, &Id { id: "a".into() });
+    let job = Job {
+        job: 1,
+        installer: "matte.store".into(),
+        reference: "r".into(),
+        id: Some("a".into()),
+        name: Some("A".into()),
+        version: Some("1.0.0".into()),
+        color: Some("#000000".into()),
+        mono: Some("m".into()),
+        banner: Some("b".into()),
+        state: crate::apps::State::Downloading,
+        downloaded: 1,
+        total: 2,
+        error: Some("e".into()),
+    };
+    assert_eq!(keys(&job), set(i.type_fields("Job").unwrap()));
+    check_method(&i, JOBS, &Empty {}, &JobsReply { jobs: vec![job] });
     check_method(
         &i,
         SET_CREDENTIAL,
@@ -585,7 +665,7 @@ fn appd_matches_its_idl() {
     ] {
         check_error(&i, e);
     }
-    assert_eq!(i.methods.len(), 18);
+    assert_eq!(i.methods.len(), 19);
 }
 
 fn pair() -> (Connection, Connection) {

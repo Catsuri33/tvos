@@ -15,6 +15,7 @@ Use [`matte-sdk`](sdk-quickstart.md) rather than the protocol by hand.
 | `lifecycle.sock` | `org.matte.lifecycle.v1` | every app |
 | `ui.sock` | `org.matte.ui.v1` | every app |
 | `storage.sock` | `org.matte.storage.v1` | `storage.shared.media:ro` / `:rw` |
+| `apps.sock` | `org.matte.apps.v1` | `apps.install` (an app store) |
 
 The protocol: JSON objects ended by a NUL byte. File descriptors travel
 with the message they belong to (`SCM_RIGHTS`). Bounds, per connection: a
@@ -80,6 +81,23 @@ Pictures (a poster, trickplay sheets, cards, backdrops) are paths inside
 the container under `/data` or `/cache`. The shell copies each when it
 is called: a regular file, 4 MiB at most, no symlink on the way. Write
 it before the call; changing it after does nothing.
+
+## org.matte.apps.v1
+
+For app stores, with the `apps.install` permission; [decision
+0060](../decisions/0060-installing-apps.md). The system installs: the
+store asks and can quit, Home shows the progress. The store is the
+installer of what it installs, and the only one (with Settings) that
+updates or uninstalls it.
+
+| Method | |
+|---|---|
+| `SetRepositoryKeys(repository, text)` | Your repository's file (`matte-repo.toml`, format 2): the keys of its apps ([decision 0036](../decisions/0036-app-signatures.md)). Your installs are checked with these only, at install and at every launch. Hand it over again after each refresh. |
+| `Inspect(reference)` | `manifest` (the config blob, JSON), `digest`, `payload_size` of an artifact, a tag or a digest, signature checked, payload not downloaded. |
+| `Install(reference)` | `registry/repository@sha256:…`: a digest, not a tag. Queued; the reply is the job's number. An app you installed already is updated, its data kept. Another store's app is refused (in the job). |
+| `Jobs()` (more) | Your jobs, all first, then each change: `queued`, `downloading` (`downloaded` of `total` bytes), `installing`, `done`, `failed` with `error`. Ended jobs stay listed an hour. |
+| `Uninstall(id)` | An app you installed, with its data. `NotYours` for another's. |
+| `List()` | The sandboxed apps installed; `mine` for yours. |
 
 ## Not in v1
 

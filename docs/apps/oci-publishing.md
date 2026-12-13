@@ -28,7 +28,8 @@ every launch.
 ```
 
 Unknown keys and unknown permissions are refused. Permissions in v1:
-`network`, `storage.shared.media:ro`, `storage.shared.media:rw`. Check a
+`network`, `storage.shared.media:ro`, `storage.shared.media:rw`,
+`apps.install` (an app store: [`org.matte.apps.v1`](api.md#orgmatteappsv1)). Check a
 manifest before publishing with `matte-appctl pack` (it refuses what a box
 would).
 

@@ -31,13 +31,20 @@ pub struct Appd {
     /// Where services listen for `org.matte.service.v1`.
     pub service_dir: std::path::PathBuf,
     pub as_root: bool,
+    /// Every install, queued and run here (decision 0060).
+    pub jobs: crate::jobs::Jobs,
+    /// The `apps` sockets of sandboxed apps running, by id: shut down when
+    /// the app exits.
+    pub app_listeners: Mutex<std::collections::HashMap<String, OwnedFd>>,
+    /// Registries reached over plain HTTP (`--insecure`, tests).
+    pub insecure: Vec<String>,
 }
 
 fn fault(name: &str, key: &str, value: &str) -> Fault {
     Fault::new(name, serde_json::json!({ key: value }))
 }
 
-fn store_fault(e: matte_appstore::Error) -> Fault {
+pub fn store_fault(e: matte_appstore::Error) -> Fault {
     use matte_appstore::Error as E;
     match e {
         E::Trust(t) => fault(ERROR_NOT_VERIFIED, "reason", &t.to_string()),
@@ -46,26 +53,34 @@ fn store_fault(e: matte_appstore::Error) -> Fault {
 }
 
 impl Appd {
-    fn keys_for_install(
+    /// The keys `installer` registered for the app `reference` turns out
+    /// to be.
+    pub fn keys_for_install(
         &self,
+        installer: &str,
         reference: &str,
     ) -> impl Fn(&str) -> Result<Vec<matte_app_trust::PublicKey>, matte_app_trust::Error> + '_ {
         let reference = reference.to_string();
+        let installer = installer.to_string();
         move |id: &str| {
             let keys = self
                 .keys
                 .lock()
                 .map_err(|_| matte_app_trust::Error::NoKey(id.into()))?;
-            let repo = if reference.starts_with("oci:") {
-                keys.any_listing(id)
-            } else {
-                keys.repository_for(id, &reference)
-            };
-            keys.usable(repo.as_deref(), id)
+            let repo = self.repository_of(&keys, &installer, id, &reference);
+            keys.usable(&installer, repo.as_deref(), id)
         }
     }
 
-    fn app_info(&self, store: &Store, id: &str) -> Option<App> {
+    fn repository_of(&self, keys: &Keys, installer: &str, id: &str, reference: &str) -> Option<String> {
+        if reference.starts_with("oci:") {
+            keys.any_listing(installer, id)
+        } else {
+            keys.repository_for(installer, id, reference)
+        }
+    }
+
+    pub fn app_info(&self, store: &Store, id: &str) -> Option<App> {
         let rec = store.db.apps.get(id)?;
         let dir = store.app_dir(id).join("versions").join(&rec.current);
         let m = std::fs::read(dir.join(matte_appstore::store::MANIFEST))
@@ -121,19 +136,19 @@ impl Appd {
 
     /// The artifact `reference` points to, signed in to its registry when
     /// a sign-in was given for it.
-    fn open_source(&self, reference: &str) -> Result<Box<dyn matte_oci::Source>, Fault> {
+    pub fn open_source(&self, reference: &str) -> Result<Box<dyn matte_oci::Source>, Fault> {
         let login = self
             .credentials
             .lock()
             .map_err(|_| Fault::permission_denied())?
             .login_for(reference);
-        matte_oci::open_with(reference, &[], login.as_ref())
+        matte_oci::open_with(reference, &self.insecure, login.as_ref())
             .map_err(|e| fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()))
     }
 
-    fn inspect(&self, reference: &str) -> Result<InspectReply, Fault> {
+    pub fn inspect(&self, installer: &str, reference: &str) -> Result<InspectReply, Fault> {
         let mut src = self.open_source(reference)?;
-        let keys = self.keys_for_install(reference);
+        let keys = self.keys_for_install(installer, reference);
         let h = matte_appstore::head::fetch(src.as_mut(), &keys).map_err(store_fault)?;
         Ok(InspectReply {
             app: Inspected {
@@ -145,63 +160,180 @@ impl Appd {
         })
     }
 
+    /// The admin interface's Install (matte-appctl): queued for the system
+    /// like any other, followed here to its end.
     fn install(
         &self,
         c: &mut Connection,
         req: &Request,
         reference: &str,
     ) -> Result<InstallReply, Fault> {
-        let mut src = self.open_source(reference)?;
-        let keys = self.keys_for_install(reference);
+        let job = self.jobs.add(crate::jobs::SYSTEM, reference);
         let more = req.more;
-        let mut progress = |done: u64, total: u64| {
-            if more {
-                let _ = rpc::reply(
-                    c,
-                    &InstallReply {
-                        app: None,
-                        downloaded: Some(done as i64),
-                        total: Some(total as i64),
-                    },
-                    true,
-                    &[],
-                );
+        let end = self
+            .jobs
+            .follow(job, |j| {
+                if more && j.total > 0 {
+                    let _ = rpc::reply(
+                        c,
+                        &InstallReply {
+                            app: None,
+                            downloaded: Some(j.downloaded),
+                            total: Some(j.total),
+                        },
+                        true,
+                        &[],
+                    );
+                }
+            })
+            .ok_or_else(|| fault(ERROR_INSTALL_FAILED, "reason", "the job is gone"))?;
+        let (end, name) = end;
+        if end.state != matte_api::apps::State::Done {
+            let name = name.as_deref().unwrap_or(ERROR_INSTALL_FAILED);
+            return Err(fault(name, "reason", &end.error.unwrap_or_default()));
+        }
+        let store = self.store.lock().map_err(|_| Fault::permission_denied())?;
+        Ok(InstallReply {
+            app: end.id.and_then(|id| self.app_info(&store, &id)),
+            downloaded: None,
+            total: None,
+        })
+    }
+
+    /// Run the queue, one job after the other (its own thread).
+    pub fn run_jobs(self: Arc<Self>) {
+        loop {
+            let j = self.jobs.next_queued();
+            let n = j.job;
+            match self.run_job(&j) {
+                Ok(version) => {
+                    log::info!("job {n}: done");
+                    self.jobs.update(n, |x| {
+                        x.state = matte_api::apps::State::Done;
+                        x.version = Some(version);
+                        x.downloaded = x.total;
+                    });
+                }
+                Err(f) => {
+                    let reason = f
+                        .parameters
+                        .get("reason")
+                        .and_then(|r| r.as_str())
+                        .unwrap_or(&f.error)
+                        .to_string();
+                    log::warn!("job {n}: {reason}");
+                    self.jobs.fail(n, &f.error, reason);
+                }
             }
+        }
+    }
+
+    /// One install: the manifest first (Home shows the app from then on),
+    /// then the payload. The version installed, or why not.
+    fn run_job(&self, j: &matte_api::appd::Job) -> Result<String, Fault> {
+        use matte_api::apps::State;
+        let (n, installer) = (j.job, j.installer.as_str());
+        self.jobs.update(n, |x| x.state = State::Downloading);
+        let broken = || fault(ERROR_INSTALL_FAILED, "reason", "appd is broken");
+        let mut src = self.open_source(&j.reference)?;
+        let keys = self.keys_for_install(installer, &j.reference);
+        let head = matte_appstore::head::fetch(src.as_mut(), &keys).map_err(store_fault)?;
+        let m = &head.manifest;
+        let banner = head.banner.as_ref().and_then(|b| {
+            let bytes = src
+                .blob(&b.digest, b.size, matte_app_manifest::MAX_BANNER_BYTES)
+                .ok()
+                .filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n"))?;
+            let p = self.jobs.banner_path(n);
+            std::fs::create_dir_all(p.parent()?).ok()?;
+            std::fs::write(&p, bytes).ok()?;
+            Some(p.to_string_lossy().into_owned())
+        });
+        self.jobs.update(n, |x| {
+            x.id = Some(m.id.clone());
+            x.name = Some(m.name.clone());
+            x.version = Some(m.version.clone());
+            x.color = m.color.clone();
+            x.mono = m.mono.clone();
+            x.banner = banner;
+            x.total = head.payload.size as i64;
+        });
+        // A few news a second at most.
+        let mut last: Option<std::time::Instant> = None;
+        let mut progress = |done: u64, total: u64| {
+            let end = done >= total;
+            if !end && last.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250)) {
+                return;
+            }
+            last = Some(std::time::Instant::now());
+            self.jobs.update(n, |x| {
+                x.downloaded = done as i64;
+                x.total = total as i64;
+                if end {
+                    x.state = State::Installing;
+                }
+            });
         };
         // One install at a time: the store's lock is held throughout.
-        let mut store = self.store.lock().map_err(|_| Fault::permission_denied())?;
+        let mut store = self.store.lock().map_err(|_| broken())?;
         let r = store
-            .install(src.as_mut(), &keys, &self.worker, &mut progress)
-            .map_err(store_fault)?;
+            .install(installer, src.as_mut(), &keys, &self.worker, &mut progress)
+            .map_err(|e| match e {
+                matte_appstore::Error::Owner(..) => {
+                    fault(ERROR_INSTALL_FAILED, "reason", "another app store installed it")
+                }
+                e => store_fault(e),
+            })?;
         let id = match &r {
             Installed::New { id, .. }
             | Installed::Updated { id, .. }
             | Installed::Unchanged { id, .. } => id.clone(),
         };
         let repo = {
-            let k = self.keys.lock().map_err(|_| Fault::permission_denied())?;
-            if reference.starts_with("oci:") {
-                k.any_listing(&id)
-            } else {
-                k.repository_for(&id, reference)
-            }
+            let k = self.keys.lock().map_err(|_| broken())?;
+            self.repository_of(&k, installer, &id, &j.reference)
         };
         if let Some(repo) = repo {
             store
                 .set_repository(&id, &repo)
                 .map_err(|e| fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()))?;
         }
-        log::info!("{r:?}");
-        let app = self.app_info(&store, &id);
+        log::info!("{r:?} for {installer}");
+        let version = store
+            .db
+            .apps
+            .get(&id)
+            .map(|a| a.current.clone())
+            .unwrap_or_default();
         drop(store);
         if !matches!(r, Installed::Unchanged { .. }) {
             self.notify_change(&id);
         }
-        Ok(InstallReply {
-            app,
-            downloaded: None,
-            total: None,
-        })
+        Ok(version)
+    }
+
+    /// Uninstall a sandboxed app with its data, stopping it first if it
+    /// runs.
+    pub fn uninstall(&self, id: &str) -> Result<(), Fault> {
+        if self.runner.is_running(id).is_some() {
+            let _ = self.runner.stop(id);
+            let until = std::time::Instant::now() + runner::STOP_TIMEOUT * 2;
+            while self.runner.is_running(id).is_some() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if self.runner.is_running(id).is_some() {
+                return Err(fault(ERROR_RUNNING, "id", id));
+            }
+        }
+        let mut store = self.store.lock().map_err(|_| Fault::permission_denied())?;
+        store.remove(id).map_err(|e| match e {
+            matte_appstore::Error::State(_) => fault(ERROR_NO_SUCH_APP, "id", id),
+            e => fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()),
+        })?;
+        drop(store);
+        log::info!("{id} uninstalled");
+        self.notify_change(id);
+        Ok(())
     }
 
     /// Hand a listening socket to the service of its API.
@@ -235,10 +367,12 @@ impl Appd {
     fn launch(self: &Arc<Self>, id: &str) -> Result<(LaunchReply, Vec<OwnedFd>), Fault> {
         let launchable = {
             let mut store = self.store.lock().map_err(|_| Fault::permission_denied())?;
-            let repo = store.db.apps.get(id).and_then(|a| a.repository.clone());
+            let rec = store.db.apps.get(id);
+            let repo = rec.and_then(|a| a.repository.clone());
+            let installer = rec.map(|a| a.installer().to_string()).unwrap_or_default();
             let keys = self.keys.lock().map_err(|_| Fault::permission_denied())?;
             store
-                .prepare_launch(id, &|i| keys.usable(repo.as_deref(), i))
+                .prepare_launch(id, &|i| keys.usable(&installer, repo.as_deref(), i))
                 .map_err(|e| match e {
                     matte_appstore::Error::State(_) => fault(ERROR_NO_SUCH_APP, "id", id),
                     e => fault(ERROR_NOT_VERIFIED, "reason", &e.to_string()),
@@ -264,6 +398,7 @@ impl Appd {
                     apis.push(api.name().to_string());
                     mine.push(fd);
                 }
+                Api::Apps => self.serve_apps(id, launchable.uid, fd),
                 other => {
                     if let Err(e) = self.attach(id, launchable.uid, other, &fd, media) {
                         log::error!("{id}: {} service: {e}", other.name());
@@ -291,6 +426,7 @@ impl Appd {
             };
             log::info!("{wid} exited: {exit:?}");
             me.detach_services(&wid);
+            me.stop_serving_apps(&wid);
             if unproven {
                 me.roll_back(&wid, "it stopped before it was ready");
             }
@@ -427,14 +563,35 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                 LIST => rpc::reply(&mut c, &appd.list()?, false, &[]),
                 INSPECT => {
                     let p: Reference = req.params()?;
-                    rpc::reply(&mut c, &appd.inspect(&p.reference)?, false, &[])
+                    rpc::reply(&mut c, &appd.inspect(crate::jobs::SYSTEM, &p.reference)?, false, &[])
                 }
                 INSTALL => {
                     let p: Reference = req.params()?;
                     let r = appd.install(&mut c, &req, &p.reference)?;
                     rpc::reply(&mut c, &r, false, &[])
                 }
-                UNINSTALL | CLEAR_DATA | ROLLBACK => {
+                UNINSTALL => {
+                    let id = id_param(&req)?;
+                    appd.uninstall(&id)?;
+                    rpc::reply(&mut c, &Empty {}, false, &[])
+                }
+                JOBS if req.more => {
+                    let s = c
+                        .stream()
+                        .try_clone()
+                        .map_err(|_| Fault::permission_denied())?;
+                    appd.jobs.watch(Connection::new(s), None);
+                    Ok(())
+                }
+                JOBS => rpc::reply(
+                    &mut c,
+                    &JobsReply {
+                        jobs: appd.jobs.list(None),
+                    },
+                    false,
+                    &[],
+                ),
+                CLEAR_DATA | ROLLBACK => {
                     let id = id_param(&req)?;
                     if appd.runner.is_running(&id).is_some() {
                         return Err(fault(ERROR_RUNNING, "id", &id));
@@ -448,12 +605,6 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                         e => fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()),
                     };
                     match req.method.as_str() {
-                        UNINSTALL => {
-                            store.remove(&id).map_err(err)?;
-                            drop(store);
-                            appd.notify_change(&id);
-                            rpc::reply(&mut c, &Empty {}, false, &[])
-                        }
                         CLEAR_DATA => {
                             store.clear_data(&id).map_err(err)?;
                             rpc::reply(&mut c, &Empty {}, false, &[])
@@ -509,7 +660,7 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                 SET_REPOSITORY_KEYS => {
                     let p: SetRepositoryKeys = req.params()?;
                     let mut keys = appd.keys.lock().map_err(|_| Fault::permission_denied())?;
-                    keys.set(&p.repository, &p.text)
+                    keys.set(crate::jobs::SYSTEM, &p.repository, &p.text)
                         .map_err(|e| fault(ERROR_NOT_VERIFIED, "reason", &e))?;
                     rpc::reply(&mut c, &Empty {}, false, &[])
                 }
@@ -568,7 +719,7 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                 return;
             }
         }
-        if (req.method == EXITS || req.method == CHANGES) && req.more {
+        if (req.method == EXITS || req.method == CHANGES || req.method == JOBS) && req.more {
             // Kept by the watchers; this thread is done with it.
             return;
         }

@@ -1,0 +1,67 @@
+# Installing apps (decision 0060), for an app store: served by appd on
+# /run/matte/apps.sock when the manifest has the apps.install permission.
+# System apps find theirs at /run/appd/system/<their id>/apps.sock.
+#
+# The system does the installing: it checks the signature with the keys the
+# caller registered, downloads, converts and keeps going when the caller
+# quits. Home shows the app with its progress until it is installed. The
+# caller is the app's installer: only it (and the system) updates or
+# uninstalls it.
+interface org.matte.apps.v1
+
+# An installed sandboxed app.
+type App (
+  id: string,
+  name: string,
+  version: string,
+  # The caller installed it: it may update and uninstall it.
+  mine: bool
+)
+
+# An install the caller asked for. The app's id, name and version are known
+# once its manifest was fetched (state downloading on).
+type Job (
+  job: int,
+  reference: string,
+  id: ?string,
+  name: ?string,
+  version: ?string,
+  state: (queued, downloading, installing, done, failed),
+  downloaded: int,
+  total: int,
+  # Failed: why, in words for the viewer.
+  error: ?string
+)
+
+# What an artifact is, its signature checked with the caller's keys,
+# without its payload. manifest is the config blob (JSON).
+method Inspect(reference: string) -> (manifest: string, digest: string, payload_size: int)
+
+# Install or update from a reference pinned by digest
+# (registry/repository@sha256:...). Queued: the reply comes at once with
+# the job's number; Jobs follows it. An app the caller already installed is
+# updated, its data kept.
+method Install(reference: string) -> (job: int)
+
+# Uninstall an app the caller installed, with its data. A running app is
+# stopped first.
+method Uninstall(id: string) -> ()
+
+# The sandboxed apps installed.
+method List() -> (apps: []App)
+
+# The caller's installs: queued, under way, and those that ended in the
+# last hour. With "more": all of them first, then each one again when it
+# changes (a few a second at most while downloading).
+method Jobs() -> (jobs: []Job)
+
+# A repository's file (matte-repo.toml, format 2): the keys of its apps,
+# kept for the caller's installs only (decision 0036).
+method SetRepositoryKeys(repository: string, text: string) -> ()
+
+error NoSuchApp (id: string)
+# Another app installed it.
+error NotYours (id: string)
+error NotPinned (reference: string)
+error NotVerified (reason: string)
+error Failed (reason: string)

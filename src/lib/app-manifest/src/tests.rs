@@ -171,6 +171,13 @@ fn tile_fields() {
 }
 
 #[test]
+fn installing_apps_is_a_socket_of_appd() {
+    let m = parse(&with("permissions", serde_json::json!(["apps.install"]))).unwrap();
+    assert_eq!(m.apis(), vec![Api::Ui, Api::Lifecycle, Api::Apps]);
+    assert!(!Api::Apps.shells());
+}
+
+#[test]
 fn network_permission_adds_no_socket() {
     let m = parse(&with("permissions", serde_json::json!(["network"]))).unwrap();
     assert!(m.network());
@@ -213,6 +220,7 @@ fn permission_names_are_the_manifests() {
         Permission::SharedMediaRead,
         Permission::SharedMediaWrite,
         Permission::Network,
+        Permission::InstallApps,
     ] {
         assert_eq!(serde_json::to_value(p).unwrap(), p.name());
     }

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use matte_app_trust::sign::KeyPair;
 use matte_app_trust::{self as trust, RepoKey};
 
+const STORE: &str = crate::db::FIRST_INSTALLER;
+
 /// mkfs.erofs if there is one (Buildroot's host build or the host's), else
 /// a converter that keeps the checked tar: the store logic is the same.
 fn converter() -> Box<dyn Converter> {
@@ -89,13 +91,17 @@ impl Fixture {
     }
 
     fn install(&mut self, reference: &str) -> Result<Installed, Error> {
+        self.install_as(STORE, reference)
+    }
+
+    fn install_as(&mut self, installer: &str, reference: &str) -> Result<Installed, Error> {
         let repo = self.repo();
         let keys = move |id: &str| trust::usable_keys(id, if id == ID { &repo } else { &[] });
         let mut src = matte_oci::open(reference, &[]).unwrap();
         let mut seen = Vec::new();
         let r = self
             .store
-            .install(src.as_mut(), &keys, self.conv.as_ref(), &mut |d, t| {
+            .install(installer, src.as_mut(), &keys, self.conv.as_ref(), &mut |d, t| {
                 seen.push((d, t))
             });
         if r.is_ok() {
@@ -310,7 +316,7 @@ fn reserved_ids_are_refused() {
     let mut src = matte_oci::open(&format!("oci:{}:1.0.0", layout.display()), &[]).unwrap();
     let e = f
         .store
-        .install(src.as_mut(), &keys, f.conv.as_ref(), &mut |_, _| {})
+        .install(STORE, src.as_mut(), &keys, f.conv.as_ref(), &mut |_, _| {})
         .unwrap_err();
     assert!(e.to_string().contains("system app"), "{e}");
 }
@@ -459,4 +465,29 @@ fn a_banner_layer_is_kept_and_checked() {
     let e = f.install(&r).unwrap_err();
     assert!(e.to_string().contains("banner"), "{e}");
     assert_eq!(f.versions_on_disk(), vec!["1.0.0"]);
+}
+
+#[test]
+fn only_its_installer_updates_an_app() {
+    let mut f = Fixture::new("installer");
+    f.install(&f.publish("1.0.0", "a")).unwrap();
+    assert_eq!(f.store.db.apps[ID].installer(), STORE);
+    let e = f
+        .install_as("com.other.store", &f.publish("1.1.0", "b"))
+        .unwrap_err();
+    assert!(matches!(e, Error::Owner(..)), "{e}");
+    assert_eq!(f.store.db.apps[ID].current, "1.0.0");
+    // Its own installer updates it.
+    f.install(&f.publish("1.1.0", "b")).unwrap();
+    assert_eq!(f.store.db.apps[ID].current, "1.1.0");
+}
+
+#[test]
+fn an_app_installed_before_installers_were_kept_is_the_stores() {
+    let mut f = Fixture::new("installer-old");
+    f.install(&f.publish("1.0.0", "a")).unwrap();
+    f.store.db.apps.get_mut(ID).unwrap().installed_by = None;
+    assert_eq!(f.store.db.apps[ID].installer(), STORE);
+    f.install(&f.publish("1.1.0", "b")).unwrap();
+    assert_eq!(f.store.db.apps[ID].installed_by.as_deref(), Some(STORE));
 }

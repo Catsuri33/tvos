@@ -22,5 +22,6 @@ matte-appstore.workspace = true
 matte-sandbox.workspace = true
 
 [dev-dependencies]
+matte-oci.workspace = true
 matte-appstore = { workspace = true, features = ["signing"] }
 matte-app-trust = { workspace = true, features = ["signing"] }

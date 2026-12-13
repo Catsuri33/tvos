@@ -34,6 +34,12 @@ pub struct AppRecord {
     /// The repository whose keys it is checked with.
     #[serde(default)]
     pub repository: Option<String>,
+    /// The app that asked for it to be installed (decision 0060): the only
+    /// one, besides the system, that may update or uninstall it, and whose
+    /// keys check it. `None`: installed before appd kept it, by the App
+    /// Store ([`AppRecord::installer`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_by: Option<String>,
     pub versions: BTreeMap<String, VersionRecord>,
     /// The version launched; `current` on disk is the truth, this follows.
     pub current: String,
@@ -58,6 +64,17 @@ pub struct VersionRecord {
 }
 
 pub const FORMAT: u32 = 1;
+
+/// Who installed the apps whose record says nothing: the App Store, the
+/// only installer before decision 0060.
+pub const FIRST_INSTALLER: &str = "matte.store";
+
+impl AppRecord {
+    /// The app that installed it.
+    pub fn installer(&self) -> &str {
+        self.installed_by.as_deref().unwrap_or(FIRST_INSTALLER)
+    }
+}
 
 impl Db {
     pub fn load(path: &Path) -> Result<Db, Error> {
