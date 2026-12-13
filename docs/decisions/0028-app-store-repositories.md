@@ -34,7 +34,8 @@ spend quickly. So:
 
 - Browsing makes no API call: the index and its pictures are plain
   `raw.githubusercontent.com` fetches, kept on disk with their `ETag`
-  (offline browsing, conditional refreshes).
+  (offline browsing, conditional refreshes). A picture kept shows at
+  once; its server is asked whether it changed at most once a day.
 - The latest release is found without the API, through GitHub's redirect
   `https://github.com/<owner>/<repo>/releases/latest/download/<asset>`,
   for a fixed-name package manifest asset (`matte-package.toml`, the

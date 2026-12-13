@@ -197,6 +197,9 @@ export component StoreScreen {
     height: 1080px;
 
     property <int> cols: 4;
+    // The grid's first read, nothing kept: its places shimmer.
+    property <bool> skeleton: root.screen == 0 && root.loading;
+    property <float> shimmer: self.skeleton && !Theme.reduce-motion ? mod(animation-tick() / 1400ms, 1.0) : 0.5;
     property <length> gap: 40px;
     property <length> tile-w: (1920px - 2 * Theme.margin-x - (root.cols - 1) * root.gap) / root.cols;
     property <length> tile-h: self.tile-w * 9 / 16;
@@ -224,12 +227,57 @@ export component StoreScreen {
             }
         }
 
-        if root.empty-text != "" && root.loading: ActivityIndicator {
+        // Read for the first time, nothing kept yet (issue #85): the
+        // grid's shape, its cards' places shimmering, rather than an empty
+        // screen. A box that has seen its repositories once shows what it
+        // kept at once instead.
+        if root.skeleton: Rectangle {
+            x: Theme.margin-x;
+            y: root.grid-top;
+            // After the cards there are (Repositories, apps installed).
+            for k in 8 - root.cards.length: Rectangle {
+                property <int> at: k + root.cards.length;
+                property <float> wave: 0.5 + 0.5 * sin((root.shimmer - mod(self.at, root.cols) * 0.08) * 360deg);
+                x: mod(self.at, root.cols) * (root.tile-w + root.gap);
+                y: floor(self.at / root.cols) * root.card-h;
+                width: root.tile-w;
+                height: root.card-h;
+                opacity: 1.0 - floor(self.at / root.cols) * 0.45;
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: root.tile-h;
+                    border-radius: Theme.radius-tile;
+                    background: Theme.surface-1;
+                    opacity: 0.7 + 0.3 * parent.wave;
+                }
+                Rectangle {
+                    x: 0;
+                    y: root.tile-h + 22px;
+                    width: parent.width * 0.55;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: Theme.surface-1;
+                    opacity: 0.7 + 0.3 * parent.wave;
+                }
+                Rectangle {
+                    x: 0;
+                    y: root.tile-h + 60px;
+                    width: parent.width * 0.35;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: Theme.surface-1;
+                    opacity: 0.5 + 0.2 * parent.wave;
+                }
+            }
+        }
+        if root.empty-text != "" && root.loading && !root.skeleton: ActivityIndicator {
             x: Theme.margin-x;
             y: root.grid-top + root.card-h + 20px + 2px;
             size: 30px;
         }
-        if root.empty-text != "": Text {
+        if root.empty-text != "" && !root.skeleton: Text {
             x: Theme.margin-x + (root.loading ? 30px + 16px : 0px);
             y: root.grid-top + root.card-h + 20px;
             width: 1100px;

@@ -37,6 +37,16 @@ impl Cache {
         std::fs::read(self.path(url)).ok()
     }
 
+    /// Whether the copy kept of `url` was fetched or checked less than
+    /// `age` ago: no need to ask the server yet.
+    pub fn fresh(&self, url: &str, age: Duration) -> bool {
+        std::fs::metadata(self.path(url))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|e| e < age)
+    }
+
     /// `url`, fresh: the copy kept when the server says it is current.
     pub fn fetch(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
         let path = self.path(url);
@@ -46,7 +56,13 @@ impl Cache {
             .filter(|_| path.exists());
         let client = Client::new(Duration::from_secs(10), Duration::from_secs(30));
         match client.get_cached(url, &authorization(url), limit, tag.as_deref()) {
-            Ok(Fetched::NotModified) => std::fs::read(&path).map_err(|e| e.to_string()),
+            Ok(Fetched::NotModified) => {
+                // Checked now: `fresh` counts from here.
+                if let Ok(f) = std::fs::File::options().append(true).open(&path) {
+                    let _ = f.set_modified(std::time::SystemTime::now());
+                }
+                std::fs::read(&path).map_err(|e| e.to_string())
+            }
             Ok(Fetched::Body { bytes, etag, .. }) => {
                 let _ = std::fs::create_dir_all(&self.dir);
                 let tmp = path.with_extension("new");
