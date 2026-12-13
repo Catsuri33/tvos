@@ -1665,14 +1665,10 @@ impl Store {
                 ("Update available".into(), 2)
             }
             Some(_) => ("Installed".into(), 1),
+            // Not installed: nothing to say, unless it can't be.
             None => match &a.min_os {
                 Some(m) if repo::older(OS_VERSION, m) => (format!("Needs Matte {m}"), 2),
-                _ => (
-                    release
-                        .map(|r| format!("Get · {}", size(r.size)))
-                        .unwrap_or("Get".into()),
-                    3,
-                ),
+                _ => (String::new(), 0),
             },
         }
     }

@@ -70,8 +70,8 @@ stays, with *Remove* only.
 
 **The App Store's screens.** A grid of cards like All apps: each app's
 tile (the repository's picture), name, summary and a word on where it
-stands (*Get*, *Installed*, *Update available*, the progress while it
-downloads); the last card opens *Repositories*. An app's page has its tile
+stands (*Installed*, *Update available*, the progress while it
+downloads; nothing for an app not installed); the last card opens *Repositories*. An app's page has its tile
 large, its version, size, categories and repository, its buttons in a row,
 its description and two screenshots. An installed app's buttons are
 *Open*, *Update* when there is one, and a bin (*Uninstall*). A
