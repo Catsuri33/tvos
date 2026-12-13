@@ -1986,7 +1986,7 @@ impl Store {
                 let i = self.installed(&id).cloned();
                 if let Some(Lookup::Found(r)) = &release {
                     facts.push(format!("Version {}", r.version));
-                    facts.push(size(r.size));
+                    // Its size is on Install and Update.
                     if matches!(a.source, Source::Oci(_)) {
                         permissions = Some(
                             r.permissions

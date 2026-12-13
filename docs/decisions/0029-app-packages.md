@@ -73,7 +73,7 @@ tile (the repository's picture), name, summary and a word on where it
 stands (*Installed*, *Update available*, the progress while it
 downloads; nothing for an app not installed); a gear right of the search
 bar opens the store's *Settings*. An app's page has its tile
-large, its version, size, categories and repository (a blue seal by its
+large, its version, categories and repository (a blue seal by its
 name instead for the repositories that come with Matte), its buttons in a row,
 its description and two screenshots. An installed app's buttons are
 *Open*, *Update* when there is one, and a bin (*Uninstall*). A
