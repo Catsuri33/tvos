@@ -358,7 +358,8 @@ fn main() {
         })
         .collect();
     ui.set_categories(ModelRc::new(VecModel::from(cats)));
-    ui.set_version(format!("Matte {} · development build", env!("CARGO_PKG_VERSION")).into());
+    let build = if matte_ipc::logger::development() { " · development build" } else { "" };
+    ui.set_version(format!("Matte {}{build}", env!("CARGO_PKG_VERSION")).into());
     let settings = Settings {
         app: app.clone(),
         ui: ui.as_weak(),
