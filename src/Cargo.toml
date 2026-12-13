@@ -119,6 +119,17 @@ flate2 = "1"
 tar = { version = "0.4", default-features = false }
 cc = "1"
 
+# Development builds: debug info is most of target/debug's size and of the
+# time the 18 binaries and the test binaries take to link. Ours keep line
+# tables (backtraces with file:line); dependencies keep none. For a
+# debugger session with variables: CARGO_PROFILE_DEV_DEBUG=2.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 opt-level = 3
 # Whole-program: smaller and faster binaries, for a slower release build.
