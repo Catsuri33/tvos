@@ -1,6 +1,6 @@
 [package]
 name = "matte-store"
-description = "App Store: the system app that installs, updates and removes apps from repositories"
+description = "App Store: the system app that lists the apps of repositories and has the system install them"
 version.workspace = true
 publish.workspace = true
 edition.workspace = true
@@ -18,11 +18,7 @@ matte-app-manifest.workspace = true
 matte-picture.workspace = true
 matte-http.workspace = true
 matte-policy.workspace = true
-matte-settings.workspace = true
-matte-storage.workspace = true
-# Packages: tar.gz, checked with SHA-256 (ring is already there for TLS).
-tar.workspace = true
-flate2.workspace = true
+# The cache's file names (ring is already there for TLS).
 ring = { version = "0.17", default-features = false }
 
 [build-dependencies]

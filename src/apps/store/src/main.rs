@@ -1,13 +1,15 @@
-//! App Store: installs, updates and removes apps from repositories. A
-//! system app (decisions 0022, 0028 and 0029).
+//! App Store: lists the apps of repositories, and asks the system to
+//! install, update and remove them. A system app (decisions 0022, 0028).
 //!
 //! A repository is a `matte-repo.toml` that lists apps (repo.rs); the
 //! system's are in policy/store.toml, the viewer's in the store's data
-//! folder (`repositories.json`). Each app's latest GitHub release says its
-//! version and its package (package.rs), which is downloaded, checked and
-//! unpacked into the installed apps' folder (install.rs). An installed app
-//! remembers its repository (`installed.json`), so its updates never come
-//! from another.
+//! folder (`repositories.json`). Each app's latest release is what its OCI
+//! repository's `latest` tag points to, its signature checked by the
+//! system. The system installs it (`org.matte.apps.v1`, decision 0060):
+//! the store hands over each repository's keys, asks for the release by
+//! digest and follows the job, which goes on if the store is closed. An
+//! installed app remembers its repository (`installed.json`), so its
+//! updates never come from another.
 //!
 //! Repository files and pictures are kept on disk with their ETag
 //! (fetch.rs): the store opens with what it had, then refreshes. What is
@@ -16,8 +18,6 @@
 //! it. Everything that waits on the network runs on a thread.
 
 mod fetch;
-mod install;
-mod package;
 mod repo;
 
 slint::include_modules!();
@@ -33,6 +33,7 @@ use matte_app::{
     Action, App, AppInfo, AppSource, Event, SystemEvent, SystemRequest, TextLayout, TextRequest,
     Tone,
 };
+use matte_api::apps;
 use matte_policy::{AppsPolicy, StorePolicy};
 
 /// This system's version, for an app's `min_os`.
@@ -135,48 +136,27 @@ struct Found {
     version: String,
     /// What is downloaded, in bytes.
     size: u64,
-    get: Get,
+    /// The signed OCI artifact, by digest: what the system installs.
+    reference: String,
     /// A sandboxed app's permissions (its manifest's).
     permissions: Vec<String>,
 }
 
-/// How a release is installed.
-#[derive(Debug, Clone, PartialEq)]
-enum Get {
-    /// A package from a GitHub release, unpacked here (decision 0029).
-    Package(install::Package),
-    /// A signed OCI artifact, by digest: appd checks and installs it
-    /// (decisions 0035 to 0038).
-    Oci(String),
-}
-
-impl From<package::Release> for Found {
-    fn from(r: package::Release) -> Self {
-        Found {
-            version: r.version,
-            size: r.package.size,
-            get: Get::Package(r.package),
-            permissions: Vec::new(),
-        }
-    }
-}
-
-/// The latest release of `oci`, from appd: what its `latest` tag points
-/// to, signature checked with its repository's keys, payload not
+/// The latest release of `oci`, from the system: what its `latest` tag
+/// points to, signature checked with its repository's keys, payload not
 /// downloaded. It must be app `id`'s, for this box.
 fn oci_latest(oci: &str, id: &str) -> Result<Found, String> {
-    use matte_api::appd;
     let reference = format!("{oci}:{}", repo::OCI_TAG);
-    let r: appd::InspectReply =
-        appd::call(appd::INSPECT, &appd::Reference { reference }).map_err(|e| appd::reason(&e))?;
-    let m = matte_app_manifest::parse(r.app.manifest.as_bytes()).map_err(|e| e.to_string())?;
+    let r: apps::InspectReply =
+        apps::call(apps::INSPECT, &apps::Reference { reference }).map_err(|e| apps::reason(&e))?;
+    let m = matte_app_manifest::parse(r.manifest.as_bytes()).map_err(|e| e.to_string())?;
     if m.id != id {
         return Err(format!("it is {}, not {id}", m.id));
     }
     Ok(Found {
         version: m.version.clone(),
-        size: r.app.payload_size.max(0) as u64,
-        get: Get::Oci(format!("{oci}@{}", r.app.digest)),
+        size: r.payload_size.max(0) as u64,
+        reference: format!("{oci}@{}", r.digest),
         permissions: m
             .permissions
             .iter()
@@ -204,6 +184,13 @@ struct Job {
     what: Do,
     done: u64,
     total: u64,
+    /// The system's job (an install or update), once it said its number.
+    number: Option<i64>,
+    /// Converting: the download is done, the end not known.
+    converting: bool,
+    /// The repository it comes from (for `installed.json`) and its name.
+    location: Option<String>,
+    name: String,
 }
 
 struct Store {
@@ -213,8 +200,6 @@ struct Store {
     repos: Vec<Repository>,
     /// System apps' ids: a repository can't list them.
     system: HashSet<String>,
-    /// Where apps are installed, if the policy has such a folder.
-    apps_dir: Option<PathBuf>,
     /// Every app the shell knows (`None` until it said).
     installed: Option<Vec<AppInfo>>,
     /// The repository each installed app came from, by id.
@@ -353,7 +338,6 @@ fn main() {
         cache: Cache::new(&data.join("cache")),
         repos,
         system: system_ids(apps_policy.as_ref()),
-        apps_dir: apps_policy.and_then(|p| p.install_dir()),
         installed: None,
         origin: read_json(&data.join("installed.json")),
         releases: HashMap::new(),
@@ -396,6 +380,7 @@ fn main() {
                 s.refresh(i);
             }
         });
+        follow_jobs();
     }
     ui.show().expect("show");
     if let Err(e) = app.run() {
@@ -409,8 +394,8 @@ fn info(id: &str, version: &str) -> AppInfo {
         id: id.into(),
         name: id.into(),
         version: version.into(),
-        source: AppSource::Installed,
-        dir: format!("/data/apps/{id}"),
+        source: AppSource::Sandboxed,
+        dir: format!("{}/{id}", matte_api::appd::APPS_DIR),
         icon: None,
         handles: vec![],
         default_for: vec![],
@@ -428,81 +413,54 @@ fn permission(p: &str) -> &str {
         "network" => "Uses the internet",
         "storage.shared.media:ro" => "Reads your drives",
         "storage.shared.media:rw" => "Reads and changes your drives",
+        "apps.install" => "Installs and removes apps",
         p => p,
     }
 }
 
-/// Hand a repository's file, as just fetched, to appd: the signing keys of
-/// its sandboxed apps are in it (decision 0036). appd keeps them, so apps
-/// installed from a repository later removed here still launch.
+/// Hand a repository's file, as just fetched, to the system: the signing
+/// keys of its sandboxed apps are in it (decision 0036). The system keeps
+/// them as this store's, so apps installed from a repository later removed
+/// here still launch.
 fn hand_keys(location: &str, text: &str) {
-    use matte_api::appd;
-    let r = appd::call::<_, matte_api::Empty>(
-        appd::SET_REPOSITORY_KEYS,
-        &appd::SetRepositoryKeys {
+    let r = apps::call::<_, matte_api::Empty>(
+        apps::SET_REPOSITORY_KEYS,
+        &apps::SetRepositoryKeys {
             repository: location.into(),
             text: text.into(),
         },
     );
     if let Err(e) = r {
         log::warn!(
-            "store: {location}: appd didn't take its keys: {}",
-            appd::reason(&e)
+            "store: {location}: the system didn't take its keys: {}",
+            apps::reason(&e)
         );
     }
 }
 
-/// Install `reference` with appd, which checks its signature and runs it
-/// in its sandbox; `progress` hears the bytes downloaded.
-fn appd_install(
-    reference: &str,
-    progress: impl Fn(u64, u64),
-) -> Result<install::Installed, install::Error> {
-    use matte_api::{appd, rpc, Connection};
-    let fail = |e: matte_api::CallError| install::Error::Package(appd::reason(&e));
-    let mut c =
-        Connection::connect(Path::new(matte_api::APPD_SOCKET)).map_err(|e| fail(e.into()))?;
-    rpc::send_call(
-        &mut c,
-        appd::INSTALL,
-        &appd::Reference {
-            reference: reference.into(),
-        },
-        true,
-        &[],
-    )
-    .map_err(fail)?;
-    let mut shown = 0;
-    loop {
-        let r: rpc::Reply<appd::InstallReply> = rpc::recv_reply(&mut c).map_err(fail)?;
-        if let (Some(done), Some(total)) = (r.parameters.downloaded, r.parameters.total) {
-            let (done, total) = (done.max(0) as u64, total.max(1) as u64);
-            // A step a percent at most.
-            if done * 100 / total != shown * 100 / total {
-                shown = done;
-                progress(done, total);
+/// The system's jobs for this store, on a thread for as long as the store
+/// runs: what is under way shows on its page, also after the store was
+/// closed and opened again.
+fn follow_jobs() {
+    spawn("jobs", || loop {
+        let watch = apps::connect().ok().and_then(|mut c| {
+            matte_api::rpc::send_call(&mut c, apps::JOBS, &matte_api::Empty {}, true, &[]).ok()?;
+            Some(c)
+        });
+        if let Some(mut c) = watch {
+            let mut first = true;
+            while let Ok(r) = matte_api::rpc::recv_reply::<apps::JobsReply>(&mut c) {
+                let jobs = r.parameters.jobs;
+                later(move |s| {
+                    for j in jobs {
+                        s.job_news(j, first);
+                    }
+                });
+                first = false;
             }
         }
-        if !r.continues {
-            let a = r
-                .parameters
-                .app
-                .ok_or_else(|| install::Error::Package("appd said nothing of it".into()))?;
-            return Ok(install::Installed {
-                dir: PathBuf::from(matte_api::appd::APPS_DIR).join(&a.id),
-                id: a.id,
-                name: a.name,
-                version: a.version,
-            });
-        }
-    }
-}
-
-fn appd_remove(id: &str) -> Result<(), install::Error> {
-    use matte_api::appd;
-    appd::call::<_, matte_api::Empty>(appd::UNINSTALL, &appd::Id { id: id.into() })
-        .map(|_| ())
-        .map_err(|e| install::Error::Package(appd::reason(&e)))
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    });
 }
 
 /// "5.2 MB".
@@ -703,9 +661,6 @@ impl Store {
         let a = a.clone();
         spawn("lookup", move || {
             let r = match &a.source {
-                Source::Github(o, r) => {
-                    package::latest(&(o.clone(), r.clone()), &a.id, a.prerelease).map(Found::from)
-                }
                 Source::Oci(oci) => oci_latest(oci, &a.id),
             };
             match &r {
@@ -789,15 +744,11 @@ impl Store {
         if self.installed.is_none() || self.job.is_some() {
             return vec![];
         }
-        // Packages need a folder for apps; sandboxed apps go to appd.
-        let can = |id: &str, loc: Option<&str>| {
-            self.apps_dir.is_some()
-                || self
-                    .installed(id)
-                    .is_some_and(|i| i.source == AppSource::Sandboxed)
-                || loc
-                    .and_then(|l| self.store_app(l, id))
-                    .is_some_and(|a| matches!(a.source, Source::Oci(_)))
+        // The system installs sandboxed apps only: an app put in place by
+        // hand (or by a store before decision 0060) can only be opened.
+        let can = |id: &str, loc: Option<&str>| match self.installed(id) {
+            Some(i) => i.source != AppSource::Installed,
+            None => loc.and_then(|l| self.store_app(l, id)).is_some(),
         };
         let ok = match &self.screen {
             Screen::App(loc, id) => can(id, Some(loc)),
@@ -903,25 +854,7 @@ impl Store {
                 apps.push(info(&id, &version));
                 self.installed = Some(apps);
             }
-            "release" => {
-                let (id, version) = at(arg);
-                let Some(loc) = self.repos.first().map(|r| r.location.clone()) else {
-                    return false;
-                };
-                let release = package::Release {
-                    package: install::Package {
-                        id: Some(id.clone()),
-                        version: Some(version.clone()),
-                        url: format!("https://github.com/o/r/releases/latest/download/{id}.tar.gz"),
-                        sha256: "0".repeat(64),
-                        size: 6_356_095,
-                    },
-                    version,
-                };
-                self.releases
-                    .insert((loc, id), Lookup::Found(release.into()));
-            }
-            "oci-release" => {
+            "release" | "oci-release" => {
                 let (id, version) = at(arg);
                 let Some(loc) = self.repos.first().map(|r| r.location.clone()) else {
                     return false;
@@ -929,7 +862,7 @@ impl Store {
                 let found = Found {
                     version,
                     size: 1_840_000,
-                    get: Get::Oci(format!("ghcr.io/o/{id}@sha256:{}", "0".repeat(64))),
+                    reference: format!("ghcr.io/o/{id}@sha256:{}", "0".repeat(64)),
                     permissions: vec!["network".into()],
                 };
                 self.releases.insert((loc, id), Lookup::Found(found));
@@ -937,10 +870,14 @@ impl Store {
             "busy" => {
                 let (id, pct) = at(arg);
                 self.job = Some(Job {
-                    id,
+                    id: id.clone(),
                     what: Do::Install,
                     done: pct.parse().unwrap_or(0),
                     total: 100,
+                    number: None,
+                    converting: false,
+                    location: None,
+                    name: id,
                 });
             }
             "typed" => self.add_repo(arg),
@@ -1234,16 +1171,15 @@ impl Store {
 
     /// A page's button.
     fn press(&mut self, what: Do) {
-        let apps_dir = self.apps_dir.clone();
-        let (id, location, package) = match &self.screen {
+        let (id, location, release) = match &self.screen {
             Screen::App(loc, id) => {
-                let package = self.found(loc, id).cloned();
-                (id.clone(), Some(loc.clone()), package)
+                let release = self.found(loc, id).cloned();
+                (id.clone(), Some(loc.clone()), release)
             }
             Screen::Unlisted(id) => (id.clone(), None, None),
             _ => return,
         };
-        let Some(installed_or_name) = self.installed(&id).map(|i| i.name.clone()).or_else(|| {
+        let Some(name) = self.installed(&id).map(|i| i.name.clone()).or_else(|| {
             location
                 .as_ref()
                 .and_then(|l| self.store_app(l, &id))
@@ -1251,7 +1187,6 @@ impl Store {
         }) else {
             return;
         };
-        let name = installed_or_name;
         match what {
             Do::Open => {
                 log::info!("store: Open {id}");
@@ -1264,90 +1199,111 @@ impl Store {
             }
             _ => {}
         }
-        let installed = self.installed(&id).cloned();
-        if installed.as_ref().is_some_and(|i| i.running) {
-            self.app.flash(format!("Close {name} first"), Tone::Info);
-            return;
-        }
-        let package = match (what, package) {
+        let reference = match (what, release) {
             (Do::Remove, _) => None,
-            (_, Some(p)) => Some(p),
+            (_, Some(r)) => Some(r),
             (_, None) => return,
         };
         self.job = Some(Job {
             id: id.clone(),
             what,
             done: 0,
-            total: package.as_ref().map_or(0, |p| p.size),
+            total: reference.as_ref().map_or(0, |r| r.size),
+            number: None,
+            converting: false,
+            location: location.clone(),
+            name: name.clone(),
         });
         log::info!("store: {what:?} {id}");
         if matte_app::headless() {
             return; // never a download without a shell
         }
-        let sandboxed = installed
-            .as_ref()
-            .is_some_and(|i| i.source == AppSource::Sandboxed);
-        let current = installed.map(|i| PathBuf::from(i.dir));
-        spawn("install", move || {
-            let no_dir = || install::Error::Disk("this system has no folder for apps".into());
-            let r = match package.map(|f| f.get) {
-                None if sandboxed => appd_remove(&id).map(|()| None),
-                None => match (&current, &apps_dir) {
-                    (Some(dir), Some(apps_dir)) => {
-                        install::remove(&id, dir, apps_dir, &matte_settings::data_dir())
-                            .map(|()| None)
+        spawn("install", move || match reference {
+            // Asked for: the system runs it, Jobs says how it goes.
+            Some(r) => {
+                let reply = apps::call::<_, apps::InstallReply>(
+                    apps::INSTALL,
+                    &apps::Reference {
+                        reference: r.reference,
+                    },
+                );
+                later(move |s| match reply {
+                    Ok(n) => {
+                        if let Some(j) = s.job.as_mut().filter(|j| j.id == id) {
+                            j.number = Some(n.job);
+                        }
                     }
-                    (Some(_), None) => Err(no_dir()),
-                    (None, _) => Ok(None),
-                },
-                Some(Get::Oci(reference)) => appd_install(&reference, |done, total| {
-                    later(move |s| {
-                        if let Some(j) = s.job.as_mut() {
-                            j.done = done;
-                            j.total = total.max(1);
-                        }
-                    })
-                })
-                .map(Some),
-                Some(Get::Package(_)) if apps_dir.is_none() => Err(no_dir()),
-                Some(Get::Package(p)) => {
-                    let apps_dir = apps_dir.unwrap_or_default();
-                    let total = p.size.max(1);
-                    let mut shown = 0;
-                    install::download(&p, |n| {
-                        // A step a percent at most.
-                        if n * 100 / total != shown * 100 / total {
-                            shown = n;
-                            later(move |s| {
-                                if let Some(j) = s.job.as_mut() {
-                                    j.done = n;
-                                }
-                            })
-                        }
-                    })
-                    .and_then(|bytes| {
-                        install::install(&p, &bytes, &apps_dir, current.as_deref(), |_| Ok(()))
-                    })
-                    .map(Some)
-                }
-            };
-            later(move |s| s.done(id, name, location, what, r));
+                    Err(e) => s.done(&id, Err(apps::reason(&e))),
+                });
+            }
+            None => {
+                let r = apps::call::<_, matte_api::Empty>(
+                    apps::UNINSTALL,
+                    &apps::Id { id: id.clone() },
+                )
+                .map(|_| ())
+                .map_err(|e| apps::reason(&e));
+                later(move |s| s.done(&id, r));
+            }
         });
     }
 
-    fn done(
-        &mut self,
-        id: String,
-        name: String,
-        location: Option<String>,
-        what: Do,
-        r: Result<Option<install::Installed>, install::Error>,
-    ) {
-        self.job = None;
-        let installed = match r {
-            Ok(i) => i,
-            Err(e) => {
-                log::warn!("store: {what:?} {id}: {e}");
+    /// News of one of the system's jobs for this store. Those under way
+    /// when the store opens show on their app's page; how one ended, the
+    /// system said already (Home's notification).
+    fn job_news(&mut self, j: apps::Job, first: bool) {
+        let Some(id) = j.id.clone() else {
+            return; // its manifest isn't fetched yet
+        };
+        if first && !j.state.ended() && self.job.is_none() {
+            let location = self.origin.get(&id).cloned().or_else(|| {
+                self.repos
+                    .iter()
+                    .find(|r| self.store_app(&r.location, &id).is_some())
+                    .map(|r| r.location.clone())
+            });
+            let update = self.installed(&id).is_some();
+            self.job = Some(Job {
+                id: id.clone(),
+                what: if update { Do::Update } else { Do::Install },
+                done: 0,
+                total: 0,
+                number: Some(j.job),
+                converting: false,
+                location,
+                name: j.name.clone().unwrap_or_else(|| id.clone()),
+            });
+        }
+        let Some(mine) = self.job.as_mut() else {
+            return;
+        };
+        if mine.number != Some(j.job) && !(mine.number.is_none() && mine.id == id) {
+            return;
+        }
+        mine.number = Some(j.job);
+        mine.done = j.downloaded.max(0) as u64;
+        mine.total = j.total.max(0) as u64;
+        mine.converting = j.state == apps::State::Installing;
+        match j.state {
+            apps::State::Done => self.done(&id, Ok(())),
+            apps::State::Failed => {
+                self.done(&id, Err(j.error.unwrap_or_else(|| "it failed".into())))
+            }
+            _ => {}
+        }
+    }
+
+    /// A job of this store's ended.
+    fn done(&mut self, id: &str, r: Result<(), String>) {
+        let Some(job) = self.job.take().filter(|j| j.id == id) else {
+            return;
+        };
+        let (what, name) = (job.what, job.name);
+        if let Err(e) = r {
+            log::warn!("store: {what:?} {id}: {e}");
+            // An install's failure the system said (Home's notification),
+            // unless it never started.
+            if what == Do::Remove || job.number.is_none() {
                 let verb = match what {
                     Do::Update => "update",
                     Do::Remove => "remove",
@@ -1355,32 +1311,26 @@ impl Store {
                 };
                 self.app
                     .notify(format!("Couldn't {verb} {name}: {e}"), Tone::Warning);
-                return;
             }
-        };
+            return;
+        }
         log::info!("store: {what:?} {id}: done");
         self.app.system(SystemRequest::ReloadApps);
-        match (&installed, &location) {
-            (Some(_), Some(loc)) => {
-                self.origin.insert(id.clone(), loc.clone());
+        match (what, &job.location) {
+            (Do::Remove, _) | (_, None) => {
+                self.origin.remove(id);
             }
-            _ => {
-                self.origin.remove(&id);
+            (_, Some(loc)) => {
+                self.origin.insert(id.to_string(), loc.clone());
             }
         }
         self.save_origin();
-        if what == Do::Remove && matches!(self.screen, Screen::Unlisted(_)) {
-            self.screen = Screen::Grid;
+        if what == Do::Remove {
+            if matches!(self.screen, Screen::Unlisted(_)) {
+                self.screen = Screen::Grid;
+            }
+            self.app.flash(format!("{name} was removed"), Tone::Success);
         }
-        let name = installed.map(|i| i.name).unwrap_or(name);
-        self.app.flash(
-            match what {
-                Do::Update => format!("{name} is up to date"),
-                Do::Remove => format!("{name} was removed"),
-                _ => format!("{name} is installed: it's on Home"),
-            },
-            Tone::Success,
-        );
     }
 
     /// The tile an installed app draws on Home: its manifest's, its
@@ -1764,11 +1714,6 @@ impl Store {
                 };
                 if i.is_none() {
                     warning = match &a.source {
-                        Source::Github(..) => format!(
-                            "Matte doesn't review the apps of repositories, and doesn't keep them apart from the rest of the box. \
-                             Install it only if you trust {repo_name} and {}, who makes it.",
-                            a.source.maker()
-                        ),
                         Source::Oci(_) => format!(
                             "Matte doesn't review the apps of repositories. This one is signed by {}, as {repo_name} says, \
                              and runs in its own sandbox: it reaches only what its permissions above allow.",
@@ -1822,10 +1767,11 @@ impl Store {
         let mut busy = false;
         if let Some(j) = self.job.clone() {
             if j.id == id {
-                busy = j.what == Do::Remove || j.done >= j.total;
+                busy = j.what == Do::Remove || j.converting || j.number.is_none();
                 status = match j.what {
                     Do::Remove => "Removing…".into(),
-                    _ if j.done >= j.total => "Installing…".into(),
+                    _ if j.converting => "Installing…".into(),
+                    _ if j.number.is_none() => "Asking the system…".into(),
                     _ => format!("Downloading  ·  {} of {}", size(j.done), size(j.total)),
                 };
                 tone = 0;
@@ -1835,7 +1781,7 @@ impl Store {
                     self.progress(&id)
                 };
             } else {
-                status = "Wait until the App Store is done with the other app".into();
+                status = "Wait until the other app is installed".into();
                 tone = 0;
             }
         }

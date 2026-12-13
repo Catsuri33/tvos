@@ -1,5 +1,10 @@
 # Releasing an app: matte-package.toml
 
+> **No longer installed** ([decision 0060](../decisions/0060-installing-apps.md)):
+> the system installs signed OCI artifacts only. Publish a sandboxed app
+> instead ([Publishing a sandboxed app](oci-publishing.md)). This page
+> describes the old format, for the apps still released with it.
+
 The App Store installs an app from its GitHub repository's latest release
 ([decision 0029](../decisions/0029-app-packages.md)), once a repository
 lists it ([The repository](repository.md)). A release holds the package

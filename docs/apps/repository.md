@@ -2,17 +2,23 @@
 
 An app repository is one TOML file that lists apps for the
 [App Store](../decisions/0028-app-store-repositories.md). It describes a
-catalog; versions and downloads come from each app's latest GitHub release.
+catalog; versions come from each app's OCI repository, and the system
+installs them ([decision 0060](../decisions/0060-installing-apps.md)).
 
 ```toml
-format = 1
+format = 2
 name = "Matte Community"
 description = "Apps from the community."
 homepage = "https://github.com/example/tvos-apps"
 
 [[apps]]
 id = "org.example.hello"
-source = "github:example/hello"
+oci = "ghcr.io/example/hello"
+keys = [{ id = "2026-12", pem = """
+-----BEGIN PUBLIC KEY-----
+…
+-----END PUBLIC KEY-----
+""" }]
 name = "Hello"
 summary = "Says hello."
 description = "Longer text for the detail screen."
@@ -42,8 +48,8 @@ then empty.
 | Key | | |
 |---|---|---|
 | `id` | required | Unique in this repository; lowercase letters, digits, dots and dashes, reverse domain style (as in [`app.toml`](manifest.md)). The package's `app.toml` must have the same. |
-| `source` | one of | `github:owner/repo`: where its releases are (a package, [Releasing an app](package.md)). |
-| `oci` | one of | Format 2: the OCI repository of a sandboxed app, `ghcr.io/owner/app` (no tag). The store installs what its `latest` tag points to, by digest, through appd ([Publishing a sandboxed app](oci-publishing.md)). |
+| `oci` | required | Format 2: the OCI repository of a sandboxed app, `ghcr.io/owner/app` (no tag). The store has the system install what its `latest` tag points to, by digest ([Publishing a sandboxed app](oci-publishing.md)). |
+| `source` | | `github:owner/repo`, a package ([Releasing an app](package.md)): no longer installed, the entry is left out with why. |
 | `keys` | with `oci` | Its cosign public keys: `[{ id = "2026-12", pem = """…""" }]`, `revoked = true` on one that may no longer sign. appd checks every install and launch with them ([decision 0036](../decisions/0036-app-signatures.md)). |
 | `name` | required | On the tile and in the store. |
 | `summary` | required | One line, on the tile. |
@@ -95,7 +101,6 @@ store.
 ## Fetching
 
 Browsing makes no GitHub API call: the file and its pictures are plain
-fetches, kept with their `ETag`. The release is found through
-`https://github.com/<owner>/<repo>/releases/latest/download/matte-package.toml`;
-only `channel = "prerelease"` uses the API (60 requests an hour without a
-token). The package itself is described in [Releasing an app](package.md).
+fetches, kept with their `ETag`. The release is what the `latest` tag of
+`oci` points to, read by the system with its signature checked and the
+payload not downloaded (`org.matte.apps.v1.Inspect`).

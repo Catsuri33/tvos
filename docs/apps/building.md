@@ -76,8 +76,9 @@ with its [manifest](manifest.md) and its files:
     bin/hello         built for the box (the board's Rust target)
 ```
 
-The App Store installs it there, from your latest release, once a
-repository lists it ([Releasing an app](package.md), [The repository](repository.md)).
+The App Store doesn't install such a folder any more ([decision
+0060](../decisions/0060-installing-apps.md)): to publish an app, make it a
+sandboxed one ([Publishing a sandboxed app](oci-publishing.md)).
 By hand, copy the
 folder onto the data partition: the shell reads the folders when it
 starts, and Home shows the app from then on.

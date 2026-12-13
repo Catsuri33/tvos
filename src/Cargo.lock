@@ -3459,7 +3459,6 @@ dependencies = [
 name = "matte-store"
 version = "0.2.0"
 dependencies = [
- "flate2",
  "log",
  "matte-api",
  "matte-app",
@@ -3468,14 +3467,11 @@ dependencies = [
  "matte-http",
  "matte-picture",
  "matte-policy",
- "matte-settings",
- "matte-storage",
  "png 0.17.16",
  "ring",
  "serde",
  "serde_json",
  "slint",
- "tar",
  "toml 0.8.23",
 ]
 

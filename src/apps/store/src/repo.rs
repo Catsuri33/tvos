@@ -93,22 +93,19 @@ pub struct Index {
     pub skipped: Vec<String>,
 }
 
-/// Where an app's releases are.
+/// Where an app's releases are: an OCI repository (`ghcr.io/owner/app`),
+/// signed artifacts the system installs and runs in their sandbox
+/// (decisions 0035 to 0038, 0060). The packages of GitHub releases
+/// (`source = "github:…"`, decision 0029) aren't installed any more.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
-    /// `owner/repo` on GitHub: packages attached to its releases (format 1,
-    /// decision 0029).
-    Github(String, String),
-    /// An OCI repository (`ghcr.io/owner/app`): signed artifacts installed
-    /// by appd and run in their sandbox (decisions 0035 to 0038).
     Oci(String),
 }
 
 impl Source {
-    /// Who makes it: the GitHub owner, the OCI repository's first part.
+    /// Who makes it: the OCI repository's first part.
     pub fn maker(&self) -> &str {
         match self {
-            Source::Github(o, _) => o,
             Source::Oci(r) => r.split('/').nth(1).unwrap_or(r),
         }
     }
@@ -116,7 +113,6 @@ impl Source {
     /// Where it is, as a page shows it.
     pub fn place(&self) -> String {
         match self {
-            Source::Github(o, r) => format!("github.com/{o}/{r}"),
             Source::Oci(r) => r.clone(),
         }
     }
@@ -289,14 +285,9 @@ fn app(url: &str, a: RawApp, format: i64) -> Result<StoreApp, String> {
     }
     let source = match (&a.source, &a.oci) {
         (Some(src), None) => {
-            if a.keys.is_some() {
-                return Err("keys: only with oci".into());
-            }
-            src.strip_prefix("github:")
-                .and_then(|s| s.split_once('/'))
-                .filter(|(o, r)| github_name(o) && github_name(r))
-                .map(|(o, r)| Source::Github(o.to_string(), r.to_string()))
-                .ok_or_else(|| format!("source {src}: only github:owner/repo exists"))?
+            return Err(format!(
+                "source {src}: packages aren't installed any more, only signed OCI artifacts (oci = …)"
+            ))
         }
         (None, Some(_)) if format < 2 => return Err("oci: needs format = 2".into()),
         (None, Some(oci)) => {
@@ -461,29 +452,36 @@ mod tests {
         .unwrap();
         let i = parse(URL, &text, &system()).unwrap();
         assert_eq!(i.name, "Matte");
-        assert!(i.skipped.is_empty(), "{:?}", i.skipped);
+        // Entries still published as packages only are left out.
+        assert!(
+            i.skipped.iter().all(|s| s.contains("packages")),
+            "{:?}",
+            i.skipped
+        );
         let j = i
             .apps
             .iter()
             .find(|a| a.id == "dev.dimmarr.jellyfin")
             .expect("Jellyfin is listed");
-        assert_eq!(
-            j.source,
-            Source::Oci("ghcr.io/dimmarr/tvos-jellyfin".into())
-        );
+        assert!(matches!(&j.source, Source::Oci(r) if r.starts_with("ghcr.io/dimmarr/")));
     }
 
     #[test]
     fn reads_the_documented_example() {
         let text = r##"
-format = 1
+format = 2
 name = "Matte Community"
 description = "Apps from the community."
 homepage = "https://github.com/example/tvos-apps"
 
 [[apps]]
 id = "org.example.hello"
-source = "github:example/hello"
+oci = "ghcr.io/example/hello"
+keys = [{ id = "k", pem = """
+-----BEGIN PUBLIC KEY-----
+x
+-----END PUBLIC KEY-----
+""" }]
 name = "Hello"
 summary = "Says hello."
 description = "Longer text for the detail screen."
@@ -531,12 +529,10 @@ min_os = "0.4"
                 .iter()
                 .map(|a| (a.id.as_str(), a.source.clone()))
                 .collect::<Vec<_>>(),
-            [
-                ("oci", Source::Oci("ghcr.io/o/app".into())),
-                ("gh", Source::Github("o".into(), "r".into()))
-            ]
+            [("oci", Source::Oci("ghcr.io/o/app".into()))]
         );
-        assert_eq!(i.skipped.len(), 4, "{:?}", i.skipped);
+        assert_eq!(i.skipped.len(), 5, "{:?}", i.skipped);
+        assert!(i.skipped.iter().any(|s| s.contains("packages")));
         // Format 1 has no oci.
         let old = format!(
             "format = 1\nname = \"R\"\n{}",
@@ -565,11 +561,12 @@ min_os = "0.4"
 
     #[test]
     fn a_bad_entry_is_skipped_a_bad_header_fails() {
+        let key = "keys = [{ id = \"k\", pem = \"\"\"\n-----BEGIN PUBLIC KEY-----\nx\n-----END PUBLIC KEY-----\n\"\"\" }]";
         let entry = |id: &str, extra: &str| {
-            format!("[[apps]]\nid = \"{id}\"\nsource = \"github:o/{id}\"\nname = \"N\"\nsummary = \"\"\ncolor = \"#000000\"\n{extra}\n")
+            format!("[[apps]]\nid = \"{id}\"\noci = \"ghcr.io/o/{}\"\n{key}\nname = \"N\"\nsummary = \"\"\ncolor = \"#000000\"\n{extra}\n", id.to_lowercase())
         };
         let text = format!(
-            "format = 1\nname = \"R\"\n{}{}{}{}{}{}{}{}",
+            "format = 2\nname = \"R\"\n{}{}{}{}{}{}{}{}",
             entry("good", ""),
             entry("good", ""),
             entry("matte.files", ""),

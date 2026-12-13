@@ -20,7 +20,7 @@ this workspace.
 | [Building an app](building.md) | The crate, `build.rs`, installing it, a first app |
 | [The manifest](manifest.md) | `app.toml`: id, name, program, tile, URIs |
 | [The repository](repository.md) | `matte-repo.toml`: the catalog the App Store installs from |
-| [Releasing an app](package.md) | The package and `matte-package.toml` the App Store installs |
+| [Releasing an app](package.md) | The old package and `matte-package.toml`, no longer installed |
 | [UI and input](ui-and-input.md) | `start`, `run`, events, actions, focus, the design system, text entry |
 | [Video player](player.md) | `play`, `PlaybackProgress`, `PlaybackEnded`, resuming, servers |
 | [Sound](audio.md) | `audio_start`: sound the app makes itself, played while it stays on screen |

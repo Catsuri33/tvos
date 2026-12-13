@@ -46,8 +46,8 @@ settings we control; own the code wherever policy lives.
   overlays and gives them the remote's actions. Files, Live TV and IPTV
   (decision 0034), DVD/Blu-ray (decision 0033), Settings and the App Store
   are the system's apps; channel providers publish channels the shell keeps
-  (`/data/live`) and may be started without a screen to answer it; the App Store installs the others
-  (Jellyfin) from repositories into `/data/apps` (decisions 0028, 0029). Their API, `matte-app`, is
+  (`/data/live`) and may be started without a screen to answer it; the others (Jellyfin) are
+  sandboxed OCI apps from repositories, which an app store asks appd to install (decisions 0028, 0060). Their API, `matte-app`, is
   documented in [docs/apps](apps/). Apps keep data in LocalStorage
   (`/data/app-data/<id>`) and CacheStorage (`/data/app-cache/<id>`), which
   the shell empties when the data partition runs short (decision 0031).
@@ -155,9 +155,8 @@ Stated plainly so nothing pretends otherwise:
   the Natural curve on Intel is tone-mapped by the CPU (decisions 0012,
   0017).
 * **A media library, search, profiles, a photo viewer.** The system's
-  apps are Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store, which installs the apps of
-  repositories (Jellyfin so far) into `/data/apps`. Installed apps aren't
-  sandboxed yet (decisions 0022, 0028, 0029).
+  apps are Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store, which has the system
+  install the apps of repositories (Jellyfin so far), sandboxed (decisions 0022, 0028, 0060).
 * **UI sounds.**
 * **System updates on hardware.** A/B with automatic rollback, from signed
   OCI releases ([decision 0054](decisions/0054-system-updates.md)), tested

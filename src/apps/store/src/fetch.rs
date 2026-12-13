@@ -6,6 +6,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use matte_http::{Client, Fetched};
 
+/// The SHA-256 of `bytes`, in hex: a copy's file name.
+fn sha256(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// A folder of copies, by URL.
 #[derive(Debug, Clone)]
 pub struct Cache {
@@ -20,7 +29,7 @@ impl Cache {
     }
 
     fn path(&self, url: &str) -> PathBuf {
-        self.dir.join(&crate::install::sha256(url.as_bytes())[..32])
+        self.dir.join(&sha256(url.as_bytes())[..32])
     }
 
     /// The copy kept of `url`, if there is one.
