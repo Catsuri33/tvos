@@ -1,11 +1,12 @@
 //! The sample sandboxed app: an animation drawn in software into the
 //! shell's memfd buffers (1280x720, scaled to the screen), and the first
 //! entries of the viewer's drives read through the storage API, and a
-//! 440 Hz tone played through the audio API while it is on screen. Back
+//! 440 Hz tone played through the audio API while it is on screen, shown
+//! on the system's music screens (play and pause work there). Back
 //! leaves.
 
 use std::time::Instant;
-use matte_sdk::{App, AudioEvent, AudioWriter, Event};
+use matte_sdk::{nowplaying, App, AudioEvent, AudioWriter, Event};
 
 const W: u32 = 1280;
 const H: u32 = 720;
@@ -87,6 +88,47 @@ fn play_tone(app: &App) -> std::sync::mpsc::Receiver<()> {
     over
 }
 
+/// The tone as music the app plays itself (decision 0062): the system's
+/// music screens show it, and what the viewer asks there comes back on
+/// the receiver (play, pause, stop).
+fn show_tone(app: &App, paused: bool) {
+    let state = nowplaying::Set {
+        item: nowplaying::Item {
+            title: Some("A 440".into()),
+            artists: Some(vec!["OCI Hello".into()]),
+            album: Some("Tones".into()),
+            ..Default::default()
+        },
+        paused,
+        // Play and pause only: no other button.
+        can: nowplaying::Can::default(),
+        ..Default::default()
+    };
+    match app.now_playing(&state) {
+        Ok(()) => eprintln!("oci-hello: now playing shown (paused: {paused})"),
+        Err(e) => eprintln!("oci-hello: now playing refused: {e}"),
+    }
+}
+
+fn now_playing_commands(app: &App) -> std::sync::mpsc::Receiver<nowplaying::CommandKind> {
+    let waker = app.waker();
+    let (tx, rx) = std::sync::mpsc::channel();
+    match app.now_playing_commands() {
+        Ok(commands) => {
+            std::thread::spawn(move || {
+                for c in commands {
+                    eprintln!("oci-hello: the viewer asks {:?}", c.kind);
+                    if tx.send(c.kind).is_err() || !waker.wake() {
+                        break;
+                    }
+                }
+            });
+        }
+        Err(e) => eprintln!("oci-hello: no now playing: {e}"),
+    }
+    rx
+}
+
 fn main() {
     let app = match App::connect() {
         Ok(a) => a,
@@ -135,6 +177,8 @@ fn main() {
     draw_next(&mut surface, &mut free);
     app.ready().expect("ready");
     let sound_over = play_tone(&app);
+    let commands = now_playing_commands(&app);
+    show_tone(&app, false);
     for e in app.events() {
         match e {
             Event::Released(i) if i < free.len() => free[i] = true,
@@ -144,6 +188,25 @@ fn main() {
                     eprintln!("oci-hello: {frames} frames, {:.1}/s", frames as f32 / start.elapsed().as_secs_f32());
                 }
                 draw_next(&mut surface, &mut free);
+            }
+            Event::Wake => {
+                for c in commands.try_iter() {
+                    match c {
+                        nowplaying::CommandKind::Pause => {
+                            let _ = app.audio_pause();
+                            show_tone(&app, true);
+                        }
+                        nowplaying::CommandKind::Play => {
+                            let _ = app.audio_resume();
+                            show_tone(&app, false);
+                        }
+                        // Its screens are gone already.
+                        nowplaying::CommandKind::Stop => {
+                            let _ = app.audio_stop();
+                        }
+                        _ => {}
+                    }
+                }
             }
             Event::Action(a) if a == "back" => {
                 let _ = app.request_quit();
