@@ -8,7 +8,8 @@ to 0039) on the real thing: kernel, crun, cgroups, Landlock, fs-verity.
   3. the escape probes run in their container: every probe passes,
   4. the shell lists the sandboxed app, launches it through appd from
      Home, its frames reach the screen, its tone (org.matte.audio.v1)
-     plays, Back closes it and ends the sound,
+     plays, Back keeps it for its music (decision 0063), Stop ends the
+     music and the app,
   5. listening sockets are audited (abstract and network listeners).
 
 usage: tools/qemu-apps.py <images-dir> <out-dir>
@@ -155,10 +156,21 @@ try:
     check(wait_re(r"oci-hello: drive entry|oci-hello: no storage", 5, launched) or True, "storage listed (see the app log)")
     at = mark()
     q.key("esc")
-    check(wait_re(r"apps: dev\.matte\.ocihello (exit status 0|exited)", 10, at), "Back closed it, and it exited cleanly")
+    # Its tone is music it plays itself: Back leaves it running without a
+    # screen, the tone going on (decision 0063).
+    check(wait_for("apps: dev.matte.ocihello goes on without a screen, for its music", 10, at),
+          "Back kept it for its music")
+    time.sleep(3)
+    check(re.search(r"apps: dev\.matte\.ocihello (exit status|exited)", serial_text()[at:]) is None
+          and re.search(r"audio: the stream of app run \d+ ends", serial_text()[at:]) is None,
+          "its tone goes on behind Home")
+    q.shot("apps-03-back-home")  # the music's pill, at the left of Home's bar
+    at = mark()
+    q.key("stop")
+    check(wait_re(r"apps: dev\.matte\.ocihello's music is over: stopped", 10, at), "Stop ended its music, and the app")
+    check(wait_re(r"apps: dev\.matte\.ocihello (exit status 0|exited)", 10, at), "it exited cleanly")
     check(re.search(r"audio: the stream of app run \d+ ends", serial_text()[launched:]) is not None,
           "its sound ended with it")
-    q.shot("apps-03-back-home")
     ok, at = sh("matte-appctl logs dev.matte.ocihello | grep -E 'toast|frames|sound|now playing'; echo 'hel''lo-logs'", "hello-logs", 10)
     text = serial_text()[at:]
     check("oci-hello: toast shown" in text, "its toast went through org.matte.notify.v1")
