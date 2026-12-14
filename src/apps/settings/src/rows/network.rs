@@ -40,7 +40,53 @@ impl Settings {
         let wifi_iface = net.interfaces.iter().find(|i| i.kind == LinkKind::Wifi);
         let up = |i: &&Interface| i.state == LinkState::Connected;
 
-        // Wi-Fi first: the switch, the connection, the networks.
+        // Ethernet: each port's status, and its connection under it.
+        let shown = if with_ethernet { &ethernet[..] } else { &[] };
+        let ethernet_rows = |rows: &mut Rows| {
+            for (n, iface) in shown.iter().enumerate() {
+                let (status, t) = match iface.state {
+                    LinkState::Connected => (
+                        format!(
+                            "Connected · {}",
+                            iface
+                                .ipv4
+                                .as_ref()
+                                .map(|c| c.address.as_str())
+                                .unwrap_or("")
+                        ),
+                        tone::SUCCESS,
+                    ),
+                    LinkState::Configuring => ("Getting an address…".into(), tone::NORMAL),
+                    LinkState::NoCarrier => ("No cable".into(), tone::NORMAL),
+                    LinkState::Disabled => ("Off".into(), tone::NORMAL),
+                    LinkState::Failed => ("No DHCP server answered".into(), tone::WARNING),
+                };
+                let name = if ethernet.len() > 1 {
+                    format!("Ethernet {}", n + 1)
+                } else {
+                    "Ethernet".into()
+                };
+                let r = rows.info(&name, status);
+                r.kind = kind::CARD;
+                r.tone = t;
+                r.icon = icon("ethernet", ui);
+                r.busy = iface.state == LinkState::Configuring;
+                if n == 0 {
+                    r.header = "ETHERNET".into();
+                }
+                details(rows, iface);
+            }
+        };
+        // A plugged-in cable puts Ethernet on top; unplugged, Wi-Fi comes
+        // first and Ethernet's "No cable" goes below it.
+        let plugged = shown
+            .iter()
+            .any(|i| !matches!(i.state, LinkState::NoCarrier | LinkState::Disabled));
+        if plugged {
+            ethernet_rows(&mut rows);
+        }
+
+        // Wi-Fi: the switch, the connection, the networks.
         match &net.wifi {
             None => {
                 let r = rows.info("Wi-Fi", "No adapter");
@@ -155,40 +201,8 @@ impl Settings {
             }
         }
 
-        // Ethernet: each port's status, and its connection under it.
-        let shown = if with_ethernet { &ethernet[..] } else { &[] };
-        for (n, iface) in shown.iter().enumerate() {
-            let (status, t) = match iface.state {
-                LinkState::Connected => (
-                    format!(
-                        "Connected · {}",
-                        iface
-                            .ipv4
-                            .as_ref()
-                            .map(|c| c.address.as_str())
-                            .unwrap_or("")
-                    ),
-                    tone::SUCCESS,
-                ),
-                LinkState::Configuring => ("Getting an address…".into(), tone::NORMAL),
-                LinkState::NoCarrier => ("No cable".into(), tone::NORMAL),
-                LinkState::Disabled => ("Off".into(), tone::NORMAL),
-                LinkState::Failed => ("No DHCP server answered".into(), tone::WARNING),
-            };
-            let name = if ethernet.len() > 1 {
-                format!("Ethernet {}", n + 1)
-            } else {
-                "Ethernet".into()
-            };
-            let r = rows.info(&name, status);
-            r.kind = kind::CARD;
-            r.tone = t;
-            r.icon = icon("ethernet", ui);
-            r.busy = iface.state == LinkState::Configuring;
-            if n == 0 {
-                r.header = "ETHERNET".into();
-            }
-            details(&mut rows, iface);
+        if !plugged {
+            ethernet_rows(&mut rows);
         }
         self.vpn_row(&mut rows, ui);
         rows.finish()
