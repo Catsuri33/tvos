@@ -9,9 +9,12 @@
 //! never leaves a half-written file.
 
 pub mod batteries;
+pub mod errors;
 pub mod labels;
 pub mod outputs;
 pub mod zones;
+
+pub use errors::{error_details, failure, reason_or, why};
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -390,6 +393,10 @@ pub struct Settings {
     pub show_ui_fps: bool,
     /// Show the box's CPU, memory, load and temperature on screen.
     pub show_system_stats: bool,
+    /// Show the technical reason when something fails (a signature that
+    /// doesn't match, an HTTP status...): for developers. Off, the shell
+    /// and the apps say only what failed (`errors`, decision 0062).
+    pub show_error_details: bool,
     /// The layout of keyboards that have none of their own below (and of
     /// a keyboard seen for the first time).
     pub keyboard_layout: KeyboardLayout,
@@ -498,6 +505,7 @@ impl Default for Settings {
             subtitle_background: SubtitleBackground::Outline,
             show_ui_fps: false,
             show_system_stats: false,
+            show_error_details: false,
             keyboard_layout: KeyboardLayout::default(),
             keyboard_layouts: Default::default(),
             ui_refresh_hz: None,

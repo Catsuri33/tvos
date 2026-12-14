@@ -34,6 +34,7 @@ pub(super) enum RowId {
     LyricsLookup,
     ShowUiFps,
     ShowSystemStats,
+    ShowErrorDetails,
     /// The Wi-Fi switch.
     WifiEnabled,
     /// The Bluetooth switch.
@@ -494,6 +495,9 @@ impl Settings {
             RowId::ShowSystemStats => self
                 .store
                 .update(|s| s.show_system_stats = !s.show_system_stats),
+            RowId::ShowErrorDetails => self
+                .store
+                .update(|s| s.show_error_details = !s.show_error_details),
             // netd applies it at its next poll (within a second).
             RowId::WifiEnabled => {
                 // The viewer's choice: setup leaves it alone from now on.
@@ -787,6 +791,10 @@ impl Settings {
                 r.kind = kind::SWITCH;
                 r.on = self.store.get().show_system_stats;
                 r.description = "CPU, memory, load, temperature.".into();
+                let r = rows.push(RowId::ShowErrorDetails, "Show error details", "");
+                r.kind = kind::SWITCH;
+                r.on = self.store.get().show_error_details;
+                r.description = "Why something failed, in technical terms: for developers.".into();
                 let lines = crate::diagnostics::display_lines(display.as_deref())
                     .into_iter()
                     .chain(crate::diagnostics::decoder_lines(self.decoders.as_deref()))
