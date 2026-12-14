@@ -76,7 +76,7 @@ paths on the box are refused here (a sandboxed store could name any file);
 ## Home
 
 The shell follows every job (`org.matte.appd.v1.Jobs`). From
-`downloading` on, the app has a tile on Home, at the end of the row: its
+`downloading` on, the app has a tile on Home, at the start of the row: its
 banner (appd fetches the signed banner layer first, into
 `/run/appd/jobs/`) or its colour and letter, under a ring that fills with
 the download, then spins while it installs. An update rings the tile the

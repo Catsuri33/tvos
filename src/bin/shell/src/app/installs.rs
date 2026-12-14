@@ -1,5 +1,5 @@
 //! Installs the system runs (decision 0060): from its manifest on, an app
-//! being installed has a tile at the end of Home's row, ringed with its
+//! being installed has a tile at the start of Home's row, ringed with its
 //! progress (an app being updated, its own tile); a notification says how
 //! it ended. And uninstalling, from Home and All apps.
 
@@ -16,6 +16,8 @@ pub(super) struct Installs {
     /// Jobs of apps installed already (updates), for what to say at the
     /// end.
     updates: HashSet<i64>,
+    /// Jobs whose app was put first on Home already.
+    fronted: HashSet<i64>,
 }
 
 /// "#204060" → its colour; grey if it isn't one.
@@ -52,8 +54,10 @@ impl Shell {
                 self.install_ended(&j);
             }
         }
+        self.new_apps_first(all);
         let jobs = &mut self.installs.jobs;
         jobs.retain(|_, j| !j.state.ended());
+        self.installs.fronted.retain(|n| jobs.contains_key(n));
         self.installs.tiles.retain(|n, _| jobs.contains_key(n));
         self.installs.updates.retain(|n| jobs.contains_key(n));
         // Tiles for the apps not installed yet, made once each.
@@ -71,6 +75,56 @@ impl Shell {
         }
         self.home_changed();
         self.home_tiles();
+    }
+
+    /// An app being installed for the first time goes first on Home, the
+    /// others keep their places; the latest installed is first. The row is
+    /// saved as it is, so apps already there are not "new" later.
+    fn new_apps_first(&mut self, all: bool) {
+        let mut fresh: Vec<(i64, String)> = Vec::new();
+        for j in self.installs.jobs.values() {
+            let Some(id) = &j.id else { continue };
+            if j.state.ended()
+                || self.apps.registry.get(id).is_some()
+                || !self.installs.fronted.insert(j.job)
+            {
+                continue;
+            }
+            fresh.push((j.job, id.clone()));
+        }
+        let s = self.store.get();
+        // After a restart, an app already on Home's saved row has been
+        // placed.
+        fresh.retain(|(_, id)| !(all && s.home_order.contains(id)));
+        if fresh.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = fresh.into_iter().map(|(_, id)| id).collect();
+        let all_ids: Vec<&str> = self
+            .apps
+            .registry
+            .apps
+            .iter()
+            .map(|a| a.manifest.id.as_str())
+            .chain(ids.iter().map(String::as_str))
+            .collect();
+        let hidden: Vec<String> = s
+            .home_hidden
+            .iter()
+            .filter(|h| !ids.contains(h))
+            .cloned()
+            .collect();
+        let mut row = crate::apps::home_list(&all_ids, &s.home_order, &hidden);
+        for id in &ids {
+            row = crate::apps::with_new_first(&row, id);
+        }
+        let saved = self.store.update(move |s| {
+            s.home_hidden.retain(|h| !ids.contains(h));
+            s.home_order = row.clone();
+        });
+        if let Err(e) = saved {
+            self.save_failed(e);
+        }
     }
 
     fn install_ended(&mut self, j: &Job) {

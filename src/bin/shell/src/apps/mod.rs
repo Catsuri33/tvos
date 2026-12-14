@@ -299,6 +299,14 @@ pub fn home_list(all: &[&str], order: &[String], hidden: &[String]) -> Vec<Strin
     out
 }
 
+/// Home's row with a newly installed app `id` put first (decision 0023):
+/// the others keep their places.
+pub fn with_new_first(row: &[String], id: &str) -> Vec<String> {
+    std::iter::once(id.to_string())
+        .chain(row.iter().filter(|x| *x != id).cloned())
+        .collect()
+}
+
 /// Where an app keeps its own files: `<data>/app-data/<id>`.
 pub fn data_dir(id: &str) -> PathBuf {
     matte_settings::data_dir().join("app-data").join(id)
@@ -365,6 +373,19 @@ mod tests {
             home_list(&all, &[], &s(&["files", "settings", "hello", "movies"])),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn a_new_app_goes_first_and_the_others_keep_their_places() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let row = s(&["b", "a", "c"]);
+        let one = with_new_first(&row, "new");
+        assert_eq!(one, s(&["new", "b", "a", "c"]));
+        let two = with_new_first(&one, "newer");
+        assert_eq!(two, s(&["newer", "new", "b", "a", "c"]), "latest first");
+        let all = ["a", "b", "c", "new", "newer"];
+        assert_eq!(home_list(&all, &two, &[]), two);
+        assert_eq!(with_new_first(&row, "a"), s(&["a", "b", "c"]), "again");
     }
 
     #[test]

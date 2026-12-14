@@ -31,9 +31,10 @@ release can be added to cecd when a box needs it.
 **What is kept.** In settings.toml: `home_order`, the row as the viewer
 last arranged it, and `home_hidden`, the apps taken off Home. Home is the
 apps in `home_order`, then every other app in apps.toml's order, less
-`home_hidden`. So an app installed later shows at the end of the row, and
-an app removed from the box drops out of the lists by itself. All apps
-always lists every app, in apps.toml's order.
+`home_hidden`. An app installed later is put first in the saved row (the
+latest installed first), the others keeping their places; an app removed
+from the box drops out of the lists by itself. All apps always lists every
+app, in apps.toml's order.
 
 **Rows and featured titles follow Home.** What an app publishes for Home
 (decision 0022) is shown in the order of Home's row; an app taken off

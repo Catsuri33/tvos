@@ -24,7 +24,7 @@ impl Shell {
         if self.home_move.is_some() {
             return; // being arranged: the row is the viewer's until OK or Back
         }
-        // Apps being installed come last, until they are (decision 0060).
+        // Apps being installed have their place in the row (decision 0060).
         let pending = self.pending_ids();
         let all: Vec<&str> = self
             .apps
