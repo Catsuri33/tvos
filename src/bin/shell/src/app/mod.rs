@@ -965,7 +965,13 @@ impl Shell {
     fn cec(&mut self, req: CecRequest, ok_text: &'static str) {
         self.request("cecd", req, move |r| match r {
             Ok(CecResponse::Ok) if !ok_text.is_empty() => Some((ok_text.to_string(), 0)),
-            Ok(CecResponse::Error { message }) => Some((message, 2)),
+            Ok(CecResponse::Error { message }) => {
+                log::warn!("cec: {message}");
+                Some((
+                    matte_settings::reason_or(&message, "Couldn't reach the TV over HDMI-CEC."),
+                    2,
+                ))
+            }
             Ok(_) => None,
             Err(e) => {
                 log::warn!("cec: cecd unreachable: {e}");
@@ -1089,7 +1095,10 @@ impl Shell {
                 DevEvent::Removed { .. } | DevEvent::Ejected { error: None, .. } => {}
                 // Asked by an app or by the drive's button: said here
                 // either way.
-                DevEvent::Ejected { error: Some(e), .. } => self.toast(e, 2),
+                DevEvent::Ejected { error: Some(e), .. } => {
+                    log::warn!("devd: can't eject: {e}");
+                    self.toast(matte_settings::failure("Couldn't eject the drive", e), 2)
+                }
                 DevEvent::Ejecting { id } => {
                     let v = self.volumes.iter().flatten().find(|v| v.id == id).cloned();
                     if let Some(v) = v {

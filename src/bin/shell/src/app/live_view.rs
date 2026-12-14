@@ -677,7 +677,10 @@ impl Shell {
             return;
         };
         log::warn!("live: {}: {why}", s.channel.name);
-        s.error = Some(why);
+        s.error = Some(matte_settings::reason_or(
+            &why,
+            "Couldn't play this channel.",
+        ));
         s.resolving = false;
         self.player.state = Some(PlaybackState::Paused);
         self.show_controls();

@@ -300,6 +300,7 @@ impl Shell {
                 channels: 0,
                 live_tv: false,
                 live_channels: 0,
+                // Settings shows it, plain or not (decision 0062).
                 error: Some(b.error.clone()),
             }
         }));
@@ -549,7 +550,11 @@ impl Shell {
         self.apps.running.pop();
         self.nav.close_app();
         if !ok {
-            self.toast(format!("{name} stopped unexpectedly ({how})"), 2);
+            log::warn!("apps: {name} stopped unexpectedly ({how})");
+            self.toast(
+                format!("{name} stopped unexpectedly{}", matte_settings::why(&how)),
+                2,
+            );
         } else {
             log::info!("apps: {name} exited by itself");
         }

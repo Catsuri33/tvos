@@ -139,7 +139,13 @@ impl Shell {
             _ => {
                 let why = j.error.clone().unwrap_or_else(|| "it failed".into());
                 let what = if update { "updated" } else { "installed" };
-                self.toast_with(format!("{name} couldn't be {what}: {why}"), 2, icon)
+                log::warn!("apps: {name} couldn't be {what}: {why}");
+                let text = if matte_settings::error_details() {
+                    format!("{name} couldn't be {what}: {why}")
+                } else {
+                    format!("{name} couldn't be {what}. Try again later.")
+                };
+                self.toast_with(text, 2, icon)
             }
         }
     }
@@ -259,10 +265,12 @@ impl Shell {
             let r = appd::call::<_, matte_api::Empty>(appd::UNINSTALL, &appd::Id { id });
             on_ui(move |s| match r {
                 Ok(_) => s.toast(format!("{name} is uninstalled"), 0),
-                Err(e) => s.toast(
-                    format!("{name} couldn't be uninstalled: {}", appd::reason(&e)),
-                    2,
-                ),
+                Err(e) => {
+                    let why = appd::reason(&e);
+                    log::warn!("apps: {name} couldn't be uninstalled: {why}");
+                    let what = format!("{name} couldn't be uninstalled");
+                    s.toast(matte_settings::failure(what, why), 2)
+                }
             });
         });
     }

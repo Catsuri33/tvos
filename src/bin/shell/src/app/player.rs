@@ -581,9 +581,19 @@ impl Shell {
                 tags,
                 duration_ms,
             } => self.music_probed(id, tags, duration_ms),
-            PlayerEvent::Error { message } if self.music_on() => self.music_failed(message),
+            PlayerEvent::Error { message } if self.music_on() => {
+                log::warn!("music: can't play: {message}");
+                self.music_failed(matte_settings::reason_or(
+                    message,
+                    "Couldn't play this piece.",
+                ))
+            }
             PlayerEvent::Error { message } => {
-                self.toast(message.clone(), 2);
+                log::warn!("player: {message}");
+                self.toast(
+                    matte_settings::reason_or(&message, "Couldn't play this video."),
+                    2,
+                );
                 if self.nav.screen == Screen::Player {
                     self.player.error = Some(message);
                     self.stop_playback();
@@ -659,7 +669,7 @@ impl Shell {
             }
             Err(e) => {
                 log::warn!("display: VRR failed, staying at {mode}: {e}");
-                self.player.display_note = format!("VRR failed: {e}");
+                self.player.display_note = format!("VRR failed{}", matte_settings::why(&e));
             }
         }
     }
@@ -686,7 +696,8 @@ impl Shell {
                 let tone = self.store.get().tone_mapping.label();
                 log::info!("display: HDR video shown in SDR (switching to {name} failed), tone-mapped: {tone}");
                 self.player.signal_note = format!(
-                    "SDR · 8-bit RGB · HDR video tone-mapped: switching to {name} failed: {e}"
+                    "SDR · 8-bit RGB · HDR video tone-mapped: switching to {name} failed{}",
+                    matte_settings::why(&e)
                 );
                 DynamicRange::Sdr
             }
@@ -709,7 +720,11 @@ impl Shell {
             }
             Err(e) => {
                 log::warn!("display: mode switch failed: {e}");
-                self.player.display_note = format!("Switch to {} failed: {e}", mode.rate_label());
+                self.player.display_note = format!(
+                    "Switch to {} failed{}",
+                    mode.rate_label(),
+                    matte_settings::why(&e)
+                );
             }
         }
     }

@@ -166,6 +166,7 @@ impl Registry {
             let m = match matte_app_manifest::parse(&bytes) {
                 Ok(m) => m,
                 Err(e) => {
+                    log::warn!("apps: {}: {e}", app_dir.display());
                     self.broken.push(Broken {
                         dir: app_dir,
                         source: AppSource::Sandboxed,

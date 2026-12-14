@@ -406,11 +406,13 @@ fn record_error(shared: &Shared, ssid: &str, message: String) {
     });
 }
 
-/// What a failed Network.Connect means for the user.
+/// What a failed Network.Connect means for the user. A failure with no
+/// plain words of its own shows its reason only with error details on
+/// (decision 0062); `record_error` logs it whole.
 fn connect_error(e: &zbus::Error, had_password: bool) -> String {
     let name = match e {
         zbus::Error::MethodError(name, _, _) => name.as_str().to_string(),
-        other => return other.to_string(),
+        other => return format!("Couldn't connect{}.", matte_settings::why(other)),
     };
     match name.as_str() {
         "net.connman.iwd.Failed" if had_password => "Couldn't connect. Check the password.".into(),
@@ -421,7 +423,7 @@ fn connect_error(e: &zbus::Error, had_password: bool) -> String {
         "net.connman.iwd.NotSupported" => "This kind of network isn't supported.".into(),
         "net.connman.iwd.InProgress" => "Already connecting.".into(),
         "net.connman.iwd.Busy" => "Wi-Fi is busy; try again in a moment.".into(),
-        other => format!("Couldn't connect ({other})."),
+        other => format!("Couldn't connect{}.", matte_settings::why(other)),
     }
 }
 
@@ -454,13 +456,20 @@ pub fn command(shared: &Shared, req: NetRequest) -> Result<(), String> {
             .map(|_| ())
             .map_err(|e| e.to_string())
     };
+    // iwd's own words are for the log, and the screen with error details on.
+    let plain = |r: Result<(), String>| {
+        r.map_err(|e| {
+            log::warn!("wifi: {e}");
+            matte_settings::failure("Wi-Fi couldn't do that", e)
+        })
+    };
     match req {
-        NetRequest::WifiScan => match call(&dev, "net.connman.iwd.Station", "Scan") {
+        NetRequest::WifiScan => plain(match call(&dev, "net.connman.iwd.Station", "Scan") {
             // Already scanning is as good as starting one.
             Err(e) if e.contains("InProgress") || e.contains("Busy") => Ok(()),
             r => r,
-        },
-        NetRequest::WifiDisconnect => call(&dev, "net.connman.iwd.Station", "Disconnect"),
+        }),
+        NetRequest::WifiDisconnect => plain(call(&dev, "net.connman.iwd.Station", "Disconnect")),
         NetRequest::WifiForget { ssid } => {
             let known = objs
                 .iter()
@@ -469,7 +478,7 @@ pub fn command(shared: &Shared, req: NetRequest) -> Result<(), String> {
                 .map(|(p, _)| p.to_string())
                 .ok_or_else(|| format!("{ssid} isn't saved"))?;
             log::info!("wifi: forgetting {ssid}");
-            call(&known, "net.connman.iwd.KnownNetwork", "Forget")
+            plain(call(&known, "net.connman.iwd.KnownNetwork", "Forget"))
         }
         NetRequest::WifiConnect { ssid, passphrase } => {
             let path = network_path(&ssid).ok_or_else(|| format!("{ssid} is out of range"))?;

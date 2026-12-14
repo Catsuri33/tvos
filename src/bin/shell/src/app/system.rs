@@ -168,6 +168,8 @@ impl Shell {
     /// A request to btd; only a refusal comes back here.
     pub(super) fn bt_request(&self, req: BtRequest) {
         self.request("btd", req, move |r| match r {
+            // Already said for the viewer: btd keeps the technical reason
+            // for error details (decision 0062).
             Ok(BtResponse::Error { message }) => Some((message, 2)),
             Err(e) => {
                 log::warn!("btd unreachable: {e}");
@@ -210,6 +212,8 @@ impl Shell {
             if let Some(e) = new.wifi.as_ref().and_then(|w| w.last_error.as_ref()) {
                 if e.seq > self.wifi_error_seq {
                     self.wifi_error_seq = e.seq;
+                    // Already said for the viewer ("Check the password."):
+                    // netd keeps the technical reason for error details.
                     self.toast(format!("{}: {}", e.ssid, e.message), 2);
                 }
             }
@@ -269,6 +273,7 @@ impl Shell {
                 // The first status after (re)connecting to btd: an old
                 // failure, already shown or not worth showing now.
                 if self.bt.is_some() {
+                    // Already said for the viewer, as netd's Wi-Fi failures.
                     self.toast(format!("{}: {}", e.name, e.message), 2);
                 }
                 self.bt_error_seq = e.seq;

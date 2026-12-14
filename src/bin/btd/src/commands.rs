@@ -2,11 +2,16 @@
 
 use super::*;
 
-/// What a failed BlueZ call means for the user.
+/// What a failed BlueZ call means for the user. A failure with no plain
+/// words of its own shows its reason only with error details on (decision
+/// 0062).
 pub(super) fn bluez_error(e: &zbus::Error) -> String {
     let name = match e {
         zbus::Error::MethodError(name, _, _) => name.as_str().to_string(),
-        other => return other.to_string(),
+        other => {
+            log::warn!("bt: {other}");
+            return format!("Bluetooth couldn't do that{}.", matte_settings::why(other));
+        }
     };
     match name.trim_start_matches("org.bluez.Error.") {
         "AuthenticationFailed" | "AuthenticationRejected" => {
@@ -19,7 +24,10 @@ pub(super) fn bluez_error(e: &zbus::Error) -> String {
         "InProgress" => "Already in progress.".into(),
         "NotReady" => "Bluetooth isn't ready yet.".into(),
         "NotAvailable" | "NotSupported" => "This device isn't supported.".into(),
-        other => format!("Bluetooth error ({other})."),
+        other => {
+            log::warn!("bt: {other}");
+            format!("Bluetooth couldn't do that{}.", matte_settings::why(other))
+        }
     }
 }
 
