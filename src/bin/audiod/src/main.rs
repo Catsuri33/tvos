@@ -2,7 +2,7 @@
 //!
 //! Finds HDMI sinks through their ELD, USB audio devices (headsets, DACs)
 //! and analog outputs (the headphone jack, built-in speakers, line out:
-//! unmuted when their card appears, see `analog_volume_percent`), applies each device's own settings (`audio_devices` in the
+//! unmuted at 0 dB when their card appears, see `unmute_analog`), applies each device's own settings (`audio_devices` in the
 //! settings file: surround mode, formats passed through, lip-sync delay,
 //! volume for outputs that get PCM only),
 //! and picks the output sound goes to: the one chosen in Settings if it's
@@ -187,12 +187,11 @@ fn scan(
     let analog = analog_outputs(proc_asound);
     for a in &analog {
         if unmuted.insert(a.card_id.clone()) {
-            match unmute_analog(a.card, policy.analog_volume_percent) {
+            match unmute_analog(a.card) {
                 Ok(set) => log::info!(
-                    "card {} ({}): analog playback at {}%: {set:?}",
+                    "card {} ({}): analog playback at 0 dB: {set:?}",
                     a.card,
-                    a.card_id,
-                    policy.analog_volume_percent
+                    a.card_id
                 ),
                 Err(e) => log::warn!(
                     "card {} ({}): can't unmute analog playback: {e}",

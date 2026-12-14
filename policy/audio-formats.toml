@@ -17,10 +17,9 @@ max_pcm_channels = 8
 ui_sounds_during_passthrough = "drop"
 
 # Analog outputs (headphone jack, laptop speakers, line out) start muted at
-# zero in the kernel. audiod unmutes them at this level, in percent of the
-# hardware range, when their card appears. It stays there: the volume the
-# user sets is applied in software on top of it (see [volume]).
-analog_volume_percent = 70
+# zero in the kernel. audiod unmutes them at 0 dB (full level, no boost)
+# when their card appears. They stay there: the volume the user sets is
+# applied in software on top of it (see [volume]).
 
 # Volume of an output that gets PCM only (no format passes through to it:
 # Surround sound is Decode to PCM or Stereo, every format is off, or it

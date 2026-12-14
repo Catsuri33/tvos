@@ -15,9 +15,6 @@ pub struct AudioPolicy {
     pub pcm_rates: Vec<u32>,
     pub max_pcm_channels: u32,
     pub ui_sounds_during_passthrough: UiSoundsDuringPassthrough,
-    /// Volume analog outputs (headphone jack, speakers, line out) are set
-    /// to when their card appears, in percent of the hardware range.
-    pub analog_volume_percent: u32,
     pub volume: VolumePolicy,
 }
 
@@ -104,9 +101,6 @@ impl AudioPolicy {
         }
         if !(2..=8).contains(&self.max_pcm_channels) {
             return Err(invalid(path, "max_pcm_channels must be 2..=8"));
-        }
-        if self.analog_volume_percent > 100 {
-            return Err(invalid(path, "analog_volume_percent must be 0..=100"));
         }
         let v = &self.volume;
         if !(1..=50).contains(&v.step_percent) {

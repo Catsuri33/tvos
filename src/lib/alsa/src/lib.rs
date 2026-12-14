@@ -671,10 +671,13 @@ pub fn analog_outputs(proc_asound: &Path) -> Vec<AnalogOutput> {
     out
 }
 
-/// Unmute a card's analog playback controls and set their volume to
-/// `percent` of the range. The kernel starts HD-Audio outputs muted at 0
-/// (there is no alsactl restoring levels), so nothing would be heard.
-pub fn unmute_analog(card: u32, percent: u32) -> std::io::Result<Vec<String>> {
+/// Unmute a card's analog playback controls and set their volumes to full
+/// level: 0 dB, or the top of the range for a control with no dB scale.
+/// The kernel starts HD-Audio outputs muted at 0 (there is no alsactl
+/// restoring levels), and the volume the user sets is applied in software
+/// on top (decision 0015), so the hardware is a fixed gain that must not
+/// attenuate. Steps above 0 dB are left out: they would clip.
+pub fn unmute_analog(card: u32) -> std::io::Result<Vec<String>> {
     let c = ctl::Ctl::open(card)?;
     let mut set = Vec::new();
     for e in c.list()? {
@@ -692,13 +695,15 @@ pub fn unmute_analog(card: u32, percent: u32) -> std::io::Result<Vec<String>> {
             e.name.ends_with(" Volume"),
         ) {
             (ctl::TYPE_BOOLEAN, true, _) => 1,
-            (ctl::TYPE_INTEGER, _, true) => {
-                info.min + (info.max - info.min) * percent.min(100) as i64 / 100
-            }
+            (ctl::TYPE_INTEGER, _, true) => c
+                .tlv(e.numid)
+                .ok()
+                .and_then(|tlv| ctl::zero_db_value(&tlv, info.min, info.max))
+                .unwrap_or(info.max),
             _ => continue,
         };
         c.write(e.numid, &vec![value; info.count as usize])?;
-        set.push(e.name);
+        set.push(format!("{}={value}", e.name));
     }
     Ok(set)
 }

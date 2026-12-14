@@ -36,7 +36,12 @@ change all land on the right level. The file may be written up to a
 second later than the level is sent: a level the shell sent wins over the
 file until the file has it too, the output changes, or 5 s pass, so the
 volume never jumps back to the level before while the file catches up. Hardware mixers stay where they are:
-analog outputs at `analog_volume_percent`, the rest untouched.
+analog outputs at 0 dB, the rest untouched. 0 dB is read from each
+control's dB scale (its TLV data), never a share of its raw range: HD-Audio
+amps step in dB, so 70 % of the range was about -20 dB per control, and
+Master, Speaker and PCM in series stacked to -40 dB or more under the
+software level. Steps above 0 dB are left out so nothing clips; a control
+with no dB scale goes to the top of its range.
 
 **Mute** is the level 0, saved like any other; Mute again, or Volume up,
 goes back to the level it was muted from.
