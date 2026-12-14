@@ -2,11 +2,15 @@
 # plays a queue of URLs with its own player and screen. The queue is the
 # shell's: the music goes on once the viewer leaves the screen, and once the
 # app is closed. On the app's own socket, /run/matte/music.sock, when its
-# manifest's min_api names "music".
+# manifest's min_api names "music". Level 2 added Control, Add, Change, the
+# fields of Play and Item after duration_ms, and the events after ended.
+#
+# An app that listens to Events keeps running without a screen while its
+# music plays (decision 0063): it can still Control, Add and Change.
 #
 # Covers are paths inside the app's container, under /data or /cache, copied
-# when Play is called, as org.matte.player.v1's pictures. Without one, the
-# player shows the music file's own.
+# when Play, Add or Change is called, as org.matte.player.v1's pictures.
+# Without one, the player shows the music file's own.
 interface org.matte.music.v1
 
 type Header (name: string, value: string)
@@ -26,29 +30,78 @@ type Item (
   genres: ?[]string,
   cover: ?string,
   # for the queue's list, until it plays
-  duration_ms: ?int
+  duration_ms: ?int,
+  # the app's own name for it, given back in its events
+  id: ?string,
+  # an E by its title
+  explicit: ?bool,
+  # a heart, full or empty; left out: no heart. The viewer's presses come
+  # back as the event like
+  liked: ?bool,
+  # the heading it is under in the queue's list, shown where it changes
+  # ("Next in queue", "Next from Road Trip")
+  section: ?string,
+  # plain, or timed LRC ("[01:23.45] a line"), in place of the file's own:
+  # the Lyrics button shows them
+  lyrics: ?string
 )
 
 # Play items in order, in place of whatever plays, from item start (0: the
 # first) at start_ms. Ignored while the app isn't on screen. headers are sent
 # with each request for an item (credentials): never logged nor shown.
+# shuffle starts it in a random order (item start first), repeat going
+# round; from is what it is played from ("Road Trip"), shown above the
+# title.
 method Play(
   items: []Item,
   start: ?int,
   start_ms: ?int,
-  headers: ?[]Header
+  headers: ?[]Header,
+  shuffle: ?bool,
+  repeat: ?(off, all, one),
+  from: ?string
 ) -> ()
 
-# With "more", while the app runs: progress (when an item opens, starts or
-# pauses, and every 10 s while it plays), then ended.
-method Events() -> (
-  kind: (progress, ended),
-  # the item's place in Play's items
+# What the viewer's buttons do, for the app's own buttons: seek has
+# position_ms, jump the place of a piece in the queue's items (index),
+# shuffle whether it goes on (on), repeat the mode to go to (mode). Ignored
+# when the music on isn't the app's.
+method Control(
+  kind: (play, pause, next, previous, seek, jump, shuffle, repeat, stop),
+  position_ms: ?int,
   index: ?int,
+  on: ?bool,
+  mode: ?(off, all, one)
+) -> ()
+
+# More pieces, at the end of the queue or right after the one on (next):
+# "Play next", "Add to queue", the rest of a radio. Their places in the
+# queue's items follow the last one's either way. headers as Play's. Ignored
+# when the music on isn't the app's.
+method Add(items: []Item, next: ?bool, headers: ?[]Header) -> ()
+
+# More of the index'th piece of the queue's items: what is given replaces
+# what it had (lyrics fetched when it starts, the heart after a like).
+# Ignored when the music on isn't the app's, or there is no such piece.
+method Change(index: int, lyrics: ?string, cover: ?string, liked: ?bool) -> ()
+
+# With "more", while the app runs: progress (when an item opens, starts or
+# pauses, every 10 s while it plays, and first of all when the app's music
+# plays as it listens), then ended. like: the viewer pressed the heart
+# (the screen shows it already, on). near_end: the last item started and
+# nothing plays after it.
+method Events() -> (
+  kind: (progress, ended, like, near_end),
+  # the item's place in the queue's items: Play's, then those added
+  index: ?int,
+  id: ?string,
   position_ms: ?int,
   # 0 when unknown
   duration_ms: ?int,
   paused: ?bool,
+  shuffle: ?bool,
+  repeat: ?(off, all, one),
+  on: ?bool,
   # why it couldn't be played, for the viewer
   error: ?string
 )

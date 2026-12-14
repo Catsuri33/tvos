@@ -62,8 +62,11 @@ the system's own apps stay as above for now.
    Home. Either way it gets `Event::Stop`, `run()` returns, and it has a
    second (`stop_timeout_ms` in `policy/apps.toml`) to exit before it is
    killed.
+   An app whose music plays isn't stopped: it goes on without a screen
+   (`Visible(false)`) until the music is over, then gets `Stop`
+   ([Music](music.md), decision 0063).
 
-Nothing runs in the background. What the app wants Home to show while it
+Nothing else runs in the background. What the app wants Home to show while it
 isn't running, it publishes ([content](content.md)); the shell keeps it.
 
 ## Rules

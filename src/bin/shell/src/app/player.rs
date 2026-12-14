@@ -1307,7 +1307,10 @@ impl Shell {
         }
         ui.set_player_video(p.video && screen == Screen::Player);
         ui.set_player_playing(p.state == Some(PlaybackState::Playing));
-        ui.set_player_opening(p.state == Some(PlaybackState::Opening));
+        ui.set_player_opening(
+            p.state == Some(PlaybackState::Opening)
+                || self.music.now_playing().is_some_and(|n| n.buffering),
+        );
         self.sync_player_controls(ui);
         self.sync_lyrics(ui);
 
@@ -1328,9 +1331,13 @@ impl Shell {
             },
             PlayerButton::Queue => 11,
             PlayerButton::Lyrics => 12,
+            PlayerButton::Like => 13,
         };
         let np = self.music.now_playing();
         ui.set_player_shuffle(np.as_ref().is_some_and(|n| n.shuffle));
+        ui.set_player_liked(np.as_ref().is_some_and(|n| n.liked == Some(true)));
+        ui.set_player_from(np.as_ref().map_or("", |n| n.from).into());
+        ui.set_player_note(np.as_ref().map_or("", |n| n.note).into());
         ui.set_player_repeat(np.is_some_and(|n| n.repeat != Repeat::Off));
         update_model(&m.buttons, buttons.iter().map(|b| kind(*b)).collect());
         let focus = self

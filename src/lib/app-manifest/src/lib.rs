@@ -35,7 +35,7 @@ pub const SERVED_APIS: &[(&str, u32)] = &[
     ("player", 1),
     ("content", 1),
     ("notify", 1),
-    ("music", 1),
+    ("music", 2),
     ("nowplaying", 1),
     ("audio", 1),
 ];

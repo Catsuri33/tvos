@@ -52,6 +52,10 @@ pub enum AppRequest {
     /// shell keeps, which goes on once the player's screen, and the app,
     /// are left. Only when `Welcome::features` has [`FEATURE_MUSIC`].
     PlayMusic(MusicRequest),
+    /// The queue the app played with `PlayMusic`, after it started: what
+    /// the viewer's buttons do, pieces added, pieces told more of. Ignored
+    /// when the music on isn't this app's.
+    Music(MusicCall),
     /// Music the app plays itself (its audio stream), shown on the
     /// system's music screens (decision 0062): the viewer's buttons and
     /// media keys come back as `AppEvent::NowPlaying`. Only when
@@ -159,6 +163,48 @@ pub struct MusicRequest {
     pub start: usize,
     #[serde(default)]
     pub start_ms: u64,
+    /// How it starts: in a random order (the piece `start` first), and
+    /// going round.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shuffle: bool,
+    #[serde(default)]
+    pub repeat: MusicRepeat,
+    /// What it is played from ("Road Trip", a playlist), shown above the
+    /// title.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
+}
+
+/// What an app asks of the queue it played (`AppRequest::Music`). Tagged
+/// `call`, inside an `AppRequest`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "call", rename_all = "kebab-case")]
+pub enum MusicCall {
+    /// What the viewer's buttons do (`Like` is the viewer's own: ignored).
+    /// `Jump`'s index is a place in the queue's items, as in the events.
+    Control(NowPlayingCommand),
+    /// More pieces: right after the one on (`next`), or at the end. Their
+    /// places in the items follow the last one's, whichever.
+    Add {
+        items: Vec<MusicItem>,
+        #[serde(default)]
+        next: bool,
+    },
+    /// More of the `index`th piece: what is set replaces what it had.
+    Change(MusicChange),
+}
+
+/// What an app tells of a piece of its queue after it played it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct MusicChange {
+    /// Its place in the queue's items.
+    pub index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lyrics: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liked: Option<bool>,
 }
 
 /// One piece of music.
@@ -181,6 +227,20 @@ pub struct MusicItem {
     /// Its length if known, for the queue's list.
     #[serde(default)]
     pub duration_ms: u64,
+    /// The app's own name for it, given back with its news.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    /// Marked explicit: an E by its title.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub explicit: bool,
+    /// Whether the viewer likes it (a heart, full or empty); none: no
+    /// heart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liked: Option<bool>,
+    /// The heading it is under in the queue's list, shown where it
+    /// changes ("Next in queue", "Next from Road Trip").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub section: String,
 }
 
 /// What happens to the music an app asked for, while the app runs. Tagged
@@ -189,13 +249,36 @@ pub struct MusicItem {
 #[serde(tag = "news", rename_all = "kebab-case")]
 pub enum MusicEvent {
     /// Where it is: when a piece has opened, when it starts or pauses, and
-    /// every 10 s while it plays. `index`: its place in the request.
+    /// every 10 s while it plays, and when the app comes back while it
+    /// plays. `index`: its place in the queue's items (the request's,
+    /// then those added), `id` the app's name for it.
     Progress {
         index: usize,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        id: String,
         position_ms: u64,
         /// 0 when unknown.
         duration_ms: u64,
         paused: bool,
+        #[serde(default)]
+        shuffle: bool,
+        #[serde(default)]
+        repeat: MusicRepeat,
+    },
+    /// The viewer liked the piece (`on`), or no longer does: the heart
+    /// changed on screen already.
+    Like {
+        index: usize,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        id: String,
+        on: bool,
+    },
+    /// The last piece started, and nothing plays after it: the app may
+    /// add more (a radio, a mix).
+    NearEnd {
+        index: usize,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        id: String,
     },
     /// The music is over: the queue ended, the viewer stopped it, something
     /// else plays, or it couldn't be played (`error`, for the viewer).
@@ -250,6 +333,18 @@ pub struct NowPlayingState {
     pub repeat: MusicRepeat,
     #[serde(default)]
     pub can: MusicCan,
+    /// What it is played from ("Road Trip", a playlist), shown above the
+    /// title.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
+    /// A line under the title, for what the viewer should know ("Your
+    /// key expires in 3 days").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// It is loading: the position stays where it is until a `Set` says
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub buffering: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -297,6 +392,14 @@ pub enum NowPlayingCommand {
     /// The viewer stopped the music, or something else plays: the app
     /// stops playing; its screens are gone already.
     Stop,
+    /// The viewer liked the `index`th piece of the queue (`on`), or no
+    /// longer does: the heart changed on screen already.
+    Like {
+        index: usize,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        id: String,
+        on: bool,
+    },
 }
 
 /// An app's audio stream (decision 0041). Tagged `call`: it travels inside

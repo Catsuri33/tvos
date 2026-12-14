@@ -44,7 +44,7 @@ impl AppSession {
     /// past its end).
     pub(super) fn position_ms(&self) -> u64 {
         let s = &self.state;
-        let at = if s.paused {
+        let at = if s.paused || s.buffering {
             s.position_ms
         } else {
             s.position_ms
@@ -78,11 +78,7 @@ impl AppSession {
     }
 
     pub(super) fn repeat(&self) -> Repeat {
-        match self.state.repeat {
-            MusicRepeat::Off => Repeat::Off,
-            MusicRepeat::All => Repeat::All,
-            MusicRepeat::One => Repeat::One,
-        }
+        repeat_of(self.state.repeat)
     }
 }
 
@@ -108,11 +104,13 @@ impl Shell {
     pub(super) fn now_playing_request(&mut self, owner: u64, top: bool, req: NowPlayingRequest) {
         let mine = self.music.app().is_some_and(|a| a.owner == owner);
         match req {
-            NowPlayingRequest::Set(_) | NowPlayingRequest::Open if !top => {
+            // Its music goes on off screen (decision 0063): what is on
+            // changes; another music starts from the screen only.
+            NowPlayingRequest::Set(state) if top || mine => self.now_playing_set(owner, state),
+            NowPlayingRequest::Set(_) => {
                 log::info!("music: app run {owner} isn't on screen: its music ignored");
             }
-            NowPlayingRequest::Set(state) => self.now_playing_set(owner, state),
-            NowPlayingRequest::Open if mine => {
+            NowPlayingRequest::Open if top && mine => {
                 self.nav.open_player();
                 self.show_controls();
             }
@@ -179,6 +177,7 @@ impl Shell {
         if tell {
             self.now_playing_tell(owner, NowPlayingCommand::Stop);
         }
+        self.kept_follow_music();
     }
 
     fn now_playing_tell(&self, owner: u64, command: NowPlayingCommand) {
@@ -215,6 +214,14 @@ impl Shell {
                     MusicRepeat::One => MusicRepeat::Off,
                 },
             },
+            MusicControl::Like => match a.state.item.liked {
+                Some(l) => NowPlayingCommand::Like {
+                    index: a.state.index,
+                    id: a.state.item.id.clone(),
+                    on: !l,
+                },
+                None => return,
+            },
             MusicControl::Skip(_)
             | MusicControl::Jump(_)
             | MusicControl::Seek(_)
@@ -228,6 +235,12 @@ impl Shell {
                 NowPlayingCommand::Seek { position_ms } => a.anchor(*position_ms, paused),
                 NowPlayingCommand::Shuffle { on } => a.state.shuffle = *on,
                 NowPlayingCommand::Repeat { mode } => a.state.repeat = *mode,
+                NowPlayingCommand::Like { index, on, .. } => {
+                    a.state.item.liked = Some(*on);
+                    if let Some(q) = a.state.queue.get_mut(*index) {
+                        q.liked = Some(*on);
+                    }
+                }
                 _ => {}
             }
             let (position, paused) = (a.position_ms(), a.state.paused);
@@ -241,11 +254,11 @@ impl Shell {
         self.now_playing_tell(owner, command);
     }
 
-    /// The apps on screen changed: the music of an app no longer on top
-    /// goes with it.
+    /// The apps changed: the music of an app no longer running goes with
+    /// it (an app whose music plays is kept off screen, decision 0063).
     pub(super) fn now_playing_follow_top(&mut self) {
-        let top = self.apps.running.last().map(|r| r.generation);
-        if self.music.app().is_some_and(|a| Some(a.owner) != top) {
+        let gone = |s: &Self, owner: u64| s.running(owner).is_none_or(|r| r.stopping);
+        if self.music.app().is_some_and(|a| gone(self, a.owner)) {
             self.now_playing_end(true);
         }
     }
@@ -295,11 +308,14 @@ impl Shell {
             duration_ms: secs * 1000,
             ..Default::default()
         };
-        let queue = vec![
+        let mut queue = vec![
             piece("Harbour Lights", "Mara Quist", 214),
             piece("Neon Tide", "The Breakwaters", 247),
             piece("Slack Water", "Mara Quist", 302),
         ];
+        queue[1].explicit = true;
+        queue[1].liked = Some(true);
+        queue[2].section = "Next from Road Trip".into();
         let mut item = queue[1].clone();
         item.cover = cover;
         let state = NowPlayingState {
@@ -318,6 +334,9 @@ impl Shell {
                 repeat: true,
                 jump: true,
             },
+            from: "Road Trip".into(),
+            note: "Your key expires in 3 days".into(),
+            ..Default::default()
         };
         self.now_playing_set(0, state);
         self.nav.open_player();

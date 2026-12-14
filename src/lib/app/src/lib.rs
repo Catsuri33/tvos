@@ -316,6 +316,27 @@ impl App {
         self.send(AppRequest::PlayMusic(request));
     }
 
+    /// The app's own buttons for the music it played with
+    /// [`App::play_music`]: pause, seek, next, a piece of the queue (its
+    /// place in the queue's items). Ignored when the music on isn't the
+    /// app's.
+    pub fn music_control(&self, command: NowPlayingCommand) {
+        self.send(AppRequest::Music(MusicCall::Control(command)));
+    }
+
+    /// More pieces for the music the app played: right after the one on
+    /// (`next`), or at the end. Their places in the queue's items follow
+    /// the last one's.
+    pub fn music_add(&self, items: Vec<MusicItem>, next: bool) {
+        self.send(AppRequest::Music(MusicCall::Add { items, next }));
+    }
+
+    /// More of a piece of the music the app played: its lyrics, its cover,
+    /// its heart.
+    pub fn music_change(&self, change: MusicChange) {
+        self.send(AppRequest::Music(MusicCall::Change(change)));
+    }
+
     /// Show music the app plays itself (its audio stream) on the system's
     /// music screens (docs/apps/music.md): what is on, in place of what was
     /// said before. Send it when something changes (another piece, pause,
@@ -447,7 +468,7 @@ impl App {
 }
 
 pub use matte_ipc::app::{
-    MusicCan, MusicRepeat, NowPlayingCommand, NowPlayingState, TextRequest,
+    MusicCall, MusicCan, MusicChange, MusicRepeat, NowPlayingCommand, NowPlayingState, TextRequest,
     FEATURE_MUSIC as MUSIC_FEATURE, FEATURE_NOW_PLAYING as NOW_PLAYING_FEATURE, MAX_MUSIC_ITEMS,
     MAX_NOW_PLAYING_QUEUE,
 };

@@ -29,7 +29,7 @@ use matte_api::{
     appd, audio, content, idl, lifecycle, music, notify, nowplaying, player, ui, Connection, Empty,
 };
 use matte_ipc::app::{
-    AppEvent, AppRequest, AudioRequest, MusicEvent, MusicRepeat, NowPlayingCommand,
+    AppEvent, AppRequest, AudioRequest, MusicCall, MusicEvent, MusicRepeat, NowPlayingCommand,
     NowPlayingRequest, Rect,
 };
 
@@ -172,6 +172,9 @@ struct Streams {
     player: Option<Connection>,
     /// `org.matte.music.v1.Events`, likewise.
     music: Option<Connection>,
+    /// The last progress of its music: the first event of an Events call,
+    /// so an app that starts while its music plays knows where it is.
+    music_last: Option<music::Event>,
     /// `org.matte.nowplaying.v1.Commands`, likewise.
     nowplaying: Option<Connection>,
     /// `org.matte.audio.v1.Events`, if it listens: its own thread holds
@@ -194,6 +197,11 @@ pub struct Link {
 }
 
 impl Link {
+    /// It holds an `org.matte.music.v1.Events` call.
+    pub fn listens_to_music(&self) -> bool {
+        self.streams.lock().is_ok_and(|s| s.music.is_some())
+    }
+
     fn new(id: &str, appd_socket: &Path) -> Self {
         Link {
             id: id.to_string(),
@@ -218,12 +226,22 @@ fn send_on(c: &mut Option<Connection>, event: &impl serde::Serialize) -> bool {
     }
 }
 
+/// A repeat mode, as the v1 APIs name it.
+fn api_repeat(r: MusicRepeat) -> nowplaying::Repeat {
+    match r {
+        MusicRepeat::Off => nowplaying::Repeat::Off,
+        MusicRepeat::All => nowplaying::Repeat::All,
+        MusicRepeat::One => nowplaying::Repeat::One,
+    }
+}
+
 /// What the viewer asks of an app's own music, as v1's command.
 fn now_playing_command(c: &NowPlayingCommand) -> nowplaying::Command {
     let mut out = nowplaying::Command {
         kind: nowplaying::CommandKind::Stop,
         position_ms: None,
         index: None,
+        id: None,
         on: None,
         mode: None,
     };
@@ -245,14 +263,16 @@ fn now_playing_command(c: &NowPlayingCommand) -> nowplaying::Command {
             nowplaying::CommandKind::Shuffle
         }
         NowPlayingCommand::Repeat { mode } => {
-            out.mode = Some(match mode {
-                MusicRepeat::Off => nowplaying::Repeat::Off,
-                MusicRepeat::All => nowplaying::Repeat::All,
-                MusicRepeat::One => nowplaying::Repeat::One,
-            });
+            out.mode = Some(api_repeat(*mode));
             nowplaying::CommandKind::Repeat
         }
         NowPlayingCommand::Stop => nowplaying::CommandKind::Stop,
+        NowPlayingCommand::Like { index, id, on } => {
+            out.index = Some(*index as i64);
+            out.id = Some(id.clone()).filter(|i| !i.is_empty());
+            out.on = Some(*on);
+            nowplaying::CommandKind::Like
+        }
     };
     out
 }
@@ -359,28 +379,46 @@ impl Link {
                 },
             ),
             AppEvent::Music(m) => {
+                let id = |i: &String| Some(i.clone()).filter(|i| !i.is_empty());
                 let ev = match m {
                     MusicEvent::Progress {
                         index,
+                        id: i,
                         position_ms,
                         duration_ms,
                         paused,
+                        shuffle,
+                        repeat,
                     } => music::Event {
-                        kind: music::EventKind::Progress,
                         index: Some(*index as i64),
+                        id: id(i),
                         position_ms: Some(*position_ms as i64),
                         duration_ms: Some(*duration_ms as i64),
                         paused: Some(*paused),
-                        error: None,
+                        shuffle: Some(*shuffle),
+                        repeat: Some(api_repeat(*repeat)),
+                        ..music::Event::new(music::EventKind::Progress)
                     },
                     MusicEvent::Ended { error } => music::Event {
-                        kind: music::EventKind::Ended,
-                        index: None,
-                        position_ms: None,
-                        duration_ms: None,
-                        paused: None,
                         error: error.clone(),
+                        ..music::Event::new(music::EventKind::Ended)
                     },
+                    MusicEvent::Like { index, id: i, on } => music::Event {
+                        index: Some(*index as i64),
+                        id: id(i),
+                        on: Some(*on),
+                        ..music::Event::new(music::EventKind::Like)
+                    },
+                    MusicEvent::NearEnd { index, id: i } => music::Event {
+                        index: Some(*index as i64),
+                        id: id(i),
+                        ..music::Event::new(music::EventKind::NearEnd)
+                    },
+                };
+                s.music_last = match ev.kind {
+                    music::EventKind::Progress => Some(ev.clone()),
+                    music::EventKind::Ended => None,
+                    _ => s.music_last.take(),
                 };
                 send_on(&mut s.music, &ev)
             }
@@ -583,7 +621,8 @@ fn take_stream(
 /// `org.matte.audio.v1` (decision 0041, `sandbox_audio`): one per socket.
 fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Sink) {
     use super::sandbox_apis::{
-        channel, music_request, now_playing_request, pictures_dir, play_request, Pictures,
+        channel, music_add, music_change, music_control, music_request, now_playing_request,
+        pictures_dir, play_request, Pictures,
     };
     let mut c = Connection::new(s);
     let (interface, idl_text) = match api {
@@ -628,6 +667,21 @@ fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Si
                     Pictures::new(&app_dir, &pictures_dir(&link.id), music::MAX_PICTURE_FILES);
                 let m = music_request(p, &mut pics)?;
                 to_shell(AppRequest::PlayMusic(m));
+                ok(&mut c)
+            }),
+            music::CONTROL => req.params::<music::Control>().and_then(|p| {
+                to_shell(AppRequest::Music(MusicCall::Control(music_control(p))));
+                ok(&mut c)
+            }),
+            music::ADD => req.params::<music::Add>().and_then(|p| {
+                let mut pics =
+                    Pictures::new(&app_dir, &pictures_dir(&link.id), music::MAX_PICTURE_FILES);
+                to_shell(AppRequest::Music(music_add(p, &mut pics)?));
+                ok(&mut c)
+            }),
+            music::CHANGE => req.params::<music::Change>().and_then(|p| {
+                let mut pics = Pictures::new(&app_dir, &pictures_dir(&link.id), 1);
+                to_shell(AppRequest::Music(music_change(p, &mut pics)?));
                 ok(&mut c)
             }),
             nowplaying::SET => req.params::<nowplaying::Set>().and_then(|p| {
@@ -735,6 +789,12 @@ fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Si
                         };
                         if slot.is_none() {
                             *slot = Some(Connection::new(st));
+                            // Where its music is, if it plays.
+                            if method == music::EVENTS {
+                                if let Some(last) = s.music_last.clone() {
+                                    send_on(&mut s.music, &last);
+                                }
+                            }
                             return;
                         }
                         Err(Fault::new(taken, serde_json::json!({})))
@@ -1661,15 +1721,59 @@ mod tests {
         }
         link.send(&AppEvent::Music(MusicEvent::Progress {
             index: 2,
+            id: "track-2".into(),
             position_ms: 10,
             duration_ms: 20,
             paused: false,
+            shuffle: true,
+            repeat: MusicRepeat::All,
         }));
         let ev: rpc::Reply<music::Event> = rpc::recv_reply(&mut events).unwrap();
         assert_eq!(
             (ev.parameters.kind, ev.parameters.index),
             (music::EventKind::Progress, Some(2))
         );
+        assert_eq!(ev.parameters.id.as_deref(), Some("track-2"));
+        assert_eq!(ev.parameters.repeat, Some(music::Repeat::All));
+        // After the app's own buttons, pieces added and told more of.
+        let control = music::Control {
+            kind: music::ControlKind::Jump,
+            position_ms: None,
+            index: Some(4),
+            on: None,
+            mode: None,
+        };
+        rpc::call::<_, Empty>(&mut m, music::CONTROL, &control, &[]).unwrap();
+        assert!(rx.recv().unwrap().contains("Jump { index: 4 }"));
+        let add = music::Add {
+            items: play("https://example.org/b.flac").items,
+            next: Some(true),
+            headers: None,
+        };
+        rpc::call::<_, Empty>(&mut m, music::ADD, &add, &[]).unwrap();
+        assert!(rx.recv().unwrap().starts_with("Music(Add"));
+        let change = music::Change {
+            index: 1,
+            lyrics: Some("x".repeat(music::MAX_LYRICS + 1)),
+            ..Default::default()
+        };
+        let e = rpc::call::<_, Empty>(&mut m, music::CHANGE, &change, &[]).unwrap_err();
+        assert!(matches!(e, matte_api::CallError::Remote(f) if f.error == music::ERROR_TOO_MUCH));
+        let change = music::Change {
+            index: 1,
+            liked: Some(true),
+            ..Default::default()
+        };
+        rpc::call::<_, Empty>(&mut m, music::CHANGE, &change, &[]).unwrap();
+        assert!(rx.recv().unwrap().starts_with("Music(Change"));
+        // An app that listens again (it started again) hears where its
+        // music is first.
+        drop(events);
+        link.streams.lock().unwrap().music = None;
+        let mut events = Connection::connect(&dir.join("music.sock")).unwrap();
+        rpc::send_call(&mut events, music::EVENTS, &Empty {}, true, &[]).unwrap();
+        let ev: rpc::Reply<music::Event> = rpc::recv_reply(&mut events).unwrap();
+        assert_eq!(ev.parameters.index, Some(2));
 
         let mut n = Connection::connect(&dir.join("notify.sock")).unwrap();
         let toast = |n: &mut Connection, text: &str| {

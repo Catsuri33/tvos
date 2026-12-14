@@ -156,6 +156,9 @@ impl Shell {
                 }
             }
         }
+        if now.as_ref().is_some_and(|np| np.liked.is_some()) {
+            out.push(PlayerButton::Like);
+        }
         if self.player.now.as_ref().is_some_and(|n| n.about.is_some()) {
             out.push(PlayerButton::About);
         }
@@ -239,9 +242,15 @@ impl Shell {
                 .map(|np| np.queue)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|(item, on)| {
+                .scan(String::new(), |section, (item, on)| {
+                    // A heading where the app's section changes, first.
+                    let heading = (item.section != *section).then(|| item.section.clone());
+                    *section = item.section.clone();
+                    Some((item, on, heading.filter(|h| !h.is_empty())))
+                })
+                .map(|(item, on, heading)| {
                     // The length first: a long name is what gets cut.
-                    let mut detail = Vec::new();
+                    let mut detail = Vec::from_iter(heading);
                     if item.duration_ms > 0 {
                         detail.push(data::fmt_duration(item.duration_ms));
                     }
@@ -262,6 +271,7 @@ impl Shell {
             | PlayerButton::Next
             | PlayerButton::Shuffle
             | PlayerButton::Repeat
+            | PlayerButton::Like
             | PlayerButton::Lyrics => vec![],
         }
     }
@@ -288,6 +298,10 @@ impl Shell {
                 return;
             }
             PlayerButton::Lyrics => return self.lyrics_toggle(),
+            PlayerButton::Like => {
+                self.music_control(MusicControl::Like);
+                return;
+            }
             _ => {}
         }
         let row = self
@@ -361,7 +375,8 @@ impl Shell {
             | PlayerButton::Previous
             | PlayerButton::Next
             | PlayerButton::Shuffle
-            | PlayerButton::Repeat => {}
+            | PlayerButton::Repeat
+            | PlayerButton::Like => {}
         }
     }
 
@@ -409,8 +424,9 @@ impl Shell {
     /// The badges over the title: the picture's size, its HDR, the
     /// sound of the audio track in use.
     pub(super) fn player_badges(&self) -> Vec<String> {
+        let explicit = self.music.now_playing().is_some_and(|n| n.explicit);
         let Some(info) = &self.player.info else {
-            return vec![];
+            return explicit.then(|| "E".to_string()).into_iter().collect();
         };
         let mut out = Vec::new();
         if info.width > 0 {
@@ -436,9 +452,15 @@ impl Shell {
             .0
             .and_then(|i| info.audio_tracks.iter().find(|t| t.index == i));
         if self.music_look() {
-            return track
-                .map(|t| super::music::badges(info, &t.codec, t.channels))
-                .unwrap_or_default();
+            return explicit
+                .then(|| "E".to_string())
+                .into_iter()
+                .chain(
+                    track
+                        .map(|t| super::music::badges(info, &t.codec, t.channels))
+                        .unwrap_or_default(),
+                )
+                .collect();
         }
         if let Some(t) = track {
             let title = t.title.as_deref().unwrap_or_default().to_ascii_lowercase();

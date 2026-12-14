@@ -169,6 +169,9 @@ export component AppWindow inherits Window {
     in property <image> player-thumb;
     in property <bool> player-shuffle;
     in property <bool> player-repeat;
+    in property <bool> player-liked;
+    in property <string> player-from;
+    in property <string> player-note;
     // The music that plays, in quick settings.
     in property <bool> quick-music;
     in property <string> quick-music-title;
@@ -394,6 +397,9 @@ export component AppWindow inherits Window {
                 thumb: root.player-thumb;
                 shuffle: root.player-shuffle;
                 repeat: root.player-repeat;
+                liked: root.player-liked;
+                from: root.player-from;
+                note: root.player-note;
             }
         }
 

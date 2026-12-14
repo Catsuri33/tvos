@@ -178,6 +178,31 @@ mod tests {
             })),
             AppRequest::NowPlaying(NowPlayingRequest::Open),
             AppRequest::NowPlaying(NowPlayingRequest::Clear),
+            AppRequest::PlayMusic(MusicRequest {
+                items: vec![MusicItem {
+                    url: "https://jf.example/Audio/1/universal".into(),
+                    id: "1".into(),
+                    explicit: true,
+                    liked: Some(false),
+                    section: "Next from Road Trip".into(),
+                    ..Default::default()
+                }],
+                shuffle: true,
+                repeat: MusicRepeat::All,
+                from: "Road Trip".into(),
+                ..Default::default()
+            }),
+            AppRequest::Music(MusicCall::Control(NowPlayingCommand::Jump { index: 3 })),
+            AppRequest::Music(MusicCall::Add {
+                items: vec![MusicItem::default()],
+                next: true,
+            }),
+            AppRequest::Music(MusicCall::Change(MusicChange {
+                index: 2,
+                lyrics: Some("[00:01.00] la".into()),
+                liked: Some(true),
+                ..Default::default()
+            })),
             AppRequest::TextInput(TextRequest {
                 id: 4,
                 title: "Server address".into(),
@@ -236,6 +261,29 @@ mod tests {
                 mode: MusicRepeat::All,
             }),
             AppEvent::NowPlaying(NowPlayingCommand::Stop),
+            AppEvent::NowPlaying(NowPlayingCommand::Like {
+                index: 1,
+                id: "spotify:track:2".into(),
+                on: true,
+            }),
+            AppEvent::Music(MusicEvent::Progress {
+                index: 4,
+                id: "4".into(),
+                position_ms: 1,
+                duration_ms: 2,
+                paused: false,
+                shuffle: true,
+                repeat: MusicRepeat::One,
+            }),
+            AppEvent::Music(MusicEvent::Like {
+                index: 4,
+                id: String::new(),
+                on: false,
+            }),
+            AppEvent::Music(MusicEvent::NearEnd {
+                index: 9,
+                id: "9".into(),
+            }),
         ];
         for e in events {
             let line = serde_json::to_string(&e).unwrap();

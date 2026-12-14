@@ -52,6 +52,15 @@ impl Link {
                         redacted = AppRequest::PlayMusic(m);
                         &redacted
                     }
+                    AppRequest::Music(MusicCall::Add { items, next }) => {
+                        let mut items = items.clone();
+                        items
+                            .iter_mut()
+                            .flat_map(|i| &mut i.headers)
+                            .for_each(|h| h.1 = "…".into());
+                        redacted = AppRequest::Music(MusicCall::Add { items, next: *next });
+                        &redacted
+                    }
                     r => r,
                 };
                 log::info!(

@@ -387,6 +387,7 @@ impl Discs {
                         items: cd.items(&entry.root),
                         start,
                         start_ms: 0,
+                        ..Default::default()
                     });
                 }
             }

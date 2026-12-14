@@ -10,7 +10,10 @@
 //! player (`MediaInfo`, `PlayerEvent::Probed`).
 
 use super::*;
-use matte_ipc::app::{MusicEvent, MusicItem, MusicRequest, PlayAbout, MAX_MUSIC_ITEMS};
+use matte_ipc::app::{
+    MusicCall, MusicChange, MusicEvent, MusicItem, MusicRepeat, MusicRequest, NowPlayingCommand,
+    PlayAbout, MAX_MUSIC_ITEMS,
+};
 
 /// Previous goes back to the start of the piece once it played this long.
 const PREVIOUS_RESTARTS_MS: u64 = 3000;
@@ -35,12 +38,31 @@ pub(super) enum Repeat {
     One,
 }
 
+pub(super) fn repeat_of(r: MusicRepeat) -> Repeat {
+    match r {
+        MusicRepeat::Off => Repeat::Off,
+        MusicRepeat::All => Repeat::All,
+        MusicRepeat::One => Repeat::One,
+    }
+}
+
+pub(super) fn music_repeat(r: Repeat) -> MusicRepeat {
+    match r {
+        Repeat::Off => MusicRepeat::Off,
+        Repeat::All => MusicRepeat::All,
+        Repeat::One => MusicRepeat::One,
+    }
+}
+
 /// The pieces and the order they play in.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Queue {
     pub(super) items: Vec<MusicItem>,
     /// Places in `items`, in the order they play.
     order: Vec<usize>,
+    /// The order without shuffle: the items', with those added next where
+    /// they went.
+    base: Vec<usize>,
     /// The one on: its place in `order`.
     at: usize,
     pub(super) shuffle: bool,
@@ -51,6 +73,7 @@ impl Queue {
     pub(super) fn new(items: Vec<MusicItem>, start: usize) -> Self {
         Self {
             order: (0..items.len()).collect(),
+            base: (0..items.len()).collect(),
             at: start.min(items.len().saturating_sub(1)),
             items,
             ..Default::default()
@@ -72,6 +95,16 @@ impl Queue {
             .iter()
             .enumerate()
             .map(|(n, &i)| (&self.items[i], n == self.at))
+    }
+
+    /// The place in the order of the `index`th item.
+    pub(super) fn place(&self, index: usize) -> Option<usize> {
+        self.order.iter().position(|&i| i == index)
+    }
+
+    /// The piece on is the last to play.
+    pub(super) fn at_end(&self) -> bool {
+        self.repeat == Repeat::Off && self.at + 1 >= self.order.len()
     }
 
     /// Go to the `n`th of the order.
@@ -112,17 +145,38 @@ impl Queue {
         true
     }
 
+    /// More pieces: right after the one on (`next`, in shuffle too), or at
+    /// the end. Their places in `items` follow the last one's.
+    pub(super) fn add(&mut self, items: Vec<MusicItem>, next: bool) {
+        let first = self.items.len();
+        let new = first..first + items.len();
+        self.items.extend(items);
+        if !next || self.order.is_empty() {
+            self.order.extend(new.clone());
+            self.base.extend(new);
+            return;
+        }
+        let now = self.index();
+        self.order.splice(self.at + 1..self.at + 1, new.clone());
+        let b = self
+            .base
+            .iter()
+            .position(|&i| i == now)
+            .map_or(0, |b| b + 1);
+        self.base.splice(b..b, new);
+    }
+
     /// In a random order (the piece on stays on, the others after it), or
     /// in their own again.
     pub(super) fn set_shuffle(&mut self, on: bool, mut seed: u64) {
         let now = self.index();
         self.shuffle = on;
-        self.order = (0..self.items.len()).collect();
-        self.at = now;
+        self.order = self.base.clone();
+        self.at = self.place(now).unwrap_or(0);
         if !on || self.order.is_empty() {
             return;
         }
-        self.order.swap(0, now);
+        self.order.swap(0, self.at);
         self.at = 0;
         seed |= 1;
         for i in (2..self.order.len()).rev() {
@@ -321,8 +375,13 @@ pub(super) enum MusicSource {
 /// The shell's queue.
 #[derive(Debug)]
 pub(super) struct QueueSession {
-    /// The run of the app that asked: told how it goes while it runs.
-    owner: u64,
+    /// The app that asked: told how it goes while it runs (a run of it),
+    /// and the one whose `MusicCall`s it takes.
+    owner: String,
+    /// What it is played from, above the title.
+    pub(super) from: String,
+    /// The piece `NearEnd` was told for.
+    near_end: Option<usize>,
     pub(super) queue: Queue,
     /// Pieces in a row that couldn't be played.
     failures: usize,
@@ -349,6 +408,15 @@ pub(super) struct NowPlayingView<'a> {
     pub(super) shuffle: bool,
     pub(super) repeat: Repeat,
     pub(super) can: Can,
+    /// What it is played from, and the app's line for the viewer.
+    pub(super) from: &'a str,
+    pub(super) note: &'a str,
+    /// It is loading.
+    pub(super) buffering: bool,
+    /// The piece on: its heart (none: no heart), and whether it is
+    /// explicit.
+    pub(super) liked: Option<bool>,
+    pub(super) explicit: bool,
 }
 
 /// What the viewer asks of the music, from its buttons or the media keys.
@@ -365,6 +433,8 @@ pub(super) enum MusicControl {
     Shuffle,
     Repeat,
     Stop,
+    /// The heart of the piece on.
+    Like,
 }
 
 #[derive(Default)]
@@ -443,6 +513,11 @@ impl MusicView {
         }
     }
 
+    /// The app whose queue plays.
+    pub(super) fn queue_owner(&self) -> Option<&str> {
+        self.queue().map(|s| s.owner.as_str())
+    }
+
     pub(super) fn queue_mut(&mut self) -> Option<&mut QueueSession> {
         match &mut self.session {
             Some(MusicSource::Queue(q)) => Some(q),
@@ -455,7 +530,13 @@ impl MusicView {
         match self.session.as_ref()? {
             MusicSource::Queue(s) => {
                 let many = s.queue.items.len() > 1;
+                let on = s.queue.item();
                 Some(NowPlayingView {
+                    from: &s.from,
+                    note: "",
+                    buffering: false,
+                    liked: on.and_then(|i| i.liked),
+                    explicit: on.is_some_and(|i| i.explicit),
                     queue: s.queue.in_order().collect(),
                     shuffle: s.queue.shuffle,
                     repeat: s.queue.repeat,
@@ -472,6 +553,11 @@ impl MusicView {
             MusicSource::App(a) => {
                 let c = a.state.can;
                 Some(NowPlayingView {
+                    from: &a.state.from,
+                    note: &a.state.note,
+                    buffering: a.state.buffering,
+                    liked: a.state.item.liked,
+                    explicit: a.state.item.explicit,
                     queue: a.in_order(),
                     shuffle: a.state.shuffle,
                     repeat: a.repeat(),
@@ -513,8 +599,9 @@ impl Shell {
         self.nav.screen == Screen::Player || self.music_on()
     }
 
-    /// `PlayMusic` from the app on top.
-    pub(super) fn play_music(&mut self, owner: u64, mut req: MusicRequest) {
+    /// `PlayMusic` from the app on top (run `run`).
+    pub(super) fn play_music(&mut self, run: u64, mut req: MusicRequest) {
+        let owner = self.running(run).map(|r| r.id.clone()).unwrap_or_default();
         if self.player.state.is_some() {
             self.stop_playback();
         }
@@ -526,12 +613,19 @@ impl Shell {
             req.items.truncate(MAX_MUSIC_ITEMS);
         }
         if req.items.is_empty() {
-            return self.music_news(owner, ended(Some("Nothing to play".into())));
+            return self.music_news(&owner, ended(Some("Nothing to play".into())));
         }
         log::info!("music: {} pieces, from {}", req.items.len(), req.start);
+        let mut queue = Queue::new(req.items, req.start);
+        queue.repeat = repeat_of(req.repeat);
+        if req.shuffle {
+            queue.set_shuffle(true, matte_media::video::mono_ns().unsigned_abs());
+        }
         self.music.session = Some(MusicSource::Queue(QueueSession {
             owner,
-            queue: Queue::new(req.items, req.start),
+            from: req.from,
+            near_end: None,
+            queue,
             failures: 0,
             probing: None,
         }));
@@ -561,7 +655,23 @@ impl Shell {
         if item.cover.is_some() {
             self.music_art(item.cover);
         }
+        self.music_near_end();
         true
+    }
+
+    /// The last piece started: its app may add more.
+    fn music_near_end(&mut self) {
+        let Some(MusicSource::Queue(s)) = &mut self.music.session else {
+            return;
+        };
+        let index = s.queue.index();
+        if !s.queue.at_end() || s.near_end == Some(index) {
+            return;
+        }
+        s.near_end = Some(index);
+        let id = s.queue.item().map(|i| i.id.clone()).unwrap_or_default();
+        let owner = s.owner.clone();
+        self.music_news(&owner, MusicEvent::NearEnd { index, id });
     }
 
     /// Say what is on: the app's word, and the file's (`file`).
@@ -910,7 +1020,9 @@ impl Shell {
             })
             .collect();
         self.music.session = Some(MusicSource::Queue(QueueSession {
-            owner: 0,
+            owner: String::new(),
+            from: String::new(),
+            near_end: None,
             queue: Queue::new(items, 2),
             failures: 0,
             probing: None,
@@ -1080,6 +1192,10 @@ impl Shell {
                     self.music_repeat();
                     true
                 }
+                MusicControl::Like => {
+                    self.music_like();
+                    true
+                }
                 MusicControl::PlayPause
                 | MusicControl::Play
                 | MusicControl::Pause
@@ -1144,29 +1260,166 @@ impl Shell {
         match self.music.session.take() {
             Some(MusicSource::Queue(s)) => {
                 log::info!("music: over");
-                self.music_news(s.owner, ended(error));
+                self.music_news(&s.owner, ended(error));
             }
             Some(MusicSource::App(_)) | None => {}
         }
+        self.kept_follow_music();
     }
 
     /// Where the piece on is, for the app that asked.
     pub(super) fn music_progress(&mut self, position_ms: u64, duration_ms: u64, paused: bool) {
         if let Some(s) = &self.music.queue() {
+            let index = s.queue.index();
             let news = MusicEvent::Progress {
-                index: s.queue.index(),
+                index,
+                id: s.queue.item().map(|i| i.id.clone()).unwrap_or_default(),
                 position_ms,
                 duration_ms,
                 paused,
+                shuffle: s.queue.shuffle,
+                repeat: music_repeat(s.queue.repeat),
             };
-            self.music_news(s.owner, news);
+            self.music_news(&s.owner, news);
         }
     }
 
-    fn music_news(&self, owner: u64, news: MusicEvent) {
-        if let Some(r) = self.running(owner) {
+    /// The app whose queue plays came on screen: where it is, so that it
+    /// knows from its start.
+    pub(super) fn music_tell_where(&mut self, id: &str) {
+        if self.music.queue().is_some_and(|s| s.owner == id) {
+            let duration = self.title_duration_ms().unwrap_or(0);
+            let paused = self.player.state != Some(PlaybackState::Playing);
+            self.music_progress(self.player.position_ms, duration, paused);
+        }
+    }
+
+    /// News of its queue, to the app that played it if it runs.
+    fn music_news(&self, owner: &str, news: MusicEvent) {
+        if let Some(r) = self.music_run(owner) {
             r.send(&AppEvent::Music(news));
         }
+    }
+
+    /// The run of app `id` that hears of its music.
+    fn music_run(&self, id: &str) -> Option<&crate::apps::process::Running> {
+        self.apps
+            .running
+            .iter()
+            .chain(self.apps.kept.iter())
+            .rev()
+            .find(|r| r.id == id && !r.stopping)
+    }
+
+    /// The heart of the piece on: the screen shows it at once, the app
+    /// hears of it.
+    fn music_like(&mut self) {
+        let Some(MusicSource::Queue(s)) = &mut self.music.session else {
+            return;
+        };
+        let index = s.queue.index();
+        let Some(item) = s.queue.items.get_mut(index) else {
+            return;
+        };
+        let Some(on) = item.liked.map(|l| !l) else {
+            return;
+        };
+        item.liked = Some(on);
+        let (id, owner) = (item.id.clone(), s.owner.clone());
+        self.music_news(&owner, MusicEvent::Like { index, id, on });
+    }
+
+    /// What app run `run` asks of the queue it played: ignored when the
+    /// music on isn't its app's.
+    pub(super) fn music_call(&mut self, run: u64, call: MusicCall) {
+        let id = self.running(run).map(|r| r.id.clone());
+        if id.is_none() || self.music.queue().map(|s| &s.owner) != id.as_ref() {
+            log::info!("music: run {run} asks of music that isn't its own: ignored");
+            return;
+        }
+        match call {
+            MusicCall::Control(c) => self.music_command(c),
+            MusicCall::Add { mut items, next } => {
+                let Some(s) = self.music.queue_mut() else {
+                    return;
+                };
+                let room = MAX_MUSIC_ITEMS.saturating_sub(s.queue.items.len());
+                if items.len() > room {
+                    log::warn!("music: {} pieces added, {room} kept", items.len());
+                    items.truncate(room);
+                }
+                log::info!("music: {} pieces added", items.len());
+                s.queue.add(items, next);
+                self.music_preload();
+                self.sync_player_light();
+            }
+            MusicCall::Change(c) => self.music_change(c),
+        }
+    }
+
+    /// The app's own buttons, as the viewer's.
+    fn music_command(&mut self, c: NowPlayingCommand) {
+        match c {
+            NowPlayingCommand::Play => self.apply(Effect::Play),
+            NowPlayingCommand::Pause => self.apply(Effect::Pause),
+            NowPlayingCommand::Next => self.music_skip(1),
+            NowPlayingCommand::Previous => self.music_skip(-1),
+            NowPlayingCommand::Seek { position_ms } => self.seek_to(position_ms),
+            NowPlayingCommand::Jump { index } => {
+                if let Some(n) = self.music.queue().and_then(|s| s.queue.place(index)) {
+                    self.music_jump(n);
+                }
+            }
+            NowPlayingCommand::Shuffle { on } => {
+                if self.music.queue().is_some_and(|s| s.queue.shuffle != on) {
+                    self.music_shuffle();
+                }
+            }
+            NowPlayingCommand::Repeat { mode } => {
+                if let Some(s) = self.music.queue_mut() {
+                    s.queue.repeat = repeat_of(mode);
+                    self.music_preload();
+                }
+            }
+            NowPlayingCommand::Stop => self.stop_playback(),
+            NowPlayingCommand::Like { .. } => {}
+        }
+        self.sync_player_light();
+    }
+
+    /// More of a piece of the queue, from its app.
+    fn music_change(&mut self, c: MusicChange) {
+        let Some(s) = self.music.queue_mut() else {
+            return;
+        };
+        let on = s.queue.index() == c.index;
+        let Some(item) = s.queue.items.get_mut(c.index) else {
+            log::info!("music: no piece {} to change", c.index);
+            return;
+        };
+        if let Some(l) = c.lyrics.clone() {
+            item.tags.lyrics = l;
+        }
+        if c.cover.is_some() {
+            item.cover = c.cover.clone();
+        }
+        if c.liked.is_some() {
+            item.liked = c.liked;
+        }
+        if !on {
+            return;
+        }
+        if let Some(l) = c.lyrics {
+            let tags = MusicTags {
+                lyrics: l,
+                ..self.music.tags.clone()
+            };
+            self.music_tags(tags);
+        }
+        if c.cover.is_some() {
+            self.music_art(c.cover);
+        }
+        self.sync_player_light();
     }
 
     /// `volume` goes (pulled out, or its disc is being ejected): the music
@@ -1265,6 +1518,48 @@ mod tests {
         let mut one = queue(1, 0);
         one.set_shuffle(true, 7);
         assert!(!one.next());
+    }
+
+    #[test]
+    fn added_pieces_keep_their_places_and_next_plays_next() {
+        let more = |n: usize| -> Vec<MusicItem> {
+            (0..n)
+                .map(|i| MusicItem {
+                    id: format!("new-{i}"),
+                    ..Default::default()
+                })
+                .collect()
+        };
+        // At the end, in order.
+        let mut q = queue(3, 2);
+        assert!(q.at_end());
+        q.add(more(2), false);
+        assert!(!q.at_end());
+        let order: Vec<_> = std::iter::from_fn(|| q.next().then(|| q.index())).collect();
+        assert_eq!(order, [3, 4]);
+        // Next: right after the one on, in shuffle too, and after it
+        // again once shuffle is off.
+        for seed in 0..20 {
+            let mut q = queue(6, 1);
+            q.set_shuffle(true, seed);
+            q.add(more(2), true);
+            assert_eq!(q.items[6].id, "new-0");
+            assert!(q.next());
+            assert_eq!(q.index(), 6);
+            assert!(q.next());
+            assert_eq!(q.index(), 7);
+            q.set_shuffle(false, 0);
+            assert_eq!(q.index(), 7);
+            assert!(q.previous());
+            assert_eq!(q.index(), 6);
+            assert!(q.previous());
+            assert_eq!(q.index(), 1);
+            assert_eq!(q.place(7), Some(3));
+        }
+        // To an empty queue: it plays from the first.
+        let mut q = Queue::default();
+        q.add(more(1), true);
+        assert_eq!(q.item().map(|i| i.id.as_str()), Some("new-0"));
     }
 
     #[test]

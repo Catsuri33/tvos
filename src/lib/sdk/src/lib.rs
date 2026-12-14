@@ -373,8 +373,31 @@ impl App {
         rpc::call::<_, Empty>(&mut c, matte_api::music::PLAY, request, &[]).map(|_| ())
     }
 
-    /// Which item plays and where it is, then how it ended, one event at a
-    /// time (`music`).
+    /// The app's own buttons for the music it played (`music` level 2):
+    /// pause, seek, next, a piece of the queue. Ignored when the music on
+    /// isn't the app's.
+    pub fn music_control(&self, control: &matte_api::music::Control) -> Result<(), Error> {
+        let mut c = connect("music")?;
+        rpc::call::<_, Empty>(&mut c, matte_api::music::CONTROL, control, &[]).map(|_| ())
+    }
+
+    /// More pieces for the music the app played: right after the one on
+    /// (`next`), or at the end (`music` level 2).
+    pub fn music_add(&self, add: &matte_api::music::Add) -> Result<(), Error> {
+        let mut c = connect("music")?;
+        rpc::call::<_, Empty>(&mut c, matte_api::music::ADD, add, &[]).map(|_| ())
+    }
+
+    /// More of a piece of the music the app played: its lyrics, its cover,
+    /// its heart (`music` level 2).
+    pub fn music_change(&self, change: &matte_api::music::Change) -> Result<(), Error> {
+        let mut c = connect("music")?;
+        rpc::call::<_, Empty>(&mut c, matte_api::music::CHANGE, change, &[]).map(|_| ())
+    }
+
+    /// Where the music is when the app's plays (first), which item plays
+    /// and where, the viewer's hearts, the last item starting, then how it
+    /// ended, one event at a time (`music`).
     pub fn music_events(&self) -> Result<impl Iterator<Item = matte_api::music::Event>, Error> {
         let mut c = connect("music")?;
         rpc::send_call(&mut c, matte_api::music::EVENTS, &Empty {}, true, &[])?;

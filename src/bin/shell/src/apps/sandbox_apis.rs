@@ -16,9 +16,9 @@
 use matte_api::rpc::Fault;
 use matte_api::{content, music, nowplaying, player};
 use matte_ipc::app::{
-    Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, MusicCan, MusicItem, MusicRepeat,
-    MusicRequest, NowPlayingState, PlayAbout, PlayAudio, PlayRequest, PlaySubtitle, SkipRange,
-    TrickplayImage,
+    Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, MusicCall, MusicCan, MusicChange,
+    MusicItem, MusicRepeat, MusicRequest, NowPlayingCommand, NowPlayingState, PlayAbout, PlayAudio,
+    PlayRequest, PlaySubtitle, SkipRange, TrickplayImage,
 };
 use matte_ipc::MusicTags;
 use std::collections::HashMap;
@@ -238,23 +238,48 @@ fn web_headers(
         .collect()
 }
 
-/// A music `Play` call, as the shell's request.
-pub fn music_request(p: music::Play, pics: &mut Pictures) -> Result<MusicRequest, Fault> {
-    if p.items.len() > music::MAX_ITEMS {
+/// Names (artists, genres): at most 16, each short.
+fn names(v: Option<Vec<String>>) -> Vec<String> {
+    v.unwrap_or_default()
+        .iter()
+        .take(16)
+        .map(|n| short(n, 128))
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+fn text(s: Option<String>) -> String {
+    short(&s.unwrap_or_default(), MAX_TEXT)
+}
+
+fn repeat(r: Option<nowplaying::Repeat>) -> MusicRepeat {
+    match r.unwrap_or_default() {
+        nowplaying::Repeat::Off => MusicRepeat::Off,
+        nowplaying::Repeat::All => MusicRepeat::All,
+        nowplaying::Repeat::One => MusicRepeat::One,
+    }
+}
+
+/// Lyrics a call gives, within the bound.
+fn lyrics(l: Option<String>, error: &str, max: usize) -> Result<String, Fault> {
+    let l = l.unwrap_or_default();
+    if l.len() > max {
+        return Err(too_much(error, "lyrics", max));
+    }
+    Ok(l)
+}
+
+/// The pieces of a music `Play` or `Add`, as the shell's.
+fn music_items(
+    items: Vec<music::Item>,
+    headers: Option<Vec<music::Header>>,
+    pics: &mut Pictures,
+) -> Result<Vec<MusicItem>, Fault> {
+    if items.len() > music::MAX_ITEMS {
         return Err(too_much(music::ERROR_TOO_MUCH, "items", music::MAX_ITEMS));
     }
-    let headers = web_headers(p.headers, music::ERROR_BAD_URL, music::ERROR_TOO_MUCH)?;
-    let names = |v: Option<Vec<String>>| -> Vec<String> {
-        v.unwrap_or_default()
-            .iter()
-            .take(16)
-            .map(|n| short(n, 128))
-            .filter(|n| !n.is_empty())
-            .collect()
-    };
-    let text = |s: Option<String>| short(&s.unwrap_or_default(), MAX_TEXT);
-    let items = p
-        .items
+    let headers = web_headers(headers, music::ERROR_BAD_URL, music::ERROR_TOO_MUCH)?;
+    items
         .into_iter()
         .map(|i| {
             let url = web_url(&i.url, music::ERROR_BAD_URL)?.to_string();
@@ -279,18 +304,83 @@ pub fn music_request(p: music::Play, pics: &mut Pictures) -> Result<MusicRequest
                         .filter(|t| *t > 0),
                     date: short(&i.date.unwrap_or_default(), 32),
                     genres: names(i.genres),
+                    lyrics: lyrics(i.lyrics, music::ERROR_TOO_MUCH, music::MAX_LYRICS)?,
                     ..Default::default()
                 },
                 cover,
                 duration_ms: non_negative(i.duration_ms.unwrap_or(0)),
+                id: short(&i.id.unwrap_or_default(), MAX_TEXT),
+                explicit: i.explicit.unwrap_or(false),
+                liked: i.liked,
+                section: text(i.section),
             })
         })
-        .collect::<Result<_, Fault>>()?;
+        .collect()
+}
+
+/// A music `Play` call, as the shell's request.
+pub fn music_request(p: music::Play, pics: &mut Pictures) -> Result<MusicRequest, Fault> {
     Ok(MusicRequest {
-        items,
+        items: music_items(p.items, p.headers, pics)?,
         start: non_negative(p.start.unwrap_or(0)) as usize,
         start_ms: non_negative(p.start_ms.unwrap_or(0)),
+        shuffle: p.shuffle.unwrap_or(false),
+        repeat: repeat(p.repeat),
+        from: text(p.from),
     })
+}
+
+/// A music `Control` call, as the viewer's command.
+pub fn music_control(c: music::Control) -> NowPlayingCommand {
+    use music::ControlKind as K;
+    let n = |v: Option<i64>| non_negative(v.unwrap_or(0));
+    match c.kind {
+        K::Play => NowPlayingCommand::Play,
+        K::Pause => NowPlayingCommand::Pause,
+        K::Next => NowPlayingCommand::Next,
+        K::Previous => NowPlayingCommand::Previous,
+        K::Seek => NowPlayingCommand::Seek {
+            position_ms: n(c.position_ms),
+        },
+        K::Jump => NowPlayingCommand::Jump {
+            index: n(c.index) as usize,
+        },
+        K::Shuffle => NowPlayingCommand::Shuffle {
+            on: c.on.unwrap_or(true),
+        },
+        K::Repeat => NowPlayingCommand::Repeat {
+            mode: repeat(c.mode),
+        },
+        K::Stop => NowPlayingCommand::Stop,
+    }
+}
+
+/// A music `Add` call, as the shell's.
+pub fn music_add(p: music::Add, pics: &mut Pictures) -> Result<MusicCall, Fault> {
+    Ok(MusicCall::Add {
+        items: music_items(p.items, p.headers, pics)?,
+        next: p.next.unwrap_or(false),
+    })
+}
+
+/// A music `Change` call, as the shell's.
+pub fn music_change(p: music::Change, pics: &mut Pictures) -> Result<MusicCall, Fault> {
+    let cover = p
+        .cover
+        .map(|c| {
+            pics.import(&c)
+                .map_err(|reason| bad_picture(music::ERROR_BAD_PICTURE, &c, reason))
+        })
+        .transpose()?;
+    Ok(MusicCall::Change(MusicChange {
+        index: non_negative(p.index) as usize,
+        lyrics: p
+            .lyrics
+            .map(|l| lyrics(Some(l), music::ERROR_TOO_MUCH, music::MAX_LYRICS))
+            .transpose()?,
+        cover,
+        liked: p.liked,
+    }))
 }
 
 /// A now-playing `Set` call (decision 0062), as the shell's request. Only
@@ -307,24 +397,8 @@ pub fn now_playing_request(
             nowplaying::MAX_QUEUE,
         ));
     }
-    let names = |v: Option<Vec<String>>| -> Vec<String> {
-        v.unwrap_or_default()
-            .iter()
-            .take(16)
-            .map(|n| short(n, 128))
-            .filter(|n| !n.is_empty())
-            .collect()
-    };
-    let text = |s: Option<String>| short(&s.unwrap_or_default(), MAX_TEXT);
     let item = |i: nowplaying::Item| -> Result<MusicItem, Fault> {
-        let lyrics = i.lyrics.unwrap_or_default();
-        if lyrics.len() > nowplaying::MAX_LYRICS {
-            return Err(too_much(
-                nowplaying::ERROR_TOO_MUCH,
-                "lyrics",
-                nowplaying::MAX_LYRICS,
-            ));
-        }
+        let lyrics = lyrics(i.lyrics, nowplaying::ERROR_TOO_MUCH, nowplaying::MAX_LYRICS)?;
         Ok(MusicItem {
             tags: MusicTags {
                 title: text(i.title),
@@ -342,6 +416,10 @@ pub fn now_playing_request(
             },
             cover: i.cover,
             duration_ms: non_negative(i.duration_ms.unwrap_or(0)),
+            id: short(&i.id.unwrap_or_default(), MAX_TEXT),
+            explicit: i.explicit.unwrap_or(false),
+            liked: i.liked,
+            section: text(i.section),
             ..Default::default()
         })
     };
@@ -372,11 +450,7 @@ pub fn now_playing_request(
         position_ms: non_negative(p.position_ms.unwrap_or(0)),
         paused: p.paused,
         shuffle: p.shuffle.unwrap_or(false),
-        repeat: match p.repeat.unwrap_or_default() {
-            nowplaying::Repeat::Off => MusicRepeat::Off,
-            nowplaying::Repeat::All => MusicRepeat::All,
-            nowplaying::Repeat::One => MusicRepeat::One,
-        },
+        repeat: repeat(p.repeat),
         can: MusicCan {
             previous: c.previous,
             next: c.next,
@@ -385,6 +459,9 @@ pub fn now_playing_request(
             repeat: c.repeat,
             jump: c.jump,
         },
+        from: text(p.from),
+        note: text(p.note),
+        buffering: p.buffering.unwrap_or(false),
     })
 }
 
@@ -850,6 +927,60 @@ mod tests {
         linked.cover = Some("/data/link.jpg".into());
         let e = music_request(play(vec![linked]), &mut pics).unwrap_err();
         assert_eq!(e.error, music::ERROR_BAD_PICTURE);
+
+        // Level 2: ids, hearts, lyrics, how it starts, more and changes.
+        let mut full = item("https://h/3");
+        full.id = Some("3".into());
+        full.explicit = Some(true);
+        full.liked = Some(false);
+        full.section = Some("Next from Road Trip".into());
+        full.lyrics = Some("[00:01.00] la".into());
+        let mut p = play(vec![full.clone()]);
+        p.shuffle = Some(true);
+        p.repeat = Some(music::Repeat::One);
+        p.from = Some("Road Trip".into());
+        let r = music_request(p, &mut pics).unwrap();
+        assert!(r.shuffle && r.repeat == MusicRepeat::One && r.from == "Road Trip");
+        let i = &r.items[0];
+        assert_eq!(
+            (i.id.as_str(), i.explicit, i.liked),
+            ("3", true, Some(false))
+        );
+        assert_eq!(i.section, "Next from Road Trip");
+        assert_eq!(i.tags.lyrics, "[00:01.00] la");
+        full.lyrics = Some("x".repeat(music::MAX_LYRICS + 1));
+        let e = music_request(play(vec![full]), &mut pics).unwrap_err();
+        assert_eq!(e.error, music::ERROR_TOO_MUCH);
+        let add = |n| music::Add {
+            items: vec![item("https://h/4"); n],
+            next: Some(true),
+            headers: None,
+        };
+        assert!(matches!(
+            music_add(add(2), &mut pics).unwrap(),
+            MusicCall::Add { ref items, next: true } if items.len() == 2
+        ));
+        let e = music_add(add(music::MAX_ITEMS + 1), &mut pics).unwrap_err();
+        assert_eq!(e.error, music::ERROR_TOO_MUCH);
+        let change = music::Change {
+            index: 5,
+            cover: Some("/data/posters/a.jpg".into()),
+            liked: Some(true),
+            ..Default::default()
+        };
+        let MusicCall::Change(c) = music_change(change, &mut pics).unwrap() else {
+            panic!("not a change");
+        };
+        assert_eq!((c.index, c.liked, c.lyrics), (5, Some(true), None));
+        assert!(c.cover.unwrap().starts_with(out.to_str().unwrap()));
+        let jump = music::Control {
+            kind: music::ControlKind::Jump,
+            position_ms: None,
+            index: Some(-1),
+            on: None,
+            mode: None,
+        };
+        assert_eq!(music_control(jump), NowPlayingCommand::Jump { index: 0 });
     }
 
     #[test]

@@ -393,6 +393,15 @@ fn an_apps_own_music_has_the_same_screens() {
     // Its cover, 560 px in the middle, as the queue's.
     let p = render("music-app", "boot app-music-demo");
     assert!(!near(pixel(&p, 760, 200), SURFACE_2), "the cover");
+    // Its heart is on: the accent's dot under it, as under Shuffle; the E
+    // badge's frame first on the line above the title.
+    const ACCENT: [u8; 3] = [0x7A, 0xB8, 0xFF];
+    assert!(
+        near(pixel(&p, 1560, 924), ACCENT),
+        "{:?}",
+        pixel(&p, 1560, 924)
+    );
+    assert!(!near(pixel(&p, 97, 800), pixel(&p, 60, 800)), "the E badge");
     // Home says what plays at the left of its bar.
     let p = render(
         "music-app-home",

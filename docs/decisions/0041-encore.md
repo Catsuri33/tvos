@@ -69,7 +69,8 @@ certificates (`SSL_CERT_FILE`).
 
 - **Music after leaving the app.** Apps run only while on screen
   (decision 0022), so the music stops when Encore closes. A background
-  audio app is a later decision.
+  audio app is a later decision. (Decision 0063 made it: the app whose
+  music plays keeps running without a screen.)
 - Volume from the phone is Soloist's own (it scales the samples); the
   TV's volume stays the viewer's.
 
@@ -112,4 +113,5 @@ plays its own sound says what is on (`org.matte.nowplaying.v1`) and the
 system's music screens show it: the player's screen, Home's pill, Quick
 settings' card, the media keys. The sound still comes through the audio
 stream; while the app's music is shown, its own stream is part of it and
-doesn't end it. The music still ends with the app.
+doesn't end it. Since decision 0063 the music goes on once Encore is left: Encore
+keeps running without a screen until its music is over.

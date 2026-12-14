@@ -80,6 +80,11 @@ fn music_matches_its_idl() {
             genres: Some(vec![]),
             cover: s(),
             duration_ms: Some(1),
+            id: s(),
+            explicit: Some(true),
+            liked: Some(true),
+            section: s(),
+            lyrics: s(),
         }],
         start: Some(0),
         start_ms: Some(0),
@@ -87,6 +92,9 @@ fn music_matches_its_idl() {
             name: "a".into(),
             value: "b".into(),
         }]),
+        shuffle: Some(true),
+        repeat: Some(Repeat::All),
+        from: s(),
     };
     check_method(&i, PLAY, &full, &Empty {});
     assert_eq!(keys(&full.items[0]), set(i.type_fields("Item").unwrap()));
@@ -97,12 +105,45 @@ fn music_matches_its_idl() {
     let ev = Event {
         kind: EventKind::Progress,
         index: Some(0),
+        id: s(),
         position_ms: Some(0),
         duration_ms: Some(0),
         paused: Some(false),
+        shuffle: Some(false),
+        repeat: Some(Repeat::Off),
+        on: Some(true),
         error: s(),
     };
     check_method(&i, EVENTS, &Empty {}, &ev);
+    let control = Control {
+        kind: ControlKind::Jump,
+        position_ms: Some(0),
+        index: Some(0),
+        on: Some(true),
+        mode: Some(Repeat::One),
+    };
+    check_method(&i, CONTROL, &control, &Empty {});
+    let add = Add {
+        items: vec![],
+        next: Some(true),
+        headers: Some(vec![]),
+    };
+    check_method(&i, ADD, &add, &Empty {});
+    let change = Change {
+        index: 0,
+        lyrics: s(),
+        cover: s(),
+        liked: Some(true),
+    };
+    check_method(&i, CHANGE, &change, &Empty {});
+    // The enums' names are the IDL's.
+    let text = idl::MUSIC;
+    assert!(text.contains("kind: (play, pause, next, previous, seek, jump, shuffle, repeat, stop)"));
+    assert!(text.contains("kind: (progress, ended, like, near_end)"));
+    assert_eq!(
+        serde_json::to_value(EventKind::NearEnd).unwrap(),
+        "near_end"
+    );
     for e in [
         ERROR_BAD_URL,
         ERROR_BAD_PICTURE,
@@ -129,6 +170,10 @@ fn nowplaying_matches_its_idl() {
         cover: s(),
         duration_ms: Some(1),
         lyrics: s(),
+        id: s(),
+        explicit: Some(true),
+        liked: Some(false),
+        section: s(),
     };
     let full = Set {
         item: item.clone(),
@@ -139,6 +184,9 @@ fn nowplaying_matches_its_idl() {
         shuffle: Some(false),
         repeat: Some(Repeat::All),
         can: Can::default(),
+        from: s(),
+        note: s(),
+        buffering: Some(true),
     };
     check_method(&i, SET, &full, &Empty {});
     assert_eq!(keys(&full.item), set(i.type_fields("Item").unwrap()));
@@ -149,15 +197,15 @@ fn nowplaying_matches_its_idl() {
         kind: CommandKind::Seek,
         position_ms: Some(0),
         index: Some(0),
+        id: s(),
         on: Some(true),
         mode: Some(Repeat::One),
     };
     check_method(&i, COMMANDS, &Empty {}, &c);
     // The enums' names are the IDL's.
     let text = idl::NOWPLAYING;
-    assert!(text.contains(
-        "kind: (play, pause, next, previous, seek, jump, shuffle, repeat, stop)"
-    ));
+    assert!(text
+        .contains("kind: (play, pause, next, previous, seek, jump, shuffle, repeat, stop, like)"));
     assert_eq!(
         serde_json::to_value(CommandKind::Previous).unwrap(),
         "previous"

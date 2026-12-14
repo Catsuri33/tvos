@@ -104,6 +104,8 @@ pub enum PlayerButton {
     Queue,
     /// Music: its lyrics in place of the cover, or not (no panel).
     Lyrics,
+    /// Music: the viewer likes the piece, or no longer does (no panel).
+    Like,
 }
 
 impl PlayerButton {

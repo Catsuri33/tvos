@@ -6,10 +6,12 @@
 # socket, /run/matte/nowplaying.sock, when its manifest's min_api names
 # "nowplaying".
 #
-# For the app on screen only, and while it runs: when it leaves the top
-# (Back, Home, another app) the music it showed goes with it. Anything else
-# that plays (a video, the system's own music, another app's sound) ends
-# it: the app gets the command stop.
+# Started by the app on screen; it lasts while the app runs. When the app
+# leaves the stack (Back, Home) it keeps running without a screen while its
+# music plays (decision 0063): it can still Set, Clear and play its sound,
+# and is stopped once its music is over. Anything else that plays (a
+# video, the system's own music, another app's sound) ends it: the app
+# gets the command stop.
 #
 # Covers are paths inside the app's container, under /data or /cache,
 # copied when Set is called, as org.matte.player.v1's pictures.
@@ -28,7 +30,17 @@ type Item (
   cover: ?string,
   duration_ms: ?int,
   # plain, or timed LRC ("[01:23.45] a line"): the Lyrics button shows them
-  lyrics: ?string
+  lyrics: ?string,
+  # the app's own name for it, given back with the command like
+  id: ?string,
+  # an E by its title
+  explicit: ?bool,
+  # a heart, full or empty; left out: no heart. The viewer's presses come
+  # back as the command like
+  liked: ?bool,
+  # the heading it is under in the Queue panel, shown where it changes
+  # ("Next in queue", "Next from Road Trip")
+  section: ?string
 )
 
 # What the viewer can ask: buttons for the others don't show, and their
@@ -58,7 +70,14 @@ method Set(
   paused: bool,
   shuffle: ?bool,
   repeat: ?(off, all, one),
-  can: Can
+  can: Can,
+  # what it is played from ("Road Trip"), shown above the title
+  from: ?string,
+  # a line under the title, for what the viewer should know ("Your key
+  # expires in 3 days")
+  note: ?string,
+  # it is loading: the position stays where it is
+  buffering: ?bool
 ) -> ()
 
 # Show the player's screen with it (after a Set; ignored before one).
@@ -71,11 +90,13 @@ method Clear() -> ()
 # position_ms, jump the place in queue (index), shuffle whether it goes on
 # (on), repeat the mode to go to (mode). stop: the viewer stopped the music,
 # or something else plays: the app stops playing, its screens are gone
-# already.
+# already. like: the viewer pressed the heart of the piece at index in
+# queue (id, its own), which shows on already or not (on).
 method Commands() -> (
-  kind: (play, pause, next, previous, seek, jump, shuffle, repeat, stop),
+  kind: (play, pause, next, previous, seek, jump, shuffle, repeat, stop, like),
   position_ms: ?int,
   index: ?int,
+  id: ?string,
   on: ?bool,
   mode: ?(off, all, one)
 )

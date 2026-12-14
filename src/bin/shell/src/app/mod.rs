@@ -34,6 +34,7 @@ mod host;
 mod keyboard_view;
 mod live_view;
 mod music;
+mod music_apps;
 mod now_playing;
 mod player;
 mod preview;

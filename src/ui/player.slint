@@ -25,9 +25,9 @@ global Layout {
 // Button kinds, as the shell sends them.
 global Buttons {
     out property <[string]> icons: [Icons.info, Icons.subtitles, Icons.waveform, Icons.chapters, Icons.more, Icons.skip-forward,
-        Icons.skip-back, Icons.skip-forward, Icons.shuffle, Icons.repeat, Icons.repeat-one, Icons.queue, Icons.lyrics];
+        Icons.skip-back, Icons.skip-forward, Icons.shuffle, Icons.repeat, Icons.repeat-one, Icons.queue, Icons.lyrics, Icons.heart];
     out property <[string]> titles: ["ABOUT", "SUBTITLES", "AUDIO", "CHAPTERS", "INFO", "GO TO LIVE",
-        "PREVIOUS", "NEXT", "SHUFFLE", "REPEAT", "REPEAT", "QUEUE", "LYRICS"];
+        "PREVIOUS", "NEXT", "SHUFFLE", "REPEAT", "REPEAT", "QUEUE", "LYRICS", "LIKE"];
 }
 
 // A panel's frame: dark glass with its title at the top.
@@ -551,6 +551,11 @@ export component PlayerScreen {
     in property <image> thumb;
     in property <bool> shuffle;
     in property <bool> repeat;
+    // Its heart is full (Like, the accent); what it is played from, and the
+    // app's line for the viewer, after the badges.
+    in property <bool> liked;
+    in property <string> from;
+    in property <string> note;
     width: 1920px;
     height: 1080px;
 
@@ -751,6 +756,22 @@ export component PlayerScreen {
             spacing: 14px;
             alignment: start;
             for b in root.badges: Badge { text: b; }
+            if root.music && root.from != "": Text {
+                text: "Playing from " + root.from;
+                vertical-alignment: center;
+                overflow: elide;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+            }
+            if root.music && root.note != "": Text {
+                text: root.note;
+                vertical-alignment: center;
+                overflow: elide;
+                color: Theme.warning;
+                font-family: Theme.ui-font;
+                font-size: 24px;
+            }
         }
         if root.music && root.lyrics-on && root.has-cover: Rectangle {
             x: Theme.margin-x;
@@ -826,7 +847,7 @@ export component PlayerScreen {
             height: 8px;
             border-radius: 4px;
             background: Theme.accent;
-            visible: (k == 8 && root.shuffle) || (k == 12 && root.lyrics-on) || ((k == 9 || k == 10) && root.repeat);
+            visible: (k == 8 && root.shuffle) || (k == 12 && root.lyrics-on) || (k == 13 && root.liked) || ((k == 9 || k == 10) && root.repeat);
         }
         for k[i] in root.buttons: IconButton {
             opacity: root.picture ? 0 : 1;
@@ -837,7 +858,7 @@ export component PlayerScreen {
             icon: Buttons.icons[k];
             background: transparent;
             // Shuffle, Repeat and Lyrics, while they are on.
-            color: (k == 8 && root.shuffle) || (k == 12 && root.lyrics-on) || ((k == 9 || k == 10) && root.repeat) ? Theme.accent : Theme.text;
+            color: (k == 8 && root.shuffle) || (k == 12 && root.lyrics-on) || (k == 13 && root.liked) || ((k == 9 || k == 10) && root.repeat) ? Theme.accent : Theme.text;
             focused: root.button-focus == i;
         }
 

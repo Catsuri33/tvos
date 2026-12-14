@@ -35,6 +35,8 @@ pub(super) struct AppsView {
     /// Open apps, the first opened first: the last is on screen (or under
     /// the player or the keyboard).
     pub(super) running: Vec<Running>,
+    /// The app whose music plays, off the stack (decision 0063).
+    pub(super) kept: Option<Running>,
     next_generation: u64,
     /// What Home's rows show: (app id, channel id), and each card's URI.
     pub(super) rows: Vec<(String, Vec<String>)>,
@@ -234,6 +236,7 @@ impl Shell {
         self.apps
             .running
             .iter()
+            .chain(self.apps.kept.iter())
             .chain(self.live.background.iter())
             .find(|r| r.generation == generation)
     }
@@ -351,8 +354,9 @@ impl Shell {
             // Open already: back to it, closing what was opened over it.
             self.leave_overlays();
             self.nav.back_to_app(k);
-            for mut r in self.apps.running.drain(k + 1..) {
-                r.stop(self.apps.stop_timeout);
+            let over: Vec<Running> = self.apps.running.drain(k + 1..).collect();
+            for r in over {
+                self.let_go(r);
             }
             if uri.is_some() {
                 self.apps.running[k].send(&AppEvent::Open { uri });
@@ -365,6 +369,19 @@ impl Shell {
         };
         // Started already without a screen (a channel provider asked
         // something): that run comes on screen.
+        // Kept for its music: the same run comes back, where it was.
+        if let Some(r) = self.take_kept(id) {
+            log::info!("apps: {id}, kept for its music, comes on screen");
+            self.leave_overlays();
+            if uri.is_some() {
+                r.send(&AppEvent::Open { uri });
+            }
+            self.apps.running.push(r);
+            self.nav.open_app();
+            self.after_apps_changed();
+            self.music_tell_where(id);
+            return;
+        }
         let started = match self.take_background(id) {
             Some(r) => {
                 log::info!("apps: {id}, running without a screen, comes on screen");
@@ -390,6 +407,7 @@ impl Shell {
                 }
                 r.send(&AppEvent::Open { uri });
                 self.apps.running.push(r);
+                self.music_tell_where(id);
                 self.audio_follow_top();
                 self.now_playing_follow_top();
                 self.stream_follow_top();
@@ -467,8 +485,9 @@ impl Shell {
 
     /// Home: every app is stopped.
     pub(super) fn stop_all_apps(&mut self) {
-        for mut r in self.apps.running.drain(..).rev() {
-            r.stop(self.apps.stop_timeout);
+        let all: Vec<Running> = self.apps.running.drain(..).rev().collect();
+        for r in all {
+            self.let_go(r);
         }
         self.audio_follow_top();
         self.now_playing_follow_top();
@@ -478,7 +497,7 @@ impl Shell {
 
     /// The app on top closes: back to what was under it.
     fn close_top(&mut self) {
-        let Some(mut r) = self.apps.running.pop() else {
+        let Some(r) = self.apps.running.pop() else {
             return;
         };
         if self
@@ -490,7 +509,7 @@ impl Shell {
         {
             self.stop_playback();
         }
-        r.stop(self.apps.stop_timeout);
+        self.let_go(r);
         // The keyboard or the player over it go with it.
         self.nav.back_to_app(self.apps.running.len());
         self.nav.close_app();
@@ -529,6 +548,9 @@ impl Shell {
         if self.background_exited(generation, ok, &how) {
             return;
         }
+        if self.kept_exited(generation, ok, &how) {
+            return;
+        }
         let Some(k) = self
             .apps
             .running
@@ -546,8 +568,9 @@ impl Shell {
         // It and whatever was opened over it go.
         self.leave_overlays();
         self.nav.back_to_app(k);
-        for mut r in self.apps.running.drain(k + 1..) {
-            r.stop(self.apps.stop_timeout);
+        let over: Vec<Running> = self.apps.running.drain(k + 1..).collect();
+        for r in over {
+            self.let_go(r);
         }
         self.apps.running.pop();
         self.nav.close_app();
@@ -572,6 +595,7 @@ impl Shell {
             .apps
             .running
             .iter_mut()
+            .chain(self.apps.kept.iter_mut())
             .chain(self.live.background.iter_mut())
             .find(|r| r.generation == generation)
         else {
@@ -606,6 +630,7 @@ impl Shell {
             .apps
             .running
             .iter_mut()
+            .chain(self.apps.kept.iter_mut())
             .chain(self.live.background.iter_mut())
             .find(|r| r.generation == generation)
         else {
@@ -648,6 +673,7 @@ impl Shell {
                 .apps
                 .running
                 .iter()
+                .chain(self.apps.kept.iter())
                 .chain(self.live.background.iter())
                 .find(|r| r.generation == generation)
             {
@@ -696,6 +722,26 @@ impl Shell {
             }
             return;
         }
+        // A run kept for its music (decision 0063) says what is on, makes
+        // its sound and changes its queue; it has nothing to show.
+        let kept = self.is_kept(generation);
+        if kept
+            && !matches!(
+                req,
+                AppRequest::Hello { .. }
+                    | AppRequest::Frame { .. }
+                    | AppRequest::GpuFrame { .. }
+                    | AppRequest::NowPlaying(_)
+                    | AppRequest::Music(_)
+                    | AppRequest::Audio(_)
+                    | AppRequest::Notify { .. }
+                    | AppRequest::Publish { .. }
+                    | AppRequest::Unpublish { .. }
+            )
+        {
+            log::info!("apps: {id} plays its music without a screen: {req:?} ignored");
+            return;
+        }
         match req {
             AppRequest::Hello { .. } | AppRequest::Frame { .. } | AppRequest::GpuFrame { .. } => {}
             AppRequest::Close if top => self.close_top(),
@@ -709,6 +755,7 @@ impl Shell {
             AppRequest::PlayMusic(_) => {
                 log::info!("apps: {id} asked for music while not on screen; ignored")
             }
+            AppRequest::Music(c) => self.music_call(generation, c),
             AppRequest::NowPlaying(n) => self.now_playing_request(generation, top, n),
             AppRequest::Publish { channel } => match self.apps.content.publish(&id, channel) {
                 Ok(true) => self.content_changed(),
@@ -750,7 +797,7 @@ impl Shell {
             req @ (AppRequest::ChannelResolved { .. } | AppRequest::LineupRefreshed { .. }) => {
                 self.live_answer(&id, req)
             }
-            AppRequest::Audio(a) => self.app_audio(generation, top, a),
+            AppRequest::Audio(a) => self.app_audio(generation, top || kept, a),
             AppRequest::Stream(s) => self.app_stream(generation, top, s),
         }
     }

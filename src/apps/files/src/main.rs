@@ -354,6 +354,7 @@ impl Files {
             items,
             start: at - from,
             start_ms: 0,
+            ..Default::default()
         });
     }
 

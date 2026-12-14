@@ -161,13 +161,20 @@ impl Shell {
         }
     }
 
-    /// The apps on screen changed: a stream whose app isn't on top ends.
+    /// The apps on screen changed: a stream whose app isn't on top ends,
+    /// unless it is the sound of the music the app shows, which goes on off
+    /// screen while the app runs (decision 0063).
     pub(super) fn audio_follow_top(&mut self) {
         let top = self.apps.running.last().map(|r| r.generation);
+        let music = self
+            .music
+            .app()
+            .map(|a| a.owner)
+            .filter(|&o| self.running(o).is_some_and(|r| !r.stopping));
         if self
             .app_audio
             .as_ref()
-            .is_some_and(|a| Some(a.generation) != top)
+            .is_some_and(|a| Some(a.generation) != top && Some(a.generation) != music)
         {
             self.audio_stop(None);
         }

@@ -20,7 +20,7 @@ pill, one Quick settings card and the same keys, whoever plays.
 | The app has | It uses | Who keeps the queue | After the app is left |
 |---|---|---|---|
 | URLs of music files or streams | `org.matte.music.v1` (0061) | the shell | goes on |
-| sound it makes itself | `org.matte.audio.v1` (0041) for the sound, `org.matte.nowplaying.v1` for the screens | the app | ends with the app |
+| sound it makes itself | `org.matte.audio.v1` (0041) for the sound, `org.matte.nowplaying.v1` for the screens | the app | goes on, the app kept without a screen (decision 0063) |
 
 ## In the shell
 
@@ -48,11 +48,10 @@ pill, one Quick settings card and the same keys, whoever plays.
   sound. The app hears `stop`.
 - **Its own audio stream goes with it.** A stream from the app whose music
   is shown neither ends it nor is refused while its screen is up.
-- **It ends with the app.** Apps run only while on screen (decision 0022):
-  when the app leaves the top (Back on its first screen, Home, another
-  app), its music and its screens go. The viewer may leave the music's
-  screen, back to the app, without ending it. `Clear` ends it without a
-  command back.
+- **It ends with the app.** `Clear` ends it without a command back. When
+  the app leaves the stack (Back on its first screen, Home), decision
+  0063 keeps the app running without a screen while its music plays, so
+  the music and its screens stay. If the app stops, they go with it.
 
 ## For apps
 
@@ -70,10 +69,8 @@ pill, one Quick settings card and the same keys, whoever plays.
 - Like `music.v1`, a call while the app isn't on screen is ignored rather
   than refused: the shell can't answer it from the socket's thread.
 
-## Not now
+## Later
 
-- **Music after leaving the app.** It needs apps that run in the
-  background, still decision 0041's "Not now". The source keeps the
-  screens apart from the app's life, so it won't change them.
-- An action of the app's own on the screen (Spotify's Like): the app keeps
-  it on its own screen for now.
+- Decision 0063 keeps the app running while its music plays. It adds the
+  heart (Spotify's Like), the explicit mark, "Playing from", a note and
+  queue headings. Only the first `Set` must come from the app on screen.
