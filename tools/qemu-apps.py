@@ -159,10 +159,11 @@ try:
     check(re.search(r"audio: the stream of app run \d+ ends", serial_text()[launched:]) is not None,
           "its sound ended with it")
     q.shot("apps-03-back-home")
-    ok, at = sh("matte-appctl logs dev.matte.ocihello | grep -E 'toast|frames|sound'; echo 'hel''lo-logs'", "hello-logs", 10)
+    ok, at = sh("matte-appctl logs dev.matte.ocihello | grep -E 'toast|frames|sound|now playing'; echo 'hel''lo-logs'", "hello-logs", 10)
     text = serial_text()[at:]
     check("oci-hello: toast shown" in text, "its toast went through org.matte.notify.v1")
     check("oci-hello: sound started" in text, "its pipe came with the started event, opened by the player")
+    check("oci-hello: now playing shown" in text, "its tone showed on the music screens (org.matte.nowplaying.v1)")
     written = [int(n) for n in re.findall(r"oci-hello: (\d+) s of sound written", text)]
     # Paced by the sound card: QEMU's wav backend takes it faster than
     # real time.
