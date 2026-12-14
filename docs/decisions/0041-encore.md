@@ -104,3 +104,12 @@ so the app never learns a path of the host.
 With it, Encore can move to the sandbox. Running the Soloist it
 downloads is Encore's own matter: `/data` and `/cache` stay `noexec`
 (decision 0037), and this doesn't change that.
+
+## Addendum: the system's music screens
+
+Encore drew its own Now Playing screen. With decision 0062 an app that
+plays its own sound says what is on (`org.matte.nowplaying.v1`) and the
+system's music screens show it: the player's screen, Home's pill, Quick
+settings' card, the media keys. The sound still comes through the audio
+stream; while the app's music is shown, its own stream is part of it and
+doesn't end it. The music still ends with the app.
