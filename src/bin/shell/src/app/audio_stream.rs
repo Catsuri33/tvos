@@ -104,14 +104,17 @@ impl Shell {
         if !(8_000..=192_000).contains(&rate) || !(1..=8).contains(&channels) {
             return self.audio_refused(generation, "This sound format can't be played");
         }
-        if self.nav.screen == Screen::Player {
+        // The music this app shows is this sound's (decision 0062): its
+        // screen may be up, and it stays.
+        let mine = self.music.app().is_some_and(|a| a.owner == generation);
+        if self.nav.screen == Screen::Player && !mine {
             return self.audio_refused(generation, "Something else is playing");
         }
         if self.app_audio.is_some() {
             self.audio_stop(None);
         }
         // One player: the music gives it up.
-        if self.music_on() {
+        if self.music_on() && !mine {
             self.stop_playback();
         }
         if !self.player.connected && !self.try_player() {

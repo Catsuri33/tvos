@@ -256,3 +256,24 @@ fn permission_names_are_the_manifests() {
     }
     assert!(Permission::Ui.implicit() && !Permission::Network.implicit());
 }
+
+#[test]
+fn nowplaying_comes_with_min_api() {
+    let m = parse(&with(
+        "min_api",
+        serde_json::json!({ "ui": 1, "lifecycle": 1, "nowplaying": 1, "audio": 1 }),
+    ))
+    .unwrap();
+    assert_eq!(
+        m.apis(),
+        vec![
+            Api::Ui,
+            Api::Lifecycle,
+            Api::Storage,
+            Api::NowPlaying,
+            Api::Audio
+        ]
+    );
+    assert!(Api::NowPlaying.shells());
+    assert!(parse(&with("min_api", serde_json::json!({ "nowplaying": 2 }))).is_err());
+}

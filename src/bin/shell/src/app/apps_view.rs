@@ -392,6 +392,7 @@ impl Shell {
                 r.send(&AppEvent::Open { uri });
                 self.apps.running.push(r);
                 self.audio_follow_top();
+                self.now_playing_follow_top();
                 self.stream_follow_top();
                 self.nav.open_app();
                 if let Some(ui) = self.ui.upgrade() {
@@ -458,6 +459,7 @@ impl Shell {
     /// The app on screen gets an action.
     pub(super) fn app_action(&mut self, action: Action) {
         if let Some(r) = self.apps.running.last() {
+            self.music.stopped.heard(r.generation);
             r.send(&AppEvent::Action {
                 action,
                 repeat: self.repeat,
@@ -471,6 +473,7 @@ impl Shell {
             r.stop(self.apps.stop_timeout);
         }
         self.audio_follow_top();
+        self.now_playing_follow_top();
         self.stream_follow_top();
         self.system_news();
     }
@@ -518,6 +521,7 @@ impl Shell {
             self.set_app_banner(&ui, &r.id);
         }
         self.audio_follow_top();
+        self.now_playing_follow_top();
         self.stream_follow_top();
         self.system_news();
     }
@@ -711,10 +715,7 @@ impl Shell {
             AppRequest::PlayMusic(_) => {
                 log::info!("apps: {id} asked for music while not on screen; ignored")
             }
-            // Not in `Welcome::features` yet.
-            AppRequest::NowPlaying(_) => {
-                log::info!("apps: {id} showed its own music, which isn't served; ignored")
-            }
+            AppRequest::NowPlaying(n) => self.now_playing_request(generation, top, n),
             AppRequest::Publish { channel } => match self.apps.content.publish(&id, channel) {
                 Ok(true) => self.content_changed(),
                 Ok(false) => {}

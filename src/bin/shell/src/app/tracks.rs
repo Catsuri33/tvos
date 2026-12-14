@@ -173,7 +173,10 @@ impl Shell {
         {
             out.push(PlayerButton::Audio);
         }
-        out.push(PlayerButton::Info);
+        // What the player knows of the title: an app's own music is none.
+        if self.music.app().is_none() {
+            out.push(PlayerButton::Info);
+        }
         out
     }
 

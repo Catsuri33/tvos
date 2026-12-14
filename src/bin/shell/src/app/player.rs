@@ -215,6 +215,7 @@ impl Shell {
         self.preview_yield();
         // One player: an app's sound stops for this.
         self.audio_stop(Some("Something else is playing".into()));
+        self.now_playing_end(true);
         self.stream_stop(Some("Something else is playing".into()), false);
         self.load_poster(now.about.as_ref().and_then(|a| a.poster.clone()));
         self.player.now = Some(now);
@@ -419,6 +420,10 @@ impl Shell {
     }
 
     pub(super) fn stop_playback(&mut self) {
+        // An app's own music: the player plays its stream, not a title.
+        if self.music.app().is_some() {
+            return self.now_playing_end(true);
+        }
         // The app that asked hears where it stopped (before what is known
         // of the title is dropped).
         let finished = self.player.state == Some(PlaybackState::Ended);
@@ -467,7 +472,9 @@ impl Shell {
         if self.stream_player_event(&ev) {
             return;
         }
-        if self.audio_player_event(&ev) {
+        // An app's own music plays no title: news of one left behind is
+        // for nobody.
+        if self.audio_player_event(&ev) || self.music.app().is_some() {
             return;
         }
         match ev {
@@ -1114,7 +1121,7 @@ impl Shell {
             return;
         }
         let p = &self.player;
-        let dur = p.info.as_ref().map(|i| i.duration_ms).unwrap_or(0);
+        let dur = self.title_duration_ms().unwrap_or(0);
         let at = if dur == 0 {
             0.0
         } else {
@@ -1142,7 +1149,7 @@ impl Shell {
         if self.live.session.is_some() {
             return self.sync_live_time(ui);
         }
-        let known = p.info.as_ref().map(|i| i.duration_ms).unwrap_or(0);
+        let known = self.title_duration_ms().unwrap_or(0);
         let dur = known.max(1);
         // Seeking: the time where the viewer takes it, its picture, and
         // the fill where it plays.
