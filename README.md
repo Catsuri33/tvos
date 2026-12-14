@@ -6,13 +6,13 @@
   <img src="brand/lockup.svg" width="340" alt="Matte">
 </picture>
 
-**A small Linux operating system that turns a mini PC into a TV box, and decides for itself what every part of it does.**
+**A small Linux operating system that turns a mini PC or a Raspberry Pi into a TV box, and decides for itself what every part of it does.**
 
 [![Latest release](https://img.shields.io/github/v/release/RichardDorian/tvos)](https://github.com/RichardDorian/tvos/releases/latest)
 ![Status: experimental](https://img.shields.io/badge/status-experimental-orange)
-![Platform: x86-64](https://img.shields.io/badge/platform-x86--64-blue)
+![Platforms: x86-64, arm64](https://img.shields.io/badge/platforms-x86--64%20%7C%20arm64-blue)
 
-[Try it](#try-it-in-a-virtual-machine) · [Install it](#install-it-on-a-pc) · [Features](#what-works) · [How it works](#how-it-works) · [Build it](CONTRIBUTING.md)
+[Try it](#try-it-in-a-virtual-machine) · [Install it](#install-it-on-a-pc-or-a-raspberry-pi) · [Features](#what-works) · [How it works](#how-it-works) · [Build it](CONTRIBUTING.md)
 
 ![The Matte home screen: a featured film full screen, the apps row below](docs/home.png)
 
@@ -54,17 +54,20 @@ machine has no GPU decoding, so judge playback on a real PC. Its sound goes
 through PipeWire (`./run-qemu.sh --audio pa` for PulseAudio). Release images
 don't include the artwork shown above: Home has a plain background.
 
-## Install it on a PC
+## Install it on a PC or a Raspberry Pi
 
-| Board | Hardware | UI drawn by | Video decoding |
-| --- | --- | --- | --- |
-| `intel` | Intel integrated graphics, Skylake (2015) to Meteor Lake / Arrow Lake | GPU (Mesa iris) | GPU (VA-API) |
-| `amd` | Ryzen with a Radeon 780M; other GPUs need their firmware added | GPU (Mesa radeonsi) | GPU (VA-API, Mesa) |
-| `nvidia` | NVIDIA graphics card, Turing (GTX 16xx, RTX 20xx) and newer; carries NVIDIA's driver ([notes](external/board/nvidia/README.md)), untested on hardware | GPU (NVIDIA's OpenGL ES) | GPU (NVDEC through VA-API) |
-| `rpi3` | Raspberry Pi 3 Model B, B+, A+ (SD card or USB drive) | GPU (Mesa vc4, OpenGL ES 2) | H.264 on the firmware's decoder (untested on hardware), the rest on the CPU |
-| `rpi4` | Raspberry Pi 4, Pi 400, Compute Module 4 (SD card or USB drive) | GPU (Mesa v3d) | HEVC on the SoC's decoder (untested on hardware), H.264 on the CPU |
-| `rpi5` | Raspberry Pi 5, Pi 500, Compute Module 5 (SD card, USB or NVMe drive) | GPU (Mesa v3d) | HEVC on the SoC's decoder (untested on hardware), H.264 on the CPU |
-| `qemu` | Virtual machine | GPU with `--gpu virgl` (Mesa virgl), else CPU | CPU |
+There is an image for each board: x86-64 PCs (`intel`, `amd`, `nvidia`)
+and 64-bit Arm Raspberry Pis (`rpi3`, `rpi4`, `rpi5`).
+
+| Board | Architecture | Hardware | UI drawn by | Video decoding |
+| --- | --- | --- | --- | --- |
+| `intel` | x86-64 | Intel integrated graphics, Skylake (2015) to Meteor Lake / Arrow Lake | GPU (Mesa iris) | GPU (VA-API) |
+| `amd` | x86-64 | Ryzen with a Radeon 780M; other GPUs need their firmware added | GPU (Mesa radeonsi) | GPU (VA-API, Mesa) |
+| `nvidia` | x86-64 | NVIDIA graphics card, Turing (GTX 16xx, RTX 20xx) and newer; carries NVIDIA's driver ([notes](external/board/nvidia/README.md)), untested on hardware | GPU (NVIDIA's OpenGL ES) | GPU (NVDEC through VA-API) |
+| `rpi3` | arm64 | Raspberry Pi 3 Model B, B+, A+ (SD card or USB drive) | GPU (Mesa vc4, OpenGL ES 2) | H.264 on the firmware's decoder (untested on hardware), the rest on the CPU |
+| `rpi4` | arm64 | Raspberry Pi 4, Pi 400, Compute Module 4 (SD card or USB drive) | GPU (Mesa v3d) | HEVC on the SoC's decoder (untested on hardware), H.264 on the CPU |
+| `rpi5` | arm64 | Raspberry Pi 5, Pi 500, Compute Module 5 (SD card, USB or NVMe drive) | GPU (Mesa v3d) | HEVC on the SoC's decoder (untested on hardware), H.264 on the CPU |
+| `qemu` | x86-64 | Virtual machine | GPU with `--gpu virgl` (Mesa virgl), else CPU | CPU |
 
 The UI is drawn by the GPU with OpenGL ES wherever it can, and by the CPU
 when it can't (no driver, EGL failing): `renderer` in
@@ -109,6 +112,12 @@ xz -dc matte-*-intel.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progre
 
 Turn Secure Boot off (the kernel isn't signed) and choose the stick in the
 PC's boot menu, often F12, F10 or Esc.
+
+On a Raspberry Pi, write the `rpi3`, `rpi4` or `rpi5` image the same way to
+an SD card (or a USB drive) and boot the Pi from it: its own firmware starts
+Matte, there is no boot menu or Secure Boot to change. A Pi 4 whose
+bootloader EEPROM has never been updated may need that first (Raspberry Pi
+Imager, "Bootloader"); the board notes above have the details.
 
 ## What works
 
