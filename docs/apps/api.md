@@ -18,6 +18,7 @@ Use [`matte-sdk`](sdk-quickstart.md) rather than the protocol by hand.
 | `apps.sock` | `org.matte.apps.v1` | `apps.install` (an app store) |
 | `player.sock`, `content.sock`, `notify.sock`, `music.sock` | `org.matte.player.v1`, `org.matte.content.v1`, `org.matte.notify.v1`, `org.matte.music.v1` | `min_api` names it |
 | `audio.sock` | `org.matte.audio.v1` | `min_api` names it |
+| `nowplaying.sock` | `org.matte.nowplaying.v1` | `min_api` names it |
 
 `gpu` adds no socket: the render node and the box's GPU drivers
 ([decision 0037](../decisions/0037-app-sandbox.md)), for `GetRenderNode`
@@ -130,6 +131,19 @@ samples. Writes block while the player holds enough, which paces the app;
 a write that fails (`EPIPE`) means the stream is over. The stream ends
 when the app leaves the top (Back, Home, another app) or anything else
 plays.
+
+## org.matte.nowplaying.v1
+
+Music the app plays itself (its own audio stream), shown on the system's
+music screens, when `min_api` names it (`"nowplaying": 1`); [decision
+0062](../decisions/0062-now-playing-sources.md), [Music](music.md).
+
+| Method | |
+|---|---|
+| `Set(item, queue, index, position_ms, paused, shuffle, repeat, can)` | What is on, in place of what was said before; the shell moves the position on while it isn't paused. The first ends any other music. 500 pieces, 32 KiB of lyrics. Ignored while the app isn't on screen. |
+| `Open()` | The player's screen, with it. |
+| `Clear()` | The music is over. |
+| `Commands()` (more) | What the viewer asks: `play`, `pause`, `next`, `previous`, `seek` (`position_ms`), `jump` (`index`), `shuffle` (`on`), `repeat` (`mode`), `stop` (the viewer stopped it, something else plays, or the app left the top). |
 
 ## Not in v1
 

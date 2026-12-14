@@ -50,6 +50,9 @@ app.run(move |event| match event {
   (`error` says why, in words for the viewer).
 - An older shell doesn't have it: check `app.has_feature(audio::FEATURE)`.
   A headless run (docs/apps/testing.md) logs the requests.
+- Music: say what plays with [`now_playing`](music.md#music-the-app-plays-itself)
+  and the system's music screens and media keys show it. The app's own
+  stream doesn't end that music, and may start while its screen is up.
 
 ## Sandboxed apps
 

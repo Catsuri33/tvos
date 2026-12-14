@@ -6,6 +6,9 @@ player's screen or behind any other. It plays music files from USB drives
 (Files), audio CDs (CD/DVD/Blu-ray) and whatever apps give it
 ([Music](../apps/music.md)). There is no music app.
 
+Its screens show music an app plays itself too (decision 0062): the queue
+is one of two sources.
+
 ## The queue is the shell's
 
 - An app asks with `PlayMusic`: pieces in order, and which one first. The
@@ -139,6 +142,9 @@ looked up, **only if the viewer turns it on**, in Settings > Sound > Music:
 `play_music` for system and older apps, `org.matte.music.v1` for sandboxed
 ones (`min_api` names `music`), with decision 0040's rules: http and https
 only, covers copied when the call comes, bounds on everything.
+
+An app that makes the sound itself (decision 0041) shows it on these
+screens with `org.matte.nowplaying.v1` instead (decision 0062).
 
 ## Not now
 
