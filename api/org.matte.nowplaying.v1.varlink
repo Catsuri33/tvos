@@ -1,0 +1,85 @@
+# Music an app plays itself, on the system's music screens (decision 0062):
+# the app plays it (its own audio stream, org.matte.audio.v1) and says what
+# is on; the shell shows it on the player's screen, Home's pill and Quick
+# settings' card, as it shows its own queue (org.matte.music.v1), and sends
+# the viewer's buttons and media keys back as commands. On the app's own
+# socket, /run/matte/nowplaying.sock, when its manifest's min_api names
+# "nowplaying".
+#
+# For the app on screen only, and while it runs: when it leaves the top
+# (Back, Home, another app) the music it showed goes with it. Anything else
+# that plays (a video, the system's own music, another app's sound) ends
+# it: the app gets the command stop.
+#
+# Covers are paths inside the app's container, under /data or /cache,
+# copied when Set is called, as org.matte.player.v1's pictures.
+interface org.matte.nowplaying.v1
+
+type Item (
+  title: ?string,
+  artists: ?[]string,
+  album: ?string,
+  album_artist: ?string,
+  # its place on the disc
+  track: ?int,
+  # "1973", "1973-03-01"
+  date: ?string,
+  genres: ?[]string,
+  cover: ?string,
+  duration_ms: ?int,
+  # plain, or timed LRC ("[01:23.45] a line"): the Lyrics button shows them
+  lyrics: ?string
+)
+
+# What the viewer can ask: buttons for the others don't show, and their
+# media keys do nothing.
+type Can (
+  previous: bool,
+  next: bool,
+  seek: bool,
+  shuffle: bool,
+  repeat: bool,
+  # to another piece of queue
+  jump: bool
+)
+
+# What is on now, in place of what Set said before. The first Set ends any
+# other music; ignored while the app isn't on screen. position_ms
+# is where the piece was when Set was called: the shell moves it on by
+# itself while it isn't paused, so Set is needed only when something
+# changes (another piece, pause, a seek), not every second.
+method Set(
+  item: Item,
+  # the pieces in the order they play (item among them, at index): the
+  # Queue panel
+  queue: ?[]Item,
+  index: ?int,
+  position_ms: ?int,
+  paused: bool,
+  shuffle: ?bool,
+  repeat: ?(off, all, one),
+  can: Can
+) -> ()
+
+# Show the player's screen with it (after a Set; ignored before one).
+method Open() -> ()
+
+# The music is over: its screens go. Nothing is sent back.
+method Clear() -> ()
+
+# With "more", while the app runs: what the viewer asks. seek has
+# position_ms, jump the place in queue (index), shuffle whether it goes on
+# (on), repeat the mode to go to (mode). stop: the viewer stopped the music,
+# or something else plays: the app stops playing, its screens are gone
+# already.
+method Commands() -> (
+  kind: (play, pause, next, previous, seek, jump, shuffle, repeat, stop),
+  position_ms: ?int,
+  index: ?int,
+  on: ?bool,
+  mode: ?(off, all, one)
+)
+
+error BadPicture (path: string, reason: string)
+error TooMuch (what: string, max: int)
+error AlreadyListening ()

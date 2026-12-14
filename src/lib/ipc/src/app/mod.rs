@@ -198,6 +198,28 @@ mod tests {
             }),
             AppRequest::Audio(AudioRequest::Pause),
             AppRequest::Audio(AudioRequest::Stop),
+            AppRequest::NowPlaying(NowPlayingRequest::Set(NowPlayingState {
+                item: MusicItem {
+                    tags: crate::MusicTags {
+                        title: "Harbour Lights".into(),
+                        ..Default::default()
+                    },
+                    cover: Some("/data/app-data/x/cover.jpg".into()),
+                    duration_ms: 214_000,
+                    ..Default::default()
+                },
+                position_ms: 12_000,
+                paused: true,
+                repeat: MusicRepeat::One,
+                can: MusicCan {
+                    next: true,
+                    seek: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })),
+            AppRequest::NowPlaying(NowPlayingRequest::Open),
+            AppRequest::NowPlaying(NowPlayingRequest::Clear),
             AppRequest::TextInput(TextRequest {
                 id: 4,
                 title: "Server address".into(),
@@ -251,6 +273,11 @@ mod tests {
             AppEvent::Audio(AudioEvent::Ended {
                 error: Some("No sound".into()),
             }),
+            AppEvent::NowPlaying(NowPlayingCommand::Seek { position_ms: 5 }),
+            AppEvent::NowPlaying(NowPlayingCommand::Repeat {
+                mode: MusicRepeat::All,
+            }),
+            AppEvent::NowPlaying(NowPlayingCommand::Stop),
         ];
         for e in events {
             let line = serde_json::to_string(&e).unwrap();

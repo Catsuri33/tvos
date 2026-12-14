@@ -500,6 +500,7 @@ impl Settings {
             | Event::PlaybackEnded(_)
             | Event::Audio(_)
             | Event::Music(_)
+            | Event::NowPlaying(_)
             | Event::ResolveChannel { .. }
             | Event::RefreshLineup { .. } => {}
         }

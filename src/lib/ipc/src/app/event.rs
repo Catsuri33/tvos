@@ -53,6 +53,9 @@ pub enum AppEvent {
     Audio(AudioEvent),
     /// The music the app asked for (decision 0061).
     Music(MusicEvent),
+    /// What the viewer asks of the music the app plays itself (decision
+    /// 0062).
+    NowPlaying(NowPlayingCommand),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

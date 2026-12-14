@@ -324,6 +324,7 @@ impl Tv {
             | Event::TextEntered { .. }
             | Event::Audio(_)
             | Event::Music(_)
+            | Event::NowPlaying(_)
             | Event::ResolveChannel { .. }
             | Event::RefreshLineup { .. }
             | Event::Stop => {}

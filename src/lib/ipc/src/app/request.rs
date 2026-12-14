@@ -52,6 +52,11 @@ pub enum AppRequest {
     /// shell keeps, which goes on once the player's screen, and the app,
     /// are left. Only when `Welcome::features` has [`FEATURE_MUSIC`].
     PlayMusic(MusicRequest),
+    /// Music the app plays itself (its audio stream), shown on the
+    /// system's music screens (decision 0062): the viewer's buttons and
+    /// media keys come back as `AppEvent::NowPlaying`. Only when
+    /// `Welcome::features` has [`FEATURE_NOW_PLAYING`].
+    NowPlaying(NowPlayingRequest),
     /// Show `channel` on Home, in place of the app's channel with the same
     /// id. Kept by the shell (on the data partition) until the app removes
     /// or replaces it, whether the app is running or not.
@@ -198,6 +203,100 @@ pub enum MusicEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+}
+
+/// `Welcome::features`: the shell shows music the app plays itself
+/// ([`AppRequest::NowPlaying`]).
+pub const FEATURE_NOW_PLAYING: &str = "now-playing";
+
+/// The most pieces of a `NowPlayingState::queue`: the shell drops those
+/// past it.
+pub const MAX_NOW_PLAYING_QUEUE: usize = 500;
+
+/// Music an app plays itself (decision 0062). Tagged `call`, inside an
+/// `AppRequest`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "call", rename_all = "kebab-case")]
+pub enum NowPlayingRequest {
+    /// What is on, in place of what was said before. The first one ends
+    /// any other music. For the app on screen only.
+    Set(NowPlayingState),
+    /// Show the player's screen with it.
+    Open,
+    /// The music is over: its screens go.
+    Clear,
+}
+
+/// How an app's own music goes.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct NowPlayingState {
+    /// The piece on (its `url` unused): what is known of it, its cover,
+    /// its length, its lyrics (`tags.lyrics`).
+    pub item: MusicItem,
+    /// The pieces in the order they play, `item` among them at `index`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<MusicItem>,
+    #[serde(default)]
+    pub index: usize,
+    /// Where the piece was when this was sent: the shell moves it on while
+    /// it isn't paused.
+    #[serde(default)]
+    pub position_ms: u64,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub shuffle: bool,
+    #[serde(default)]
+    pub repeat: MusicRepeat,
+    #[serde(default)]
+    pub can: MusicCan,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MusicRepeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+/// What the viewer can ask of an app's music: the others' buttons don't
+/// show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MusicCan {
+    #[serde(default)]
+    pub previous: bool,
+    #[serde(default)]
+    pub next: bool,
+    #[serde(default)]
+    pub seek: bool,
+    #[serde(default)]
+    pub shuffle: bool,
+    #[serde(default)]
+    pub repeat: bool,
+    /// To another piece of the queue.
+    #[serde(default)]
+    pub jump: bool,
+}
+
+/// What the viewer asks of an app's own music. Tagged `command`, inside an
+/// `AppEvent`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "kebab-case")]
+pub enum NowPlayingCommand {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    Seek { position_ms: u64 },
+    /// To the `index`th piece of the queue.
+    Jump { index: usize },
+    Shuffle { on: bool },
+    Repeat { mode: MusicRepeat },
+    /// The viewer stopped the music, or something else plays: the app
+    /// stops playing; its screens are gone already.
+    Stop,
 }
 
 /// An app's audio stream (decision 0041). Tagged `call`: it travels inside

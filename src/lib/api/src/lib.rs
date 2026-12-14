@@ -16,6 +16,7 @@ pub mod content;
 pub mod lifecycle;
 pub mod music;
 pub mod notify;
+pub mod nowplaying;
 pub mod player;
 pub mod service;
 pub mod storage;
