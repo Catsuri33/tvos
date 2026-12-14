@@ -314,6 +314,8 @@ fn make_art(path: &str, scale: f32) -> Result<[Pixels; 6], String> {
 pub(super) enum MusicSource {
     /// The shell's queue of URLs, played by the player (`PlayMusic`).
     Queue(QueueSession),
+    /// Music an app plays itself (`NowPlaying`, decision 0062).
+    App(AppSession),
 }
 
 /// The shell's queue.
@@ -337,6 +339,7 @@ pub(super) struct Can {
     pub(super) repeat: bool,
     /// To another piece of the queue.
     pub(super) jump: bool,
+    pub(super) seek: bool,
 }
 
 /// The music that plays as its screens show it, whatever plays it.
@@ -462,6 +465,23 @@ impl MusicView {
                         shuffle: many,
                         repeat: true,
                         jump: many,
+                        seek: true,
+                    },
+                })
+            }
+            MusicSource::App(a) => {
+                let c = a.state.can;
+                Some(NowPlayingView {
+                    queue: a.in_order(),
+                    shuffle: a.state.shuffle,
+                    repeat: a.repeat(),
+                    can: Can {
+                        previous: c.previous,
+                        next: c.next,
+                        shuffle: c.shuffle,
+                        repeat: c.repeat,
+                        jump: c.jump,
+                        seek: c.seek,
                     },
                 })
             }
@@ -554,7 +574,7 @@ impl Shell {
     }
 
     /// The piece on is this.
-    fn music_tags(&mut self, tags: MusicTags) {
+    pub(super) fn music_tags(&mut self, tags: MusicTags) {
         if tags.lyrics != self.music.tags.lyrics {
             self.music.lyrics = matte_media::lyrics::parse(&tags.lyrics);
             self.music.lyrics_moved = None;
@@ -820,7 +840,7 @@ impl Shell {
     }
 
     /// Show the cover at `path` (None: there is none).
-    fn music_art(&mut self, path: Option<String>) {
+    pub(super) fn music_art(&mut self, path: Option<String>) {
         if path.is_some() && path == self.music.art_path {
             return;
         }
@@ -1039,6 +1059,10 @@ impl Shell {
     pub(super) fn music_control(&mut self, c: MusicControl) -> bool {
         match (&self.music.session, c) {
             (None, _) => false,
+            (Some(MusicSource::App(_)), c) => {
+                self.now_playing_control(c);
+                true
+            }
             (Some(MusicSource::Queue(_)), c) => match c {
                 MusicControl::Skip(d) => {
                     self.music_skip(d);
@@ -1112,6 +1136,9 @@ impl Shell {
 
     /// The music is over: its app hears it.
     pub(super) fn music_over(&mut self, error: Option<String>) {
+        if self.music.app().is_some() {
+            return self.now_playing_end(true);
+        }
         self.music.art_path = None;
         self.music.art = None;
         match self.music.session.take() {
@@ -1119,7 +1146,7 @@ impl Shell {
                 log::info!("music: over");
                 self.music_news(s.owner, ended(error));
             }
-            None => {}
+            Some(MusicSource::App(_)) | None => {}
         }
     }
 

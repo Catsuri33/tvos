@@ -313,6 +313,7 @@ impl Running {
             features: [
                 matte_ipc::app::FEATURE_AUDIO_STREAM,
                 matte_ipc::app::FEATURE_MUSIC,
+                matte_ipc::app::FEATURE_NOW_PLAYING,
             ]
             .into_iter()
             .chain(

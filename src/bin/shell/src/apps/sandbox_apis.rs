@@ -14,10 +14,11 @@
 //! files for the app.
 
 use matte_api::rpc::Fault;
-use matte_api::{content, music, player};
+use matte_api::{content, music, nowplaying, player};
 use matte_ipc::app::{
-    Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, MusicItem, MusicRequest,
-    PlayAbout, PlayAudio, PlayRequest, PlaySubtitle, SkipRange, TrickplayImage,
+    Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, MusicCan, MusicItem, MusicRepeat,
+    MusicRequest, NowPlayingState, PlayAbout, PlayAudio, PlayRequest, PlaySubtitle, SkipRange,
+    TrickplayImage,
 };
 use matte_ipc::MusicTags;
 use std::collections::HashMap;
@@ -289,6 +290,101 @@ pub fn music_request(p: music::Play, pics: &mut Pictures) -> Result<MusicRequest
         items,
         start: non_negative(p.start.unwrap_or(0)) as usize,
         start_ms: non_negative(p.start_ms.unwrap_or(0)),
+    })
+}
+
+/// A now-playing `Set` call (decision 0062), as the shell's request. Only
+/// the piece on has its cover copied: the queue's list shows none.
+pub fn now_playing_request(
+    p: nowplaying::Set,
+    pics: &mut Pictures,
+) -> Result<NowPlayingState, Fault> {
+    let queue = p.queue.unwrap_or_default();
+    if queue.len() > nowplaying::MAX_QUEUE {
+        return Err(too_much(
+            nowplaying::ERROR_TOO_MUCH,
+            "queue",
+            nowplaying::MAX_QUEUE,
+        ));
+    }
+    let names = |v: Option<Vec<String>>| -> Vec<String> {
+        v.unwrap_or_default()
+            .iter()
+            .take(16)
+            .map(|n| short(n, 128))
+            .filter(|n| !n.is_empty())
+            .collect()
+    };
+    let text = |s: Option<String>| short(&s.unwrap_or_default(), MAX_TEXT);
+    let item = |i: nowplaying::Item| -> Result<MusicItem, Fault> {
+        let lyrics = i.lyrics.unwrap_or_default();
+        if lyrics.len() > nowplaying::MAX_LYRICS {
+            return Err(too_much(
+                nowplaying::ERROR_TOO_MUCH,
+                "lyrics",
+                nowplaying::MAX_LYRICS,
+            ));
+        }
+        Ok(MusicItem {
+            tags: MusicTags {
+                title: text(i.title),
+                artists: names(i.artists),
+                album: text(i.album),
+                album_artist: text(i.album_artist),
+                track: i
+                    .track
+                    .and_then(|t| u32::try_from(t).ok())
+                    .filter(|t| *t > 0),
+                date: short(&i.date.unwrap_or_default(), 32),
+                genres: names(i.genres),
+                lyrics,
+                ..Default::default()
+            },
+            cover: i.cover,
+            duration_ms: non_negative(i.duration_ms.unwrap_or(0)),
+            ..Default::default()
+        })
+    };
+    let mut on = item(p.item)?;
+    on.cover = on
+        .cover
+        .map(|c| {
+            pics.import(&c)
+                .map_err(|reason| bad_picture(nowplaying::ERROR_BAD_PICTURE, &c, reason))
+        })
+        .transpose()?;
+    let queue = queue
+        .into_iter()
+        .map(|i| {
+            item(i).map(|mut i| {
+                i.cover = None;
+                // Lyrics come with the piece when it is on.
+                i.tags.lyrics = String::new();
+                i
+            })
+        })
+        .collect::<Result<Vec<_>, Fault>>()?;
+    let c = p.can;
+    Ok(NowPlayingState {
+        item: on,
+        index: non_negative(p.index.unwrap_or(0)) as usize,
+        queue,
+        position_ms: non_negative(p.position_ms.unwrap_or(0)),
+        paused: p.paused,
+        shuffle: p.shuffle.unwrap_or(false),
+        repeat: match p.repeat.unwrap_or_default() {
+            nowplaying::Repeat::Off => MusicRepeat::Off,
+            nowplaying::Repeat::All => MusicRepeat::All,
+            nowplaying::Repeat::One => MusicRepeat::One,
+        },
+        can: MusicCan {
+            previous: c.previous,
+            next: c.next,
+            seek: c.seek,
+            shuffle: c.shuffle,
+            repeat: c.repeat,
+            jump: c.jump,
+        },
     })
 }
 
@@ -754,6 +850,61 @@ mod tests {
         linked.cover = Some("/data/link.jpg".into());
         let e = music_request(play(vec![linked]), &mut pics).unwrap_err();
         assert_eq!(e.error, music::ERROR_BAD_PICTURE);
+    }
+
+    #[test]
+    fn now_playing_copies_the_cover_on_and_is_bounded() {
+        let (app, out) = setup("nowplaying");
+        let mut pics = Pictures::new(&app, &out, nowplaying::MAX_PICTURE_FILES);
+        let item = |title: &str| nowplaying::Item {
+            title: Some(title.into()),
+            artists: Some(vec!["A".into(), String::new()]),
+            cover: Some("/data/posters/a.jpg".into()),
+            duration_ms: Some(-4),
+            lyrics: Some("[00:01.00] la".into()),
+            ..Default::default()
+        };
+        let set = |queue: Vec<nowplaying::Item>| nowplaying::Set {
+            item: item("On"),
+            queue: Some(queue),
+            index: Some(1),
+            position_ms: Some(12_000),
+            paused: true,
+            repeat: Some(nowplaying::Repeat::One),
+            can: nowplaying::Can {
+                next: true,
+                seek: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let s = now_playing_request(set(vec![item("Before"), item("On")]), &mut pics).unwrap();
+        assert_eq!(s.item.tags.title, "On");
+        assert_eq!(s.item.tags.artists, ["A"]);
+        assert_eq!(s.item.duration_ms, 0);
+        assert_eq!(s.item.tags.lyrics, "[00:01.00] la");
+        let copy = s.item.cover.unwrap();
+        assert!(copy.starts_with(out.to_str().unwrap()), "{copy}");
+        // The queue's list shows names only.
+        assert!(s
+            .queue
+            .iter()
+            .all(|i| i.cover.is_none() && i.tags.lyrics.is_empty()));
+        assert_eq!((s.index, s.position_ms, s.paused), (1, 12_000, true));
+        assert_eq!(s.repeat, MusicRepeat::One);
+        assert!(s.can.next && s.can.seek && !s.can.previous);
+
+        let many = vec![nowplaying::Item::default(); nowplaying::MAX_QUEUE + 1];
+        let e = now_playing_request(set(many), &mut pics).unwrap_err();
+        assert_eq!(e.error, nowplaying::ERROR_TOO_MUCH);
+        let mut long = set(vec![]);
+        long.item.lyrics = Some("a".repeat(nowplaying::MAX_LYRICS + 1));
+        let e = now_playing_request(long, &mut pics).unwrap_err();
+        assert_eq!(e.error, nowplaying::ERROR_TOO_MUCH);
+        let mut linked = set(vec![]);
+        linked.item.cover = Some("/data/link.jpg".into());
+        let e = now_playing_request(linked, &mut pics).unwrap_err();
+        assert_eq!(e.error, nowplaying::ERROR_BAD_PICTURE);
     }
 
     #[test]

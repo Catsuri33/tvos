@@ -34,6 +34,7 @@ mod host;
 mod keyboard_view;
 mod live_view;
 mod music;
+mod now_playing;
 mod player;
 mod preview;
 mod setup;
@@ -53,6 +54,7 @@ pub use host::*;
 use keyboard_view::*;
 use live_view::*;
 use music::*;
+use now_playing::*;
 use player::*;
 use preview::*;
 use sleep_timer::*;
@@ -1231,6 +1233,7 @@ impl Shell {
             self.live_next_tick(),
             self.stats.next_at,
             self.sleep_timer_next(),
+            self.now_playing_next(),
         ]
         .into_iter()
         .flatten()
@@ -1290,6 +1293,7 @@ impl Shell {
         }
         changed |= self.live_tick(now);
         changed |= self.sleep_timer_tick(now);
+        self.now_playing_tick();
         self.stats_tick(now);
         let saver = self.store.get().screen_saver_minutes;
         let playing = self.watching();

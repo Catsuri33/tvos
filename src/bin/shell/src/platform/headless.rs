@@ -464,6 +464,21 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
                 advance(16);
             }
             advance(400);
+        } else if step == "app-music-demo" {
+            // Music an app plays itself, with its cover (decision 0062).
+            let cover = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../assets/demo/poster.jpg")
+                .to_string_lossy()
+                .into_owned();
+            with_shell(|s| s.now_playing_demo(Some(cover)));
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            while !with_shell(|s| s.music_art_ready()).unwrap_or(true)
+                && std::time::Instant::now() < until
+            {
+                std::thread::sleep(Duration::from_millis(20));
+                advance(16);
+            }
+            advance(400);
         } else if step == "trick-wait" {
             // The trickplay picture is made on a thread, on the real clock;
             // the seek waits less than a second of the simulated one.

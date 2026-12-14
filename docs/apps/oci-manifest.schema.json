@@ -41,6 +41,7 @@
         "content": { "const": 1 },
         "notify": { "const": 1 },
         "music": { "const": 1 },
+        "nowplaying": { "const": 1 },
         "audio": { "const": 1 }
       }
     },

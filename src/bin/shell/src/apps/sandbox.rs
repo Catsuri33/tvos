@@ -25,8 +25,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use matte_api::rpc::{self, Fault, Request};
-use matte_api::{appd, audio, content, idl, lifecycle, music, notify, player, ui, Connection, Empty};
-use matte_ipc::app::{AppEvent, AppRequest, AudioRequest, MusicEvent, Rect};
+use matte_api::{
+    appd, audio, content, idl, lifecycle, music, notify, nowplaying, player, ui, Connection, Empty,
+};
+use matte_ipc::app::{
+    AppEvent, AppRequest, AudioRequest, MusicEvent, MusicRepeat, NowPlayingCommand,
+    NowPlayingRequest, Rect,
+};
 
 /// Writes to an app that stops reading may not hold the shell up.
 const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
@@ -167,6 +172,8 @@ struct Streams {
     player: Option<Connection>,
     /// `org.matte.music.v1.Events`, likewise.
     music: Option<Connection>,
+    /// `org.matte.nowplaying.v1.Commands`, likewise.
+    nowplaying: Option<Connection>,
     /// `org.matte.audio.v1.Events`, if it listens: its own thread holds
     /// the call (`sandbox_audio`), this is what feeds it.
     audio: Option<std::sync::mpsc::Sender<super::sandbox_audio::News>>,
@@ -209,6 +216,45 @@ fn send_on(c: &mut Option<Connection>, event: &impl serde::Serialize) -> bool {
         Some(conn) => rpc::reply(conn, event, true, &[]).is_ok(),
         None => true,
     }
+}
+
+/// What the viewer asks of an app's own music, as v1's command.
+fn now_playing_command(c: &NowPlayingCommand) -> nowplaying::Command {
+    let mut out = nowplaying::Command {
+        kind: nowplaying::CommandKind::Stop,
+        position_ms: None,
+        index: None,
+        on: None,
+        mode: None,
+    };
+    out.kind = match c {
+        NowPlayingCommand::Play => nowplaying::CommandKind::Play,
+        NowPlayingCommand::Pause => nowplaying::CommandKind::Pause,
+        NowPlayingCommand::Next => nowplaying::CommandKind::Next,
+        NowPlayingCommand::Previous => nowplaying::CommandKind::Previous,
+        NowPlayingCommand::Seek { position_ms } => {
+            out.position_ms = Some(*position_ms as i64);
+            nowplaying::CommandKind::Seek
+        }
+        NowPlayingCommand::Jump { index } => {
+            out.index = Some(*index as i64);
+            nowplaying::CommandKind::Jump
+        }
+        NowPlayingCommand::Shuffle { on } => {
+            out.on = Some(*on);
+            nowplaying::CommandKind::Shuffle
+        }
+        NowPlayingCommand::Repeat { mode } => {
+            out.mode = Some(match mode {
+                MusicRepeat::Off => nowplaying::Repeat::Off,
+                MusicRepeat::All => nowplaying::Repeat::All,
+                MusicRepeat::One => nowplaying::Repeat::One,
+            });
+            nowplaying::CommandKind::Repeat
+        }
+        NowPlayingCommand::Stop => nowplaying::CommandKind::Stop,
+    };
+    out
 }
 
 impl Link {
@@ -338,6 +384,7 @@ impl Link {
                 };
                 send_on(&mut s.music, &ev)
             }
+            AppEvent::NowPlaying(c) => send_on(&mut s.nowplaying, &now_playing_command(c)),
             // To the thread that holds its Events call, which waits for the
             // player to read the pipe before it sends it.
             AppEvent::Audio(a) => {
@@ -468,7 +515,7 @@ fn accept_loop(
                 match api.as_str() {
                     "lifecycle" => serve_lifecycle(s, &link, generation, &sink),
                     "ui" => serve_ui(s, &link, generation, size, &sink),
-                    "player" | "content" | "notify" | "music" | "audio" => {
+                    "player" | "content" | "notify" | "music" | "nowplaying" | "audio" => {
                         serve_media(s, &api, &link, generation, &sink)
                     }
                     _ => {}
@@ -535,12 +582,15 @@ fn take_stream(
 /// `org.matte.music.v1` (decisions 0040 and 0061, `sandbox_apis`) and
 /// `org.matte.audio.v1` (decision 0041, `sandbox_audio`): one per socket.
 fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Sink) {
-    use super::sandbox_apis::{channel, music_request, pictures_dir, play_request, Pictures};
+    use super::sandbox_apis::{
+        channel, music_request, now_playing_request, pictures_dir, play_request, Pictures,
+    };
     let mut c = Connection::new(s);
     let (interface, idl_text) = match api {
         "player" => (player::INTERFACE, idl::PLAYER),
         "content" => (content::INTERFACE, idl::CONTENT),
         "music" => (music::INTERFACE, idl::MUSIC),
+        "nowplaying" => (nowplaying::INTERFACE, idl::NOWPLAYING),
         "audio" => (audio::INTERFACE, idl::AUDIO),
         _ => (notify::INTERFACE, idl::NOTIFY),
     };
@@ -580,6 +630,24 @@ fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Si
                 to_shell(AppRequest::PlayMusic(m));
                 ok(&mut c)
             }),
+            nowplaying::SET => req.params::<nowplaying::Set>().and_then(|p| {
+                let mut pics = Pictures::new(
+                    &app_dir,
+                    &pictures_dir(&link.id),
+                    nowplaying::MAX_PICTURE_FILES,
+                );
+                let s = now_playing_request(p, &mut pics)?;
+                to_shell(AppRequest::NowPlaying(NowPlayingRequest::Set(s)));
+                ok(&mut c)
+            }),
+            nowplaying::OPEN => {
+                to_shell(AppRequest::NowPlaying(NowPlayingRequest::Open));
+                ok(&mut c)
+            }
+            nowplaying::CLEAR => {
+                to_shell(AppRequest::NowPlaying(NowPlayingRequest::Clear));
+                ok(&mut c)
+            }
             player::OPEN_STREAM => req.params::<player::OpenStream>().and_then(|p| {
                 let mut fds = std::mem::take(&mut req.fds);
                 let mut take = |i: Option<i64>| -> Result<Option<std::os::fd::OwnedFd>, Fault> {
@@ -653,17 +721,17 @@ fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Si
                 to_shell(AppRequest::Stream(matte_ipc::app::StreamRequest::Stop));
                 ok(&mut c)
             }
-            method @ (player::EVENTS | music::EVENTS) if req.more => {
+            method @ (player::EVENTS | music::EVENTS | nowplaying::COMMANDS) if req.more => {
                 let stream = c
                     .stream()
                     .try_clone()
                     .map_err(|_| Fault::permission_denied());
                 match (stream, link.streams.lock()) {
                     (Ok(st), Ok(mut s)) => {
-                        let (slot, taken) = if method == player::EVENTS {
-                            (&mut s.player, player::ERROR_ALREADY_LISTENING)
-                        } else {
-                            (&mut s.music, music::ERROR_ALREADY_LISTENING)
+                        let (slot, taken) = match method {
+                            player::EVENTS => (&mut s.player, player::ERROR_ALREADY_LISTENING),
+                            music::EVENTS => (&mut s.music, music::ERROR_ALREADY_LISTENING),
+                            _ => (&mut s.nowplaying, nowplaying::ERROR_ALREADY_LISTENING),
                         };
                         if slot.is_none() {
                             *slot = Some(Connection::new(st));
@@ -674,7 +742,7 @@ fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Si
                     _ => Err(Fault::permission_denied()),
                 }
             }
-            player::EVENTS | music::EVENTS => Err(Fault::expected_more()),
+            player::EVENTS | music::EVENTS | nowplaying::COMMANDS => Err(Fault::expected_more()),
             audio::EVENTS if req.more => {
                 let stream = c
                     .stream()

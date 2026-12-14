@@ -127,7 +127,10 @@ impl Shell {
             self.show_controls();
             return;
         }
-        let Some(info) = &self.player.info else {
+        // Nothing to seek in until the title has opened, nor in an app's
+        // music that can't.
+        let can = self.music.now_playing().is_none_or(|np| np.can.seek);
+        let Some(duration_ms) = self.title_duration_ms().filter(|_| can) else {
             self.show_controls();
             return;
         };
@@ -138,8 +141,8 @@ impl Shell {
             .map_or(self.player.position_ms, |s| s.to_ms);
         let mut to = (from as i64).saturating_add(delta).max(0) as u64;
         // A length of 0 is unknown (a stream): no end to stop at.
-        if info.duration_ms > 0 {
-            to = to.min(info.duration_ms);
+        if duration_ms > 0 {
+            to = to.min(duration_ms);
         }
         self.player.seeking.scrub = Some(Scrub {
             to_ms: to,
