@@ -143,25 +143,23 @@ impl Shell {
     /// Music's: the keys of a music player, then the panels.
     fn music_buttons(&self) -> Vec<PlayerButton> {
         let mut out = Vec::new();
-        if let Some(s) = &self.music.session {
-            if s.queue.items.len() > 1 {
-                out.extend([
-                    PlayerButton::Previous,
-                    PlayerButton::Next,
-                    PlayerButton::Shuffle,
-                ]);
+        let now = self.music.now_playing();
+        if let Some(np) = &now {
+            for (can, b) in [
+                (np.can.previous, PlayerButton::Previous),
+                (np.can.next, PlayerButton::Next),
+                (np.can.shuffle, PlayerButton::Shuffle),
+                (np.can.repeat, PlayerButton::Repeat),
+            ] {
+                if can {
+                    out.push(b);
+                }
             }
-            out.push(PlayerButton::Repeat);
         }
         if self.player.now.as_ref().is_some_and(|n| n.about.is_some()) {
             out.push(PlayerButton::About);
         }
-        if self
-            .music
-            .session
-            .as_ref()
-            .is_some_and(|s| s.queue.items.len() > 1)
-        {
+        if now.is_some_and(|np| np.queue.len() > 1) {
             out.push(PlayerButton::Queue);
         }
         if !self.music.lyrics.is_empty() {
@@ -234,9 +232,10 @@ impl Shell {
             }
             PlayerButton::Queue => self
                 .music
-                .session
-                .iter()
-                .flat_map(|s| s.queue.in_order())
+                .now_playing()
+                .map(|np| np.queue)
+                .unwrap_or_default()
+                .into_iter()
                 .map(|(item, on)| {
                     // The length first: a long name is what gets cut.
                     let mut detail = Vec::new();
@@ -269,10 +268,22 @@ impl Shell {
     pub(super) fn open_panel(&mut self, b: PlayerButton) {
         match b {
             PlayerButton::Live => return self.go_live(),
-            PlayerButton::Previous => return self.music_skip(-1),
-            PlayerButton::Next => return self.music_skip(1),
-            PlayerButton::Shuffle => return self.music_shuffle(),
-            PlayerButton::Repeat => return self.music_repeat(),
+            PlayerButton::Previous => {
+                self.music_control(MusicControl::Skip(-1));
+                return;
+            }
+            PlayerButton::Next => {
+                self.music_control(MusicControl::Skip(1));
+                return;
+            }
+            PlayerButton::Shuffle => {
+                self.music_control(MusicControl::Shuffle);
+                return;
+            }
+            PlayerButton::Repeat => {
+                self.music_control(MusicControl::Repeat);
+                return;
+            }
             PlayerButton::Lyrics => return self.lyrics_toggle(),
             _ => {}
         }
@@ -337,7 +348,9 @@ impl Shell {
                 self.seek_to(start);
                 self.nav.close_player_panel();
             }
-            PlayerButton::Queue => self.music_jump(row),
+            PlayerButton::Queue => {
+                self.music_control(MusicControl::Jump(row));
+            }
             PlayerButton::Lyrics => self.lyrics_pick(row),
             PlayerButton::About
             | PlayerButton::Info

@@ -331,6 +331,10 @@ impl Shell {
     pub(super) fn seek_to(&mut self, to_ms: u64) {
         // Nothing to seek in until the title has opened.
         self.player.seeking.scrub = None;
+        if self.music_control(MusicControl::Seek(to_ms)) {
+            self.show_controls();
+            return;
+        }
         if let Some((_, len)) = self.live_span() {
             let behind_ms = len.saturating_sub(to_ms);
             if let Some(t) = self.player.timeshift.as_mut() {
@@ -1311,16 +1315,16 @@ impl Shell {
             PlayerButton::Previous => 6,
             PlayerButton::Next => 7,
             PlayerButton::Shuffle => 8,
-            PlayerButton::Repeat => match self.music.session.as_ref().map(|s| s.queue.repeat) {
+            PlayerButton::Repeat => match self.music.now_playing().map(|np| np.repeat) {
                 Some(Repeat::One) => 10,
                 _ => 9,
             },
             PlayerButton::Queue => 11,
             PlayerButton::Lyrics => 12,
         };
-        let queue = self.music.session.as_ref().map(|s| &s.queue);
-        ui.set_player_shuffle(queue.is_some_and(|q| q.shuffle));
-        ui.set_player_repeat(queue.is_some_and(|q| q.repeat != Repeat::Off));
+        let np = self.music.now_playing();
+        ui.set_player_shuffle(np.as_ref().is_some_and(|n| n.shuffle));
+        ui.set_player_repeat(np.is_some_and(|n| n.repeat != Repeat::Off));
         update_model(&m.buttons, buttons.iter().map(|b| kind(*b)).collect());
         let focus = self
             .nav
