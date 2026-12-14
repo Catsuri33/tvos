@@ -44,7 +44,7 @@ screenshots: build
     MATTE_POLICY_DIR={{justfile_directory()}}/policy MATTE_DATA_DIR={{justfile_directory()}}/target-data MATTE_RUN_DIR={{run_dir}} \
     MATTE_FEATURED_DIR=assets/featured MATTE_APPS_DIRS={{justfile_directory()}}/src/apps \
     {{q}}src/target/debug/matte-shell --backend headless --script \
-      "shot:shots/splash.png boot shot:shots/home.png menu shot:shots/quick.png back \
+      "shot:shots/splash.png boot shot:shots/home.png down hold shot:shots/home-moving.png back menu shot:shots/quick.png back \
        up right ok wait:1500 shot:shots/settings.png"
     MATTE_POLICY_DIR=policy MATTE_DATA_DIR=target-data \
     {{q}}src/target/debug/matte-settings --headless --script \

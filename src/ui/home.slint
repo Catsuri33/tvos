@@ -1,6 +1,6 @@
 import { Theme, Icons } from "@matte/theme.slint";
 import { AppEntry, FeaturedItem, HomeRow } from "types.slint";
-import { Icon, IconButton, AppTile, FocusRing, Lockup } from "@matte/components.slint";
+import { Icon, IconButton, AppTile, FocusRing, Lockup, Hint } from "@matte/components.slint";
 
 // Watch, under the featured title: white when focused, as every button.
 component WatchButton {
@@ -376,6 +376,24 @@ export component HomeScreen {
             font-size: 24px;
             font-weight: 600;
         }
+        // While a tile is picked up: what Down (and Up) do with it, beside
+        // the title so nothing lands on the rows below.
+        if root.moving && root.f-apps: HorizontalLayout {
+            x: 120px;
+            // A little above the title's line, clear of the lifted tile.
+            y: -12px;
+            height: 36px;
+            spacing: 32px;
+            alignment: start;
+            Hint {
+                icon: Icons.chevron-down;
+                label: "Remove";
+            }
+            if root.can-uninstall: Hint {
+                icon: Icons.chevron-up;
+                label: "Uninstall";
+            }
+        }
         Rectangle {
             y: 56px;
             height: 160px;
@@ -400,26 +418,33 @@ export component HomeScreen {
                     progress: app.progress;
                     focused: root.f-apps && root.app-focus == i;
                 }
-                if root.f-apps && root.app-focus == i: Text {
+                if root.f-apps && root.app-focus == i: HorizontalLayout {
                     y: 117px + 24px;
                     width: 208px;
-                    // Moving: arrows around its name, and Down to take it off.
-                    text: root.moving ? "‹  " + app.name + "  ›" : app.name;
-                    horizontal-alignment: center;
-                    color: Theme.text;
-                    font-family: Theme.ui-font;
-                    font-size: 22px;
-                    font-weight: 600;
-                }
-                if self.lifted: Text {
-                    y: 117px + 56px;
-                    x: (208px - self.width) / 2;
-                    text: root.can-uninstall ? "▾  Remove    ▴  Uninstall" : "▾  Remove";
-                    horizontal-alignment: center;
-                    color: Theme.text-3;
-                    font-family: Theme.ui-font;
-                    font-size: 18px;
-                    font-weight: 500;
+                    height: 28px;
+                    alignment: center;
+                    spacing: 10px;
+                    // Moving: arrows around its name.
+                    if root.moving: Icon {
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.chevron-left;
+                        size: 24px;
+                        color: Theme.text-2;
+                    }
+                    Text {
+                        text: app.name;
+                        color: Theme.text;
+                        font-family: Theme.ui-font;
+                        font-size: 22px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    if root.moving: Icon {
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.chevron-right;
+                        size: 24px;
+                        color: Theme.text-2;
+                    }
                 }
             }
             Rectangle {
