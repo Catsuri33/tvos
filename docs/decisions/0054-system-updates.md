@@ -46,6 +46,13 @@ The kernel command line carries `matte.slot=a|b` and the slot's `root=`.
   `\EFI\matte\matte-a.efi` and `matte-b.efi`. matte-updated makes the
   entries "Matte A" and "Matte B" on first boot, through efivarfs
   (mounted by init where it exists, `optional = true`): no efibootmgr.
+  - Only "Matte A" and "Matte B" are ever written. Other `Boot####` entries
+    (the firmware's, another OS's) are not rewritten, and one the firmware
+    won't return (EIO) keeps its number taken instead of being reused. An
+    unreadable `BootOrder` is never rewritten from scratch. If the firmware
+    refuses one of our entries, a new number is tried, and found again on the
+    next boots instead of making another; if that fails too, the
+    error names the entry.
   - Trial: `BootNext`, one boot only; a hang or a crash falls back to
     `BootOrder`.
   - Good: the slot first in `BootOrder`, its kernel copied to

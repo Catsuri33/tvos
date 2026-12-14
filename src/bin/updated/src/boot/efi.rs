@@ -102,6 +102,26 @@ pub fn load_option(desc: &str, esp: &EspPlace, file: &str, args: &str) -> Vec<u8
     o
 }
 
+/// Matte's entry described `desc`: the one already holding `want` if there
+/// is one, else the first. An entry the firmware won't rewrite leaves its
+/// replacement beside it, and the replacement must be found again next time
+/// instead of making yet another.
+fn find_entry(
+    entries: &[(u16, Option<Vec<u8>>)],
+    desc: &str,
+    want: &[u8],
+) -> Option<(u16, Option<Vec<u8>>)> {
+    let ours = || {
+        entries
+            .iter()
+            .filter(|(_, v)| v.as_deref().and_then(option_description).as_deref() == Some(desc))
+    };
+    ours()
+        .find(|(_, v)| v.as_deref() == Some(want))
+        .or_else(|| ours().next())
+        .cloned()
+}
+
 /// A load option's description.
 pub fn option_description(o: &[u8]) -> Option<String> {
     let units: Vec<u16> = o
@@ -174,12 +194,21 @@ impl Efi {
         }
     }
 
-    fn boot_order(&self) -> Vec<u16> {
-        self.read_var("BootOrder")
+    /// `BootOrder`: empty when the variable doesn't exist; an error when it
+    /// exists but can't be read (rewriting it from nothing would drop the
+    /// firmware's own entries from the order).
+    fn boot_order(&self) -> Result<Vec<u16>, String> {
+        let path = self.var_path("BootOrder");
+        let b = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        Ok(b.get(4..)
             .unwrap_or_default()
             .chunks_exact(2)
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect()
+            .collect())
     }
 
     fn set_boot_order(&self, order: &[u16]) -> Result<(), String> {
@@ -187,10 +216,12 @@ impl Efi {
         self.write_var("BootOrder", &b)
     }
 
-    /// Every `Boot####` variable: (number, value).
-    fn entries(&self) -> Vec<(u16, Vec<u8>)> {
+    /// Every `Boot####` variable that exists: (number, value). The value is
+    /// `None` when the firmware won't return it (it is not ours to fix, but
+    /// its number is taken).
+    fn entries(&self) -> Vec<(u16, Option<Vec<u8>>)> {
         let suffix = format!("-{GLOBAL}");
-        let mut out: Vec<(u16, Vec<u8>)> = std::fs::read_dir(&self.vars)
+        let mut out: Vec<(u16, Option<Vec<u8>>)> = std::fs::read_dir(&self.vars)
             .into_iter()
             .flatten()
             .flatten()
@@ -201,7 +232,7 @@ impl Efi {
                     return None;
                 }
                 let num = u16::from_str_radix(hex, 16).ok()?;
-                Some((num, self.read_var(&format!("Boot{hex}"))?))
+                Some((num, self.read_var(&format!("Boot{hex}"))))
             })
             .collect();
         out.sort();
@@ -217,38 +248,49 @@ impl Efi {
         )
     }
 
+    /// Write Matte's own entry `n`, and say so clearly when the firmware
+    /// refuses.
+    fn write_entry(&self, n: u16, desc: &str, value: &[u8]) -> Result<(), String> {
+        self.write_var(&format!("Boot{n:04X}"), value).map_err(|e| {
+            format!("can't write the \"{desc}\" boot entry (the firmware refused it): {e}")
+        })
+    }
+
     /// The entries of both slots, made or rewritten as they should be; in
     /// `BootOrder`, ahead of everything, `good` first, if they weren't
-    /// there. Returns (A's number, B's number).
+    /// there. Returns (A's number, B's number). Only entries described
+    /// "Matte A" / "Matte B" are ever written; the others, readable or not,
+    /// are left alone and their numbers stay taken.
     pub fn ensure_entries(&self, good: Slot) -> Result<(u16, u16), String> {
         let mut entries = self.entries();
         let mut nums = [0u16; 2];
         for (i, slot) in [Slot::A, Slot::B].into_iter().enumerate() {
             let want = self.option_for(slot);
             let desc = description(slot);
-            let found = entries
-                .iter()
-                .find(|(_, v)| option_description(v).as_deref() == Some(desc.as_str()))
-                .cloned();
+            let found = find_entry(&entries, &desc, &want);
+            let fresh = |entries: &mut Vec<(u16, Option<Vec<u8>>)>| -> Result<u16, String> {
+                let n = (0..=0xFFFFu16)
+                    .find(|n| !entries.iter().any(|(e, _)| e == n))
+                    .ok_or("no free boot entry number")?;
+                self.write_entry(n, &desc, &want)?;
+                log::info!("boot entry Boot{n:04X}: {desc}");
+                entries.push((n, Some(want.clone())));
+                Ok(n)
+            };
             nums[i] = match found {
-                Some((n, v)) => {
-                    if v != want {
-                        self.write_var(&format!("Boot{n:04X}"), &want)?;
+                Some((n, Some(v))) if v == want => n,
+                Some((n, _)) => match self.write_entry(n, &desc, &want) {
+                    Ok(()) => n,
+                    Err(e) => {
+                        // Our entry is stuck (firmware): make another.
+                        log::warn!("{e}; making a new one");
+                        fresh(&mut entries)?
                     }
-                    n
-                }
-                None => {
-                    let n = (0..=0xFFFFu16)
-                        .find(|n| !entries.iter().any(|(e, _)| e == n))
-                        .ok_or("no free boot entry number")?;
-                    self.write_var(&format!("Boot{n:04X}"), &want)?;
-                    log::info!("boot entry Boot{n:04X}: {desc}");
-                    entries.push((n, want));
-                    n
-                }
+                },
+                None => fresh(&mut entries)?,
             };
         }
-        let mut order = self.boot_order();
+        let mut order = self.boot_order()?;
         let (g, o) = match good {
             Slot::A => (nums[0], nums[1]),
             Slot::B => (nums[1], nums[0]),
@@ -270,15 +312,12 @@ impl Efi {
 
     /// The slot whose entry comes first in `BootOrder`.
     fn good_slot(&self) -> Option<Slot> {
-        let (mut a, mut b) = (None, None);
-        for (n, v) in self.entries() {
-            match option_description(&v) {
-                Some(d) if d == description(Slot::A) => a = Some(n),
-                Some(d) if d == description(Slot::B) => b = Some(n),
-                _ => {}
-            }
-        }
-        let order = self.boot_order();
+        let entries = self.entries();
+        let find = |slot| {
+            find_entry(&entries, &description(slot), &self.option_for(slot)).map(|(n, _)| n)
+        };
+        let (a, b) = (find(Slot::A), find(Slot::B));
+        let order = self.boot_order().unwrap_or_default();
         let pos = |x: Option<u16>| x.and_then(|n| order.iter().position(|&o| o == n));
         match (pos(a), pos(b)) {
             (Some(x), Some(y)) => Some(if x < y { Slot::A } else { Slot::B }),
@@ -344,7 +383,7 @@ impl BootControl for Efi {
             Slot::A => (a, b),
             Slot::B => (b, a),
         };
-        let mut order = self.boot_order();
+        let mut order = self.boot_order()?;
         let at = order
             .iter()
             .position(|&n| n == g || n == o)
@@ -433,7 +472,7 @@ mod tests {
             .unwrap();
         e.set_boot_order(&[0]).unwrap();
         e.startup();
-        let order = e.boot_order();
+        let order = e.boot_order().unwrap();
         assert_eq!(order.len(), 3);
         assert_eq!(order[2], 0, "ours go first, the firmware's after");
         assert_eq!(e.good_slot(), Some(Slot::A));
@@ -441,7 +480,7 @@ mod tests {
         assert_eq!(&raw[..4], &7u32.to_le_bytes(), "attributes first");
         // Again: nothing changes.
         e.startup();
-        assert_eq!(e.boot_order(), order);
+        assert_eq!(e.boot_order().unwrap(), order);
 
         e.install_kernel(Slot::B, b"kernel b").unwrap();
         assert!(e.install_kernel(Slot::A, b"x").is_err());
@@ -460,7 +499,7 @@ mod tests {
         let mut e = efi(&dir, Slot::B);
         e.mark_good(Slot::B).unwrap();
         assert_eq!(e.good_slot(), Some(Slot::B));
-        assert_eq!(e.boot_order(), vec![order[1], order[0], 0]);
+        assert_eq!(e.boot_order().unwrap(), vec![order[1], order[0], 0]);
         assert!(e.read_var("BootNext").is_none());
         assert_eq!(
             std::fs::read(dir.join("esp/EFI/BOOT/BOOTX64.EFI")).unwrap(),
@@ -482,5 +521,63 @@ mod tests {
         assert_eq!(a, 3);
         assert_eq!(e.read_var("Boot0003").unwrap(), e.option_for(Slot::A));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A directory where a variable file should be: reads and writes of it
+    /// fail like a variable the firmware won't return (EIO on real efivarfs).
+    fn broken(e: &Efi, name: &str) {
+        std::fs::create_dir_all(e.var_path(name)).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_foreign_entry_is_left_alone() {
+        let dir = tempdir("broken");
+        let e = efi(&dir, Slot::A);
+        broken(&e, "Boot0000");
+        e.write_var("Boot0001", &load_option("Other", &place(), "\\x.efi", ""))
+            .unwrap();
+        e.set_boot_order(&[0, 1]).unwrap();
+        let (a, b) = e.ensure_entries(Slot::A).unwrap();
+        assert!(a != 0 && b != 0, "Boot0000 stays taken: {a} {b}");
+        assert_eq!(e.boot_order().unwrap()[2..], [0, 1]);
+        assert!(e.var_path("Boot0000").is_dir());
+    }
+
+    #[test]
+    fn a_stuck_entry_is_replaced_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir("stuck");
+        let e = efi(&dir, Slot::A);
+        // Our entry, readable but stale, and the firmware refuses to rewrite it.
+        let stale = load_option("Matte A", &place(), "\\old.efi", "root=/dev/sda2");
+        e.write_var("Boot0003", &stale).unwrap();
+        e.set_boot_order(&[3]).unwrap();
+        let path = e.var_path("Boot0003");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        if e.write_var("Boot0003", &stale).is_ok() {
+            // Running as root: the mode doesn't stop the write.
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let first = e.ensure_entries(Slot::A).unwrap();
+        assert_ne!(first.0, 3, "a new entry replaces the stuck one");
+        let count = || e.entries().len();
+        let n = count();
+        // Every later boot finds the replacement instead of making another.
+        assert_eq!(e.ensure_entries(Slot::A).unwrap(), first);
+        assert_eq!(count(), n);
+        assert_eq!(e.good_slot(), Some(Slot::A));
+        let order = e.boot_order().unwrap();
+        assert_eq!(order.len(), 3, "A's replacement, B, the stuck one: {order:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreadable_boot_order_is_never_overwritten() {
+        let dir = tempdir("order");
+        let e = efi(&dir, Slot::A);
+        broken(&e, "BootOrder");
+        assert!(e.ensure_entries(Slot::A).is_err());
+        assert!(e.var_path("BootOrder").is_dir());
     }
 }
