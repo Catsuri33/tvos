@@ -3,6 +3,16 @@
 # tools/kernel-config.sh.
 
 CONFIG_NR_CPUS=32
+# x2APIC: recent PC firmware (Intel with VT-d on, AMD too) hands the kernel
+# CPUs already in x2APIC mode, which can't be turned back. A kernel without
+# X86_X2APIC dies before any console exists: a black screen from the start
+# (an HP EliteBook 840 G11, Meteor Lake). X86_X2APIC needs interrupt
+# remapping, which needs the IOMMU drivers.
+CONFIG_IOMMU_SUPPORT=y
+CONFIG_INTEL_IOMMU=y
+CONFIG_AMD_IOMMU=y
+CONFIG_IRQ_REMAP=y
+CONFIG_X86_X2APIC=y
 # The firmware boots the kernel directly (EFI stub, no bootloader, no menu).
 # Its command line is built in and names slot A; the boot entries
 # matte-updated makes ("Matte A", "Matte B") add their slot's root= and
