@@ -182,7 +182,7 @@ impl Settings {
                 r.description = match error {
                     Some(e) => {
                         r.tone = tone::WARNING;
-                        e.clone()
+                        matte_settings::reason_or(e, "Couldn't update Tailscale. Try again later.")
                     }
                     None => "It reconnects if in use.".into(),
                 }
@@ -228,7 +228,11 @@ impl Settings {
                 match error {
                     Some(e) => {
                         r.tone = tone::WARNING;
-                        r.description = e.clone().into();
+                        r.description = matte_settings::reason_or(
+                            e,
+                            "Couldn't download Tailscale. Try again later.",
+                        )
+                        .into();
                     }
                     None => {
                         r.description =

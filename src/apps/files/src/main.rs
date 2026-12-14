@@ -575,7 +575,7 @@ impl Files {
                 {
                     reason
                 } else if let Some(e) = &self.error {
-                    format!("This folder couldn't be read: {e}.")
+                    matte_settings::failure("This folder couldn't be read", e) + "."
                 } else if let Some((_, since)) = self.loading {
                     loading = since.elapsed() > Duration::from_millis(200);
                     if loading {

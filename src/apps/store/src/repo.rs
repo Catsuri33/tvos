@@ -400,7 +400,7 @@ fn unavailable(url: &str, value: &toml::Value, why: &str) -> Option<StoreApp> {
     let why = if value.get("source").is_some() && value.get("oci").is_none() {
         "Its maker still publishes it as an old package: Matte now installs only signed, sandboxed apps.".to_string()
     } else {
-        format!("Its repository lists it wrong ({why}).")
+        format!("Its repository lists it wrong{}.", matte_settings::why(why))
     };
     Some(StoreApp {
         id: id.into(),
@@ -625,7 +625,8 @@ min_os = "0.4"
             s => panic!("{id}: {s:?}"),
         };
         assert!(why("gh").contains("old package"));
-        assert!(why("nokeys").contains("signing keys"));
+        // Its reason only with error details on (decision 0062): off in tests.
+        assert!(why("nokeys").contains("lists it wrong"));
         assert_eq!(i.skipped.len(), 5, "{:?}", i.skipped);
         assert!(i.skipped.iter().any(|s| s.contains("packages")));
         // Format 1 has no oci.

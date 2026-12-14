@@ -16,6 +16,7 @@ matte-ipc.workspace = true
 matte-live.workspace = true
 matte-http.workspace = true
 matte-picture.workspace = true
+matte-settings.workspace = true
 quick-xml = "0.41"
 flate2.workspace = true
 

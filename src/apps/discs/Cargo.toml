@@ -15,6 +15,7 @@ matte-app.workspace = true
 matte-ipc.workspace = true
 matte-disc.workspace = true
 matte-media.workspace = true
+matte-settings.workspace = true
 
 [build-dependencies]
 matte-app-build.workspace = true

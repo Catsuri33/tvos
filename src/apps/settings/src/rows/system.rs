@@ -40,7 +40,10 @@ impl Settings {
         if let Some(c) = self.net.as_ref().and_then(|n| n.clock.as_ref()) {
             let (value, what) = match (&c.server, &c.error) {
                 (Some(_), None) => ("Set from the network", String::new()),
-                (Some(_), Some(e)) => ("Set from the network", format!("Last try: {e}.")),
+                (Some(_), Some(e)) => (
+                    "Set from the network",
+                    format!("The last try didn't work{}.", matte_settings::why(e)),
+                ),
                 (None, _) => (
                     "Not checked yet",
                     "If it is wrong, apps can't use secure (HTTPS) servers.".into(),
@@ -112,7 +115,9 @@ impl Settings {
         r.kind = kind::ACTION;
         r.tone = tone_now;
         r.description = match (u.state, &u.reason, &u.available) {
-            (State::Failed, Some(why), _) => format!("{why}."),
+            (State::Failed, Some(why), _) => {
+                matte_settings::reason_or(format!("{why}."), "Couldn't update. Try again later.")
+            }
             (State::Downloading | State::Ready, _, Some(v)) => format!("Matte {v}."),
             _ => u
                 .checked_at
@@ -200,7 +205,9 @@ impl Settings {
             None => "The router's if it gives one, else public ones.",
         };
         let result = match clock {
-            Some(ClockStatus { error: Some(e), .. }) => format!(" {e}."),
+            Some(ClockStatus { error: Some(e), .. }) => {
+                format!(" The last try didn't work{}.", matte_settings::why(e))
+            }
             Some(ClockStatus {
                 server: Some(s), ..
             }) => format!(" Set by {s}."),
@@ -253,7 +260,12 @@ impl Settings {
                     Some(e) => {
                         let r = rows.info(&a.name, "Not loaded");
                         r.tone = tone::DANGER;
-                        r.description = format!("{e}. {}", a.dir).into();
+                        r.description = format!(
+                            "{}. {}",
+                            matte_settings::reason_or(e, "Couldn't load this app"),
+                            a.dir
+                        )
+                        .into();
                         r
                     }
                     None => {

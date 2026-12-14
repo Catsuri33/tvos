@@ -32,6 +32,8 @@ impl Settings {
     /// connection attempt arrives with the status).
     pub(super) fn net_request(&self, req: NetRequest) {
         self.request("netd", req, |r| match r {
+            // Already said for the viewer: netd keeps the technical reason
+            // for error details (decision 0062).
             Ok(NetResponse::Error { message }) => Some((message, 2)),
             Err(e) => {
                 log::warn!("netd unreachable: {e}");

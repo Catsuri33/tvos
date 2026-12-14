@@ -799,7 +799,9 @@ impl Discs {
                         }
                         parts.join("  ·  ")
                     }
-                    Content::Failed(why) => format!("This disc can't be read: {why}."),
+                    Content::Failed(why) => {
+                        matte_settings::failure("This disc can't be read", why) + "."
+                    }
                     Content::Video(d) if d.encrypted => format!(
                         "{} · Copy-protected: Matte can't play protected discs yet.",
                         d.kind.name()

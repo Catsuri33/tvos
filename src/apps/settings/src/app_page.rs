@@ -226,7 +226,10 @@ impl Settings {
                         }
                         Err(e) => {
                             log::error!("apps: {id}: can't roll back: {e}");
-                            s.toast(format!("Couldn't go back: {}", appd::reason(&e)), 2);
+                            s.toast(
+                                matte_settings::failure("Couldn't go back", appd::reason(&e)),
+                                2,
+                            );
                         }
                     }
                     s.measure_app(id);

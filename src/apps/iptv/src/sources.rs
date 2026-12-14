@@ -101,14 +101,21 @@ pub fn name_of(url_or_path: &str) -> String {
         .map_or_else(|| url_or_path.into(), |s| s.to_string_lossy().into_owned())
 }
 
+/// What the viewer reads when `what` failed: the reason goes to the log, and
+/// on screen only when error details are shown.
+fn fail(what: &str, reason: impl std::fmt::Display) -> String {
+    log::warn!("{what}: {reason}");
+    matte_settings::failure(what, reason)
+}
+
 /// The playlist's text.
 fn playlist_text(s: &Source, dir: &Path) -> Result<String, String> {
     let bytes = match (&s.url, &s.file) {
         (Some(url), _) => client()
             .get(url, &vec![], PLAYLIST_LIMIT)
-            .map_err(|e| format!("The playlist couldn't be fetched: {e}"))?,
+            .map_err(|e| fail("Couldn't load the playlist", e))?,
         (None, Some(f)) => std::fs::read(dir.join("playlists").join(f))
-            .map_err(|e| format!("The playlist's copy can't be read: {e}"))?,
+            .map_err(|e| fail("Couldn't read the playlist's copy", e))?,
         (None, None) => return Err("This playlist has no address".into()),
     };
     Ok(String::from_utf8_lossy(&bytes).into_owned())
@@ -119,7 +126,7 @@ fn guide_bytes(s: &Source, list: &m3u::Playlist, dir: &Path) -> Option<Result<Ve
     if let Some(f) = &s.guide_file {
         return Some(
             std::fs::read(dir.join("playlists").join(f))
-                .map_err(|e| format!("The guide's copy can't be read: {e}")),
+                .map_err(|e| fail("Couldn't read the guide's copy", e)),
         );
     }
     let urls: Vec<&String> = s.guide_url.iter().chain(list.guides.iter()).collect();
@@ -127,7 +134,7 @@ fn guide_bytes(s: &Source, list: &m3u::Playlist, dir: &Path) -> Option<Result<Ve
     Some(
         client()
             .get(first, &vec![], GUIDE_LIMIT)
-            .map_err(|e| format!("The guide couldn't be fetched: {e}")),
+            .map_err(|e| fail("Couldn't load the guide", e)),
     )
 }
 
@@ -251,7 +258,7 @@ pub fn refresh(sources: &[Source], dir: &Path, now: i64) -> Refreshed {
                     Ok(g) => Some(g),
                     Err(e) => {
                         log::warn!("{}: {e}", s.name);
-                        s.guide_error = Some(e);
+                        s.guide_error = Some(matte_settings::failure("Couldn't read the guide", e));
                         None
                     }
                 }

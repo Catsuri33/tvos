@@ -1334,7 +1334,13 @@ impl Store {
                     later(move |s| {
                         match r {
                             Ok(_) => s.app.flash(format!("Signed in to {name}"), Tone::Success),
-                            Err(e) => s.app.flash(appd::reason(&e), Tone::Warning),
+                            Err(e) => {
+                                let e = appd::reason(&e);
+                                log::warn!("store: signing in to {name}: {e}");
+                                let plain = format!("Couldn't sign in to {name}. Try again later.");
+                                s.app
+                                    .flash(matte_settings::reason_or(e, plain), Tone::Warning)
+                            }
                         }
                         s.read_accounts();
                         // Repositories that couldn't be read may be private.
@@ -1370,7 +1376,13 @@ impl Store {
             later(move |s| {
                 match r {
                     Ok(_) => s.app.flash(format!("Signed out of {host}"), Tone::Success),
-                    Err(e) => s.app.flash(appd::reason(&e), Tone::Warning),
+                    Err(e) => {
+                        let e = appd::reason(&e);
+                        log::warn!("store: signing out of {host}: {e}");
+                        let plain = format!("Couldn't sign out of {host}. Try again later.");
+                        s.app
+                            .flash(matte_settings::reason_or(e, plain), Tone::Warning)
+                    }
                 }
                 s.read_accounts();
             });
@@ -1643,8 +1655,12 @@ impl Store {
                     Do::Remove => "remove",
                     _ => "install",
                 };
-                self.app
-                    .notify(format!("Couldn't {verb} {name}: {e}"), Tone::Warning);
+                let text = if matte_settings::error_details() {
+                    format!("Couldn't {verb} {name}: {e}")
+                } else {
+                    format!("Couldn't {verb} {name}. Try again later.")
+                };
+                self.app.notify(text, Tone::Warning);
             }
             return;
         }
@@ -1768,6 +1784,7 @@ impl Store {
         if self.scale() != self.pictures_scale {
             self.rescale_pictures();
         }
+        let why = |e: &str| matte_settings::why(e);
         let Some(ui) = self.ui.upgrade() else { return };
         let icons = ui.global::<Icons>();
         let items = self.items();
@@ -1873,9 +1890,9 @@ impl Store {
                 "Reading the repositories…".into()
             } else if let Some(r) = self.repos.iter().find(|r| r.error.is_some()) {
                 format!(
-                    "{} can't be read: {}",
+                    "{} can't be read{}. Try again later.",
                     r.name(),
-                    r.error.clone().unwrap_or_default()
+                    why(r.error.as_deref().unwrap_or_default())
                 )
             } else {
                 "No repository lists an app yet. Add one in Settings, at the top right.".into()
@@ -1890,17 +1907,18 @@ impl Store {
             .map(|(i, r)| {
                 let (detail, tone) = match (&r.index, &r.error) {
                     _ if r.loading && r.index.is_none() => ("Reading…".to_string(), 0),
-                    (None, Some(e)) => (format!("Can't be read: {e}"), 2),
-                    (Some(_), Some(e)) => {
-                        (format!("Couldn't refresh ({e}): showing the copy kept"), 2)
-                    }
+                    (None, Some(e)) => (format!("Can't be read{}", why(e)), 2),
+                    (Some(_), Some(e)) => (
+                        format!("Couldn't refresh{}: showing the copy kept", why(e)),
+                        2,
+                    ),
                     (Some(ix), None) => {
                         let n = match ix.apps.len() {
                             1 => "1 app".to_string(),
                             n => format!("{n} apps"),
                         };
                         match ix.skipped.first() {
-                            Some(s) => (format!("{n} · {} skipped ({s})", ix.skipped.len()), 2),
+                            Some(s) => (format!("{n} · {} skipped{}", ix.skipped.len(), why(s)), 2),
                             None => (n, 0),
                         }
                     }
@@ -2025,8 +2043,9 @@ impl Store {
                     ),
                     (Some(i), Some(Lookup::Failed(e))) => (
                         format!(
-                            "Version {} is installed  ·  couldn't look for updates: {e}",
-                            i.version
+                            "Version {} is installed  ·  couldn't look for updates{}",
+                            i.version,
+                            why(e)
                         ),
                         2,
                     ),
@@ -2063,7 +2082,7 @@ impl Store {
                     (None, Some(Lookup::Looking) | None) => {
                         ("Looking for its latest release…".into(), 0)
                     }
-                    (None, Some(Lookup::Failed(e))) => (format!("Can't install it: {e}"), 2),
+                    (None, Some(Lookup::Failed(e))) => (format!("Can't install it{}", why(e)), 2),
                     (None, Some(Lookup::Found(_))) => (String::new(), 0),
                 };
                 // The repositories that come with Matte are its own: no

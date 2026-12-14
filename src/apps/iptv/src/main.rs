@@ -358,8 +358,11 @@ impl Iptv {
         let file = match sources::keep_copy(&path, &dir, &format!("{id}.m3u")) {
             Ok(f) => f,
             Err(e) => {
-                self.app
-                    .flash(format!("The playlist can't be copied: {e}"), Tone::Warning);
+                log::warn!("{}: {e}", path.display());
+                self.app.flash(
+                    matte_settings::failure("Couldn't copy the playlist", e),
+                    Tone::Warning,
+                );
                 return;
             }
         };

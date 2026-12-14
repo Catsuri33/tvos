@@ -14,6 +14,7 @@ log.workspace = true
 matte-app.workspace = true
 matte-ipc.workspace = true
 matte-policy.workspace = true
+matte-settings.workspace = true
 
 [build-dependencies]
 matte-app-build.workspace = true

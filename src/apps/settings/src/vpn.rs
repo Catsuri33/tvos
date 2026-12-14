@@ -541,9 +541,13 @@ impl Settings {
                 },
                 tone::WARNING,
                 Some(match blocked {
-                    Some(b) => format!("{message}. {b} The box keeps trying."),
+                    Some(b) => format!(
+                        "Couldn't connect{}. {b} The box keeps trying.",
+                        matte_settings::why(message)
+                    ),
                     None => format!(
-                        "{message}. The box keeps trying; meanwhile nothing goes through the VPN."
+                        "Couldn't connect{}. The box keeps trying; meanwhile nothing goes through the VPN.",
+                        matte_settings::why(message)
                     ),
                 }),
             ),
@@ -1062,6 +1066,7 @@ impl Settings {
                 self.vpn.draft = Some(Draft { name, text, config });
                 self.open_vpn_page(VpnPage::Review);
             }
+            // What to correct in the file: kept on screen (decision 0062).
             Err(e) => self.flash(e, 2),
         }
     }
@@ -1091,6 +1096,7 @@ impl Settings {
                         }
                     }
                 }
+                // Already said for the viewer ("Too many VPNs are saved...").
                 Ok(NetResponse::Error { message }) => s.toast(message, 2),
                 r => {
                     if let Err(e) = r {
@@ -1122,6 +1128,7 @@ impl Settings {
                     s.flash("Changes saved", 0);
                     s.vpn_edit_done(&id);
                 }
+                // Already said for the viewer ("Too many VPNs are saved...").
                 Ok(NetResponse::Error { message }) => s.toast(message, 2),
                 r => {
                     if let Err(e) = r {

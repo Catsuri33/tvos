@@ -18,6 +18,7 @@ matte-app-manifest.workspace = true
 matte-picture.workspace = true
 matte-http.workspace = true
 matte-policy.workspace = true
+matte-settings.workspace = true
 # The cache's file names (ring is already there for TLS).
 ring = { version = "0.17", default-features = false }
 
