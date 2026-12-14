@@ -9,6 +9,7 @@ pub const APPD: &str = include_str!("../../../../api/org.matte.appd.v1.varlink")
 pub const SERVICE: &str = include_str!("../../../../api/org.matte.service.v1.varlink");
 pub const PLAYER: &str = include_str!("../../../../api/org.matte.player.v1.varlink");
 pub const MUSIC: &str = include_str!("../../../../api/org.matte.music.v1.varlink");
+pub const NOWPLAYING: &str = include_str!("../../../../api/org.matte.nowplaying.v1.varlink");
 pub const CONTENT: &str = include_str!("../../../../api/org.matte.content.v1.varlink");
 pub const NOTIFY: &str = include_str!("../../../../api/org.matte.notify.v1.varlink");
 pub const APPS: &str = include_str!("../../../../api/org.matte.apps.v1.varlink");

@@ -81,6 +81,9 @@ pub enum Event {
     Audio(AudioEvent),
     /// The music the app asked for ([`App::play_music`]).
     Music(MusicEvent),
+    /// What the viewer asks of the music the app plays itself
+    /// ([`App::now_playing`]).
+    NowPlaying(NowPlayingCommand),
     /// The app is being stopped: save now. [`App::run`] returns after this
     /// event's handler; the process is killed if it doesn't exit soon after.
     Stop,
@@ -313,6 +316,27 @@ impl App {
         self.send(AppRequest::PlayMusic(request));
     }
 
+    /// Show music the app plays itself (its audio stream) on the system's
+    /// music screens (docs/apps/music.md): what is on, in place of what was
+    /// said before. Send it when something changes (another piece, pause,
+    /// a seek): the shell moves the position on by itself. The viewer's
+    /// buttons and media keys come back as [`Event::NowPlaying`]. Only
+    /// while the app is on screen, and where
+    /// [`App::has_feature`]`(`[`NOW_PLAYING_FEATURE`]`)`.
+    pub fn now_playing(&self, state: NowPlayingState) {
+        self.send(AppRequest::NowPlaying(NowPlayingRequest::Set(state)));
+    }
+
+    /// Show the player's screen with the music [`App::now_playing`] said.
+    pub fn now_playing_open(&self) {
+        self.send(AppRequest::NowPlaying(NowPlayingRequest::Open));
+    }
+
+    /// The app's music is over: its screens go.
+    pub fn now_playing_clear(&self) {
+        self.send(AppRequest::NowPlaying(NowPlayingRequest::Clear));
+    }
+
     /// Show a channel on Home, replacing the app's channel with the same
     /// id (docs/apps/content.md).
     pub fn publish(&self, channel: Channel) {
@@ -422,7 +446,11 @@ impl App {
     }
 }
 
-pub use matte_ipc::app::{TextRequest, FEATURE_MUSIC as MUSIC_FEATURE, MAX_MUSIC_ITEMS};
+pub use matte_ipc::app::{
+    MusicCan, MusicRepeat, NowPlayingCommand, NowPlayingState, TextRequest,
+    FEATURE_MUSIC as MUSIC_FEATURE, FEATURE_NOW_PLAYING as NOW_PLAYING_FEATURE, MAX_MUSIC_ITEMS,
+    MAX_NOW_PLAYING_QUEUE,
+};
 pub use matte_ipc::MusicTags;
 
 /// Move `index` by `delta` within `0..len`: `None` at either end. The

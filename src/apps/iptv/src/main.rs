@@ -220,6 +220,7 @@ impl Iptv {
             | Event::System(_)
             | Event::Audio(_)
             | Event::Music(_)
+            | Event::NowPlaying(_)
             | Event::Stop => {}
         }
     }

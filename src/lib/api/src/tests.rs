@@ -51,6 +51,7 @@ fn every_idl_names_its_interface_and_parses() {
         (idl::SERVICE, service::INTERFACE),
         (idl::PLAYER, player::INTERFACE),
         (idl::MUSIC, music::INTERFACE),
+        (idl::NOWPLAYING, nowplaying::INTERFACE),
         (idl::CONTENT, content::INTERFACE),
         (idl::NOTIFY, notify::INTERFACE),
         (idl::UPDATE, update::INTERFACE),
@@ -104,6 +105,65 @@ fn music_matches_its_idl() {
     check_method(&i, EVENTS, &Empty {}, &ev);
     for e in [
         ERROR_BAD_URL,
+        ERROR_BAD_PICTURE,
+        ERROR_TOO_MUCH,
+        ERROR_ALREADY_LISTENING,
+    ] {
+        check_error(&i, e);
+    }
+}
+
+#[test]
+fn nowplaying_matches_its_idl() {
+    use nowplaying::*;
+    let i = idl::parse(idl::NOWPLAYING);
+    let s = || Some("s".to_string());
+    let item = Item {
+        title: s(),
+        artists: Some(vec![]),
+        album: s(),
+        album_artist: s(),
+        track: Some(1),
+        date: s(),
+        genres: Some(vec![]),
+        cover: s(),
+        duration_ms: Some(1),
+        lyrics: s(),
+    };
+    let full = Set {
+        item: item.clone(),
+        queue: Some(vec![item]),
+        index: Some(0),
+        position_ms: Some(0),
+        paused: false,
+        shuffle: Some(false),
+        repeat: Some(Repeat::All),
+        can: Can::default(),
+    };
+    check_method(&i, SET, &full, &Empty {});
+    assert_eq!(keys(&full.item), set(i.type_fields("Item").unwrap()));
+    assert_eq!(keys(&full.can), set(i.type_fields("Can").unwrap()));
+    check_method(&i, OPEN, &Empty {}, &Empty {});
+    check_method(&i, CLEAR, &Empty {}, &Empty {});
+    let c = Command {
+        kind: CommandKind::Seek,
+        position_ms: Some(0),
+        index: Some(0),
+        on: Some(true),
+        mode: Some(Repeat::One),
+    };
+    check_method(&i, COMMANDS, &Empty {}, &c);
+    // The enums' names are the IDL's.
+    let text = idl::NOWPLAYING;
+    assert!(text.contains(
+        "kind: (play, pause, next, previous, seek, jump, shuffle, repeat, stop)"
+    ));
+    assert_eq!(
+        serde_json::to_value(CommandKind::Previous).unwrap(),
+        "previous"
+    );
+    assert_eq!(serde_json::to_value(Repeat::One).unwrap(), "one");
+    for e in [
         ERROR_BAD_PICTURE,
         ERROR_TOO_MUCH,
         ERROR_ALREADY_LISTENING,

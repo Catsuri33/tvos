@@ -706,6 +706,10 @@ impl Shell {
             AppRequest::PlayMusic(_) => {
                 log::info!("apps: {id} asked for music while not on screen; ignored")
             }
+            // Not in `Welcome::features` yet.
+            AppRequest::NowPlaying(_) => {
+                log::info!("apps: {id} showed its own music, which isn't served; ignored")
+            }
             AppRequest::Publish { channel } => match self.apps.content.publish(&id, channel) {
                 Ok(true) => self.content_changed(),
                 Ok(false) => {}

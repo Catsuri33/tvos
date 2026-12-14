@@ -378,6 +378,7 @@ fn event(e: AppEvent) {
         AppEvent::System(s) => Event::System(s),
         AppEvent::Audio(a) => Event::Audio(a),
         AppEvent::Music(m) => Event::Music(m),
+        AppEvent::NowPlaying(c) => Event::NowPlaying(c),
         AppEvent::Stop => Event::Stop,
         AppEvent::ResolveChannel { id, channel } => Event::ResolveChannel { id, channel },
         AppEvent::RefreshLineup { id } => Event::RefreshLineup { id },
@@ -447,7 +448,11 @@ pub(crate) fn install(exe: &str) -> Result<(Link, Welcome), Error> {
                 preferences: Preferences::default(),
                 // What this SDK's shell offers: a scripted run logs the
                 // requests instead.
-                features: vec![FEATURE_AUDIO_STREAM.to_string(), FEATURE_MUSIC.to_string()],
+                features: vec![
+                    FEATURE_AUDIO_STREAM.to_string(),
+                    FEATURE_MUSIC.to_string(),
+                    FEATURE_NOW_PLAYING.to_string(),
+                ],
                 // Pictures are taken of the CPU's frames.
                 render_node: None,
             };
