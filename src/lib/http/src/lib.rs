@@ -193,6 +193,24 @@ impl Client {
         )
     }
 
+    /// POST of `body` as `content_type` (a picture, a file); at most
+    /// `limit` bytes of answer.
+    pub fn post_bytes(
+        &self,
+        url: &str,
+        headers: &Headers,
+        content_type: &str,
+        body: &[u8],
+        limit: u64,
+    ) -> Result<Vec<u8>, Error> {
+        read(
+            with(self.agent.post(url), headers)
+                .set("Content-Type", content_type)
+                .send_bytes(body)?,
+            limit,
+        )
+    }
+
     /// DELETE; at most `limit` bytes of answer.
     pub fn delete(&self, url: &str, headers: &Headers, limit: u64) -> Result<Vec<u8>, Error> {
         read(with(self.agent.delete(url), headers).call()?, limit)
@@ -273,6 +291,56 @@ mod tests {
         assert_eq!(c.delete(&url, &h, 10), Err(Error::Status(404)));
         let (url, _) = serve_once("200 OK");
         assert_eq!(c.delete(&url, &h, 1), Err(Error::TooLarge));
+    }
+
+    #[test]
+    fn post_bytes_sends_the_body_as_its_type() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/UserImage", l.local_addr().unwrap());
+        let t = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut lines = Vec::new();
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                lines.push(line.trim().to_string());
+            }
+            let n: usize = lines
+                .iter()
+                .find_map(|l| l.strip_prefix("Content-Length: "))
+                .unwrap()
+                .parse()
+                .unwrap();
+            let mut body = vec![0; n];
+            std::io::Read::read_exact(&mut r, &mut body).unwrap();
+            write!(
+                &s,
+                "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            (lines, body)
+        });
+        let c = Client::default();
+        let h: Headers = vec![("Authorization".into(), "Token t".into())];
+        assert_eq!(
+            c.post_bytes(&url, &h, "image/png", b"abc", 10).unwrap(),
+            b""
+        );
+        let (lines, body) = t.join().unwrap();
+        assert_eq!(lines[0], "POST /UserImage HTTP/1.1");
+        assert!(
+            lines.iter().any(|l| l == "Content-Type: image/png"),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l == "Authorization: Token t"),
+            "{lines:?}"
+        );
+        assert_eq!(body, b"abc");
     }
 
     #[test]
