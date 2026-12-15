@@ -167,6 +167,9 @@ fn player_content_notify_match_their_idls() {
                 end_ms: 1,
                 label: Some("Sponsor".into()),
             }]),
+            audio_stream: Some(1),
+            subtitle_stream: Some(-1),
+            subtitle_external: Some(0),
         };
         check_method(&i, PLAY, &full, &Empty {});
         assert_eq!(
@@ -189,7 +192,15 @@ fn player_content_notify_match_their_idls() {
             ..Default::default()
         })
         .unwrap();
-        for k in ["audio", "subtitles", "skip"] {
+        // Same for the starting tracks (decision 0062).
+        for k in [
+            "audio",
+            "subtitles",
+            "skip",
+            "audio_stream",
+            "subtitle_stream",
+            "subtitle_external",
+        ] {
             assert!(plain.get(k).is_none(), "{k}");
         }
         let a = full.about.clone().unwrap();

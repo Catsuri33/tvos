@@ -146,6 +146,16 @@ pub struct Play {
     pub subtitles: Option<Vec<Subtitle>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip: Option<Vec<Skip>>,
+    /// Decision 0062: the file's audio stream (its index in the container)
+    /// to play first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_stream: Option<i64>,
+    /// A subtitle stream of the file to show (container index); -1: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle_stream: Option<i64>,
+    /// The place in `subtitles` of the one to show; without `subtitle_stream`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle_external: Option<i64>,
 }
 
 /// A stream the app feeds: its pipes are the call's fds.

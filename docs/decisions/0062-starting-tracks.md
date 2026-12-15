@@ -36,6 +36,11 @@ stream, a stream the file doesn't have, a subtitle file's id), or an
 as with `Auto`. `audio_stream` is ignored when `audio` is not empty: the
 sound tracks are then the app's own and a stream of `url` isn't played.
 
-**Not yet.** `org.matte.player.v1` (sandboxed apps): the varlink `Play` doesn't
-carry the two fields yet, and the choice is only available to apps that use the
-SDK's `PlayRequest`.
+**Sandboxed apps.** `org.matte.player.v1`'s `Play` takes three optional
+integers, as varlink has no variants: `audio_stream`; `subtitle_stream` (a
+container index, or -1 for no subtitles); `subtitle_external` (a place in
+`subtitles`, read only without `subtitle_stream`). A number that can't be a
+track (negative, out of range) is ignored like any other that names none. They
+are newer than the interface, like `audio` and `skip` (decision 0052): a
+system older than them answers `InvalidParameter`, the app calls again without
+them, and the viewer picks the tracks in the player.

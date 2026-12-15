@@ -17,7 +17,7 @@ use matte_api::rpc::Fault;
 use matte_api::{content, music, player};
 use matte_ipc::app::{
     Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, MusicItem, MusicRequest,
-    PlayAbout, PlayAudio, PlayRequest, PlaySubtitle, SkipRange, TrickplayImage,
+    PlayAbout, PlayAudio, PlayRequest, PlaySubtitle, SkipRange, SubtitleChoice, TrickplayImage,
 };
 use matte_ipc::MusicTags;
 use std::collections::HashMap;
@@ -436,8 +436,15 @@ pub fn play_request(p: player::Play, pics: &mut Pictures) -> Result<PlayRequest,
         audio,
         subtitles,
         skip,
-        audio_stream: None,
-        subtitle_stream: Default::default(),
+        audio_stream: p.audio_stream.and_then(|n| u32::try_from(n).ok()),
+        subtitle_stream: match (p.subtitle_stream, p.subtitle_external) {
+            (Some(-1), _) => SubtitleChoice::Off,
+            (Some(n), _) => u32::try_from(n)
+                .map_or(SubtitleChoice::Auto, SubtitleChoice::Stream),
+            (None, Some(n)) => usize::try_from(n)
+                .map_or(SubtitleChoice::Auto, SubtitleChoice::External),
+            (None, None) => SubtitleChoice::Auto,
+        },
     })
 }
 
@@ -707,6 +714,33 @@ mod tests {
             play_request(p, &mut pics).unwrap_err().error,
             player::ERROR_TOO_MUCH
         );
+    }
+
+    #[test]
+    fn play_chooses_its_starting_tracks() {
+        let (app, out) = setup("tracks");
+        let mut pics = Pictures::new(&app, &out, 8);
+        let play = |audio, stream, external| player::Play {
+            url: "https://v.example/video".into(),
+            title: "Film".into(),
+            audio_stream: audio,
+            subtitle_stream: stream,
+            subtitle_external: external,
+            ..Default::default()
+        };
+        let mut get = |a, s, e| play_request(play(a, s, e), &mut pics).unwrap();
+        // A call from before them: nothing chosen.
+        let r = get(None, None, None);
+        assert_eq!((r.audio_stream, r.subtitle_stream), (None, SubtitleChoice::Auto));
+        let r = get(Some(2), Some(4), Some(1));
+        assert_eq!((r.audio_stream, r.subtitle_stream), (Some(2), SubtitleChoice::Stream(4)));
+        assert_eq!(get(None, Some(-1), None).subtitle_stream, SubtitleChoice::Off);
+        assert_eq!(get(None, None, Some(1)).subtitle_stream, SubtitleChoice::External(1));
+        // Numbers that can't be a track are ignored, not an error.
+        let r = get(Some(-3), Some(-7), None);
+        assert_eq!((r.audio_stream, r.subtitle_stream), (None, SubtitleChoice::Auto));
+        assert_eq!(get(None, None, Some(-2)).subtitle_stream, SubtitleChoice::Auto);
+        assert_eq!(get(Some(i64::MAX), None, None).audio_stream, None);
     }
 
     #[test]

@@ -63,6 +63,16 @@ type Skip (start_ms: int, end_ms: int, label: ?string)
 #
 # audio, subtitles and skip are newer than the rest: a system older than
 # them answers InvalidParameter (decision 0052).
+#
+# audio_stream, subtitle_stream and subtitle_external choose the tracks the
+# title starts with (decision 0062); a system older than them answers
+# InvalidParameter. Streams are numbered as in the container, as FFmpeg
+# does (Jellyfin's MediaStream.Index). audio_stream: the file's sound to play
+# first; ignored when audio is given, or when it isn't an audio stream.
+# subtitle_stream: a subtitle stream of the file to show; -1: no subtitles
+# at all. subtitle_external: the place in subtitles of the one to show; only
+# without subtitle_stream. A number naming no track is ignored: the
+# player's own pick.
 method Play(
   url: string,
   title: string,
@@ -74,7 +84,10 @@ method Play(
   trickplay: ?[]Trickplay,
   audio: ?[]Audio,
   subtitles: ?[]Subtitle,
-  skip: ?[]Skip
+  skip: ?[]Skip,
+  audio_stream: ?int,
+  subtitle_stream: ?int,
+  subtitle_external: ?int
 ) -> ()
 
 # With "more": progress (when it opens, starts, pauses, and every 10 s

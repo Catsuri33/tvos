@@ -183,6 +183,11 @@ app.play(PlayRequest {
 });
 ```
 
+Sandboxed apps give the same in `org.matte.player.v1`'s `Play`:
+`audio_stream`, `subtitle_stream` (-1: no subtitles) and `subtitle_external`
+(a place in `subtitles`); a system older than them answers `InvalidParameter`,
+and the app calls again without them.
+
 `Auto` (the default) and None leave it to the player. A number that is not
 an audio (or subtitle) stream of the file is ignored, not an error, and
 `audio_stream` is ignored when `audio` is given. `External(i)` is the `i`th of
