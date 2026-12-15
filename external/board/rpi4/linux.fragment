@@ -47,7 +47,7 @@ CONFIG_DMA_CMA=y
 # from this built-in line, which names slot A and is only used if the
 # firmware passes none. panic=10: a system that can't start restarts,
 # so a failed update's trial comes back to the previous system.
-CONFIG_CMDLINE="root=PARTLABEL=system_a matte.slot=a ro rootwait rootfstype=squashfs console=ttyS0,115200 quiet loglevel=3 panic=10 init=/sbin/init"
+CONFIG_CMDLINE="root=PARTLABEL=system_a matte.slot=a ro rootwait rootfstype=squashfs console=ttyS0,115200 quiet loglevel=3 panic=10 init=/sbin/init firmware_class.path=/data/firmware"
 CONFIG_CMDLINE_FROM_BOOTLOADER=y
 
 # --- power, thermal, watchdog: CPU frequency through the firmware, the

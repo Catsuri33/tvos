@@ -96,6 +96,13 @@ mode = "0700"
 path = "/data/bluealsa"
 mode = "0700"
 
+# Firmware the image may not ship, downloaded when the viewer asks: the
+# Xbox Wireless Adapter's (decision 0063). The kernel reads it from here
+# (firmware_class.path), devd writes it. Root only.
+[[dir]]
+path = "/data/firmware"
+mode = "0700"
+
 # The shell goes first so the splash is on screen within the first second.
 [[service]]
 name = "shell"

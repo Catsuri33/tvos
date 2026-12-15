@@ -22,6 +22,11 @@ BR2_LINUX_KERNEL=y
 BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
 BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
 BR2_PACKAGE_LINUX_FIRMWARE=y
+# The Xbox Wireless Adapter's driver (decision 0063): xonedo's sources
+# copied into the kernel (linux/linux-ext-xonedo.mk) and turned on by a
+# fragment of their own. The dev variants list it with theirs.
+BR2_LINUX_KERNEL_EXT_XONEDO=y
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_MATTE_PATH)/linux/xonedo/linux.fragment"
 
 # Read-only root, writable data partition made in post-image.
 BR2_TARGET_ROOTFS_SQUASHFS=y

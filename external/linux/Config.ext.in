@@ -1,0 +1,12 @@
+# Kernel extensions of the Matte tree: sources copied into the kernel's
+# before it is configured, so they build in like its own drivers.
+
+config BR2_LINUX_KERNEL_EXT_XONEDO
+	bool "xonedo: the Xbox Wireless Adapter"
+	help
+	  The driver of the Xbox Wireless Adapter (the USB dongle that
+	  talks to Xbox controllers directly, without Bluetooth), built
+	  into the kernel as drivers/input/joystick/xone and turned on by
+	  CONFIG_JOYSTICK_XONE. Controllers on a cable stay with xpad.
+
+	  https://github.com/OpenGamingCollective/xonedo
