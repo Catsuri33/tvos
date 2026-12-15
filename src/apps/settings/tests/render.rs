@@ -130,6 +130,18 @@ fn batteries_are_listed_without_bluetooth() {
     );
 }
 
+/// An Xbox Wireless Adapter is shown on Remotes & devices, without its
+/// software and with it (decision 0063).
+#[test]
+fn the_xbox_adapter_is_listed_with_its_state() {
+    let none = render("no-xbox", "left down down right");
+    let missing = render("xbox-missing", "xbox-demo left down down right");
+    let ready = render("xbox-ready", "xbox-demo-ready left down down right");
+    let bytes = |p: &Path| std::fs::read(p).unwrap();
+    assert_ne!(bytes(&none), bytes(&missing));
+    assert_ne!(bytes(&missing), bytes(&ready));
+}
+
 /// The Accessibility page's subtitle sample takes what is chosen (decision
 /// 0050): Extra large, Yellow, Black box.
 #[test]

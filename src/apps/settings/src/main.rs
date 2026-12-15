@@ -174,6 +174,8 @@ pub enum Update {
     Volumes(Vec<Volume>),
     /// The batteries devd reads (decision 0036).
     Batteries(Vec<Battery>),
+    /// The Xbox Wireless Adapter plugged in, if one is (decision 0063).
+    XboxAdapter(Option<XboxAdapter>),
     /// The hardware decoders, once looked for.
     Decoders(Vec<decoders::Device>),
     /// devd stopped.
@@ -215,6 +217,8 @@ pub struct Settings {
     /// keys come from a desktop window or a script instead.
     input_devices: Option<Vec<matte_input::InputDevice>>,
     batteries: Vec<Battery>,
+    /// The Xbox Wireless Adapter devd sees (decision 0063).
+    xbox_adapter: Option<XboxAdapter>,
     /// The hardware video decoders (Diagnostics); `None` until looked for.
     decoders: Option<Vec<decoders::Device>>,
     /// Every app, from the shell.
@@ -381,6 +385,7 @@ fn main() {
         updater: None,
         input_devices: None,
         batteries: vec![],
+        xbox_adapter: None,
         decoders: None,
         apps: Vec::new(),
         app_page: None,
@@ -580,10 +585,12 @@ impl Settings {
             Update::Cec(c) => s.cec = c,
             Update::Volumes(v) => s.vpn_volumes(v),
             Update::Batteries(b) => s.batteries = b,
+            Update::XboxAdapter(a) => s.xbox_adapter = a,
             Update::Decoders(d) => s.decoders = Some(d),
             Update::DevLost => {
                 s.vpn_volumes(vec![]);
                 s.batteries.clear();
+                s.xbox_adapter = None;
             }
             Update::SettingsFile => {
                 s.store.refresh();
