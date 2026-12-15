@@ -1,0 +1,6 @@
+# The Xbox Wireless Adapter's driver, built in (decision 0063). Merged by
+# Buildroot after the board's linux.config, once linux-ext-xonedo.mk has put
+# its sources in the kernel: tools/kernel-config.sh works on a clean kernel
+# that has no such option, so it can't be in the boards' fragments. It
+# selects the crypto the adapter's handshake needs.
+CONFIG_JOYSTICK_XONE=y

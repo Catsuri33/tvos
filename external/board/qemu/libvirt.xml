@@ -14,7 +14,7 @@
   <os>
     <type arch="x86_64" machine="q35">hvm</type>
     <kernel>@IMAGES@/bzImage</kernel>
-    <cmdline>root=/dev/vda ro rootfstype=squashfs console=ttyS0 quiet loglevel=3 init=/sbin/init drm.edid_firmware=Virtual-1:edid/matte-tv.bin</cmdline>
+    <cmdline>root=/dev/vda ro rootfstype=squashfs console=ttyS0 quiet loglevel=3 init=/sbin/init firmware_class.path=/data/firmware drm.edid_firmware=Virtual-1:edid/matte-tv.bin</cmdline>
   </os>
   <features><acpi/></features>
   <cpu mode="host-passthrough"/>

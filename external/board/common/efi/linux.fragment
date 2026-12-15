@@ -24,7 +24,7 @@ CONFIG_X86_X2APIC=y
 CONFIG_EFI=y
 CONFIG_EFI_STUB=y
 CONFIG_CMDLINE_BOOL=y
-CONFIG_CMDLINE="root=PARTLABEL=system_a matte.slot=a ro rootwait rootfstype=squashfs console=ttyS0,115200 quiet loglevel=3 panic=10 init=/sbin/init"
+CONFIG_CMDLINE="root=PARTLABEL=system_a matte.slot=a ro rootwait rootfstype=squashfs console=ttyS0,115200 quiet loglevel=3 panic=10 init=/sbin/init firmware_class.path=/data/firmware"
 CONFIG_EFI_PARTITION=y
 CONFIG_EFIVAR_FS=y
 CONFIG_PARTITION_ADVANCED=y

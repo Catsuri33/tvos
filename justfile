@@ -74,7 +74,7 @@ image board="qemu":
        [ -n "$(find external/configs/common.fragment external/configs/x86.fragment external/configs/aarch64.fragment \
                external/configs/dev.fragment "external/configs/matte_${base}_defconfig" \
                $(ls "external/configs/matte_${base}_dev.fragment" 2>/dev/null) \
-               external/package/*/Config.in buildroot/Makefile -newer "$cfg" 2>/dev/null)" ]; then
+               external/package/*/Config.in external/linux/Config.ext.in buildroot/Makefile -newer "$cfg" 2>/dev/null)" ]; then
         just configure {{board}}
     fi
     {{q}}make -C output/{{board}}
