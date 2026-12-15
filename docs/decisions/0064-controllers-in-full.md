@@ -49,3 +49,9 @@ buttons. Games and streaming clients (Moonlight, SDL) expect one layout.
 nodes, still ignored), player LEDs (hid-playstation, xpad and xone light
 their own), paddles and the extra buttons SDL calls misc.
 
+**Testing without a controller.** `tools/qemu-input.c` makes a DualSense
+(`dualsense`) and a cheap USB pad (`usbpad`) through uhid, so their kernel
+drivers, hid-playstation and hid-generic, read them as real ones: it
+answers the DualSense's calibration, pairing and firmware reports, pushes
+some controls and prints the rumble it is told. The smoke test checks that
+both are laid out by SDL's database.
