@@ -64,6 +64,9 @@ The kernel command line carries `matte.slot=a|b` and the slot's `root=`.
 - **Raspberry Pis**: each slot's boot files (kernel, device trees,
   overlays, `cmdline.txt`) are in a folder of the boot partition, `a/` or
   `b/`; `config.txt` is `include common.txt` and `os_prefix=a/`. The
+  slot's `overlays/` holds a `README`: without it the firmware ignores
+  `os_prefix` for overlays, looks in `/overlays/`, and silently skips the
+  display overlay (no KMS: a black screen). The
   kernel takes the firmware's command line (`CMDLINE_FROM_BOOTLOADER`
   instead of `CMDLINE_FORCE`): the slot's cmdline.txt, made from the
   built-in line, ends with `cgroup_enable=memory`, which undoes what the

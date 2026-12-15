@@ -50,6 +50,11 @@ for dtb in "$@"; do
     cp "$BINARIES_DIR/$dtb" "$SLOT/$dtb"
 done
 cp "$BINARIES_DIR/$OVERLAY" "$SLOT/overlays/$OVERLAY"
+# The firmware loads overlays from the os_prefix folder (a/overlays/) only
+# if a README is there; without it, it looks in /overlays/ and the display
+# overlay is silently skipped: no KMS, a black screen.
+printf '%s\n' "Overlays of this system (os_prefix): the firmware reads them from here because this file exists." \
+    > "$SLOT/overlays/README"
 printf '%s\n' "$TEMPLATE" > "$SLOT/cmdline.txt"
 tar -C "$SLOT" --owner=0 --group=0 --numeric-owner --sort=name --mtime=@0 \
     -cf "$BINARIES_DIR/kernel.tar" .
