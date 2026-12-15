@@ -190,6 +190,10 @@ mod tests {
                 shuffle: true,
                 repeat: MusicRepeat::All,
                 from: "Road Trip".into(),
+                look: MusicLook {
+                    layout: MusicLayout::Side,
+                    tint: Some([0x1D, 0xB9, 0x54]),
+                },
                 ..Default::default()
             }),
             AppRequest::Music(MusicCall::Control(NowPlayingCommand::Jump { index: 3 })),

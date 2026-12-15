@@ -17,8 +17,8 @@ use matte_api::rpc::Fault;
 use matte_api::{content, music, nowplaying, player};
 use matte_ipc::app::{
     Channel, ChannelKind, Chapter, ContentItem, FeaturedDetails, MusicCall, MusicCan, MusicChange,
-    MusicItem, MusicRepeat, MusicRequest, NowPlayingCommand, NowPlayingState, PlayAbout, PlayAudio,
-    PlayRequest, PlaySubtitle, SkipRange, TrickplayImage,
+    MusicItem, MusicLayout, MusicLook, MusicRepeat, MusicRequest, NowPlayingCommand,
+    NowPlayingState, PlayAbout, PlayAudio, PlayRequest, PlaySubtitle, SkipRange, TrickplayImage,
 };
 use matte_ipc::MusicTags;
 use std::collections::HashMap;
@@ -260,6 +260,28 @@ fn repeat(r: Option<nowplaying::Repeat>) -> MusicRepeat {
     }
 }
 
+/// How an app's music screen looks: a tint that isn't "#RRGGBB" is left
+/// out.
+fn look(l: Option<nowplaying::Look>) -> MusicLook {
+    let l = l.unwrap_or_default();
+    MusicLook {
+        layout: match l.layout.unwrap_or_default() {
+            nowplaying::Layout::Centered => MusicLayout::Centered,
+            nowplaying::Layout::Side => MusicLayout::Side,
+        },
+        tint: l.tint.as_deref().and_then(rgb),
+    }
+}
+
+/// "#RRGGBB", as its three bytes.
+fn rgb(s: &str) -> Option<[u8; 3]> {
+    let h = s
+        .strip_prefix('#')
+        .filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    Some([b(0)?, b(2)?, b(4)?])
+}
+
 /// Lyrics a call gives, within the bound.
 fn lyrics(l: Option<String>, error: &str, max: usize) -> Result<String, Fault> {
     let l = l.unwrap_or_default();
@@ -327,6 +349,7 @@ pub fn music_request(p: music::Play, pics: &mut Pictures) -> Result<MusicRequest
         shuffle: p.shuffle.unwrap_or(false),
         repeat: repeat(p.repeat),
         from: text(p.from),
+        look: look(p.look),
     })
 }
 
@@ -462,6 +485,7 @@ pub fn now_playing_request(
         from: text(p.from),
         note: text(p.note),
         buffering: p.buffering.unwrap_or(false),
+        look: look(p.look),
     })
 }
 
@@ -939,8 +963,22 @@ mod tests {
         p.shuffle = Some(true);
         p.repeat = Some(music::Repeat::One);
         p.from = Some("Road Trip".into());
+        p.look = Some(music::Look {
+            layout: Some(music::Layout::Side),
+            tint: Some("#1db954".into()),
+        });
         let r = music_request(p, &mut pics).unwrap();
         assert!(r.shuffle && r.repeat == MusicRepeat::One && r.from == "Road Trip");
+        assert_eq!(
+            r.look,
+            MusicLook {
+                layout: MusicLayout::Side,
+                tint: Some([0x1D, 0xB9, 0x54]),
+            }
+        );
+        for bad in ["1DB954", "#1DB95", "#1DB9545", "#GGGGGG", "#ÿÿÿ"] {
+            assert_eq!(rgb(bad), None, "{bad}");
+        }
         let i = &r.items[0];
         assert_eq!(
             (i.id.as_str(), i.explicit, i.liked),

@@ -95,8 +95,16 @@ fn music_matches_its_idl() {
         shuffle: Some(true),
         repeat: Some(Repeat::All),
         from: s(),
+        look: Some(Look {
+            layout: Some(Layout::Side),
+            tint: s(),
+        }),
     };
     check_method(&i, PLAY, &full, &Empty {});
+    assert_eq!(
+        keys(full.look.as_ref().unwrap()),
+        set(i.type_fields("Look").unwrap())
+    );
     assert_eq!(keys(&full.items[0]), set(i.type_fields("Item").unwrap()));
     assert_eq!(
         keys(&full.headers.unwrap()[0]),
@@ -187,8 +195,16 @@ fn nowplaying_matches_its_idl() {
         from: s(),
         note: s(),
         buffering: Some(true),
+        look: Some(Look {
+            layout: Some(Layout::Side),
+            tint: s(),
+        }),
     };
     check_method(&i, SET, &full, &Empty {});
+    assert_eq!(
+        keys(full.look.as_ref().unwrap()),
+        set(i.type_fields("Look").unwrap())
+    );
     assert_eq!(keys(&full.item), set(i.type_fields("Item").unwrap()));
     assert_eq!(keys(&full.can), set(i.type_fields("Can").unwrap()));
     check_method(&i, OPEN, &Empty {}, &Empty {});

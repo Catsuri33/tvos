@@ -468,9 +468,9 @@ impl App {
 }
 
 pub use matte_ipc::app::{
-    MusicCall, MusicCan, MusicChange, MusicRepeat, NowPlayingCommand, NowPlayingState, TextRequest,
-    FEATURE_MUSIC as MUSIC_FEATURE, FEATURE_NOW_PLAYING as NOW_PLAYING_FEATURE, MAX_MUSIC_ITEMS,
-    MAX_NOW_PLAYING_QUEUE,
+    MusicCall, MusicCan, MusicChange, MusicLayout, MusicLook, MusicRepeat, NowPlayingCommand,
+    NowPlayingState, TextRequest, FEATURE_MUSIC as MUSIC_FEATURE,
+    FEATURE_NOW_PLAYING as NOW_PLAYING_FEATURE, MAX_MUSIC_ITEMS, MAX_NOW_PLAYING_QUEUE,
 };
 pub use matte_ipc::MusicTags;
 

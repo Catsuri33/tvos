@@ -173,6 +173,37 @@ pub struct MusicRequest {
     /// title.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub from: String,
+    /// How its screen looks while it plays.
+    #[serde(default, skip_serializing_if = "MusicLook::is_default")]
+    pub look: MusicLook,
+}
+
+/// How the music's screen looks for an app's music (decision 0064): the
+/// shell draws it, the app picks the layout and a tint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MusicLook {
+    #[serde(default)]
+    pub layout: MusicLayout,
+    /// The backdrop's colour and what is on (shuffle, repeat, the heart),
+    /// as RGB; none: the theme's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<[u8; 3]>,
+}
+
+impl MusicLook {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MusicLayout {
+    /// The cover in the middle, what plays with the buttons.
+    #[default]
+    Centered,
+    /// The cover at the left, what plays large at its right.
+    Side,
 }
 
 /// What an app asks of the queue it played (`AppRequest::Music`). Tagged
@@ -345,6 +376,9 @@ pub struct NowPlayingState {
     /// otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub buffering: bool,
+    /// How its screen looks.
+    #[serde(default, skip_serializing_if = "MusicLook::is_default")]
+    pub look: MusicLook,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

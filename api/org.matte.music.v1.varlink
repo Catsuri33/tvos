@@ -46,12 +46,23 @@ type Item (
   lyrics: ?string
 )
 
+# How the music's screen looks for this app (decision 0064): the shell
+# draws it all, the app picks among its layouts. centered (the default):
+# the cover in the middle, what plays with the buttons. side: the cover at
+# the left, what plays large at its right. tint ("#1DB954") colours the
+# backdrop and what is on (shuffle, repeat, the heart); anything but
+# #RRGGBB is ignored.
+type Look (
+  layout: ?(centered, side),
+  tint: ?string
+)
+
 # Play items in order, in place of whatever plays, from item start (0: the
 # first) at start_ms. Ignored while the app isn't on screen. headers are sent
 # with each request for an item (credentials): never logged nor shown.
 # shuffle starts it in a random order (item start first), repeat going
 # round; from is what it is played from ("Road Trip"), shown above the
-# title.
+# title; look is how its screen looks while it plays.
 method Play(
   items: []Item,
   start: ?int,
@@ -59,7 +70,8 @@ method Play(
   headers: ?[]Header,
   shuffle: ?bool,
   repeat: ?(off, all, one),
-  from: ?string
+  from: ?string,
+  look: ?Look
 ) -> ()
 
 # What the viewer's buttons do, for the app's own buttons: seek has

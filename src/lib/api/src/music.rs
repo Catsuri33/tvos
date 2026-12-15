@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::nowplaying::Repeat;
+pub use crate::nowplaying::{Layout, Look, Repeat};
 pub use crate::player::Header;
 
 pub const INTERFACE: &str = "org.matte.music.v1";
@@ -75,6 +75,8 @@ pub struct Play {
     pub repeat: Option<Repeat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<Look>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
