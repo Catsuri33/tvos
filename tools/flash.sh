@@ -14,4 +14,10 @@ lsblk -o NAME,SIZE,MODEL,TRAN "$DEV"
 printf 'Overwrite everything on %s with %s? Type the device name to confirm: ' "$DEV" "$IMG"
 read -r answer
 [ "$answer" = "$DEV" ] || { echo "aborted"; exit 1; }
-sudo dd if="$IMG" of="$DEV" bs=4M conv=fsync status=progress
+# conv=sparse skips the all-zero blocks (the empty slot B, free space): about
+# 125M written instead of the image's full size. Those areas keep the drive's
+# old bytes, which nothing reads: slot B is only booted after updated writes
+# it, and the filesystems' free space is unused.
+# oflag=direct bypasses the page cache, so the progress counter tracks what the
+# drive has written instead of racing ahead and then waiting silently in fsync.
+sudo dd if="$IMG" of="$DEV" bs=4M iflag=fullblock oflag=direct conv=sparse,fsync status=progress
