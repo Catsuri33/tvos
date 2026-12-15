@@ -105,6 +105,11 @@ fn show_tone(app: &App, paused: bool, liked: bool) {
         // Play, pause and the heart only: no other button.
         can: nowplaying::Can::default(),
         from: Some("Sample tones".into()),
+        // Its screen laid out as a music service's (decision 0064).
+        look: Some(nowplaying::Look {
+            layout: Some(nowplaying::Layout::Side),
+            tint: Some("#E0A030".into()),
+        }),
         ..Default::default()
     };
     match app.now_playing(&state) {
