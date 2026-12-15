@@ -23,4 +23,6 @@ jobs:
           OPENAI.API_BASE: ${{ vars.OPENAI_API_BASE }}
           config.model: ${{ vars.OPENAI_MODEL }}
           config.custom_model_max_tokens: ${{ vars.OPENAI_MAX_TOKENS }}
+          config.ai_timeout: '600'
+          config.fallback_models: '[]'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
