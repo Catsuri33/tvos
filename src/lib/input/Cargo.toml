@@ -1,6 +1,6 @@
 [package]
 name = "matte-input"
-description = "Reads remote and keyboard input straight from evdev and maps it to actions"
+description = "Reads remotes, keyboards and game controllers straight from evdev: actions for the UI, controllers in full for games"
 version.workspace = true
 publish.workspace = true
 edition.workspace = true

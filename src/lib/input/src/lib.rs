@@ -6,9 +6,13 @@
 //! system specifies (the kernel's autorepeat events are ignored).
 
 mod evdev;
+mod pad;
 mod repeat;
+mod sdl;
 
-pub use evdev::{key_name, EvdevReader};
+pub use evdev::{key_name, EvdevReader, PadInfo};
+pub use pad::{Capabilities, Layout, PadAxis, PadButton, PadState};
+pub use sdl::GamepadDb;
 pub use repeat::Repeater;
 
 use matte_ipc::Action;

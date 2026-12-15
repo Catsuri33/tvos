@@ -43,7 +43,8 @@ clears that state. The TV can keep keys such as volume for itself. See the [Linu
 buttons. An action map can use a Linux key name or a quoted decimal
 evdev code, which works even if the name is missing from the built-in
 table. Gamepads have their own button map, with the D-pad, hat and
-left stick all moving focus. Only a keyboard types. Settings >
+left stick all moving focus. Their every button and axis is read too, for games
+(decision 0064). Only a keyboard types. Settings >
 Remotes & devices gives each keyboard its own layout (issue #93): OK
 on a keyboard in the device list picks US QWERTY, French AZERTY or
 German QWERTZ for it. A keyboard is known by its key,
