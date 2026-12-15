@@ -20,7 +20,8 @@ place. In order, most used first:
    menu.
 7. **Storage**: the drives, read-only. One card for the internal
    storage, its bar split into System (`/`, `/boot`), Apps & data
-   (`/data`), Other and Available; one card per external drive (named
+   (`/data`), Other, Available and the capacity of unmounted partitions
+   (whose usage cannot be measured); one card per external drive (named
    after its volume label, else its model), Used and Available. Read from
    sysfs, the mount table and `statvfs`, off the UI thread, each time the
    page opens or a drive comes or goes. Optical drives, empty slots and an

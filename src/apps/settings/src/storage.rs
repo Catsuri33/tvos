@@ -19,12 +19,14 @@ pub struct Disk {
     pub partitions: Vec<Partition>,
 }
 
-/// A partition (or a disk with a filesystem on all of it), and its use
-/// when mounted.
+/// A partition (or a disk with a filesystem on all of it), its size, and
+/// its use when mounted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Partition {
     pub name: String,
     pub mountpoint: Option<String>,
+    /// Its size on the drive, known whether it is mounted or not.
+    pub total_bytes: u64,
     pub used_bytes: Option<u64>,
     pub free_bytes: Option<u64>,
 }
@@ -135,10 +137,13 @@ fn scan_at(class_block: &Path, dev_block: &Path, mountinfo: &Path) -> Inventory 
 }
 
 fn partition(node: &BlockNode, by_device: &HashMap<String, Vec<Mount>>) -> Partition {
+    // `size` counts 512-byte sectors, whatever the drive's own sector size.
+    let total_bytes = read_number(&node.path.join("size")).saturating_mul(512);
     let Some(mount) = by_device.get(&node.name).and_then(|v| preferred_mount(v)) else {
         return Partition {
             name: node.name.clone(),
             mountpoint: None,
+            total_bytes,
             used_bytes: None,
             free_bytes: None,
         };
@@ -147,6 +152,7 @@ fn partition(node: &BlockNode, by_device: &HashMap<String, Vec<Mount>>) -> Parti
     Partition {
         name: node.name.clone(),
         mountpoint: Some(mount.mountpoint.clone()),
+        total_bytes,
         used_bytes,
         free_bytes,
     }
@@ -334,11 +340,12 @@ fn overview<'a>(
     partitions: impl Iterator<Item = &'a Partition>,
     external: bool,
 ) -> StorageOverviewData {
-    let mut bytes = [0u64; 4];
-    let mut usage_incomplete = false;
+    let mut bytes = [0u64; 5];
     for partition in partitions {
         let Some((used, available)) = partition.used_bytes.zip(partition.free_bytes) else {
-            usage_incomplete = true;
+            // Keep the partition's capacity visible without implying that
+            // its used/free split is known (for example, the inactive A/B slot).
+            bytes[4] = bytes[4].saturating_add(partition.total_bytes);
             continue;
         };
         let category = match (external, partition.mountpoint.as_deref()) {
@@ -350,38 +357,35 @@ fn overview<'a>(
         bytes[3] = bytes[3].saturating_add(available);
     }
 
-    // A partial bar would imply that unmounted partitions have no capacity.
-    // Keep the overview unavailable until every partition can be measured.
-    if usage_incomplete {
-        return StorageOverviewData {
-            title: title.into(),
-            segments: Rc::new(VecModel::from(Vec::new())).into(),
-        };
-    }
-
     let total = bytes
         .iter()
         .fold(0u64, |total, size| total.saturating_add(*size));
     let mut offset = 0.0;
     let used_label = if external { "Used" } else { "Other" };
-    let segments = ["System", "Apps & data", used_label, "Available"]
-        .into_iter()
-        .zip(bytes)
-        .enumerate()
-        .filter(|&(_, (_, size))| size > 0)
-        .map(|(category, (label, size))| {
-            let fraction = (size as f64 / total as f64) as f32;
-            let segment = StorageSegment {
-                label: label.into(),
-                amount: format_size(size).into(),
-                category: category as i32,
-                offset,
-                fraction,
-            };
-            offset += fraction;
-            segment
-        })
-        .collect::<Vec<_>>();
+    let segments = [
+        "System",
+        "Apps & data",
+        used_label,
+        "Available",
+        "Not mounted",
+    ]
+    .into_iter()
+    .zip(bytes)
+    .enumerate()
+    .filter(|&(_, (_, size))| size > 0)
+    .map(|(category, (label, size))| {
+        let fraction = (size as f64 / total as f64) as f32;
+        let segment = StorageSegment {
+            label: label.into(),
+            amount: format_size(size).into(),
+            category: category as i32,
+            offset,
+            fraction,
+        };
+        offset += fraction;
+        segment
+    })
+    .collect::<Vec<_>>();
     StorageOverviewData {
         title: title.into(),
         segments: Rc::new(VecModel::from(segments)).into(),
@@ -424,6 +428,7 @@ mod tests {
         let partition = Partition {
             name: "vda1".into(),
             mountpoint: Some("/".into()),
+            total_bytes: 100,
             used_bytes: Some(40),
             free_bytes: Some(60),
         };
