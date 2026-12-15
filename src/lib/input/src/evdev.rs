@@ -530,11 +530,68 @@ struct Gamepad {
     changed: bool,
 }
 
+/// The reader's controllers, from another thread (the shell's UI): follow
+/// their states or not, rumble one. The reader, blocked waiting for input,
+/// is woken to do it.
+#[derive(Debug)]
+pub struct PadControl {
+    wake: std::os::fd::OwnedFd,
+    asked: std::sync::Mutex<Asked>,
+}
+
+#[derive(Debug, Default)]
+struct Asked {
+    report: Option<bool>,
+    rumbles: Vec<(u64, u16, u16, Duration)>,
+}
+
+impl PadControl {
+    fn new() -> std::io::Result<Self> {
+        use std::os::fd::FromRawFd;
+        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self {
+            wake: unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) },
+            asked: Default::default(),
+        })
+    }
+
+    /// `EvdevReader::report_pads`.
+    pub fn report(&self, on: bool) {
+        self.ask(|a| a.report = Some(on));
+    }
+
+    /// `EvdevReader::rumble`.
+    pub fn rumble(&self, id: u64, strong: u16, weak: u16, length: Duration) {
+        self.ask(|a| a.rumbles.push((id, strong, weak, length)));
+    }
+
+    fn ask(&self, f: impl FnOnce(&mut Asked)) {
+        if let Ok(mut a) = self.asked.lock() {
+            f(&mut a);
+        }
+        let one = 1u64.to_ne_bytes();
+        unsafe { libc::write(self.wake.as_raw_fd(), one.as_ptr().cast(), one.len()) };
+    }
+
+    fn take(&self) -> Asked {
+        let mut n = [0u8; 8];
+        unsafe { libc::read(self.wake.as_raw_fd(), n.as_mut_ptr().cast(), n.len()) };
+        self.asked
+            .lock()
+            .map(|mut a| std::mem::take(&mut *a))
+            .unwrap_or_default()
+    }
+}
+
 /// What the reader knows of a controller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PadInfo {
     /// The `InputDevice::id` of its node.
     pub id: u64,
+    pub name: String,
     /// 1 for the first controller connected, 2 for the second... A number
     /// is given again once its controller leaves.
     pub player: u8,
@@ -663,6 +720,8 @@ pub struct EvdevReader {
     sys_input: PathBuf,
     /// Controllers' states are wanted (`report_pads`).
     report_pads: bool,
+    /// What other threads ask of the controllers.
+    control: std::sync::Arc<PadControl>,
 }
 
 impl EvdevReader {
@@ -687,6 +746,7 @@ impl EvdevReader {
             db: GamepadDb::load(),
             sys_input: "/sys/class/input".into(),
             report_pads: false,
+            control: std::sync::Arc::new(PadControl::new().expect("eventfd")),
         }
     }
 
@@ -708,6 +768,7 @@ impl EvdevReader {
                 let g = d.gamepad.as_ref()?;
                 Some(PadInfo {
                     id: d.id,
+                    name: d.info.name.clone(),
                     player: g.player,
                     rumble: g.can_rumble,
                 })
@@ -760,6 +821,24 @@ impl EvdevReader {
             .ok_or_else(unsupported)?;
         g.effect = rumble(&d.file, g.effect, strong, weak, length)?;
         Ok(())
+    }
+
+    /// For another thread: follow the controllers, rumble them.
+    pub fn control(&self) -> std::sync::Arc<PadControl> {
+        self.control.clone()
+    }
+
+    /// Do what `PadControl` was asked.
+    fn do_asked(&mut self) {
+        let asked = self.control.take();
+        if let Some(on) = asked.report {
+            self.report_pads(on);
+        }
+        for (id, strong, weak, length) in asked.rumbles {
+            if let Err(e) = self.rumble(id, strong, weak, length) {
+                log::debug!("input: controller {id} can't rumble: {e}");
+            }
+        }
     }
 
     /// The lowest player number no controller has.
@@ -938,7 +1017,12 @@ impl EvdevReader {
                     revents: 0,
                 })
                 .collect();
-            // The directory watch goes last.
+            // Then what other threads ask, then the directory watch.
+            fds.push(libc::pollfd {
+                fd: self.control.wake.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
             if let Some(w) = &self.watch {
                 fds.push(libc::pollfd {
                     fd: w.as_raw_fd(),
@@ -947,6 +1031,9 @@ impl EvdevReader {
                 });
             }
             unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
+            if fds[self.devices.len()].revents & libc::POLLIN != 0 {
+                self.do_asked();
+            }
 
             let mut out = Vec::new();
             let mut dead = Vec::new();
@@ -985,9 +1072,15 @@ impl EvdevReader {
                 self.last_scan = Some(Instant::now());
             }
             if let Some(action) = self.repeater.poll(Instant::now()) {
+                let pad = self.repeat_from.is_some_and(|(device, _, _)| {
+                    self.devices
+                        .iter()
+                        .any(|d| d.id == device && d.pad.is_some())
+                });
                 out.push(InputEvent {
                     action: Some(action),
                     repeat: true,
+                    pad,
                     ..Default::default()
                 });
             }
@@ -1091,6 +1184,7 @@ impl EvdevReader {
                         out.push(InputEvent {
                             action,
                             release: true,
+                            pad: dev.pad.is_some(),
                             ..Default::default()
                         });
                     }
@@ -1107,6 +1201,7 @@ impl EvdevReader {
                         erase: keyboard.is_some_and(|key| key.name == "KEY_BACKSPACE"),
                         submit: keyboard
                             .is_some_and(|key| matches!(key.name, "KEY_ENTER" | "KEY_KPENTER")),
+                        pad: dev.pad.is_some(),
                         ..Default::default()
                     });
                 }

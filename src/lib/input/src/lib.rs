@@ -10,7 +10,7 @@ mod pad;
 mod repeat;
 mod sdl;
 
-pub use evdev::{key_name, EvdevReader, PadInfo};
+pub use evdev::{key_name, EvdevReader, PadControl, PadInfo};
 pub use pad::{Capabilities, Layout, PadAxis, PadButton, PadState};
 pub use sdl::GamepadDb;
 pub use repeat::Repeater;
@@ -39,6 +39,9 @@ pub struct InputEvent {
     /// `action`). Only OK's and Home's releases are reported: the shell
     /// tells a press from a hold with them (decisions 0023, 0025).
     pub release: bool,
+    /// It came from a game controller: an app that reads controllers in
+    /// full gets them instead (decision 0065).
+    pub pad: bool,
 }
 
 /// The role of one evdev node, even when a physical device has several.
