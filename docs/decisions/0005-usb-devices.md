@@ -14,7 +14,9 @@ over Bluetooth), sony / playstation (PS3, PS4, PS5), nintendo (Switch Pro,
 Joy-Con), steam (Steam Controller, Steam Deck), and the Apple, Logitech
 and Microsoft HID drivers for keyboards with quirks. The controllers'
 drivers are built with their rumble (force feedback) for the games an app
-streams; nothing uses it before apps get the controllers whole. What
+streams; nothing uses it before apps get the controllers whole. The Xbox
+Wireless Adapter's driver, out of tree, is built in too, and its firmware
+downloaded when the viewer asks (decision 0063). What
 the buttons do is in `policy/keymaps/`. The shell detects keyboards,
 remotes and gamepads from each node's capabilities (decision 0018). A
 controller's D-pad, hat and left stick all move the focus.

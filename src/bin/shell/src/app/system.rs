@@ -314,6 +314,34 @@ impl Shell {
         }
     }
 
+    /// The Xbox Wireless Adapter changed (decision 0063): say where to get
+    /// its software when one comes without it, and how to pair once it
+    /// has it.
+    pub(super) fn xbox_adapter_changed(&mut self, adapter: Option<matte_ipc::XboxAdapter>) {
+        use matte_ipc::AdapterFirmware as Fw;
+        let before = std::mem::replace(&mut self.xbox_adapter, adapter);
+        let Some(now) = &self.xbox_adapter else {
+            return;
+        };
+        match (&now.firmware, before.map(|b| b.firmware)) {
+            (Fw::Missing, None) => self.toast(
+                format!(
+                    "The {} needs its software from Microsoft: Settings > Devices",
+                    now.name
+                ),
+                1,
+            ),
+            (Fw::Ready, Some(Fw::Downloading { .. })) => self.flash(
+                format!(
+                    "The {} is ready: pair a controller in Settings > Devices",
+                    now.name
+                ),
+                1,
+            ),
+            _ => {}
+        }
+    }
+
     /// The emptiest device that isn't charging, by Home's clock, if it is low.
     pub(super) fn sync_low_battery(&self, ui: &AppWindow) {
         let low = self.all_batteries().into_iter().find(batteries::is_low);
