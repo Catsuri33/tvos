@@ -129,6 +129,27 @@ covers (4 MiB each, under `/data` or `/cache`, copied when the call comes),
 32 KiB of lyrics a piece, and 64 KiB for the whole call. The first event of
 `music_events` says where the app's music is, if it plays.
 
+## How its screen looks
+
+The system draws the music's screen, whichever app plays; the app picks
+how it is laid out and its colour, with `look` on `Play` and on
+`now_playing` ([decision 0064](../decisions/0064-music-screen-look.md)):
+
+```rust
+look: Some(music::Look {
+    layout: Some(music::Layout::Side),  // centered (the default) or side
+    tint: Some("#1DB954".into()),       // the backdrop and what is on
+}),
+```
+
+- `centered`: the cover in the middle, what plays at the bottom with the
+  buttons.
+- `side`: the cover at the left, what plays large at its right.
+- `tint`: `#RRGGBB`, else the theme's colours.
+
+The buttons, keys, panels, Home's pill and Quick settings' card are the
+same in every app.
+
 ## Music the app plays itself
 
 An app that makes the sound itself (a music service's own player, through
@@ -163,6 +184,7 @@ if app.has_feature(matte_app::NOW_PLAYING_FEATURE) {
         from: "Road Trip".into(),       // "Playing from Road Trip"
         note: String::new(),            // a line for the viewer, in the warning colour
         buffering: false,               // loading: the spinner, the position held
+        look: MusicLook::default(),     // its screen's layout and tint: below
     });
     app.now_playing_open();             // its screen, from the app's own button
 }

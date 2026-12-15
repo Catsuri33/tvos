@@ -114,4 +114,6 @@ system's music screens show it: the player's screen, Home's pill, Quick
 settings' card, the media keys. The sound still comes through the audio
 stream; while the app's music is shown, its own stream is part of it and
 doesn't end it. Since decision 0063 the music goes on once Encore is left: Encore
-keeps running without a screen until its music is over.
+keeps running without a screen until its music is over. Since decision
+0064 it asks for the screen's `side` layout and Spotify's green: the
+cover at the left, what plays large at its right, as its own screen was.

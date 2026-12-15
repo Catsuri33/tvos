@@ -71,6 +71,7 @@ pill, one Quick settings card and the same keys, whoever plays.
 
 ## Later
 
+- Decision 0064 lets the app pick the screen's layout and tint.
 - Decision 0063 keeps the app running while its music plays. It adds the
   heart (Spotify's Like), the explicit mark, "Playing from", a note and
   queue headings. Only the first `Set` must come from the app on screen.
