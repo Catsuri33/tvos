@@ -104,6 +104,10 @@ pub(super) enum RowId {
     /// A device found by the scan: pairs it.
     BtPair(String),
     BtScan,
+    /// Downloads the Xbox Wireless Adapter's software (decision 0063).
+    XboxAdapterDownload,
+    /// Lets controllers pair with the adapter, or stops.
+    XboxAdapterPair,
     RestartService(String),
     /// Look for an update now.
     UpdateCheck,
@@ -699,6 +703,36 @@ impl Settings {
                     .unwrap_or(address.clone());
                 self.bt_request(BtRequest::Pair { address });
                 self.flash(format!("Pairing with {name}…"), 1);
+                Ok(())
+            }
+            RowId::XboxAdapterDownload => {
+                self.request::<_, DevEvent>("devd", DevRequest::XboxAdapterDownload, |r| {
+                    r.err().map(|e| {
+                        log::warn!("devd: {e}");
+                        (
+                            matte_settings::failure("Couldn't download the adapter's software", e),
+                            2,
+                        )
+                    })
+                });
+                Ok(())
+            }
+            RowId::XboxAdapterPair => {
+                let on = !self.xbox_adapter.as_ref().is_some_and(|a| a.pairing);
+                self.request::<_, DevEvent>("devd", DevRequest::XboxAdapterPair { on }, move |r| {
+                    match r {
+                        Ok(DevEvent::XboxAdapter { adapter: Some(a) }) if on && !a.pairing => Some((
+                            "The adapter didn't start pairing. Unplug it and plug it in again."
+                                .into(),
+                            2,
+                        )),
+                        Ok(_) => None,
+                        Err(e) => {
+                            log::warn!("devd: {e}");
+                            Some((matte_settings::failure("Couldn't reach the adapter", e), 2))
+                        }
+                    }
+                });
                 Ok(())
             }
             RowId::BtScan => {

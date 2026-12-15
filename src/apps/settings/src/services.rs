@@ -58,6 +58,7 @@ pub fn start() {
         |e: DevEvent| match e {
             DevEvent::Volumes { volumes } => Some(Update::Volumes(volumes)),
             DevEvent::Batteries { batteries } => Some(Update::Batteries(batteries)),
+            DevEvent::XboxAdapter { adapter } => Some(Update::XboxAdapter(adapter)),
             _ => None,
         },
         || Update::DevLost,
