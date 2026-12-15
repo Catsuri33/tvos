@@ -34,6 +34,7 @@ mod host;
 mod keyboard_view;
 mod live_view;
 mod music;
+mod pads;
 mod player;
 mod preview;
 mod setup;
@@ -147,6 +148,8 @@ pub struct Shell {
     /// Home went down then: released soon, it goes Home; held, quick
     /// settings open (decision 0025).
     home_held_since: Option<Instant>,
+    /// Game controllers, and the app that has them (decision 0065).
+    pads: pads::Pads,
     /// The first setup, shown before Home (decision 0045).
     setup: setup::SetupGate,
     /// The app whose options are open.
@@ -324,6 +327,7 @@ impl Shell {
             m_home_apps: Rc::new(VecModel::default()),
             ok_held_since: None,
             home_held_since: None,
+            pads: Default::default(),
             app_menu: None,
             installs: Default::default(),
             setup: Default::default(),
@@ -1029,7 +1033,17 @@ impl Shell {
     pub fn update(&mut self, u: Update) {
         // The player's position (4/s) and figures (1/s) only change the
         // player screen: no rebuilding the rest.
+        // Controllers' states (up to hundreds a second) and rumble go to
+        // the app or the controller: nothing on screen changes.
         let u = match u {
+            Update::PadStates(states) => return self.pad_states(states),
+            Update::PadRumble {
+                generation,
+                pad,
+                strong,
+                weak,
+                duration_ms,
+            } => return self.pad_rumble(generation, pad, strong, weak, duration_ms),
             Update::Player(ev) => match *ev {
                 PlayerEvent::Position { position_ms } => {
                     self.player.position_ms = position_ms;
@@ -1068,6 +1082,8 @@ impl Shell {
             Update::Bt(b) => self.bt_changed(b),
             Update::Audio(a) => self.audio_changed(a),
             Update::Cec(c) => self.cec = c,
+            Update::Pads(list) => self.pads_changed(list),
+            Update::PadStates(_) | Update::PadRumble { .. } => {}
             Update::InputDevices(list) => {
                 self.input_devices = Some(list);
                 self.system_news();
@@ -1177,7 +1193,7 @@ impl Shell {
                 }
             }
         }
-        if self.hold_check(now) || self.home_hold_check(now) {
+        if self.hold_check(now) || self.home_hold_check(now) || self.pad_guide_check(now) {
             return;
         }
         self.tick_rest(now);
@@ -1222,6 +1238,7 @@ impl Shell {
             self.player.seeking.scrub.map(|s| s.at),
             self.hold_due(),
             self.home_held_since.map(|t| t + HOME_HOLD),
+            self.pads.guide_since.map(|t| t + pads::GUIDE_HOLD),
             self.live_next_tick(),
             self.stats.next_at,
             self.sleep_timer_next(),

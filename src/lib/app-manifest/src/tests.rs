@@ -251,6 +251,8 @@ fn permission_names_are_the_manifests() {
         Permission::SharedMediaWrite,
         Permission::Network,
         Permission::InstallApps,
+        Permission::Gpu,
+        Permission::InputGamepad,
     ] {
         assert_eq!(serde_json::to_value(p).unwrap(), p.name());
     }

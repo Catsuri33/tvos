@@ -16,15 +16,34 @@ type Event (
   #   back, play_pause, ...);
   # text: what the viewer typed in the system keyboard;
   # visible: covered or uncovered by the system (player, keyboard);
-  # resize: the stage's size in pixels changed.
-  kind: (frame, released, action, text, visible, resize),
+  # resize: the stage's size in pixels changed;
+  # pad_added, pad_removed, pad: a game controller connected, left, or
+  #   changed (apps with the input.gamepad permission, while on screen;
+  #   decision 0065). pad_added comes again for each controller when the
+  #   app comes back on screen.
+  kind: (frame, released, action, text, visible, resize, pad_added, pad_removed, pad),
   surface: ?int,
   buffer_index: ?int,
   action: ?string,
   text: ?string,
   visible: ?bool,
   width: ?int,
-  height: ?int
+  height: ?int,
+  # The controller: its number while it stays connected.
+  pad: ?int,
+  # pad_added: its name, player number (1 for the first) and whether it
+  # can rumble.
+  name: ?string,
+  player: ?int,
+  rumble: ?bool,
+  # pad: the buttons held, one bit each: 0 South (A, Cross), 1 East,
+  # 2 West, 3 North, 4 left shoulder, 5 right shoulder, 6 left trigger,
+  # 7 right trigger, 8 Back, 9 Start, 10 left stick, 11 right stick,
+  # 12 up, 13 down, 14 left, 15 right, 16 Guide (W3C standard gamepad).
+  buttons: ?int,
+  # pad: left X, left Y, right X, right Y (-32768 to 32767, right and
+  # down positive), left trigger, right trigger (0 to 32767).
+  axes: ?[]int
 )
 
 # A surface. width x height at most 3840x2160; smaller ones are scaled to
@@ -79,6 +98,12 @@ method RequestText(
 
 # Events: call with "more", once.
 method Events() -> (event: Event)
+
+# Rumble a controller (input.gamepad, while on screen): strong drives the
+# low-frequency motor, weak the high-frequency one, 0 to 65535, for
+# duration_ms, or until the next call if 0. Both at 0 stop it. Ignored for
+# a controller that can't rumble or an app that doesn't have them.
+method Rumble(pad: int, strong: int, weak: int, duration_ms: int) -> ()
 
 error TooLarge (max_width: int, max_height: int)
 error BadFormat (format: string)

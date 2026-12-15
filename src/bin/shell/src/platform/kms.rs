@@ -25,6 +25,11 @@ enum Event {
     Input(InputEvent),
     /// The remotes, keyboards and controllers in use changed.
     Devices(Vec<InputDevice>),
+    /// Game controllers: the reader's control, once; those connected; their
+    /// states (decision 0065).
+    PadControl(std::sync::Arc<matte_input::PadControl>),
+    Pads(Vec<matte_input::PadInfo>),
+    PadStates(Vec<(u64, matte_input::PadState)>),
     Invoke(Box<dyn FnOnce() + Send>),
     Quit,
 }
@@ -360,6 +365,15 @@ impl Platform for Kms {
                     }
                     Event::Devices(list) => {
                         with_shell(|s| s.update(services::Update::InputDevices(list)));
+                    }
+                    Event::PadControl(c) => {
+                        with_shell(|s| s.set_pad_control(c));
+                    }
+                    Event::Pads(list) => {
+                        with_shell(|s| s.update(services::Update::Pads(list)));
+                    }
+                    Event::PadStates(states) => {
+                        with_shell(|s| s.update(services::Update::PadStates(states)));
                     }
                     Event::Invoke(f) => f(),
                     Event::Quit => return Ok(()),
@@ -1034,11 +1048,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .name("input".into())
         .spawn(move || {
             let mut reader = EvdevReader::new("/dev/input", keymap, gamepad);
+            if input_tx.send(Event::PadControl(reader.control())).is_err() {
+                return;
+            }
             loop {
                 let events = reader.next_events();
-                let devices = reader.take_devices_changed().map(Event::Devices);
+                let devices = reader.take_devices_changed();
+                let pads = devices.as_ref().map(|_| Event::Pads(reader.pads()));
+                let states = Some(reader.take_pads())
+                    .filter(|s| !s.is_empty())
+                    .map(Event::PadStates);
                 for ev in devices
+                    .map(Event::Devices)
                     .into_iter()
+                    .chain(pads)
+                    .chain(states)
                     .chain(events.into_iter().map(Event::Input))
                 {
                     if input_tx.send(ev).is_err() {

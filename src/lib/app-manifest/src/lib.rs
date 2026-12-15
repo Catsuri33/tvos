@@ -102,6 +102,11 @@ pub enum Permission {
     InstallApps,
     #[serde(rename = "gpu")]
     Gpu,
+    /// Every button and axis of the game controllers, and rumble, while
+    /// the app is on screen; the controllers stop moving the focus there
+    /// (decision 0065).
+    #[serde(rename = "input.gamepad")]
+    InputGamepad,
 }
 
 impl Permission {
@@ -115,6 +120,7 @@ impl Permission {
             Permission::Network => "network",
             Permission::InstallApps => "apps.install",
             Permission::Gpu => "gpu",
+            Permission::InputGamepad => "input.gamepad",
         }
     }
 

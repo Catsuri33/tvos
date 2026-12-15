@@ -8,8 +8,8 @@ triggers (a button and an axis 0 to 32767), Back, Start, Guide, both stick
 clicks, the D-pad, and both sticks (-32768 to 32767, right and down
 positive). Each controller also gets a player number (1 for the first
 connected, a freed number is given again) and, when its driver can, rumble.
-This is for apps that play games (game streaming, decision to come with the
-`input.gamepad` permission): nothing reaches apps yet.
+This is for apps that play games (game streaming): they get it with the
+`input.gamepad` permission (decision 0065).
 
 **Why.** Navigation turns a controller into five keys: a game needs the
 right stick, the triggers' travel and rumble. Controllers don't agree on

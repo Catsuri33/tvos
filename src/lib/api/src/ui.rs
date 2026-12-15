@@ -10,6 +10,7 @@ pub const ATTACH_DMABUF: &str = "org.matte.ui.v1.AttachDmabuf";
 pub const COMMIT: &str = "org.matte.ui.v1.Commit";
 pub const REQUEST_TEXT: &str = "org.matte.ui.v1.RequestText";
 pub const EVENTS: &str = "org.matte.ui.v1.Events";
+pub const RUMBLE: &str = "org.matte.ui.v1.Rumble";
 
 pub const ERROR_TOO_LARGE: &str = "org.matte.ui.v1.TooLarge";
 pub const ERROR_BAD_FORMAT: &str = "org.matte.ui.v1.BadFormat";
@@ -128,6 +129,9 @@ pub enum EventKind {
     Text,
     Visible,
     Resize,
+    PadAdded,
+    PadRemoved,
+    Pad,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,6 +152,18 @@ pub struct Event {
     pub width: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rumble: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buttons: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axes: Option<Vec<i64>>,
 }
 
 impl Event {
@@ -161,8 +177,24 @@ impl Event {
             visible: None,
             width: None,
             height: None,
+            pad: None,
+            name: None,
+            player: None,
+            rumble: None,
+            buttons: None,
+            axes: None,
         }
     }
+}
+
+/// `Rumble`: see the IDL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rumble {
+    pub pad: i64,
+    pub strong: i64,
+    pub weak: i64,
+    pub duration_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
