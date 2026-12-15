@@ -25,4 +25,6 @@ jobs:
           config.custom_model_max_tokens: ${{ vars.OPENAI_MAX_TOKENS }}
           config.ai_timeout: '600'
           config.fallback_models: '[]'
+          config.reasoning_effort: 'none'
+          config.additional_reasoning_effort_models: '["${{ vars.OPENAI_MODEL }}"]'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
