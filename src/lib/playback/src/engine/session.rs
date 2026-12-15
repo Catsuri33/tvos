@@ -388,6 +388,7 @@ pub(super) fn open_next(
         uri,
         headers,
         live: false,
+        ..
     } = input
     else {
         return Err("only containers follow without a gap".into());
@@ -527,6 +528,10 @@ impl Session {
         // The viewer's look for text subtitles, as set when it opens
         // (decision 0050).
         media.set_subtitle_style(&subtitle_style(matte_settings::Reader::new().get()));
+        let start = input.start();
+        if let Some(stream) = start.audio_stream {
+            media.start_audio(stream);
+        }
         let tracks = media.tracks();
         // Subtitles start off, except forced ones (foreign-language parts)
         // in the language of the sound.
@@ -549,7 +554,12 @@ impl Session {
             })
             .map(|t| t.id);
         // A custom input's own choice wins.
-        let forced = media.default_subtitle().or(forced);
+        let forced = pipeline::start_subtitle(
+            start.subtitle,
+            &tracks,
+            |n| media.external_subtitle(n),
+            media.default_subtitle().or(forced),
+        );
         if forced.is_some() {
             if let Err(e) = media.select_subtitle(forced) {
                 log::warn!("subtitles: {e}");

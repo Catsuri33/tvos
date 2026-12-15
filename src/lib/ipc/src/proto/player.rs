@@ -136,6 +136,9 @@ pub enum PlayerInput {
         /// no end and no seeking back further than what is buffered.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         live: bool,
+        /// The tracks it starts with.
+        #[serde(default, skip_serializing_if = "StartTracks::is_default")]
+        start: StartTracks,
     },
     /// The consumer says where the video, each audio track and each
     /// subtitle track come from, and which is what.
@@ -148,6 +151,7 @@ impl PlayerInput {
             uri: uri.into(),
             headers,
             live: false,
+            start: StartTracks::default(),
         }
     }
 
@@ -157,6 +161,24 @@ impl PlayerInput {
             uri: uri.into(),
             headers,
             live: true,
+            start: StartTracks::default(),
+        }
+    }
+
+    /// The same, starting with these tracks.
+    pub fn starting_with(mut self, tracks: StartTracks) -> Self {
+        match &mut self {
+            Self::Container { start, .. } => *start = tracks,
+            Self::Custom(c) => c.start = tracks,
+        }
+        self
+    }
+
+    /// The tracks it starts with.
+    pub fn start(&self) -> StartTracks {
+        match self {
+            Self::Container { start, .. } => *start,
+            Self::Custom(c) => c.start,
         }
     }
 
@@ -201,6 +223,30 @@ pub struct CustomInput {
     /// The subtitle tracks, which `SetSubtitles` can change while it plays.
     #[serde(default)]
     pub subtitles: Vec<SubtitleSpec>,
+    /// The tracks it starts with.
+    #[serde(default, skip_serializing_if = "StartTracks::is_default")]
+    pub start: StartTracks,
+}
+
+/// Which tracks a title starts with, when the consumer knows better than
+/// the player's own pick. What names no track is ignored.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartTracks {
+    /// The audio stream of the file (its index in the container) to play
+    /// first. For a custom input: of the source playing first, when the
+    /// consumer gave no sound tracks of its own.
+    #[serde(default)]
+    pub audio_stream: Option<u32>,
+    /// The subtitles shown from the start; `External` is a place in
+    /// `CustomInput::subtitles`.
+    #[serde(default)]
+    pub subtitle: crate::app::SubtitleChoice,
+}
+
+impl StartTracks {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 fn is_false(value: &bool) -> bool {

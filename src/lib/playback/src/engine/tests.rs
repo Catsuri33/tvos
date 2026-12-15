@@ -1267,6 +1267,7 @@ fn a_custom_input_plays_and_changes_its_subtitles_without_a_seek() {
         }),
         audio: vec![aud(a1, "eng"), aud(a2, "fra")],
         subtitles: vec![sub(srt("en.srt"), "eng", vec![0])],
+        start: Default::default(),
     };
     let events = Arc::new(std::sync::Mutex::new(Vec::<matte_ipc::PlayerEvent>::new()));
     let log = events.clone();

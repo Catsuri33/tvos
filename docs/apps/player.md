@@ -166,6 +166,28 @@ so the viewer can always go back and watch. Sandboxed apps give the same in
 older than them answers `InvalidParameter`, and the app plays what it can
 without them.
 
+## Starting with a track
+
+A server often knows which sound and subtitles the viewer wants. `audio_stream`
+and `subtitle_stream` pick them, so the title starts with them
+([decision 0062](../decisions/0062-starting-tracks.md)):
+
+```rust
+app.play(PlayRequest {
+    url,
+    title,
+    // Streams are numbered as they are in the container (Jellyfin's `MediaStream.Index`).
+    audio_stream: Some(2),
+    subtitle_stream: SubtitleChoice::Stream(4), // or Off, External(i), Auto
+    ..Default::default()
+});
+```
+
+`Auto` (the default) and None leave it to the player. A number that is not
+an audio (or subtitle) stream of the file is ignored, not an error, and
+`audio_stream` is ignored when `audio` is given. `External(i)` is the `i`th of
+`subtitles`.
+
 ## Resuming
 
 Keep `position_ms` per title in the app's local storage ([storing data](storage.md)) and give it back as

@@ -83,6 +83,48 @@ mod tests {
     }
 
     #[test]
+    fn a_play_request_chooses_its_tracks_and_old_ones_still_read() {
+        // A request from before the fields: nothing chosen.
+        let old = r#"{"type":"play","url":"file:///a.mkv","title":"A"}"#;
+        let AppRequest::Play(p) = serde_json::from_str(old).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            (p.audio_stream, p.subtitle_stream),
+            (None, SubtitleChoice::Auto)
+        );
+        // Nothing chosen travels as before.
+        let line = serde_json::to_string(&AppRequest::Play(p)).unwrap();
+        assert!(
+            !line.contains("audio_stream") && !line.contains("subtitle_stream"),
+            "{line}"
+        );
+        for choice in [
+            SubtitleChoice::Off,
+            SubtitleChoice::Stream(4),
+            SubtitleChoice::External(1),
+        ] {
+            let r = AppRequest::Play(PlayRequest {
+                url: "file:///a.mkv".into(),
+                audio_stream: Some(2),
+                subtitle_stream: choice,
+                ..Default::default()
+            });
+            let line = serde_json::to_string(&r).unwrap();
+            assert!(line.contains(r#""audio_stream":2"#), "{line}");
+            assert_eq!(serde_json::from_str::<AppRequest>(&line).unwrap(), r);
+        }
+        assert_eq!(
+            serde_json::to_string(&SubtitleChoice::Stream(4)).unwrap(),
+            r#"{"stream":4}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&SubtitleChoice::Off).unwrap(),
+            r#""off""#
+        );
+    }
+
+    #[test]
     fn every_kind_of_message_round_trips() {
         // Variants holding another tagged enum or a struct: their fields
         // must not clash with the outer tag.

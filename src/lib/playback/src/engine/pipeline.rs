@@ -19,6 +19,7 @@
 
 use super::*;
 use matte_av::{Info, OpenOptions, SubtitleOptions, Track as AvTrack};
+use matte_ipc::app::SubtitleChoice;
 
 /// Raw video can only seek by starting over from its first frame. A target
 /// at most this far behind where it was read to (a track switch: the
@@ -177,6 +178,37 @@ fn same_subtitle(a: &SubtitleSpec, b: &SubtitleSpec) -> bool {
     )
 }
 
+/// The id of the audio stream `stream` of the file among `tracks`: a stream
+/// of the source itself, not a subtitle nor a file added to it.
+fn audio_stream_in(tracks: &[AvTrack], stream: u32) -> Option<usize> {
+    tracks
+        .iter()
+        .find(|t| t.audio && !t.external && t.id == stream as usize)
+        .map(|t| t.id)
+}
+
+/// The subtitle track (an id of `tracks`) a title starts with, given what
+/// the consumer asked and `auto`, the player's own pick (which is also what
+/// a choice naming no track falls back to). `external` maps the place of a
+/// subtitle of the consumer's to its id.
+pub(super) fn start_subtitle(
+    choice: SubtitleChoice,
+    tracks: &[AvTrack],
+    external: impl Fn(usize) -> Option<usize>,
+    auto: Option<usize>,
+) -> Option<usize> {
+    match choice {
+        SubtitleChoice::Auto => auto,
+        SubtitleChoice::Off => None,
+        SubtitleChoice::Stream(n) => tracks
+            .iter()
+            .find(|t| !t.audio && !t.external && t.id == n as usize)
+            .map(|t| t.id)
+            .or(auto),
+        SubtitleChoice::External(n) => external(n).or(auto),
+    }
+}
+
 impl Pipeline {
     pub(super) fn container(media: Media) -> Self {
         let i = media.info();
@@ -318,6 +350,32 @@ impl Pipeline {
         c.subs
             .iter()
             .filter(|e| e.spec.default && self.fits(&e.spec))
+            .find_map(|e| e.id())
+    }
+
+    /// Play the file's audio stream `stream` (its index in the container)
+    /// first, when the source playing sound has one: else nothing changes.
+    /// Before the first decoded sample, so no seek is needed.
+    pub(super) fn start_audio(&mut self, stream: u32) {
+        let Some(a) = self.audio else { return };
+        let media = &mut self.parts[a].media;
+        let Some(id) = audio_stream_in(&media.tracks(), stream) else {
+            log::warn!("tracks: no audio stream {stream}; the player's own pick plays");
+            return;
+        };
+        if let Err(e) = media.select_audio(id) {
+            log::warn!("tracks: audio stream {stream}: {e}");
+        }
+    }
+
+    /// The id of the consumer's subtitle number `n` (`CustomInput::subtitles`)
+    /// when it is read and fits the audio in use.
+    pub(super) fn external_subtitle(&self, n: usize) -> Option<usize> {
+        let c = self.custom.as_ref()?;
+        let spec = c.input.subtitles.get(n)?;
+        c.subs
+            .iter()
+            .filter(|e| same_subtitle(spec, &e.spec) && self.fits(&e.spec))
             .find_map(|e| e.id())
     }
 
@@ -1045,6 +1103,7 @@ mod tests {
                 audio(a2.into(), "fra", false),
             ],
             subtitles: subs,
+            start: Default::default(),
         }
     }
 
@@ -1613,5 +1672,57 @@ mod tests {
         .unwrap();
         let _ = std::fs::remove_file(&big);
         assert!(p.tracks().iter().all(|t| t.audio), "too big: not read");
+    }
+
+    fn av(id: usize, audio: bool, external: bool) -> AvTrack {
+        AvTrack {
+            id,
+            audio,
+            codec: String::new(),
+            language: None,
+            title: None,
+            channels: None,
+            default: false,
+            forced: false,
+            hearing_impaired: false,
+            bitmap: false,
+            external,
+        }
+    }
+
+    #[test]
+    fn an_audio_stream_is_found_by_its_place_in_the_file() {
+        // A file: video 0, audio 1 and 2, subtitle 3, a subtitle file 10000.
+        let tracks = [
+            av(1, true, false),
+            av(2, true, false),
+            av(3, false, false),
+            av(10000, false, true),
+        ];
+        assert_eq!(audio_stream_in(&tracks, 2), Some(2));
+        // Not an audio stream, not there, or not a stream of the file.
+        assert_eq!(audio_stream_in(&tracks, 3), None);
+        assert_eq!(audio_stream_in(&tracks, 0), None);
+        assert_eq!(audio_stream_in(&tracks, 10000), None);
+    }
+
+    #[test]
+    fn the_subtitles_a_title_starts_with_follow_the_choice() {
+        let tracks = [av(1, true, false), av(3, false, false), av(4, false, false)];
+        let ext = |n: usize| (n == 0).then_some(10000);
+        let pick = |c| start_subtitle(c, &tracks, ext, Some(3));
+        assert_eq!(pick(SubtitleChoice::Auto), Some(3));
+        assert_eq!(pick(SubtitleChoice::Off), None);
+        assert_eq!(pick(SubtitleChoice::Stream(4)), Some(4));
+        assert_eq!(pick(SubtitleChoice::External(0)), Some(10000));
+        // Naming no subtitle track: the player's own pick, not an error
+        // (1 is audio).
+        assert_eq!(pick(SubtitleChoice::Stream(9)), Some(3));
+        assert_eq!(pick(SubtitleChoice::Stream(1)), Some(3));
+        assert_eq!(pick(SubtitleChoice::External(5)), Some(3));
+        assert_eq!(
+            start_subtitle(SubtitleChoice::Stream(9), &tracks, ext, None),
+            None
+        );
     }
 }

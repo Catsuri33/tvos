@@ -48,7 +48,7 @@ pub use matte_ipc::app::{
     ContentItem, DisplayInfo, FeaturedDetails, InputDeviceInfo, LiveChannel, LiveStream,
     MusicEvent, MusicItem, MusicRequest, PlayAbout, PlayAudio, PlayRequest, PlaySubtitle,
     PlaybackProgress, PlaybackResult, PowerAction, Preferences, Programme, Rect, SkipRange,
-    SystemEvent, SystemRequest, TextLayout, Tone, TrickplayImage, WireMode,
+    SubtitleChoice, SystemEvent, SystemRequest, TextLayout, Tone, TrickplayImage, WireMode,
 };
 pub use matte_ipc::Action;
 pub use matte_storage::{CacheStorage, LocalStorage};

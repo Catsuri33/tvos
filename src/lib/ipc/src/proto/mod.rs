@@ -57,6 +57,24 @@ mod tests {
             serde_json::from_str::<PlayerCommand>(&json).unwrap(),
             PlayerCommand::Open { start_ms: 0, .. }
         ));
+        // The tracks to start with are only there when chosen, and an Open
+        // from before them reads as nothing chosen.
+        let chosen = PlayerInput::container("/a.mkv", vec![]).starting_with(StartTracks {
+            audio_stream: Some(2),
+            subtitle: crate::app::SubtitleChoice::Stream(3),
+        });
+        let json = serde_json::to_string(&chosen).unwrap();
+        assert!(
+            json.contains(r#""start":{"audio_stream":2,"subtitle":{"stream":3}}"#),
+            "{json}"
+        );
+        let back: PlayerInput = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, chosen);
+        assert_eq!(back.start().audio_stream, Some(2));
+        let old: PlayerInput =
+            serde_json::from_str(r#"{"kind":"container","uri":"/a.mkv"}"#).unwrap();
+        assert!(old.start().is_default());
+        assert!(!serde_json::to_string(&old).unwrap().contains("start"));
         // The title's id goes there and comes back with its events.
         let json = serde_json::to_string(&PlayerCommand::Open {
             input: PlayerInput::container("/a.mkv", vec![]),

@@ -436,6 +436,8 @@ pub fn play_request(p: player::Play, pics: &mut Pictures) -> Result<PlayRequest,
         audio,
         subtitles,
         skip,
+        audio_stream: None,
+        subtitle_stream: Default::default(),
     })
 }
 

@@ -798,7 +798,12 @@ impl Shell {
         let url = player_url(&p.url);
         let mut skip = p.skip;
         skip.sort_by_key(|r| r.start_ms);
-        let input = play_input(url, p.headers, p.audio, p.subtitles);
+        // The file's own sound is only there when the app gave none (0062).
+        let start = StartTracks {
+            audio_stream: p.audio_stream.filter(|_| p.audio.is_empty()),
+            subtitle: p.subtitle_stream,
+        };
+        let input = play_input(url, p.headers, p.audio, p.subtitles).starting_with(start);
         if !self.start_playback_input(
             input,
             p.start_ms,
@@ -1109,6 +1114,7 @@ pub(super) fn play_input(
                 audio: vec![],
             })
             .collect(),
+        start: StartTracks::default(),
     })
 }
 

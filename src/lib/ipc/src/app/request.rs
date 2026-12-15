@@ -297,6 +297,43 @@ pub struct PlayRequest {
     /// (decision 0052), in any order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skip: Vec<SkipRange>,
+    /// The file's own stream to play as sound first: its index in the
+    /// container, as FFmpeg numbers the streams (Jellyfin's
+    /// `MediaStream.Index`). None: the player's own pick. Ignored when
+    /// `audio` is not empty, or when the index isn't an audio stream of the
+    /// file (decision 0062).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_stream: Option<u32>,
+    /// The subtitles shown from the start. `Auto`: the player's own pick
+    /// (and `subtitles[].default`).
+    #[serde(default, skip_serializing_if = "SubtitleChoice::is_auto")]
+    pub subtitle_stream: SubtitleChoice,
+}
+
+/// Which subtitles a title starts with (`PlayRequest::subtitle_stream`).
+/// An index that names no subtitle track falls back to `Auto`: never an
+/// error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SubtitleChoice {
+    /// The player's own pick: a subtitle marked `default` in
+    /// `PlayRequest::subtitles`, else forced ones in the sound's language,
+    /// else none.
+    #[default]
+    Auto,
+    /// None shown, even a default or forced one.
+    Off,
+    /// A subtitle stream of the file, by its index in the container (as
+    /// `PlayRequest::audio_stream`).
+    Stream(u32),
+    /// One of `PlayRequest::subtitles`, by its place in that list.
+    External(usize),
+}
+
+impl SubtitleChoice {
+    pub fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
 }
 
 /// A sound track at a URL of its own (`PlayRequest::audio`).
