@@ -201,7 +201,9 @@ fn virtual_block(name: &str, path: &Path) -> bool {
         || name.starts_with("ram")
         || name.starts_with("zram")
         || name.starts_with("dm-")
-        || name.starts_with("md")
+        || (name.starts_with("md")
+            && name.len() > 2
+            && name[2..].bytes().all(|byte| byte.is_ascii_digit()))
         || path.components().any(|c| c.as_os_str() == "virtual")
 }
 
@@ -333,8 +335,10 @@ fn overview<'a>(
     external: bool,
 ) -> StorageOverviewData {
     let mut bytes = [0u64; 4];
+    let mut usage_incomplete = false;
     for partition in partitions {
         let Some((used, available)) = partition.used_bytes.zip(partition.free_bytes) else {
+            usage_incomplete = true;
             continue;
         };
         let category = match (external, partition.mountpoint.as_deref()) {
@@ -344,6 +348,15 @@ fn overview<'a>(
         };
         bytes[category] = bytes[category].saturating_add(used);
         bytes[3] = bytes[3].saturating_add(available);
+    }
+
+    // A partial bar would imply that unmounted partitions have no capacity.
+    // Keep the overview unavailable until every partition can be measured.
+    if usage_incomplete {
+        return StorageOverviewData {
+            title: title.into(),
+            segments: Rc::new(VecModel::from(Vec::new())).into(),
+        };
     }
 
     let total = bytes
