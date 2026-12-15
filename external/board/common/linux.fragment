@@ -79,13 +79,25 @@ CONFIG_HIDRAW=y
 CONFIG_HID_LOGITECH_DJ=y
 CONFIG_HID_LOGITECH_HIDPP=y
 CONFIG_HID_MICROSOFT=y
-# Controllers: Xbox 360/One/Series and XInput pads (8BitDo, ...), PS3/PS4
-# (sony), PS5 (playstation), Switch Pro (nintendo). Others are generic HID.
+# Controllers: Xbox 360/One/Series and XInput pads (8BitDo, ...) on a
+# cable or the Xbox 360 receiver (xpad), Xbox One S/Series over Bluetooth
+# (microsoft, above), PS3/PS4 (sony), PS5 (playstation), Switch Pro and
+# Joy-Con (nintendo), Steam Controller and Steam Deck (steam). Others are
+# generic HID. Each with its rumble (force feedback), for the games an app
+# streams; xpad also lights its player LED.
 CONFIG_INPUT_JOYSTICK=y
+CONFIG_INPUT_FF_MEMLESS=y
 CONFIG_JOYSTICK_XPAD=y
+CONFIG_JOYSTICK_XPAD_FF=y
+CONFIG_JOYSTICK_XPAD_LEDS=y
 CONFIG_HID_SONY=y
+CONFIG_SONY_FF=y
 CONFIG_HID_PLAYSTATION=y
+CONFIG_PLAYSTATION_FF=y
 CONFIG_HID_NINTENDO=y
+CONFIG_NINTENDO_FF=y
+CONFIG_HID_STEAM=y
+CONFIG_STEAM_FF=y
 # ...which need LEDs (player lights) and battery reporting.
 CONFIG_NEW_LEDS=y
 CONFIG_LEDS_CLASS=y
