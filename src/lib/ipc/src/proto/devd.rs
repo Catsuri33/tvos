@@ -13,6 +13,15 @@ pub enum DevRequest {
     Eject {
         id: String,
     },
+    /// Download the Xbox Wireless Adapter's firmware from Microsoft and
+    /// load it (decision 0063). Answered with `XboxAdapter`; the download's
+    /// progress and outcome come as more of them.
+    XboxAdapterDownload,
+    /// Let controllers pair with the adapter (for a minute), or stop.
+    /// Answered with `XboxAdapter`.
+    XboxAdapterPair {
+        on: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,6 +56,42 @@ pub enum DevEvent {
     Batteries {
         batteries: Vec<Battery>,
     },
+    /// The Xbox Wireless Adapter plugged in, if one is (decision 0063).
+    /// Sent on subscribe and after any change.
+    XboxAdapter {
+        adapter: Option<XboxAdapter>,
+    },
+}
+
+/// The Xbox Wireless Adapter (USB dongle) plugged in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct XboxAdapter {
+    pub name: String,
+    /// Its USB product id ("02fe").
+    pub product: String,
+    pub firmware: AdapterFirmware,
+    /// Controllers may pair with it now.
+    pub pairing: bool,
+    /// Controllers connected through it.
+    pub controllers: u32,
+    /// Microsoft's terms the firmware comes under, for the viewer to read
+    /// before downloading it.
+    pub terms: String,
+}
+
+/// Where the adapter's firmware is: it isn't in the image, it is
+/// downloaded when the viewer asks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum AdapterFirmware {
+    /// Not on the box: the adapter does nothing until it is downloaded.
+    Missing,
+    /// Being downloaded: `bytes` so far.
+    Downloading { bytes: u64 },
+    /// The last download failed: `message` says why, for the viewer.
+    Failed { message: String },
+    /// On the box and given to the adapter.
+    Ready,
 }
 
 /// The battery of a device: a controller, a keyboard, a mouse, a headset.
