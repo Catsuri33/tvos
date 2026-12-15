@@ -464,13 +464,21 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
                 advance(16);
             }
             advance(400);
-        } else if step == "app-music-demo" {
-            // Music an app plays itself, with its cover (decision 0062).
+        } else if let Some(look) = step.strip_prefix("app-music-demo") {
+            // Music an app plays itself, with its cover (decision 0062);
+            // ":side", as Encore asks for it (decision 0064).
+            let look = match look {
+                ":side" => matte_ipc::app::MusicLook {
+                    layout: matte_ipc::app::MusicLayout::Side,
+                    tint: Some([0x1D, 0xB9, 0x54]),
+                },
+                _ => Default::default(),
+            };
             let cover = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../assets/demo/poster.jpg")
                 .to_string_lossy()
                 .into_owned();
-            with_shell(|s| s.now_playing_demo(Some(cover)));
+            with_shell(|s| s.now_playing_demo(Some(cover), look));
             let until = std::time::Instant::now() + Duration::from_secs(20);
             while !with_shell(|s| s.music_art_ready()).unwrap_or(true)
                 && std::time::Instant::now() < until

@@ -172,6 +172,10 @@ export component AppWindow inherits Window {
     in property <bool> player-liked;
     in property <string> player-from;
     in property <string> player-note;
+    // How the app whose music plays wants its screen (decision 0064).
+    in property <bool> player-side;
+    in property <bool> player-has-tint;
+    in property <color> player-tint;
     // The music that plays, in quick settings.
     in property <bool> quick-music;
     in property <string> quick-music-title;
@@ -400,6 +404,9 @@ export component AppWindow inherits Window {
                 liked: root.player-liked;
                 from: root.player-from;
                 note: root.player-note;
+                side: root.player-side;
+                has-tint: root.player-has-tint;
+                tint: root.player-tint;
             }
         }
 

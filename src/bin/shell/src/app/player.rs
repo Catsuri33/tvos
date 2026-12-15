@@ -1338,6 +1338,11 @@ impl Shell {
         ui.set_player_liked(np.as_ref().is_some_and(|n| n.liked == Some(true)));
         ui.set_player_from(np.as_ref().map_or("", |n| n.from).into());
         ui.set_player_note(np.as_ref().map_or("", |n| n.note).into());
+        let look = np.as_ref().map(|n| n.look).unwrap_or_default();
+        ui.set_player_side(look.layout == matte_ipc::app::MusicLayout::Side);
+        ui.set_player_has_tint(look.tint.is_some());
+        let [r, g, b] = look.tint.unwrap_or_default();
+        ui.set_player_tint(slint::Color::from_rgb_u8(r, g, b));
         ui.set_player_repeat(np.is_some_and(|n| n.repeat != Repeat::Off));
         update_model(&m.buttons, buttons.iter().map(|b| kind(*b)).collect());
         let focus = self

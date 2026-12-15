@@ -416,3 +416,26 @@ fn an_apps_own_music_has_the_same_screens() {
     assert_eq!(pixel(&p, 1330, 300), FOCUS, "the music's card focused");
     assert!(!near(pixel(&p, 1700, 215), SURFACE_2), "the cover behind");
 }
+
+#[test]
+fn an_app_picks_its_music_screens_layout_and_tint() {
+    // Side: the cover at the left, where the centred one isn't.
+    let p = render("music-app-side", "boot app-music-demo:side");
+    let backdrop = pixel(&p, 40, 400);
+    assert!(
+        !near(pixel(&p, 300, 400), backdrop),
+        "the cover at the left"
+    );
+    // The E badge went up with the title, at the cover's right.
+    assert!(
+        near(pixel(&p, 97, 800), pixel(&p, 60, 800)),
+        "no badge below"
+    );
+    // The heart's dot in the app's tint.
+    const TINT: [u8; 3] = [0x1D, 0xB9, 0x54];
+    assert!(
+        near(pixel(&p, 1560, 924), TINT),
+        "{:?}",
+        pixel(&p, 1560, 924)
+    );
+}

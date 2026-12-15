@@ -556,8 +556,18 @@ export component PlayerScreen {
     in property <bool> liked;
     in property <string> from;
     in property <string> note;
+    // How the app whose music plays wants its screen (decision 0064): the
+    // cover at the left and what plays large at its right (side), and a
+    // tint for the backdrop and what is on.
+    in property <bool> side;
+    in property <bool> has-tint;
+    in property <color> tint;
     width: 1920px;
     height: 1080px;
+
+    // The lyrics take the cover's place, and what plays goes back down.
+    property <bool> side-on: root.music && root.side && !root.lyrics-on;
+    property <color> accent: root.music && root.has-tint ? root.tint : Theme.accent;
 
     property <int> kind: root.button-focus >= 0 ? root.buttons[root.button-focus] : -1;
     property <length> buttons-w: root.buttons.length * Layout.button-step - (Layout.button-step - Layout.button);
@@ -568,11 +578,18 @@ export component PlayerScreen {
     // The picture takes the place of the title and the buttons.
     property <bool> picture: root.scrubbing && root.has-trick && root.button-focus < 0;
 
+    if root.music && root.has-tint: Rectangle {
+        background: @linear-gradient(180deg, root.tint.darker(0.4) 0%, Theme.ground 100%);
+    }
     if root.music && root.has-cover: Image {
         width: root.width;
         height: root.height;
         source: root.backdrop;
         image-fit: fill;
+    }
+    // The tint washed over the cover's backdrop, strongest at the top.
+    if root.music && root.has-tint && root.has-cover: Rectangle {
+        background: @linear-gradient(180deg, root.tint.with-alpha(0.4) 0%, root.tint.with-alpha(0) 75%);
     }
     if root.music && root.lyrics-on: Lyrics {
         x: Theme.margin-x - 24px;
@@ -583,10 +600,10 @@ export component PlayerScreen {
         scroll: root.lyrics-scroll;
     }
     if root.music && !root.lyrics-on: Rectangle {
-        x: (root.width - self.width) / 2;
-        y: 140px;
-        width: 560px;
-        height: 560px;
+        x: root.side-on ? Theme.margin-x : (root.width - self.width) / 2;
+        y: root.side-on ? 110px : 140px;
+        width: root.side-on ? 620px : 560px;
+        height: self.width;
         border-radius: Theme.radius-panel;
         background: Theme.surface-2;
         drop-shadow-offset-y: 16px;
@@ -607,6 +624,59 @@ export component PlayerScreen {
                 height: parent.height;
                 source: root.cover;
             }
+        }
+    }
+
+    // Side: what plays, large at the cover's right, its foot on the cover's.
+    if root.side-on: VerticalLayout {
+        x: Theme.margin-x + 620px + 80px;
+        y: 110px;
+        width: Layout.right - self.x;
+        height: 620px;
+        alignment: end;
+        spacing: 14px;
+        if root.from != "": Text {
+            text: "PLAYING FROM " + root.from.to-uppercase();
+            overflow: elide;
+            color: Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+        }
+        Text {
+            text: root.title;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 2 * self.font-size * 1.15;
+            color: Theme.text;
+            font-family: Theme.display-font;
+            font-size: root.title.character-count > 26 ? 56px : 76px;
+            font-weight: 700;
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+            for b in root.badges: Badge {
+                y: (parent.height - self.height) / 2;
+                text: b;
+            }
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                vertical-alignment: center;
+                overflow: elide;
+                color: Theme.text;
+                font-family: Theme.ui-font;
+                font-size: 34px;
+                font-weight: 500;
+            }
+        }
+        if root.note != "": Text {
+            text: root.note;
+            overflow: elide;
+            color: Theme.warning;
+            font-family: Theme.ui-font;
+            font-size: 26px;
         }
     }
 
@@ -746,8 +816,8 @@ export component PlayerScreen {
             font-size: 24px;
         }
 
-        // Badges, then the title and what it is.
-        HorizontalLayout {
+        // Badges, then the title and what it is (side: at the cover's right).
+        if !root.side-on: HorizontalLayout {
             opacity: root.picture ? 0 : 1;
             animate opacity { duration: Theme.panel-out; easing: Theme.ease; }
             x: Theme.margin-x;
@@ -786,7 +856,7 @@ export component PlayerScreen {
                 source: root.thumb;
             }
         }
-        if root.music: VerticalLayout {
+        if root.music && !root.side-on: VerticalLayout {
             x: Theme.margin-x + (root.lyrics-on && root.has-cover ? 108px : 0px);
             y: 824px;
             width: Layout.right - root.buttons-w - 48px - self.x;
@@ -846,7 +916,7 @@ export component PlayerScreen {
             width: 8px;
             height: 8px;
             border-radius: 4px;
-            background: Theme.accent;
+            background: root.accent;
             visible: (k == 8 && root.shuffle) || (k == 12 && root.lyrics-on) || (k == 13 && root.liked) || ((k == 9 || k == 10) && root.repeat);
         }
         for k[i] in root.buttons: IconButton {
@@ -858,7 +928,7 @@ export component PlayerScreen {
             icon: Buttons.icons[k];
             background: transparent;
             // Shuffle, Repeat and Lyrics, while they are on.
-            color: (k == 8 && root.shuffle) || (k == 12 && root.lyrics-on) || (k == 13 && root.liked) || ((k == 9 || k == 10) && root.repeat) ? Theme.accent : Theme.text;
+            color: (k == 8 && root.shuffle) || (k == 12 && root.lyrics-on) || (k == 13 && root.liked) || ((k == 9 || k == 10) && root.repeat) ? root.accent : Theme.text;
             focused: root.button-focus == i;
         }
 

@@ -11,8 +11,8 @@
 
 use super::*;
 use matte_ipc::app::{
-    MusicCall, MusicChange, MusicEvent, MusicItem, MusicRepeat, MusicRequest, NowPlayingCommand,
-    PlayAbout, MAX_MUSIC_ITEMS,
+    MusicCall, MusicChange, MusicEvent, MusicItem, MusicLook, MusicRepeat, MusicRequest,
+    NowPlayingCommand, PlayAbout, MAX_MUSIC_ITEMS,
 };
 
 /// Previous goes back to the start of the piece once it played this long.
@@ -380,6 +380,8 @@ pub(super) struct QueueSession {
     owner: String,
     /// What it is played from, above the title.
     pub(super) from: String,
+    /// How its screen looks, as its app asked.
+    look: MusicLook,
     /// The piece `NearEnd` was told for.
     near_end: Option<usize>,
     pub(super) queue: Queue,
@@ -413,6 +415,8 @@ pub(super) struct NowPlayingView<'a> {
     pub(super) note: &'a str,
     /// It is loading.
     pub(super) buffering: bool,
+    /// How its screen looks, as its app asked (decision 0064).
+    pub(super) look: MusicLook,
     /// The piece on: its heart (none: no heart), and whether it is
     /// explicit.
     pub(super) liked: Option<bool>,
@@ -535,6 +539,7 @@ impl MusicView {
                     from: &s.from,
                     note: "",
                     buffering: false,
+                    look: s.look,
                     liked: on.and_then(|i| i.liked),
                     explicit: on.is_some_and(|i| i.explicit),
                     queue: s.queue.in_order().collect(),
@@ -556,6 +561,7 @@ impl MusicView {
                     from: &a.state.from,
                     note: &a.state.note,
                     buffering: a.state.buffering,
+                    look: a.state.look,
                     liked: a.state.item.liked,
                     explicit: a.state.item.explicit,
                     queue: a.in_order(),
@@ -624,6 +630,7 @@ impl Shell {
         self.music.session = Some(MusicSource::Queue(QueueSession {
             owner,
             from: req.from,
+            look: req.look,
             near_end: None,
             queue,
             failures: 0,
@@ -1022,6 +1029,7 @@ impl Shell {
         self.music.session = Some(MusicSource::Queue(QueueSession {
             owner: String::new(),
             from: String::new(),
+            look: MusicLook::default(),
             near_end: None,
             queue: Queue::new(items, 2),
             failures: 0,

@@ -297,7 +297,7 @@ impl Shell {
 
     /// An app's own music playing, its screen up (headless renders): the
     /// second piece of a playlist, with `cover`.
-    pub fn now_playing_demo(&mut self, cover: Option<String>) {
+    pub fn now_playing_demo(&mut self, cover: Option<String>, look: matte_ipc::app::MusicLook) {
         let piece = |title: &str, artist: &str, secs: u64| MusicItem {
             tags: MusicTags {
                 title: title.into(),
@@ -336,6 +336,7 @@ impl Shell {
             },
             from: "Road Trip".into(),
             note: "Your key expires in 3 days".into(),
+            look,
             ..Default::default()
         };
         self.now_playing_set(0, state);
