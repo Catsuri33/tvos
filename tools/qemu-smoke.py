@@ -787,6 +787,15 @@ try:
     check(wait_for("battery fixture done", 15, at), "the keyboard left")
     log = serial_text()[at:]
     check(log.count("battery warning: ") == 2 and "battery low (18%)" in log, "low and almost empty were each said once")
+    # Controllers in full (decision 0064): a DualSense hid-playstation
+    # drives, and a cheap pad hid-generic reads, each laid out by SDL's
+    # database.
+    at = mark()
+    qemu.stdin.write(b"/run/input-fixture dualsense 1 && /run/input-fixture usbpad 1 && echo 'pad fixture' 'done'\n")
+    qemu.stdin.flush()
+    check(wait_for("layout from SDL's database (driver playstation)", 15, at), "a DualSense is read whole, laid out by SDL's database")
+    check(wait_for("layout from SDL's database (driver hid-generic)", 15, at), "so is a generic USB pad")
+    check(wait_for("pad fixture done", 15, at), "both controllers sent their controls and left")
     at = mark()
     qemu.stdin.write(b"grep 'keyboard_layout' /data/settings.toml\n")
     qemu.stdin.flush()

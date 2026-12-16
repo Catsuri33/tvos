@@ -469,9 +469,26 @@ fn ui_matches_its_idl() {
         visible: Some(true),
         width: Some(1),
         height: Some(1),
+        pad: Some(1),
+        name: Some("n".into()),
+        player: Some(1),
+        rumble: Some(true),
+        buttons: Some(1),
+        axes: Some(vec![0; 6]),
     };
     assert_eq!(keys(&ev), set(i.type_fields("Event").unwrap()));
     check_method(&i, EVENTS, &Empty {}, &EventReply { event: ev });
+    check_method(
+        &i,
+        RUMBLE,
+        &Rumble {
+            pad: 1,
+            strong: 0,
+            weak: 0,
+            duration_ms: 0,
+        },
+        &Empty {},
+    );
     for e in [
         ERROR_TOO_LARGE,
         ERROR_BAD_FORMAT,
@@ -508,7 +525,7 @@ fn ui_matches_its_idl() {
         },
         &Empty {},
     );
-    assert_eq!(i.methods.len(), 7);
+    assert_eq!(i.methods.len(), 8);
 }
 
 #[test]

@@ -982,6 +982,7 @@ impl Shell {
     /// Tell apps what changed for them: whether they are seen, the
     /// preferences, the size to draw at. Called on every sync.
     pub(super) fn sync_apps(&mut self) {
+        self.sync_pads();
         let seen = self
             .apps
             .running

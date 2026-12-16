@@ -143,6 +143,9 @@ impl Shell {
     /// submits text typed on a real keyboard, but after the arrows have moved
     /// across the on-screen keys it is OK and presses the focused key.
     pub fn input(&mut self, ev: matte_input::InputEvent) {
+        if self.pad_input(&ev) {
+            return;
+        }
         let typing = self.nav.screen == Screen::Keyboard
             && self.nav.dialog.is_none()
             && !self.nav.quick_open

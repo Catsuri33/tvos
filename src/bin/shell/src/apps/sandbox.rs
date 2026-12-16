@@ -261,6 +261,31 @@ impl Link {
                     .and_then(|v| v.as_str().map(str::to_string));
                 send_on(&mut s.ui, &ui_event(ev))
             }
+            AppEvent::PadAdded {
+                pad,
+                name,
+                player,
+                rumble,
+            } => {
+                let mut ev = ui::Event::new(ui::EventKind::PadAdded);
+                ev.pad = Some(*pad as i64);
+                ev.name = Some(name.clone());
+                ev.player = Some(i64::from(*player));
+                ev.rumble = Some(*rumble);
+                send_on(&mut s.ui, &ui_event(ev))
+            }
+            AppEvent::PadRemoved { pad } => {
+                let mut ev = ui::Event::new(ui::EventKind::PadRemoved);
+                ev.pad = Some(*pad as i64);
+                send_on(&mut s.ui, &ui_event(ev))
+            }
+            AppEvent::Pad { pad, buttons, axes } => {
+                let mut ev = ui::Event::new(ui::EventKind::Pad);
+                ev.pad = Some(*pad as i64);
+                ev.buttons = Some(i64::from(*buttons));
+                ev.axes = Some(axes.iter().map(|&a| i64::from(a)).collect());
+                send_on(&mut s.ui, &ui_event(ev))
+            }
             AppEvent::Visible { visible } => {
                 let mut ev = ui::Event::new(ui::EventKind::Visible);
                 ev.visible = Some(*visible);
@@ -1153,6 +1178,28 @@ fn serve_ui(s: UnixStream, link: &Arc<Link>, generation: u64, size: (u32, u32, f
                 }
             }
         }
+        // The shell drops it unless this run has the controllers.
+        if req.method == ui::RUMBLE {
+            match req.params::<ui::Rumble>() {
+                Ok(p) => {
+                    let level = |v: i64| v.clamp(0, i64::from(u16::MAX)) as u16;
+                    sink(Update::PadRumble {
+                        generation,
+                        pad: p.pad.max(0) as u64,
+                        strong: level(p.strong),
+                        weak: level(p.weak),
+                        duration_ms: p.duration_ms.clamp(0, i64::from(u16::MAX)) as u32,
+                    });
+                    if rpc::reply(&mut c, &matte_api::Empty {}, false, &[]).is_err() {
+                        return;
+                    }
+                }
+                Err(f) => {
+                    let _ = rpc::reply_error(&mut c, &f);
+                }
+            }
+            continue;
+        }
         if req.method == ui::GET_RENDER_NODE {
             let reply = ui::RenderNodeReply {
                 path: link.render_node.clone(),
@@ -1432,6 +1479,13 @@ mod tests {
                     &frame.as_bytes()[..4]
                 ),
                 Update::App { req, .. } => format!("{req:?}"),
+                Update::PadRumble {
+                    generation,
+                    pad,
+                    strong,
+                    weak,
+                    duration_ms,
+                } => format!("rumble {generation} {pad} {strong} {weak} {duration_ms}"),
                 _ => "other".into(),
             };
             let _ = tx.lock().unwrap().send(s);
@@ -1473,6 +1527,40 @@ mod tests {
             repeat: false,
         });
         assert_eq!(next(), matte_sdk::Event::Action("back".into()));
+        // A controller, its state, and rumble.
+        link.send(&AppEvent::PadAdded {
+            pad: 3,
+            name: "DualSense".into(),
+            player: 1,
+            rumble: true,
+        });
+        assert_eq!(
+            next(),
+            matte_sdk::Event::PadAdded {
+                pad: 3,
+                name: "DualSense".into(),
+                player: 1,
+                rumble: true,
+            }
+        );
+        let axes = [0, -32768, 32767, 0, 32767, 0];
+        link.send(&AppEvent::Pad {
+            pad: 3,
+            buttons: matte_sdk::buttons::SOUTH | matte_sdk::buttons::GUIDE,
+            axes,
+        });
+        assert_eq!(
+            next(),
+            matte_sdk::Event::Pad {
+                pad: 3,
+                buttons: 1 | 1 << 16,
+                axes,
+            }
+        );
+        app.rumble(3, 65535, 1000, 200).unwrap();
+        assert_eq!(rx.recv().unwrap(), "rumble 7 3 65535 1000 200");
+        link.send(&AppEvent::PadRemoved { pad: 3 });
+        assert_eq!(next(), matte_sdk::Event::PadRemoved(3));
         app.request_quit().unwrap();
         assert_eq!(rx.recv().unwrap(), "Close");
         link.send(&AppEvent::Stop);

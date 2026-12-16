@@ -1,0 +1,197 @@
+// Each controller the app has, drawn as it moves: two sticks, two
+// triggers, the face buttons by position (South is A on Xbox, Cross on
+// PlayStation), the d-pad, the shoulders and the middle buttons.
+
+import { Theme } from "@matte/theme.slint";
+
+export struct PadView {
+    name: string,
+    player: int,
+    rumble: bool,
+    // In main.rs's BUTTONS order: South, East, West, North, LB, RB, LT, RT,
+    // Back, Start, L3, R3, Up, Down, Left, Right, Guide.
+    held: [bool],
+    lx: float, ly: float, rx: float, ry: float,
+    lt: float, rt: float,
+}
+
+component Key inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    background: on ? Theme.accent : Theme.surface-3;
+    animate background { duration: 60ms; }
+    Text {
+        text: root.label;
+        color: root.on ? Theme.ground : Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 18px;
+        font-weight: 600;
+    }
+}
+
+component Stick inherits Rectangle {
+    in property <float> sx;
+    in property <float> sy;
+    in property <bool> on;
+    width: 140px;
+    height: 140px;
+    border-radius: self.width / 2;
+    background: Theme.surface-2;
+    border-width: 2px;
+    border-color: Theme.line;
+    Rectangle {
+        width: 56px;
+        height: 56px;
+        border-radius: self.width / 2;
+        x: (parent.width - self.width) / 2 + root.sx * (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + root.sy * (parent.height - self.height) / 2;
+        background: root.on ? Theme.accent : Theme.text-2;
+    }
+}
+
+component Trigger inherits VerticalLayout {
+    in property <float> value;
+    in property <bool> on;
+    in property <string> label;
+    height: 44px;
+    spacing: 6px;
+    Text {
+        text: root.label;
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 18px;
+    }
+    Rectangle {
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.surface-3;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.value;
+            border-radius: 7px;
+            background: root.on ? Theme.accent : Theme.text-2;
+        }
+    }
+}
+
+component PadCard inherits Rectangle {
+    in property <PadView> pad;
+    background: Theme.surface-1;
+    border-radius: Theme.radius-tile;
+
+    // Header: player, name, motors.
+    HorizontalLayout {
+        x: 32px;
+        y: 24px;
+        width: parent.width - 64px;
+        height: 40px;
+        spacing: 16px;
+        Rectangle {
+            width: 56px;
+            border-radius: Theme.radius-chip;
+            background: Theme.accent;
+            Text {
+                text: "P" + root.pad.player;
+                color: Theme.ground;
+                font-family: Theme.display-font;
+                font-size: 22px;
+                font-weight: 600;
+            }
+        }
+        Text {
+            text: root.pad.name;
+            color: Theme.text;
+            font-family: Theme.ui-font;
+            font-size: 24px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.pad.rumble ? "Rumbles" : "No motors";
+            color: Theme.text-3;
+            font-family: Theme.ui-font;
+            font-size: 20px;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+
+    // Body, 784 x 300 at (32, 88).
+    Rectangle {
+        x: 32px;
+        y: 88px;
+        width: 784px;
+        height: 300px;
+
+        Trigger { x: 0; y: 0; width: 220px; label: "Left trigger"; value: root.pad.lt; on: root.pad.held[6]; }
+        Trigger { x: parent.width - 220px; y: 0; width: 220px; label: "Right trigger"; value: root.pad.rt; on: root.pad.held[7]; }
+        Key { x: 0; y: 60px; width: 220px; height: 32px; border-radius: 16px; label: "Shoulder"; on: root.pad.held[4]; }
+        Key { x: parent.width - 220px; y: 60px; width: 220px; height: 32px; border-radius: 16px; label: "Shoulder"; on: root.pad.held[5]; }
+
+        // Left stick, d-pad below it.
+        Stick { x: 40px; y: 112px; sx: root.pad.lx; sy: root.pad.ly; on: root.pad.held[10]; }
+        Key { x: 250px; y: 196px; width: 36px; height: 36px; border-radius: 6px; on: root.pad.held[12]; }
+        Key { x: 250px; y: 268px; width: 36px; height: 32px; border-radius: 6px; on: root.pad.held[13]; }
+        Key { x: 214px; y: 232px; width: 36px; height: 36px; border-radius: 6px; on: root.pad.held[14]; }
+        Key { x: 286px; y: 232px; width: 36px; height: 36px; border-radius: 6px; on: root.pad.held[15]; }
+
+        // The middle: Back, Guide, Start.
+        Key { x: 312px; y: 120px; width: 64px; height: 32px; border-radius: 16px; label: "Back"; on: root.pad.held[8]; }
+        Key { x: 362px; y: 168px; width: 60px; height: 60px; border-radius: 30px; label: "G"; on: root.pad.held[16]; }
+        Key { x: 408px; y: 120px; width: 64px; height: 32px; border-radius: 16px; label: "Start"; on: root.pad.held[9]; }
+
+        // Face buttons by position, right stick below them.
+        Key { x: 656px; y: 100px; width: 48px; height: 48px; border-radius: 24px; on: root.pad.held[3]; }
+        Key { x: 604px; y: 152px; width: 48px; height: 48px; border-radius: 24px; on: root.pad.held[2]; }
+        Key { x: 708px; y: 152px; width: 48px; height: 48px; border-radius: 24px; on: root.pad.held[1]; }
+        Key { x: 656px; y: 204px; width: 48px; height: 48px; border-radius: 24px; on: root.pad.held[0]; }
+        Stick { x: 440px; y: 160px; sx: root.pad.rx; sy: root.pad.ry; on: root.pad.held[11]; }
+    }
+}
+
+export component PadsWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: Theme.ground;
+    in property <[PadView]> pads;
+
+    Text {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        text: "Controllers";
+        color: Theme.text;
+        font-family: Theme.display-font;
+        font-size: 56px;
+        font-weight: 600;
+    }
+    Text {
+        x: Theme.margin-x;
+        y: Theme.margin-y + 80px;
+        text: "Triggers run the motors · OK rumbles every controller · Back leaves · Guide held a second goes Home";
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 24px;
+    }
+
+    Text {
+        visible: root.pads.length == 0;
+        x: Theme.margin-x;
+        y: 400px;
+        width: root.width - 2 * Theme.margin-x;
+        text: "Connect a controller: USB or Bluetooth.";
+        color: Theme.text-3;
+        font-family: Theme.ui-font;
+        font-size: 32px;
+        horizontal-alignment: center;
+    }
+
+    // Up to four, two by two.
+    for p[i] in root.pads: PadCard {
+        visible: i < 4;
+        width: 848px;
+        height: 412px;
+        x: Theme.margin-x + mod(i, 2) * (self.width + 32px);
+        y: 200px + floor(i / 2) * (self.height + 32px);
+        pad: p;
+    }
+}

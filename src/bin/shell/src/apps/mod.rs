@@ -26,6 +26,9 @@ pub struct Entry {
     /// Installed by appd from an OCI artifact and run in its sandbox
     /// (decision 0037); `source` is then `Installed`.
     pub sandboxed: bool,
+    /// Its manifest has `input.gamepad`: the controllers are its while it
+    /// is on screen (decision 0065).
+    pub gamepads: bool,
 }
 
 impl Entry {
@@ -96,6 +99,7 @@ impl Registry {
                             manifest: m,
                             source,
                             sandboxed: false,
+                            gamepads: false,
                         }),
                     },
                     Err(e) => {
@@ -220,6 +224,7 @@ impl Registry {
                 },
                 source: AppSource::Sandboxed,
                 sandboxed: true,
+                gamepads: m.has(matte_app_manifest::Permission::InputGamepad),
             });
         }
     }

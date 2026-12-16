@@ -24,6 +24,18 @@ pub enum Update {
     Cec(Option<CecStatus>),
     /// The remotes, keyboards and controllers the device backend reads.
     InputDevices(Vec<matte_input::InputDevice>),
+    /// The game controllers connected changed.
+    Pads(Vec<matte_input::PadInfo>),
+    /// Controllers' states changed (only while an app has them).
+    PadStates(Vec<(u64, matte_input::PadState)>),
+    /// An app asks a controller to rumble (`org.matte.ui.v1.Rumble`).
+    PadRumble {
+        generation: u64,
+        pad: u64,
+        strong: u16,
+        weak: u16,
+        duration_ms: u32,
+    },
     /// A request from the app of run `generation` (decision 0022).
     App {
         generation: u64,

@@ -504,6 +504,11 @@ fn permission(p: &str, icons: &Icons) -> PermissionRow {
             "Asks the system for apps, and removes the ones it installed",
             icons.get_download(),
         ),
+        "input.gamepad" => (
+            "Reads your game controllers",
+            "Gets every button and stick, and makes them rumble, while it is on screen",
+            icons.get_play(),
+        ),
         p => (p, "", icons.get_lock()),
     };
     PermissionRow {

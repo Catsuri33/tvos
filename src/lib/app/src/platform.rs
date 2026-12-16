@@ -384,7 +384,11 @@ fn event(e: AppEvent) {
         AppEvent::Welcome(_)
         | AppEvent::FrameDone
         | AppEvent::Release { .. }
-        | AppEvent::Resize { .. } => return,
+        | AppEvent::Resize { .. }
+        // Only sandboxed apps get controllers (`input.gamepad`).
+        | AppEvent::PadAdded { .. }
+        | AppEvent::PadRemoved { .. }
+        | AppEvent::Pad { .. } => return,
     };
     deliver(e);
 }

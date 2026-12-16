@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.matte.gamepad-sandboxed",
+  "version": "1.0.0",
+  "name": "Controllers",
+  "entrypoint": ["/app/bin/gamepad-sandboxed"],
+  "arch": "x86_64",
+  "min_api": { "ui": 1, "lifecycle": 1 },
+  "permissions": ["input.gamepad"],
+  "limits": { "memory_mib": 128, "pids": 16 },
+  "color": "#B5533C",
+  "mono": "Gp"
+}

@@ -1,3 +1,5 @@
+use crate::pad::{Capabilities, Layout, PadInputs, PadState};
+use crate::sdl::GamepadDb;
 use crate::{Bus, DeviceKind, InputDevice, InputEvent, KeyboardKey, Repeater};
 use std::collections::HashMap;
 use std::fs::File;
@@ -14,6 +16,9 @@ const SYN_DROPPED: u16 = 3;
 const EV_KEY: u16 = 0x01;
 const EV_ABS: u16 = 0x03;
 const EV_LED: u16 = 0x11;
+const EV_FF: u16 = 0x15;
+const FF_RUMBLE: u16 = 0x50;
+const ABS_MAX: u16 = 0x3f;
 const LED_CAPSL: u16 = 1;
 const KEY_Q: u16 = 16;
 const KEY_A: u16 = 30;
@@ -324,6 +329,22 @@ fn resync_keyboard(file: &File, keys: &mut Modifiers, caps_led: bool) {
     keys.resync(held.as_ref().map(|bits| bits.as_slice()), caps);
 }
 
+/// A controller's keys held and axes now (EVIOCGKEY, EVIOCGABS), after the
+/// kernel dropped events.
+fn resync_gamepad(file: &File, inputs: &mut PadInputs) {
+    inputs.reset();
+    if let Ok(held) = bits::<{ KEY_MAX / 8 + 1 }>(file, 0x18) {
+        for code in (0..=KEY_MAX as u16).filter(|&c| has_bit(&held, c)) {
+            inputs.key(code, true);
+        }
+    }
+    for code in inputs.axes() {
+        if let Some(v) = abs_value(file, code) {
+            inputs.abs(code, v);
+        }
+    }
+}
+
 fn set_caps_led(mut file: &File, enabled: bool) -> std::io::Result<()> {
     let events = [
         RawEvent {
@@ -356,6 +377,225 @@ fn abs_range(f: &File, axis: u16) -> Option<(i32, i32)> {
         )
     };
     (r >= 0 && info[2] > info[1]).then_some((info[1], info[2]))
+}
+
+/// An axis' position now (EVIOCGABS).
+fn abs_value(f: &File, axis: u16) -> Option<i32> {
+    let mut info = [0i32; 6];
+    let r = unsafe {
+        libc::ioctl(
+            f.as_raw_fd(),
+            ioc_read(0x40 + axis as u8, std::mem::size_of_val(&info)),
+            info.as_mut_ptr(),
+        )
+    };
+    (r >= 0).then_some(info[0])
+}
+
+/// A controller's keys and axes, and where its axes are now.
+fn capabilities(f: &File) -> std::io::Result<(Capabilities, HashMap<u16, i32>)> {
+    let keys = bits::<{ KEY_MAX / 8 + 1 }>(f, 0x20 + EV_KEY as u8)?;
+    let abs = bits::<{ ABS_MAX as usize / 8 + 1 }>(f, 0x20 + EV_ABS as u8)?;
+    let mut caps = Capabilities {
+        keys: (0..=KEY_MAX as u16)
+            .filter(|&c| has_bit(&keys, c))
+            .collect(),
+        axes: Vec::new(),
+    };
+    let mut values = HashMap::new();
+    for code in (0..=ABS_MAX).filter(|&c| has_bit(&abs, c)) {
+        if let Some((min, max)) = abs_range(f, code) {
+            caps.axes.push((code, min, max));
+            if let Some(v) = abs_value(f, code) {
+                values.insert(code, v);
+            }
+        }
+    }
+    Ok((caps, values))
+}
+
+/// Whether the node can rumble (EVIOCGBIT(EV_FF)).
+fn can_rumble(f: &File) -> bool {
+    bits::<16>(f, 0x20 + EV_FF as u8).is_ok_and(|ff| has_bit(&ff, FF_RUMBLE))
+}
+
+/// The kernel driver of an event node's device: "xpad", "playstation",
+/// "hid-generic"... (`/sys/class/input/eventN/device/device/driver`).
+fn driver(sys_input: &Path, node: &Path) -> Option<String> {
+    let link = sys_input
+        .join(node.file_name()?)
+        .join("device/device/driver");
+    let target = std::fs::read_link(link).ok()?;
+    Some(target.file_name()?.to_str()?.to_string())
+}
+
+/// `struct ff_effect` (linux/input.h) holding a rumble: the union's
+/// largest member, `ff_periodic_effect`, ends with a pointer, so the union
+/// starts 8-byte aligned, at 16, after 2 bytes of padding.
+#[repr(C)]
+struct FfEffect {
+    kind: u16,
+    id: i16,
+    direction: u16,
+    trigger: [u16; 2],
+    /// Length and delay, in ms.
+    replay: [u16; 2],
+    _pad: u16,
+    /// `ff_rumble_effect`: strong (low frequency) and weak magnitudes.
+    rumble: [u16; 2],
+    /// The rest of `ff_periodic_effect`: its fields up to `custom_len`.
+    _periodic: [u16; 8],
+    _custom_len: u32,
+    _custom_data: *const i16,
+}
+
+const fn ioc_write(nr: u8, size: usize) -> libc::c_ulong {
+    ((1 as libc::c_ulong) << 30)
+        | ((size as libc::c_ulong) << 16)
+        | ((b'E' as libc::c_ulong) << 8)
+        | nr as libc::c_ulong
+}
+
+/// Upload a rumble effect (EVIOCSFF) as `id` (None: a new one) and play
+/// it, or stop it if both motors are off. Returns the effect's id.
+///
+/// A stop is only a stop: uploading a playing effect again makes
+/// ff-memless take it for one not yet playing, and the stop right after
+/// then leaves the motors running.
+fn rumble(
+    file: &File,
+    id: Option<i16>,
+    strong: u16,
+    weak: u16,
+    length: Duration,
+) -> std::io::Result<Option<i16>> {
+    if strong == 0 && weak == 0 {
+        if let Some(id) = id {
+            play(file, id, false)?;
+        }
+        return Ok(id);
+    }
+    let mut effect = FfEffect {
+        kind: FF_RUMBLE,
+        id: id.unwrap_or(-1),
+        direction: 0,
+        trigger: [0; 2],
+        replay: [length.as_millis().min(u128::from(u16::MAX)) as u16, 0],
+        rumble: [strong, weak],
+        _pad: 0,
+        _periodic: [0; 8],
+        _custom_len: 0,
+        _custom_data: std::ptr::null(),
+    };
+    let r = unsafe {
+        libc::ioctl(
+            file.as_raw_fd(),
+            ioc_write(0x80, std::mem::size_of::<FfEffect>()),
+            &mut effect,
+        )
+    };
+    if r < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    play(file, effect.id, true)?;
+    Ok(Some(effect.id))
+}
+
+/// Start or stop uploaded effect `id`.
+fn play(mut file: &File, id: i16, on: bool) -> std::io::Result<()> {
+    let play = RawEvent {
+        kind: EV_FF,
+        code: id as u16,
+        value: i32::from(on),
+        ..Default::default()
+    };
+    let bytes = unsafe {
+        std::slice::from_raw_parts(
+            (&play as *const RawEvent).cast::<u8>(),
+            std::mem::size_of_val(&play),
+        )
+    };
+    file.write_all(bytes)
+}
+
+/// A controller apps can read whole (decision 0064).
+#[derive(Debug)]
+struct Gamepad {
+    inputs: PadInputs,
+    player: u8,
+    /// The rumble effect uploaded, once one has been.
+    effect: Option<i16>,
+    can_rumble: bool,
+    /// Its state changed since `take_pads`.
+    changed: bool,
+}
+
+/// The reader's controllers, from another thread (the shell's UI): follow
+/// their states or not, rumble one. The reader, blocked waiting for input,
+/// is woken to do it.
+#[derive(Debug)]
+pub struct PadControl {
+    wake: std::os::fd::OwnedFd,
+    asked: std::sync::Mutex<Asked>,
+}
+
+#[derive(Debug, Default)]
+struct Asked {
+    report: Option<bool>,
+    rumbles: Vec<(u64, u16, u16, Duration)>,
+}
+
+impl PadControl {
+    fn new() -> std::io::Result<Self> {
+        use std::os::fd::FromRawFd;
+        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self {
+            wake: unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) },
+            asked: Default::default(),
+        })
+    }
+
+    /// `EvdevReader::report_pads`.
+    pub fn report(&self, on: bool) {
+        self.ask(|a| a.report = Some(on));
+    }
+
+    /// `EvdevReader::rumble`.
+    pub fn rumble(&self, id: u64, strong: u16, weak: u16, length: Duration) {
+        self.ask(|a| a.rumbles.push((id, strong, weak, length)));
+    }
+
+    fn ask(&self, f: impl FnOnce(&mut Asked)) {
+        if let Ok(mut a) = self.asked.lock() {
+            f(&mut a);
+        }
+        let one = 1u64.to_ne_bytes();
+        unsafe { libc::write(self.wake.as_raw_fd(), one.as_ptr().cast(), one.len()) };
+    }
+
+    fn take(&self) -> Asked {
+        let mut n = [0u8; 8];
+        unsafe { libc::read(self.wake.as_raw_fd(), n.as_mut_ptr().cast(), n.len()) };
+        self.asked
+            .lock()
+            .map(|mut a| std::mem::take(&mut *a))
+            .unwrap_or_default()
+    }
+}
+
+/// What the reader knows of a controller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PadInfo {
+    /// The `InputDevice::id` of its node.
+    pub id: u64,
+    pub name: String,
+    /// 1 for the first controller connected, 2 for the second... A number
+    /// is given again once its controller leaves.
+    pub player: u8,
+    pub rumble: bool,
 }
 
 /// A controller's analog stick and hat, turned into D-pad presses: one
@@ -424,6 +664,7 @@ struct Device {
     info: InputDevice,
     file: File,
     pad: Option<Pad>,
+    gamepad: Option<Gamepad>,
     keyboard: Option<Modifiers>,
     caps_led: bool,
     /// The kernel dropped events (SYN_DROPPED): ignore the rest of that
@@ -473,6 +714,14 @@ pub struct EvdevReader {
     watch: Option<matte_watch::DirWatch>,
     /// A device came or went since `take_devices_changed`.
     devices_changed: bool,
+    /// Which control of a controller is which.
+    db: GamepadDb,
+    /// `/sys/class/input`: the driver of each node.
+    sys_input: PathBuf,
+    /// Controllers' states are wanted (`report_pads`).
+    report_pads: bool,
+    /// What other threads ask of the controllers.
+    control: std::sync::Arc<PadControl>,
 }
 
 impl EvdevReader {
@@ -494,6 +743,10 @@ impl EvdevReader {
             last_scan: None,
             watch: dir_watch(dir.as_ref()),
             devices_changed: true,
+            db: GamepadDb::load(),
+            sys_input: "/sys/class/input".into(),
+            report_pads: false,
+            control: std::sync::Arc::new(PadControl::new().expect("eventfd")),
         }
     }
 
@@ -505,6 +758,135 @@ impl EvdevReader {
     /// The devices in use, if they changed since the last call.
     pub fn take_devices_changed(&mut self) -> Option<Vec<InputDevice>> {
         std::mem::take(&mut self.devices_changed).then(|| self.devices())
+    }
+
+    /// The controllers in use.
+    pub fn pads(&self) -> Vec<PadInfo> {
+        self.devices
+            .iter()
+            .filter_map(|d| {
+                let g = d.gamepad.as_ref()?;
+                Some(PadInfo {
+                    id: d.id,
+                    name: d.info.name.clone(),
+                    player: g.player,
+                    rumble: g.can_rumble,
+                })
+            })
+            .collect()
+    }
+
+    /// Follow controllers' states, for an app that reads them: from now on
+    /// `next_events` returns when one changes, and `take_pads` gives them.
+    /// Off, the states are still kept but nothing waits on them.
+    pub fn report_pads(&mut self, on: bool) {
+        self.report_pads = on;
+        for g in self.devices.iter_mut().filter_map(|d| d.gamepad.as_mut()) {
+            // Turned on: every controller's state, a first time.
+            g.changed = on;
+        }
+    }
+
+    /// Each controller whose state changed since the last call, with it.
+    pub fn take_pads(&mut self) -> Vec<(u64, PadState)> {
+        self.devices
+            .iter_mut()
+            .filter_map(|d| {
+                let g = d.gamepad.as_mut()?;
+                std::mem::take(&mut g.changed).then_some((d.id, g.inputs.state))
+            })
+            .collect()
+    }
+
+    /// Rumble controller `id`: `strong` drives the low-frequency motor,
+    /// `weak` the high-frequency one (0 to 65535), for `length`, or until
+    /// the next call if it is zero. Both at 0 stop it.
+    pub fn rumble(
+        &mut self,
+        id: u64,
+        strong: u16,
+        weak: u16,
+        length: Duration,
+    ) -> std::io::Result<()> {
+        let unsupported = || std::io::Error::from(std::io::ErrorKind::Unsupported);
+        let d = self
+            .devices
+            .iter_mut()
+            .find(|d| d.id == id)
+            .ok_or_else(unsupported)?;
+        let g = d
+            .gamepad
+            .as_mut()
+            .filter(|g| g.can_rumble)
+            .ok_or_else(unsupported)?;
+        g.effect = rumble(&d.file, g.effect, strong, weak, length)?;
+        Ok(())
+    }
+
+    /// For another thread: follow the controllers, rumble them.
+    pub fn control(&self) -> std::sync::Arc<PadControl> {
+        self.control.clone()
+    }
+
+    /// Do what `PadControl` was asked.
+    fn do_asked(&mut self) {
+        let asked = self.control.take();
+        if let Some(on) = asked.report {
+            self.report_pads(on);
+        }
+        for (id, strong, weak, length) in asked.rumbles {
+            if let Err(e) = self.rumble(id, strong, weak, length) {
+                log::debug!("input: controller {id} can't rumble: {e}");
+            }
+        }
+    }
+
+    /// The lowest player number no controller has.
+    fn free_player(&self) -> u8 {
+        (1..=u8::MAX)
+            .find(|p| {
+                !self
+                    .devices
+                    .iter()
+                    .any(|d| d.gamepad.as_ref().is_some_and(|g| g.player == *p))
+            })
+            .unwrap_or(u8::MAX)
+    }
+
+    /// A controller's model: its layout from SDL's database, or else from
+    /// the kernel's gamepad codes.
+    fn open_gamepad(&self, file: &File, path: &Path, writable: bool) -> Option<Gamepad> {
+        let (caps, values) = match capabilities(file) {
+            Ok(c) => c,
+            Err(e) => {
+                log::debug!("input: cannot read controls of {}: {e}", path.display());
+                return None;
+            }
+        };
+        let id = device_id(file).unwrap_or_default();
+        let driver = driver(&self.sys_input, path);
+        let (layout, from) = match self.db.layout(id, &caps) {
+            Some(l) => (l, "SDL's database"),
+            None => (
+                Layout::standard(&caps, driver.as_deref()),
+                "the kernel's codes",
+            ),
+        };
+        let can_rumble = writable && can_rumble(file);
+        let player = self.free_player();
+        log::info!(
+            "input: {} is player {player}: layout from {from} (driver {}){}",
+            path.display(),
+            driver.as_deref().unwrap_or("unknown"),
+            if can_rumble { ", rumbles" } else { "" }
+        );
+        Some(Gamepad {
+            inputs: PadInputs::new(layout, &caps, values),
+            player,
+            effect: None,
+            can_rumble,
+            changed: self.report_pads,
+        })
     }
 
     /// Pick up devices plugged in since the last scan. Cheap; called when
@@ -558,6 +940,9 @@ impl EvdevReader {
                     stick: [abs_range(&file, ABS_X), abs_range(&file, ABS_Y)],
                     ..Default::default()
                 });
+                let gamepad = (kind == DeviceKind::Gamepad)
+                    .then(|| self.open_gamepad(&file, &path, writable))
+                    .flatten();
                 let caps_led = kind == DeviceKind::Keyboard
                     && writable
                     && bits::<1>(&file, 0x20 + EV_LED as u8)
@@ -584,6 +969,7 @@ impl EvdevReader {
                     info,
                     file,
                     pad,
+                    gamepad,
                     keyboard,
                     caps_led,
                     dropping: false,
@@ -631,7 +1017,12 @@ impl EvdevReader {
                     revents: 0,
                 })
                 .collect();
-            // The directory watch goes last.
+            // Then what other threads ask, then the directory watch.
+            fds.push(libc::pollfd {
+                fd: self.control.wake.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
             if let Some(w) = &self.watch {
                 fds.push(libc::pollfd {
                     fd: w.as_raw_fd(),
@@ -640,6 +1031,9 @@ impl EvdevReader {
                 });
             }
             unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
+            if fds[self.devices.len()].revents & libc::POLLIN != 0 {
+                self.do_asked();
+            }
 
             let mut out = Vec::new();
             let mut dead = Vec::new();
@@ -678,15 +1072,26 @@ impl EvdevReader {
                 self.last_scan = Some(Instant::now());
             }
             if let Some(action) = self.repeater.poll(Instant::now()) {
+                let pad = self.repeat_from.is_some_and(|(device, _, _)| {
+                    self.devices
+                        .iter()
+                        .any(|d| d.id == device && d.pad.is_some())
+                });
                 out.push(InputEvent {
                     action: Some(action),
                     repeat: true,
+                    pad,
                     ..Default::default()
                 });
             }
             // An empty batch when only the devices changed: the caller
             // picks them up with `take_devices_changed`.
-            if !out.is_empty() || self.devices_changed {
+            let pads_changed = self.report_pads
+                && self
+                    .devices
+                    .iter()
+                    .any(|d| d.gamepad.as_ref().is_some_and(|g| g.changed));
+            if !out.is_empty() || self.devices_changed || pads_changed {
                 return out;
             }
         }
@@ -715,8 +1120,24 @@ impl EvdevReader {
                     if let Some(keys) = &mut dev.keyboard {
                         resync_keyboard(&dev.file, keys, dev.caps_led);
                     }
+                    if let Some(g) = &mut dev.gamepad {
+                        resync_gamepad(&dev.file, &mut g.inputs);
+                        if g.inputs.update() && self.report_pads {
+                            g.changed = true;
+                        }
+                    }
                 }
                 continue;
+            }
+            if let Some(g) = &mut dev.gamepad {
+                match ev.kind {
+                    EV_KEY if matches!(ev.value, 0 | 1) => g.inputs.key(ev.code, ev.value == 1),
+                    EV_ABS => g.inputs.abs(ev.code, ev.value),
+                    EV_SYN if ev.code == SYN_REPORT && g.inputs.update() && self.report_pads => {
+                        g.changed = true;
+                    }
+                    _ => {}
+                }
             }
             let source = (id, ev.kind, ev.code);
             let keys = match ev.kind {
@@ -763,6 +1184,7 @@ impl EvdevReader {
                         out.push(InputEvent {
                             action,
                             release: true,
+                            pad: dev.pad.is_some(),
                             ..Default::default()
                         });
                     }
@@ -779,6 +1201,7 @@ impl EvdevReader {
                         erase: keyboard.is_some_and(|key| key.name == "KEY_BACKSPACE"),
                         submit: keyboard
                             .is_some_and(|key| matches!(key.name, "KEY_ENTER" | "KEY_KPENTER")),
+                        pad: dev.pad.is_some(),
                         ..Default::default()
                     });
                 }
@@ -816,6 +1239,16 @@ impl NonBlock for std::fs::OpenOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rumble_effect_is_laid_out_as_the_kernels() {
+        // linux/input.h on 64 bits: the union at 16, 48 bytes in all.
+        assert_eq!(std::mem::offset_of!(FfEffect, replay), 10);
+        assert_eq!(std::mem::offset_of!(FfEffect, rumble), 16);
+        assert_eq!(std::mem::offset_of!(FfEffect, _custom_len), 36);
+        assert_eq!(std::mem::offset_of!(FfEffect, _custom_data), 40);
+        assert_eq!(std::mem::size_of::<FfEffect>(), 48);
+    }
 
     #[test]
     fn stick_and_hat_become_dpad_presses() {
@@ -861,6 +1294,7 @@ mod tests {
                 },
                 file,
                 pad: None,
+                gamepad: None,
                 keyboard: Some(Modifiers::default()),
                 caps_led: false,
                 dropping: false,
@@ -1198,6 +1632,80 @@ mod tests {
     #[test]
     fn raw_event_layout_matches_kernel() {
         assert_eq!(std::mem::size_of::<RawEvent>(), 24);
+        assert_eq!(std::mem::size_of::<FfEffect>(), 48);
+    }
+
+    /// A reader with two DualSenses, as if just plugged in.
+    fn reader_with_two_pads() -> EvdevReader {
+        let mut r = reader_with_two_keyboards();
+        let caps = crate::pad::tests::dualsense();
+        for d in &mut r.devices {
+            d.keyboard = None;
+            d.info.kind = DeviceKind::Gamepad;
+            d.pad = Some(Pad::default());
+        }
+        for i in 0..2 {
+            let player = r.free_player();
+            r.devices[i].gamepad = Some(Gamepad {
+                inputs: PadInputs::new(
+                    Layout::standard(&caps, Some("playstation")),
+                    &caps,
+                    HashMap::new(),
+                ),
+                player,
+                effect: None,
+                can_rumble: false,
+                changed: false,
+            });
+        }
+        r
+    }
+
+    fn abs(code: u16, value: i32) -> RawEvent {
+        RawEvent {
+            kind: EV_ABS,
+            code,
+            value,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn controllers_states_are_given_once_asked_for() {
+        let mut r = reader_with_two_pads();
+        assert_eq!(
+            r.pads().iter().map(|p| p.player).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        let mut out = vec![];
+        // Cross navigates as before, and its state is kept but not given.
+        r.feed(
+            0,
+            &[key(BTN_SOUTH, 1), syn(SYN_REPORT)],
+            Instant::now(),
+            &mut out,
+        );
+        assert_eq!(out[0].action, Some(Action::Ok));
+        assert!(r.take_pads().is_empty());
+
+        // Asked for: each controller's state a first time, then changes only.
+        r.report_pads(true);
+        let first = r.take_pads();
+        assert_eq!(first.len(), 2);
+        assert!(first[0].1.pressed(crate::PadButton::South));
+        r.feed(1, &[abs(0x03, 255)], Instant::now(), &mut out);
+        assert!(r.take_pads().is_empty(), "nothing until the packet ends");
+        r.feed(1, &[syn(SYN_REPORT)], Instant::now(), &mut out);
+        let pads = r.take_pads();
+        assert_eq!(pads.len(), 1);
+        assert_eq!(pads[0].0, 2);
+        assert_eq!(pads[0].1.axis(crate::PadAxis::RightX), 32767);
+
+        // Player 1 leaves: the next controller is player 1 again.
+        r.remove(0);
+        assert_eq!(r.free_player(), 1);
+        // Neither node can rumble.
+        assert!(r.rumble(2, 1000, 1000, Duration::ZERO).is_err());
     }
 
     #[test]

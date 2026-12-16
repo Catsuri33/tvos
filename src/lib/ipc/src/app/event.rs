@@ -26,6 +26,24 @@ pub enum AppEvent {
     /// The app is on screen (`true`), or covered by the player or the
     /// system keyboard (`false`): nothing it draws is seen meanwhile.
     Visible { visible: bool },
+    /// A game controller is the app's (it has `input.gamepad` and is on
+    /// screen): connected, or there when the app came on screen. `player`
+    /// is 1 for the first controller connected (decision 0065).
+    PadAdded {
+        pad: u64,
+        name: String,
+        player: u8,
+        rumble: bool,
+    },
+    /// The controller left, or the app is no longer on screen.
+    PadRemoved { pad: u64 },
+    /// A controller's state: buttons, one bit each, and axes, in the
+    /// standard gamepad's order (`matte_input::PadButton`, `PadAxis`).
+    Pad {
+        pad: u64,
+        buttons: u32,
+        axes: [i16; 6],
+    },
     /// The viewer's preferences changed.
     Preferences(Preferences),
     /// Where playback started with `Play` is, while it plays.

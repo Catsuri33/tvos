@@ -54,6 +54,24 @@ pub enum Event {
     Visible(bool),
     /// The stage's size in pixels.
     Resize(u32, u32),
+    /// A game controller is the app's (permission `input.gamepad`, while on
+    /// screen): connected, or already there when the app came on screen.
+    PadAdded {
+        pad: u64,
+        name: String,
+        /// 1 for the first controller connected.
+        player: u8,
+        rumble: bool,
+    },
+    /// The controller left, or the app left the screen.
+    PadRemoved(u64),
+    /// A controller changed: the buttons held (bits of [`buttons`]) and
+    /// the axes, indexed by [`axes`].
+    Pad {
+        pad: u64,
+        buttons: u32,
+        axes: [i16; 6],
+    },
     /// An event stream ended: the system is gone.
     Closed,
     /// [`Waker::wake`] was called: another thread has work for the event
@@ -183,6 +201,24 @@ impl App {
                 ui::EventKind::Text => Event::Text(e.text),
                 ui::EventKind::Visible => Event::Visible(e.visible?),
                 ui::EventKind::Resize => Event::Resize(e.width? as u32, e.height? as u32),
+                ui::EventKind::PadAdded => Event::PadAdded {
+                    pad: e.pad? as u64,
+                    name: e.name.unwrap_or_default(),
+                    player: e.player.unwrap_or(0).clamp(0, 255) as u8,
+                    rumble: e.rumble.unwrap_or(false),
+                },
+                ui::EventKind::PadRemoved => Event::PadRemoved(e.pad? as u64),
+                ui::EventKind::Pad => {
+                    let mut axes = [0i16; 6];
+                    for (a, v) in axes.iter_mut().zip(e.axes.unwrap_or_default()) {
+                        *a = v.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
+                    }
+                    Event::Pad {
+                        pad: e.pad? as u64,
+                        buttons: e.buttons.unwrap_or(0) as u32,
+                        axes,
+                    }
+                }
             })
         });
         Ok(App {
@@ -273,6 +309,23 @@ impl App {
             .lock()
             .map_err(|_| CallError::Decode("poisoned".into()))?;
         rpc::call::<_, Empty>(&mut c, ui::REQUEST_TEXT, request, &[]).map(|_| ())
+    }
+
+    /// Rumble controller `pad` (permission `input.gamepad`): `strong` drives
+    /// the low-frequency motor, `weak` the high-frequency one, for
+    /// `duration_ms`, or until the next call if 0. Both at 0 stop it.
+    pub fn rumble(&self, pad: u64, strong: u16, weak: u16, duration_ms: u32) -> Result<(), Error> {
+        let mut c = self
+            .ui
+            .lock()
+            .map_err(|_| CallError::Decode("poisoned".into()))?;
+        let r = ui::Rumble {
+            pad: pad as i64,
+            strong: strong.into(),
+            weak: weak.into(),
+            duration_ms: duration_ms.into(),
+        };
+        rpc::call::<_, Empty>(&mut c, ui::RUMBLE, &r, &[]).map(|_| ())
     }
 
     /// Render node path ("/dev/dri/renderD128") when the shell draws with the
@@ -746,4 +799,38 @@ impl Storage {
             .map(std::fs::File::from)
             .ok_or_else(|| CallError::Decode("no fd with the reply".into()))
     }
+}
+
+/// The bits of [`Event::Pad`]'s `buttons`: the W3C standard gamepad's
+/// buttons, by position (South is A on Xbox, Cross on PlayStation).
+pub mod buttons {
+    pub const SOUTH: u32 = 1 << 0;
+    pub const EAST: u32 = 1 << 1;
+    pub const WEST: u32 = 1 << 2;
+    pub const NORTH: u32 = 1 << 3;
+    pub const LEFT_SHOULDER: u32 = 1 << 4;
+    pub const RIGHT_SHOULDER: u32 = 1 << 5;
+    pub const LEFT_TRIGGER: u32 = 1 << 6;
+    pub const RIGHT_TRIGGER: u32 = 1 << 7;
+    pub const BACK: u32 = 1 << 8;
+    pub const START: u32 = 1 << 9;
+    pub const LEFT_STICK: u32 = 1 << 10;
+    pub const RIGHT_STICK: u32 = 1 << 11;
+    pub const UP: u32 = 1 << 12;
+    pub const DOWN: u32 = 1 << 13;
+    pub const LEFT: u32 = 1 << 14;
+    pub const RIGHT: u32 = 1 << 15;
+    /// Xbox, PS, Steam, Home. Held a second, it leaves the app for Home.
+    pub const GUIDE: u32 = 1 << 16;
+}
+
+/// Indexes of [`Event::Pad`]'s `axes`. Sticks go from -32768 to 32767,
+/// right and down positive; triggers from 0 to 32767.
+pub mod axes {
+    pub const LEFT_X: usize = 0;
+    pub const LEFT_Y: usize = 1;
+    pub const RIGHT_X: usize = 2;
+    pub const RIGHT_Y: usize = 3;
+    pub const LEFT_TRIGGER: usize = 4;
+    pub const RIGHT_TRIGGER: usize = 5;
 }

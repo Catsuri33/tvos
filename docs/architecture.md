@@ -122,7 +122,10 @@ Bluetooth HID nodes. USB devices use the same path.
 
 `policy/keymaps/evdev.toml` maps dedicated navigation and media keys
 by name or kernel key code. `gamepad.toml` maps gamepad buttons, including D-pad presses synthesized
-from hats and sticks. Only a keyboard supplies physical keys and its own
+from hats and sticks. A controller is also read in full, every button and
+axis laid out as the standard gamepad by SDL's controller database or the
+kernel's gamepad codes, with a player number and rumble (decision 0064).
+Only a keyboard supplies physical keys and its own
 modifier state for text entry. The shell uses the saved layout's table
 when it handles a key, so changes apply immediately. `keyboard.toml`
 maps letter shortcuts in both the device and desktop backends. Missing

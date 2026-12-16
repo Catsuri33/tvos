@@ -55,6 +55,33 @@ Quick settings over the app), `Menu` (Quick settings), `VolumeUp`,
 Back is the app's: it goes back one screen, and on the first one the app
 calls `app.close()`.
 
+## Game controllers
+
+A game needs every button and stick, not five keys. With the
+`input.gamepad` permission, a sandboxed app gets the controllers in full
+while it is on screen ([decision 0065](../decisions/0065-controllers-for-apps.md)):
+
+- `Event::PadAdded { pad, name, player, rumble }` for each controller
+  connected, and for each already there when the app comes on screen;
+  `Event::PadRemoved(pad)` when it leaves or the app leaves the screen.
+- `Event::Pad { pad, buttons, axes }` a first time, then at every change.
+  `buttons` has a bit per `matte_sdk::buttons` constant (`SOUTH` is A on
+  Xbox, Cross on PlayStation: by position), `axes` is indexed by
+  `matte_sdk::axes` (sticks -32768 to 32767, right and down positive;
+  triggers 0 to 32767). Every controller gives the same layout
+  ([decision 0064](../decisions/0064-controllers-in-full.md)).
+- `app.rumble(pad, strong, weak, duration_ms)`: low- and high-frequency
+  motors, 0 to 65535, for `duration_ms`, or until the next call if 0.
+
+Meanwhile the controllers send no actions: the remote still does. Guide
+(Xbox, PS, Steam) pressed is the app's; held a second, it goes Home.
+
+[examples/gamepad-sandboxed](../../examples/gamepad-sandboxed) is the
+complete app: it draws each controller as it moves and runs its motors
+from its triggers. Installed on a box (`tools/make-oci-sample.sh`, then
+`matte-appctl install`), it also checks a controller: every button, both
+sticks, the triggers and the rumble.
+
 ## Focus
 
 The app keeps its own focus: which row, which tile. Keep it in Rust and

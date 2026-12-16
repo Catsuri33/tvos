@@ -56,7 +56,8 @@ the refresh rate at most, not at all while the screen is off.
 | `AttachDmabuf(surface, buffer_index, plane_fds, width, height, fourcc, modifier, offsets, pitches)` | With `gpu`: one GPU buffer (at most 3), 1 to 4 planes, `plane_fds` indices into the call's fds. Composed without a copy; `released` once the shell no longer reads it. |
 | `Commit(surface, buffer_index, damage)` | Show it. `damage` is the changed rectangles (empty: all). |
 | `RequestText(title, max_length, secret, subtitle, initial, min_length, done_label, layout)` | The system keyboard (`layout: address` for a server address). The text comes back as a `text` event; keys never reach the app. |
-| `Events()` (more) | `resize` (first), `frame` (draw now), `released` (buffer free again), `action` (`up`, `ok`, `back`, ...), `text`, `visible`. |
+| `Events()` (more) | `resize` (first), `frame` (draw now), `released` (buffer free again), `action` (`up`, `ok`, `back`, ...), `text`, `visible`; with `input.gamepad`, `pad_added`, `pad_removed`, `pad` (see [UI and input](ui-and-input.md#game-controllers)). |
+| `Rumble(pad, strong, weak, duration_ms)` | With `input.gamepad`, while on screen: rumble a controller, 0 to 65535 per motor, for `duration_ms` (0: until the next call). |
 
 Errors are typed: `TooLarge`, `BadFormat`, `BadBuffer` (with the reason),
 `NoSuchSurface`, `NoSuchBuffer`, `TooManyBuffers`, `Busy`.

@@ -1,0 +1,32 @@
+# The game controllers in full (decision 0065): every controller the app
+# gets, its sticks, triggers and buttons as they move, and its motors. It
+# shows how an app reads them, and checks a controller on a real box. In an
+# app's own repository these come from git:
+#
+#   matte-sdk = { git = "https://github.com/RichardDorian/tvos" }
+#   matte-app-build = { git = "https://github.com/RichardDorian/tvos" }
+
+[package]
+name = "gamepad-sandboxed"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+matte-sdk = { path = "../../src/lib/sdk" }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-path"] }
+# Slint's font stack would link fontconfig; a payload has no libraries.
+# The design system embeds its fonts (Inter, Space Grotesk).
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
+
+[build-dependencies]
+matte-app-build = { path = "../../src/lib/app-build" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = "symbols"
+
+# Not a member of src/'s workspace.
+[workspace]

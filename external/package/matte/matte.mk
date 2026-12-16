@@ -95,6 +95,8 @@ define MATTE_INSTALL_TARGET_CMDS
 	mkdir -p $(TARGET_DIR)/etc/matte/policy/keymaps
 	$(INSTALL) -m 0644 $(@D)/policy/*.toml $(TARGET_DIR)/etc/matte/policy/
 	$(INSTALL) -m 0644 $(@D)/policy/keymaps/*.toml $(TARGET_DIR)/etc/matte/policy/keymaps/
+	$(INSTALL) -D -m 0644 -t $(TARGET_DIR)/etc/matte/policy/gamepads \
+		$(@D)/policy/gamepads/gamecontrollerdb.txt $(@D)/policy/gamepads/LICENSE
 	# Home's featured titles (stand-ins until the online catalogue): the
 	# list and whichever of its pictures are in the tree (not in git).
 	mkdir -p $(TARGET_DIR)/usr/share/matte/featured
