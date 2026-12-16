@@ -246,12 +246,11 @@ impl Settings {
             return rows.finish();
         }
         // What the viewer installed first, sandboxed then the old
-        // packages (/data/apps), each saying which; then what comes with
-        // Matte.
+        // packages (/data/apps), only those marked; then what comes with
+        // Matte, which its header already says.
         let origin = |source: AppSource| match source {
-            AppSource::System => "Comes with Matte",
-            AppSource::Sandboxed => "Signed, sandboxed",
-            AppSource::Installed => "Installed",
+            AppSource::Installed => Some("Installed"),
+            AppSource::System | AppSource::Sandboxed => None,
         };
         for (header, sources) in [
             (
@@ -292,11 +291,11 @@ impl Settings {
                             format!("Version {}", a.version),
                         );
                         // The rest is on its page.
-                        let mut parts = vec![format!("{} · {}", origin(a.source), a.id)];
-                        if a.running {
-                            parts.push("Open now".into());
+                        r.description = match origin(a.source) {
+                            Some(o) => format!("{o} · {}", a.id),
+                            None => a.id.clone(),
                         }
-                        r.description = parts.join(" · ").into();
+                        .into();
                         match self.app_icon(a.icon.as_deref(), crate::app_page::ROW_ICON) {
                             Some(p) => {
                                 r.has_picture = true;
