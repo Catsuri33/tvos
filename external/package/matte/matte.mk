@@ -48,13 +48,13 @@ MATTE_POST_RSYNC_HOOKS += MATTE_RSYNC_DELETE
 # appd, storaged: sandboxed apps (decisions 0037 to 0039); appctl is their
 # command line (install, list, launch, logs; no signing on the box).
 # updated: system updates (decision 0054).
-MATTE_BINS = init shell player netd btd devd audiod cecd files settings store discs tv iptv appd storaged appctl updated
+MATTE_BINS = init shell player netd btd devd audiod cecd files settings store discs iptv appd storaged appctl updated
 
 # The system's apps (decision 0022): each app's manifest, in its own
 # folder under /usr/share/matte/apps; their programs are in /usr/bin. The
 # others (Jellyfin, ...) are installed from the App Store into /data/apps
 # (decision 0028).
-MATTE_APPS = files settings store discs tv iptv
+MATTE_APPS = files settings store discs iptv
 # Files of theirs next to the manifest (their banner and icon), from
 # src/apps.
 MATTE_APP_FILES = $(foreach a,$(MATTE_APPS),$(a)/banner.png $(a)/icon.png)

@@ -37,7 +37,6 @@ members = [
     "apps/settings",
     "apps/store",
     "apps/discs",
-    "apps/tv",
     "apps/iptv",
     "bin/init",
     "bin/shell",

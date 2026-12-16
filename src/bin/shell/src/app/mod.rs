@@ -32,6 +32,8 @@ mod home_apps;
 mod installs;
 mod host;
 mod keyboard_view;
+mod live_guide;
+mod live_tab;
 mod live_view;
 mod music;
 mod player;
@@ -51,6 +53,7 @@ use featured_view::*;
 use home_apps::*;
 pub use host::*;
 use keyboard_view::*;
+use live_tab::*;
 use live_view::*;
 use music::*;
 use player::*;
@@ -410,7 +413,7 @@ impl Shell {
         let cache = self.cache.as_ref();
         let apps = self.apps.registry.apps.len();
         Counts {
-            home_apps: self.home_ids.len() + 1,
+            home_apps: self.home_ids.len(),
             all_apps: apps,
             home_rows: (0..self.m_home_rows.row_count())
                 .map(|i| {
@@ -673,6 +676,7 @@ impl Shell {
         match effect {
             Effect::Moved => {}
             Effect::LaunchApp(i) => self.launch_index(i),
+            Effect::Live(a) => self.live_tab_action(a),
             Effect::LaunchHome(i) => {
                 if let Some(id) = self.home_ids.get(i).cloned() {
                     if self.is_pending(&id) {
@@ -1220,8 +1224,11 @@ impl Shell {
             ),
             // The seek, once the viewer stops moving the playhead.
             self.player.seeking.scrub.map(|s| s.at),
-            self.hold_due(),
-            self.home_held_since.map(|t| t + HOME_HOLD),
+            // A hold already due (a sync came after its time, before the
+            // tick) is looked at now, not dropped with the past ones.
+            self.hold_due().map(|t| t.max(now + Duration::from_millis(1))),
+            self.home_held_since
+                .map(|t| (t + HOME_HOLD).max(now + Duration::from_millis(1))),
             self.live_next_tick(),
             self.stats.next_at,
             self.sleep_timer_next(),
@@ -1244,6 +1251,7 @@ impl Shell {
         let now = Instant::now();
         self.featured_tick(now);
         self.sync_apps();
+        self.live_tab_follow();
         self.sync_preview();
         self.stats_tick(now);
         self.arm_tick();
@@ -1523,7 +1531,7 @@ impl Shell {
         ui.set_vpn_connected(self.vpn_connected());
         ui.set_vpn_blocked(self.vpn_blocked());
 
-        // Home and All apps (their list is filled once, in `new`)
+        // Home and the Apps tab (their list is filled once, in `new`)
         ui.set_home_zone(n.home_zone.index());
         ui.set_home_top(n.home_top as i32);
         ui.set_home_app(n.home_app as i32);
@@ -1585,6 +1593,7 @@ impl Shell {
 
         self.sync_player(&ui);
         self.sync_live(&ui);
+        self.sync_live_tab(&ui);
 
         self.sync_clock(&ui);
 

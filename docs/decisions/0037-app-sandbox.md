@@ -3,7 +3,7 @@
 **Decision.** Every app installed from an OCI artifact (decision 0035) runs
 in a container: an OCI runtime spec generated from its manifest by a pure
 function (`matte-sandbox`, `src/lib/sandbox`, golden-tested), run with
-`crun`. System apps (Files, Settings, the App Store, Discs, Live TV, IPTV)
+`crun`. System apps (Files, Settings, the App Store, Discs, IPTV)
 are not containerized; they are registered in appd with `class: system`
 and keep running as they do (decision 0022).
 

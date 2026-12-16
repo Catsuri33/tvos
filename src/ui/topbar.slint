@@ -1,0 +1,214 @@
+// The Home screen's top bar, over every tab: the logo (or the music that
+// plays), the tabs right of it, and at the other end quick settings (the
+// network, the clock, unread notifications) and Settings.
+
+import { Theme, Icons } from "@matte/theme.slint";
+import { Icon, IconButton, Lockup } from "@matte/components.slint";
+
+export component TopBar {
+    // Focus is in the bar (else no item looks focused).
+    in property <bool> focused;
+    // 0 quick settings, 1 Settings, 2 the music, 3 the tab shown.
+    in property <int> top-focus;
+    in property <[string]> tabs: ["Home", "Live", "Apps"];
+    in property <int> tab;
+    in property <string> clock;
+    in property <string> unread; // unread notifications, "" when none
+    // Where the quick settings button starts, for the toast beside it.
+    out property <length> quick-left: Theme.margin-x + quick.x;
+    // The music that plays (decision 0061), at the left of the bar.
+    in property <bool> music;
+    in property <string> music-title;
+    in property <string> music-subtitle;
+    in property <image> music-cover;
+    in property <bool> music-has-cover;
+    in property <bool> music-playing;
+    in property <string> network-icon;
+    in property <bool> vpn-connected; // a padlock by the network's icon
+    in property <bool> vpn-blocked;   // its kill switch blocks the internet: amber
+    in property <string> battery-low-icon;  // a device should be charged: this one
+    in property <string> battery-low-level; // empty: none
+
+    property <bool> f-top: root.focused;
+    width: 1920px;
+    height: 160px;
+
+    Rectangle {
+        x: Theme.margin-x;
+        y: 48px;
+        width: root.width - 2 * Theme.margin-x;
+        height: 64px;
+
+        HorizontalLayout {
+        alignment: start;
+        spacing: 40px;
+        // The glyph and the wordmark, quiet, where the eye starts.
+        // Music playing takes its place.
+        if !root.music: Rectangle {
+            width: logo.width;
+            logo := Lockup {
+                x: 0;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                color: Theme.text-2;
+            }
+        }
+
+        // What plays, quietly: its cover and its name. OK opens its screen.
+        if root.music: now := Rectangle {
+            property <bool> f: root.f-top && root.top-focus == 2;
+            width: min(now-row.preferred-width, 520px);
+            border-radius: 32px;
+            background: self.f ? Theme.focus : Theme.ground.with-alpha(0.55);
+            now-row := HorizontalLayout {
+                padding: 8px;
+                padding-right: 28px;
+                spacing: 16px;
+                Rectangle {
+                    width: 48px;
+                    border-radius: 24px;
+                    clip: true;
+                    background: Theme.surface-3;
+                    if root.music-has-cover: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.music-cover;
+                    }
+                    if !root.music-has-cover: Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.music;
+                        color: Theme.text-2;
+                        size: 22px;
+                    }
+                }
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    data: root.music-playing ? Icons.waveform : Icons.pause;
+                    color: now.f ? Theme.ground : root.music-playing ? Theme.accent : Theme.text-2;
+                    size: 20px;
+                }
+                Text {
+                    text: root.music-title + (root.music-subtitle != "" ? "  ·  " + root.music-subtitle : "");
+                    vertical-alignment: center;
+                    overflow: elide;
+                    color: now.f ? Theme.ground : Theme.text;
+                    font-family: Theme.ui-font;
+                    font-size: 22px;
+                    font-weight: 500;
+                }
+            }
+        }
+
+        // The tabs: the one shown is bright; focused, it is white.
+        HorizontalLayout {
+            spacing: 8px;
+            for t[i] in root.tabs: tb := Rectangle {
+                property <bool> f: root.f-top && root.top-focus == 3 && root.tab == i;
+                property <bool> shown: root.tab == i;
+                width: label.preferred-width + 48px;
+                border-radius: 32px;
+                background: self.f ? Theme.focus : transparent;
+                label := Text {
+                    text: t;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                    color: tb.f ? Theme.ground : tb.shown ? Theme.text : Theme.text-3;
+                    font-family: Theme.ui-font;
+                    font-size: 26px;
+                    font-weight: tb.shown ? 600 : 500;
+                }
+                // The tab shown, unfocused: a short line under its name.
+                if tb.shown && !tb.f: Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - 10px;
+                    width: 24px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.text;
+                }
+            }
+        }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 16px;
+            // Quick settings: network and VPN status, a low battery, the clock
+            quick := Rectangle {
+                property <bool> f: root.f-top && root.top-focus == 0;
+                width: ql.preferred-width;
+                Rectangle {
+                    border-radius: 32px;
+                    background: quick.f ? Theme.focus : transparent;
+                }
+                ql := HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    spacing: 20px;
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        data: root.network-icon;
+                        color: quick.f ? Theme.ground : Theme.text-2;
+                    }
+                    if root.vpn-connected || root.vpn-blocked: Icon {
+                        y: (parent.height - self.height) / 2;
+                        data: Icons.lock;
+                        color: quick.f ? Theme.ground : root.vpn-blocked ? Theme.warning : Theme.text-2;
+                    }
+                    if root.vpn-blocked: Text {
+                        text: "Internet blocked";
+                        vertical-alignment: center;
+                        color: quick.f ? Theme.ground : Theme.warning;
+                        font-family: Theme.ui-font;
+                        font-size: 22px;
+                        font-weight: 500;
+                    }
+                    if root.battery-low-level != "": HorizontalLayout {
+                        spacing: 10px;
+                        Icon {
+                            y: (parent.height - self.height) / 2;
+                            data: root.battery-low-icon;
+                            color: quick.f ? Theme.ground : Theme.warning;
+                        }
+                        Text {
+                            text: root.battery-low-level;
+                            vertical-alignment: center;
+                            color: quick.f ? Theme.ground : Theme.warning;
+                            font-family: Theme.ui-font;
+                            font-size: 22px;
+                            font-weight: 500;
+                        }
+                    }
+                    Text {
+                        text: root.clock;
+                        vertical-alignment: center;
+                        color: quick.f ? Theme.ground : Theme.text;
+                        font-family: Theme.ui-font;
+                        font-size: 28px;
+                        font-weight: 500;
+                    }
+                    if root.unread != "": Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: max(32px, count.preferred-width + 20px);
+                        height: 32px;
+                        border-radius: 16px;
+                        background: quick.f ? Theme.ground : Theme.accent;
+                        count := Text {
+                            text: root.unread;
+                            color: quick.f ? Theme.text : Theme.ground;
+                            font-family: Theme.ui-font;
+                            font-size: 18px;
+                            font-weight: 700;
+                        }
+                    }
+                }
+            }
+            IconButton {
+                icon: Icons.gear;
+                focused: root.f-top && root.top-focus == 1;
+            }
+        }
+    }
+
+}

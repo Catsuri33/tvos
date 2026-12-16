@@ -17,8 +17,8 @@ use matte_ipc::Action;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Splash,
+    /// Home and its tabs (`Tab`): Home, Live, Apps.
     Home,
-    AllApps,
     /// An app, full screen: it gets the actions (decision 0022).
     App,
     Player,
@@ -31,7 +31,6 @@ impl Screen {
         match self {
             Screen::Splash => 0,
             Screen::Home => 1,
-            Screen::AllApps => 2,
             Screen::App => 3,
             Screen::Player => 4,
             Screen::Keyboard => 5,
@@ -39,6 +38,33 @@ impl Screen {
     }
 }
 
+/// The tabs right of the logo, on the Home screen: what is under the top
+/// bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    /// The featured titles, the apps on Home, the rows apps publish.
+    Home,
+    /// Live TV (decision 0034): the channels, what is on, the guide.
+    Live,
+    /// Every app, in a grid.
+    Apps,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 3] = [Tab::Home, Tab::Live, Tab::Apps];
+
+    pub fn index(self) -> i32 {
+        match self {
+            Tab::Home => 0,
+            Tab::Live => 1,
+            Tab::Apps => 2,
+        }
+    }
+}
+
+/// Where focus is on the Home screen. `Top` is the top bar, whatever the
+/// tab; in the Live and Apps tabs, any other zone means their content
+/// (`Apps` is used).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HomeZone {
     Top,
@@ -61,11 +87,13 @@ impl HomeZone {
     }
 }
 
+/// The top bar, left to right: the music that plays (in the logo's place),
+/// the tabs, then quick settings and Settings at the other end.
 pub const TOP_QUICK: usize = 0;
 pub const TOP_SETTINGS: usize = 1;
-pub const TOP_COUNT: usize = 2;
-/// The music that plays, at the other end of the bar: left of the others.
 pub const TOP_MUSIC: usize = 2;
+/// The tab shown (`Nav::tab`).
+pub const TOP_TAB: usize = 3;
 
 /// Quick settings layout: two tiles side by side, the sleep timer's under
 /// the first, then a row of buttons: power off, restart and sleep on the
@@ -185,7 +213,7 @@ pub struct Dialog {
 /// since they depend on data (apps installed, what they publish, ...).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Counts {
-    /// App tiles on Home, including the trailing "All apps" tile.
+    /// App tiles on Home.
     pub home_apps: usize,
     pub all_apps: usize,
     /// Cards in each of Home's content rows.
@@ -231,8 +259,10 @@ pub struct Counts {
 pub enum Effect {
     /// Focus moved; nothing else to do (UI sounds aren't implemented).
     Moved,
-    /// Launch app `i` of All apps' list.
+    /// Launch app `i` of the Apps tab's grid.
     LaunchApp(usize),
+    /// An action for the Live tab's content (the shell keeps its focus).
+    Live(Action),
     /// Launch app `i` of Home's row.
     LaunchHome(usize),
     /// An option of an app tile's (decision 0023).
@@ -242,7 +272,7 @@ pub enum Effect {
     /// Moving ends: the new place kept (OK), or the old one back (Back).
     MoveDone(bool),
     /// Down while moving: the tile goes back where it was and off Home
-    /// (it stays in All apps).
+    /// (it stays in the Apps tab).
     MoveRemove,
     /// Up while moving: uninstall it, if it is a sandboxed app (the shell
     /// asks first; otherwise the tile keeps moving).
@@ -334,6 +364,8 @@ pub struct Nav {
     pub screen: Screen,
     pub quick_open: bool,
     pub dialog: Option<Dialog>,
+    /// The tab shown on the Home screen.
+    pub tab: Tab,
     pub home_zone: HomeZone,
     pub home_top: usize,
     pub home_app: usize,
@@ -341,7 +373,7 @@ pub struct Nav {
     pub home_moving: bool,
     /// Focused card in Home's content rows: (row, card).
     pub home_card: (usize, usize),
-    /// Focused tile in the All apps grid.
+    /// Focused tile in the Apps tab's grid.
     pub all_apps: usize,
     pub quick: usize,
     /// The audio output list is open in quick settings, with this option
@@ -389,6 +421,7 @@ impl Nav {
             screen: Screen::Splash,
             quick_open: false,
             dialog: None,
+            tab: Tab::Home,
             home_zone: HomeZone::Apps,
             home_top: TOP_QUICK,
             home_app: 0,
@@ -429,20 +462,24 @@ impl Nav {
         self.screen = self.back_stack.pop().unwrap_or(Screen::Home);
     }
 
-    /// Home key: back to Home with focus on the apps row, from anywhere.
+    /// Home key: back to Home's tab with focus on the apps row, from
+    /// anywhere.
     pub fn go_home(&mut self) {
         self.back_stack.clear();
         self.quick_open = false;
         self.dialog = None;
         self.screen = Screen::Home;
+        self.tab = Tab::Home;
         self.home_zone = HomeZone::Apps;
         self.home_moving = false;
     }
 
-    pub fn open_all_apps(&mut self) {
+    /// Tab `tab` on the Home screen, focus on it in the top bar.
+    pub fn open_tab(&mut self, tab: Tab) {
         self.quick_open = false;
-        self.all_apps = 0;
-        self.go(Screen::AllApps);
+        self.tab = tab;
+        self.home_zone = HomeZone::Top;
+        self.home_top = TOP_TAB;
     }
 
     /// An app comes on screen, over what was there (another app too).
@@ -592,7 +629,7 @@ impl Nav {
         if !c.music {
             self.quick_music = None;
             if self.home_top == TOP_MUSIC {
-                self.home_top = TOP_QUICK;
+                self.home_top = TOP_TAB;
             }
         }
         let clamp = |i: &mut usize, len: usize| *i = (*i).min(len.saturating_sub(1));
@@ -617,6 +654,9 @@ impl Nav {
         }
         clamp(&mut self.home_app, c.home_apps);
         clamp(&mut self.all_apps, c.all_apps);
+        if self.tab == Tab::Apps && c.all_apps == 0 && self.home_zone != HomeZone::Top {
+            self.focus_tabs();
+        }
         if c.featured == 0 && self.home_zone == HomeZone::Featured {
             self.home_zone = HomeZone::Apps;
         }
@@ -695,7 +735,6 @@ impl Nav {
         match self.screen {
             Screen::Splash => vec![],
             Screen::Home => self.handle_home(action, c),
-            Screen::AllApps => self.handle_all_apps(action, c),
             Screen::App => vec![Effect::AppAction(action)],
             Screen::Player => self.handle_player(action, c),
             Screen::Keyboard => self.handle_keyboard(action, c),

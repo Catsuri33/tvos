@@ -1,7 +1,7 @@
 # 0025: Holding Home opens Quick settings
 
 **Decision.** Holding Home for half a second opens Quick settings over
-whatever is on screen: Home, All apps, an app, the keyboard screen, the
+whatever is on screen: Home and its tabs, an app, the keyboard screen, the
 player. A shorter press goes Home, as before. A dialog open at the time
 closes; a tile being moved along Home's row goes back to its place.
 

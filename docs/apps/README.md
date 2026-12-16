@@ -49,7 +49,7 @@ the system's own apps stay as above for now.
 
 ## The life of an app
 
-1. The viewer opens it: its tile on Home or All apps, or a link it opens
+1. The viewer opens it: its tile on Home or in the Apps tab, or a link it opens
    (a card on Home, another app).
 2. The shell starts its program with a socket (fd 3) and a surface
    (fd 4). `matte_app::start()` connects to them.

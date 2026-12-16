@@ -1,8 +1,9 @@
-//! Live TV's preview (decision 0034): the channel focused in the TV app
-//! plays muted in a window of the app's screen.
+//! Live TV's preview (decision 0034): the channel focused in the Live tab
+//! (or in an app) plays muted in a window of the screen.
 //!
-//! The app asks (`SystemRequest::Preview`) for a channel and a rectangle of
-//! its stage. While that app is on screen and nothing else plays, the shell
+//! The Live tab, or an app (`SystemRequest::Preview`), asks for a channel
+//! and a rectangle of the stage. While it is on screen and nothing else
+//! plays, the shell
 //! has the player play the channel without sound, its frames made at the
 //! window's size (`Output`), and reads them from the player's frame ring
 //! itself: each frame due by the media clock becomes an image drawn over
@@ -20,7 +21,7 @@ use matte_media::video::{mono_ns, Pick, Ring};
 /// What the app on screen asked to preview.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Want {
-    /// The app's run.
+    /// The app's run; 0: the Live tab.
     owner: u64,
     channel: ChannelRef,
     /// Where, on the 1920x1080 stage.
@@ -44,7 +45,7 @@ pub(super) struct PreviewView {
 }
 
 impl Shell {
-    /// `SystemRequest::Preview` from run `owner`.
+    /// `SystemRequest::Preview` from run `owner` (0: the Live tab).
     pub(super) fn preview_request(&mut self, owner: u64, channel: Option<ChannelRef>, rect: Rect) {
         let fits =
             rect.w >= 16 && rect.h >= 9 && rect.x + rect.w <= 1920 && rect.y + rect.h <= 1080;
@@ -63,14 +64,18 @@ impl Shell {
         self.sync_preview();
     }
 
-    /// Start or stop the preview as things are now: it plays while the app
-    /// that asked is on screen, awake, and nothing else plays.
+    /// Start or stop the preview as things are now: it plays while the
+    /// Live tab or the app that asked is on screen, awake, and nothing else
+    /// plays.
     pub(super) fn sync_preview(&mut self) {
         let top = self.apps.running.last().map(|r| r.generation);
         let wanted = self.live.preview.want.clone().filter(|w| {
-            Some(w.owner) == top
-                && self.nav.screen == Screen::App
-                && !self.asleep
+            let seen = if w.owner == 0 {
+                self.live_tab_shown()
+            } else {
+                Some(w.owner) == top && self.nav.screen == Screen::App
+            };
+            seen && !self.asleep
                 && self.player.state.is_none()
                 && self.live.session.is_none()
         });

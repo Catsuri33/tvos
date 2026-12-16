@@ -48,9 +48,9 @@ fn render_with(name: &str, script: &str, renderer: &str) -> PathBuf {
     out
 }
 
-/// Live TV's colour (app.toml), second on Home after Files: its banner is
-/// that, a little lighter at the top left.
-const LIVE_TV: [u8; 3] = [0xB8, 0x43, 0x2F];
+/// CD/DVD/Blu-ray's colour (app.toml), second on Home after Files: its
+/// banner is that, a little lighter at the top left.
+const DISCS: [u8; 3] = [0x8C, 0x3A, 0x55];
 
 /// Within a few shades of `want`.
 fn near(got: [u8; 3], want: [u8; 3]) -> bool {
@@ -82,8 +82,8 @@ fn home_has_ground_and_focus_ring_on_first_app() {
     // focused tile's shadow).
     assert_ne!(pixel(&p, 330, 839), FOCUS);
     assert!(
-        near(pixel(&p, 440, 813), LIVE_TV),
-        "Live TV's banner: {:?}",
+        near(pixel(&p, 440, 813), DISCS),
+        "CD/DVD/Blu-ray's banner: {:?}",
         pixel(&p, 440, 813)
     );
 }
@@ -138,22 +138,21 @@ fn the_sleep_timer_tile_opens_its_list() {
 
 #[test]
 fn holding_home_opens_quick_settings_and_tapping_it_goes_home() {
-    // From All apps (the last tile on Home's row): Home held opens quick
-    // settings over it.
-    let p = render("home-hold", "boot right right right ok home-hold wait:400");
+    // From the Apps tab: Home held opens quick settings over it.
+    let p = render("home-hold", "boot up right right down home-hold wait:400");
     assert_eq!(
         pixel(&p, 1900, 700),
         SURFACE_1,
         "panel surface at the right edge"
     );
     assert_eq!(pixel(&p, 1450, 300), FOCUS, "first tile focused");
-    // Tapped, it goes Home: no panel, focus back on Home's All apps tile.
-    let p = render("home-tap", "boot right right right ok home-tap wait:400");
+    // Tapped, it goes Home: no panel, Home's tab, focus on its apps.
+    let p = render("home-tap", "boot up right right down home-tap wait:400");
     assert_ne!(pixel(&p, 1900, 700), SURFACE_1, "no panel");
     assert_eq!(
-        pixel(&p, 801, 839),
+        pixel(&p, 81, 839),
         FOCUS,
-        "focus ring on Home's All apps tile"
+        "focus ring on Home's first app"
     );
 }
 
@@ -204,11 +203,12 @@ fn music_shows_its_cover_and_goes_on_behind_home() {
     assert!(bright, "the line sung is bright");
     let p = render("music-lyrics-in", "boot music-demo tracks up up wait:700");
     assert_ne!(pixel(&p, 964, 873), FOCUS, "no button has the focus");
-    // Home says what plays at the left of its bar: OK there opens it.
+    // Home says what plays at the left of its bar, left of the tabs: OK
+    // there opens it.
     let p = render("music-home", "boot music-demo back up left wait:300");
-    assert_eq!(pixel(&p, 160, 54), FOCUS, "what plays, focused on Home");
+    assert_eq!(pixel(&p, 560, 54), FOCUS, "what plays, focused on Home");
     let p = render("music-none", "boot up left wait:300");
-    assert_eq!(pixel(&p, 160, 54), GROUND, "nothing plays: nothing there");
+    assert_eq!(pixel(&p, 560, 54), GROUND, "nothing plays: nothing there");
     // Back leaves the screen; quick settings have the music over the tiles.
     let p = render("music-quick", "boot music-demo back menu up wait:500");
     assert_eq!(pixel(&p, 1900, 700), SURFACE_1, "quick settings");
@@ -240,8 +240,8 @@ fn holding_ok_on_a_tile_takes_it_off_home() {
     let saved = std::fs::read_to_string(dir.join("data-home-remove/settings.toml")).unwrap();
     assert!(saved.contains("home_hidden = [\"matte.files\"]"), "{saved}");
     assert!(
-        near(pixel(&p, 150, 813), LIVE_TV),
-        "Live TV is first on Home now: {:?}",
+        near(pixel(&p, 150, 813), DISCS),
+        "CD/DVD/Blu-ray is first on Home now: {:?}",
         pixel(&p, 150, 813)
     );
 }
@@ -254,10 +254,22 @@ fn a_tile_moved_along_home_stays_there() {
     let saved = std::fs::read_to_string(dir.join("data-home-move/settings.toml")).unwrap();
     assert!(
         saved.contains(
-            "home_order = [\n    \"matte.tv\",\n    \"matte.files\",\n    \"matte.discs\",\n    \"matte.iptv\",\n    \"matte.settings\",\n    \"matte.store\",\n]"
+            "home_order = [\n    \"matte.discs\",\n    \"matte.files\",\n    \"matte.iptv\",\n    \"matte.settings\",\n    \"matte.store\",\n]"
         ),
         "{saved}"
     );
+}
+
+#[test]
+fn the_tabs_show_live_tv_and_every_app() {
+    // The Live tab: what is focused at the top, the preview's place at the
+    // right, On now's first card focused.
+    let p = render("live-tab", "boot live-tab-demo down wait:600");
+    assert_eq!(pixel(&p, 81, 660), FOCUS, "On now's first card focused");
+    assert_eq!(pixel(&p, 1584, 400), SURFACE_1, "the preview's place");
+    // The Apps tab: every app, the first focused under the tabs.
+    let p = render("apps-tab", "boot up right right down wait:600");
+    assert_eq!(pixel(&p, 81, 265), FOCUS, "Files focused in the grid");
 }
 
 #[test]

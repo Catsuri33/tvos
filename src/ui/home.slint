@@ -1,6 +1,6 @@
 import { Theme, Icons } from "@matte/theme.slint";
 import { AppEntry, FeaturedItem, HomeRow } from "types.slint";
-import { Icon, IconButton, AppTile, FocusRing, Lockup, Hint } from "@matte/components.slint";
+import { Icon, AppTile, FocusRing, Hint } from "@matte/components.slint";
 
 // Watch, under the featured title: white when focused, as every button.
 component WatchButton {
@@ -34,43 +34,26 @@ component WatchButton {
     }
 }
 
-// Home: a featured film or series full screen (they take turns, see
+// Home's tab: a featured film or series full screen (they take turns, see
 // featured_view.rs), its title and a few lines about it, and the apps along
 // the bottom, where the focus starts. Under the apps, the rows apps publish
 // (Continue watching, ...): Down from the apps scrolls them up into view.
+// The top bar is drawn over it (topbar.slint).
 export component HomeScreen {
-    in property <int> zone;      // 0 top, 1 apps, 2 rows, 3 Watch
-    in property <int> top-focus;
+    in property <int> zone;      // 0 top bar, 1 apps, 2 rows, 3 Watch
     in property <int> app-focus;
     // The focused tile is being moved: Left and Right move it.
     in property <bool> moving;
     // Up on the tile being moved uninstalls it (decision 0060).
     in property <bool> can-uninstall;
     in property <bool> active;   // false while an overlay has focus
-    in property <[AppEntry]> apps; // shown on Home (the "All apps" tile is added here)
-    in property <string> clock;
-    in property <string> unread; // unread notifications, "" when none
-    // Where the quick settings button starts, for the toast beside it.
-    out property <length> quick-left: Theme.margin-x + quick.x;
-    // The music that plays (decision 0061), at the left of the top bar.
-    in property <bool> music;
-    in property <string> music-title;
-    in property <string> music-subtitle;
-    in property <image> music-cover;
-    in property <bool> music-has-cover;
-    in property <bool> music-playing;
-    in property <string> network-icon;
-    in property <bool> vpn-connected; // a padlock by the network's icon
-    in property <bool> vpn-blocked;   // its kill switch blocks the internet: amber
-    in property <string> battery-low-icon;  // a device should be charged: this one
-    in property <string> battery-low-level; // empty: none
+    in property <[AppEntry]> apps; // shown on Home
     in property <[FeaturedItem]> featured;
     in property <int> featured-index;
     in property <[HomeRow]> rows;
     in property <int> row-focus;
     in property <int> card-focus;
 
-    property <bool> f-top: root.active && root.zone == 0;
     property <bool> f-apps: root.active && root.zone == 1;
     property <bool> f-rows: root.active && root.zone == 2;
     property <bool> f-watch: root.active && root.zone == 3;
@@ -217,149 +200,6 @@ export component HomeScreen {
         }
     }
 
-    // Top bar
-    Rectangle {
-        x: Theme.margin-x;
-        y: 48px;
-        width: root.width - 2 * Theme.margin-x;
-        height: 64px;
-
-        // The glyph and the wordmark, quiet, where the eye starts.
-        // Music playing takes its place.
-        if !root.music: Lockup {
-            x: 0;
-            y: (parent.height - self.height) / 2;
-            size: 18px;
-            color: Theme.text-2;
-        }
-
-        // What plays, quietly: its cover and its name. OK opens its screen.
-        if root.music: now := Rectangle {
-            property <bool> f: root.f-top && root.top-focus == 2;
-            x: 0;
-            width: min(now-row.preferred-width, 620px);
-            border-radius: 32px;
-            background: self.f ? Theme.focus : Theme.ground.with-alpha(0.55);
-            now-row := HorizontalLayout {
-                padding: 8px;
-                padding-right: 28px;
-                spacing: 16px;
-                Rectangle {
-                    width: 48px;
-                    border-radius: 24px;
-                    clip: true;
-                    background: Theme.surface-3;
-                    if root.music-has-cover: Image {
-                        width: parent.width;
-                        height: parent.height;
-                        source: root.music-cover;
-                    }
-                    if !root.music-has-cover: Icon {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        data: Icons.music;
-                        color: Theme.text-2;
-                        size: 22px;
-                    }
-                }
-                Icon {
-                    y: (parent.height - self.height) / 2;
-                    data: root.music-playing ? Icons.waveform : Icons.pause;
-                    color: now.f ? Theme.ground : root.music-playing ? Theme.accent : Theme.text-2;
-                    size: 20px;
-                }
-                Text {
-                    text: root.music-title + (root.music-subtitle != "" ? "  ·  " + root.music-subtitle : "");
-                    vertical-alignment: center;
-                    overflow: elide;
-                    color: now.f ? Theme.ground : Theme.text;
-                    font-family: Theme.ui-font;
-                    font-size: 22px;
-                    font-weight: 500;
-                }
-            }
-        }
-
-        HorizontalLayout {
-            alignment: end;
-            spacing: 16px;
-            // Quick settings: network and VPN status, a low battery, the clock
-            quick := Rectangle {
-                property <bool> f: root.f-top && root.top-focus == 0;
-                width: ql.preferred-width;
-                Rectangle {
-                    border-radius: 32px;
-                    background: quick.f ? Theme.focus : transparent;
-                }
-                ql := HorizontalLayout {
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    spacing: 20px;
-                    Icon {
-                        y: (parent.height - self.height) / 2;
-                        data: root.network-icon;
-                        color: quick.f ? Theme.ground : Theme.text-2;
-                    }
-                    if root.vpn-connected || root.vpn-blocked: Icon {
-                        y: (parent.height - self.height) / 2;
-                        data: Icons.lock;
-                        color: quick.f ? Theme.ground : root.vpn-blocked ? Theme.warning : Theme.text-2;
-                    }
-                    if root.vpn-blocked: Text {
-                        text: "Internet blocked";
-                        vertical-alignment: center;
-                        color: quick.f ? Theme.ground : Theme.warning;
-                        font-family: Theme.ui-font;
-                        font-size: 22px;
-                        font-weight: 500;
-                    }
-                    if root.battery-low-level != "": HorizontalLayout {
-                        spacing: 10px;
-                        Icon {
-                            y: (parent.height - self.height) / 2;
-                            data: root.battery-low-icon;
-                            color: quick.f ? Theme.ground : Theme.warning;
-                        }
-                        Text {
-                            text: root.battery-low-level;
-                            vertical-alignment: center;
-                            color: quick.f ? Theme.ground : Theme.warning;
-                            font-family: Theme.ui-font;
-                            font-size: 22px;
-                            font-weight: 500;
-                        }
-                    }
-                    Text {
-                        text: root.clock;
-                        vertical-alignment: center;
-                        color: quick.f ? Theme.ground : Theme.text;
-                        font-family: Theme.ui-font;
-                        font-size: 28px;
-                        font-weight: 500;
-                    }
-                    if root.unread != "": Rectangle {
-                        y: (parent.height - self.height) / 2;
-                        width: max(32px, count.preferred-width + 20px);
-                        height: 32px;
-                        border-radius: 16px;
-                        background: quick.f ? Theme.ground : Theme.accent;
-                        count := Text {
-                            text: root.unread;
-                            color: quick.f ? Theme.text : Theme.ground;
-                            font-family: Theme.ui-font;
-                            font-size: 18px;
-                            font-weight: 700;
-                        }
-                    }
-                }
-            }
-            IconButton {
-                icon: Icons.gear;
-                focused: root.f-top && root.top-focus == 1;
-            }
-        }
-    }
-
     // Apps row along the bottom (bleeds past the right edge to show it
     // scrolls)
     Rectangle {
@@ -445,20 +285,6 @@ export component HomeScreen {
                         size: 24px;
                         color: Theme.text-2;
                     }
-                }
-            }
-            Rectangle {
-                x: root.apps.length * 240px - root.apps-x;
-                y: 0;
-                width: 208px;
-                height: 117px;
-                AppTile {
-                    width: parent.width;
-                    height: parent.height;
-                    label: "All apps";
-                    icon: Icons.grid;
-                    outline: true;
-                    focused: root.f-apps && root.app-focus == root.apps.length;
                 }
             }
         }

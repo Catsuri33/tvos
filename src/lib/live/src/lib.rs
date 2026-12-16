@@ -1,7 +1,7 @@
 //! Live TV (decision 0034): what channel providers publish, their channels
 //! and guides, kept on the data partition by the shell, which is the only
-//! one to write here, and read by the TV app (and the shell itself, for the
-//! player's banner and Home's On now row).
+//! one to write here, and read by the shell (Home's Live tab, the player's
+//! banner) and apps.
 //!
 //! ```text
 //! <data>/live/
@@ -36,7 +36,7 @@ const MAX_PROGRAMME_SECS: i64 = 48 * 3600;
 /// The guide goes this far ahead: programmes starting later are dropped.
 pub const GUIDE_DAYS: i64 = 7;
 /// What a provider published is asked for again (`RefreshLineup`) once it
-/// is this old, when the TV app opens.
+/// is this old, when the Live tab opens.
 pub const STALE_SECS: i64 = 12 * 3600;
 /// Channels watched kept, the latest first.
 pub const RECENT_KEPT: usize = 20;
@@ -80,8 +80,8 @@ pub struct Store {
     dir: PathBuf,
 }
 
-/// The `tv://` URI of a channel, which the TV app opens (Home's On now
-/// row): `tv://channel/<provider>/<channel id, escaped>`.
+/// The `tv://` URI of a channel, which the shell opens (in the Live tab,
+/// playing): `tv://channel/<provider>/<channel id, escaped>`.
 pub fn uri(c: &ChannelRef) -> String {
     format!(
         "tv://channel/{}/{}",

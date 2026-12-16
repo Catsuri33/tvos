@@ -13,7 +13,7 @@ app.system(SystemRequest::Subscribe);
 | `Subscribe` | Get the news below now, and whenever it changes. A system app is subscribed from the start: the news comes before its first `Open`. |
 | `SetUiMode { resolution, refresh_hz }` | Run the menus at this resolution and refresh rate (`None`: Auto, the policy's). The shell switches, asks the viewer to keep it and goes back by itself after 15 s without an answer: an app can never leave a black screen. Saved only if kept. |
 | `PowerMenu { focus }` | The power menu (Sleep, Restart, Power off), on that choice: the viewer confirms there. |
-| `ReloadApps` | Read the apps' folders again, after an app was installed, updated or removed (the App Store). Home, All apps and the `Apps` news follow. |
+| `ReloadApps` | Read the apps' folders again, after an app was installed, updated or removed (the App Store). Home, the Apps tab and the `Apps` news follow. |
 | `OpenApp { id }` | Open that app at its start screen, over this one, as Home would; Back comes back to this app (the App Store's Open). |
 | `Watch { channel, zap }` | Live TV ([decision 0034](../decisions/0034-live-tv.md)): play a channel with the system player, from the app on screen. Channel up and down go through `zap`, in its order. `PlaybackEnded` says when it stops, its `url` the `tv://` URI of the channel watched last. |
 | `SetFavourite { channel, favourite }` | Make a channel a favourite, or not (`viewer.json`, read with `matte_live::Store`). |

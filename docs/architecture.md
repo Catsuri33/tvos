@@ -14,7 +14,7 @@ settings we control; own the code wherever policy lives.
 | PID 1 | `matte-init`: mounts, ordered start, supervision, shutdown | `/etc/matte/services.toml` |
 | Policy | display modes, audio formats, storage, keymaps | `policy/*.toml` |
 | Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd`, `updated` | our code |
-| Apps | Files, Live TV, CD/DVD/Blu-ray, IPTV, Settings, the App Store, installed apps: processes the shell starts, each drawing its own UI | `/usr/share/matte/apps`, `/data/apps`, `policy/apps.toml` |
+| Apps | Files, CD/DVD/Blu-ray, IPTV, Settings, the App Store, installed apps: processes the shell starts, each drawing its own UI | `/usr/share/matte/apps`, `/data/apps`, `policy/apps.toml` |
 | Third-party daemons | `dbus-daemon`, `iwd` (Wi-Fi), `bluetoothd` (BlueZ), `bluealsa` (A2DP) | started and supervised by init; driven by netd, btd and audiod |
 | UI | Slint, used only as a renderer; we own KMS and evdev | `src/ui/*.slint` |
 
@@ -84,7 +84,7 @@ and every app (imported as `@matte`): `theme.slint` (tokens from the
 "TV OS — Launcher & Design System" canvas), `components.slint` (buttons,
 tiles, rows, switches, nav items, quick tiles, hints, toasts, dialog
 buttons), `types.slint` and `choice.slint`. The shell's own screens are in
-`src/ui/` (Home, All apps, Quick settings, the player, the system
+`src/ui/` (Home and its tabs: Home, Live, Apps; Quick settings, the player, the system
 keyboard); each app has its own in `src/apps/<app>/ui/`. Everything is
 drawn at 1920x1080 and scaled by the window scale factor for 2160p.
 
@@ -155,7 +155,7 @@ Stated plainly so nothing pretends otherwise:
   the Natural curve on Intel is tone-mapped by the CPU (decisions 0012,
   0017).
 * **A media library, search, profiles, a photo viewer.** The system's
-  apps are Files, Live TV, CD/DVD/Blu-ray, IPTV, Settings and the App Store, which has the system
+  apps are Files, CD/DVD/Blu-ray, IPTV, Settings and the App Store, which has the system
   install the apps of repositories (Jellyfin so far), sandboxed (decisions 0022, 0028, 0060).
 * **UI sounds.**
 * **System updates on hardware.** A/B with automatic rollback, from signed

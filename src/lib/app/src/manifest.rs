@@ -46,7 +46,7 @@ struct Raw {
 /// What an app can offer the system besides its own screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provides {
-    /// Live channels and their guide, for the TV app (decision 0034).
+    /// Live channels and their guide, for the Live tab (decision 0034).
     LiveTv,
 }
 

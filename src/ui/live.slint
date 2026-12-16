@@ -1,58 +1,11 @@
-// Live TV (decision 0034), as Google TV's Live tab: what is focused at the
+// The Live tab (decision 0034), under the top bar: what is focused at the
 // top, the filters, what is on now, and the guide: channels down, time
 // across. Focus is in one zone at a time; in the guide, the filters and
 // On now scroll away and the guide takes the screen under the top.
 
 import { Theme, Icons } from "@matte/theme.slint";
 import { Icon, FocusRing, ActivityIndicator } from "@matte/components.slint";
-
-export struct FilterChip {
-    label: string,
-    icon: string,
-}
-
-export struct NowCard {
-    title: string,
-    channel: string,
-    // "12 min left".
-    left: string,
-    // How far into it, 0 to 1; below 0: no bar.
-    progress: float,
-    has-picture: bool,
-    picture: image,
-    has-logo: bool,
-    logo: image,
-}
-
-// A programme (or a stretch without information) on a guide row: where it
-// is on the time line, in fractions of it.
-export struct Cell {
-    x: float,
-    w: float,
-    title: string,
-    time: string,
-    focused: bool,
-    // On now.
-    on: bool,
-    // Nothing known of this stretch.
-    gap: bool,
-}
-
-export struct GuideRow {
-    number: string,
-    name: string,
-    has-logo: bool,
-    logo: image,
-    favourite: bool,
-    channel-focused: bool,
-    cells: [Cell],
-}
-
-// A half hour on the time line, where it is (0 to 1).
-export struct Tick {
-    x: float,
-    label: string,
-}
+import { LiveChip, LiveCard, GuideRow, GuideTick, LiveHero } from "types.slint";
 
 // A channel's logo on a plate, or its name when it has none.
 component LogoPlate inherits Rectangle {
@@ -112,48 +65,31 @@ component LivePill inherits Rectangle {
     }
 }
 
-export component TvScreen {
+export component LiveScreen {
     in property <bool> active: true;
-    in property <[FilterChip]> filters;
+    in property <[LiveChip]> filters;
     in property <int> filter;
     // 0 the filters, 1 On now, 2 the guide.
     in property <int> zone;
-    in property <[NowCard]> cards;
+    in property <[LiveCard]> cards;
     in property <int> card;
     in property <[GuideRow]> rows;
-    // The focused row among those given, the first row's place in the
-    // list, and how many there are.
-    in property <int> row-index;
-    in property <int> first-row;
-    in property <int> channel-count;
-    in property <[Tick]> ticks;
+    in property <[GuideTick]> ticks;
     in property <float> now-x;
-    in property <string> clock;
     in property <bool> refreshing;
-
-    in property <bool> hero-shown;
-    in property <string> hero-number;
-    in property <string> hero-channel;
-    in property <image> hero-logo;
-    in property <bool> hero-has-logo;
-    in property <bool> hero-favourite;
-    in property <bool> hero-live;
-    in property <string> hero-title;
-    in property <string> hero-subtitle;
-    in property <string> hero-meta;
-    in property <string> hero-description;
-    in property <float> hero-progress: -1;
-    in property <string> hero-hint;
-
-    in property <bool> empty;
+    in property <LiveHero> hero;
+    // No channels at all: why, and the button that helps ("" if none).
     in property <string> empty-text;
     in property <string> empty-action;
     in property <bool> list-empty;
+    property <bool> empty: root.empty-text != "";
 
     width: 1920px;
     height: 1080px;
 
-    property <length> content-top: 372px;
+    // Under the top bar (app.slint's), which stays.
+    property <length> hero-y: 150px;
+    property <length> content-top: 440px;
     property <length> card-w: 360px;
     property <length> card-h: 203px;
     property <length> card-step: 384px;
@@ -168,60 +104,10 @@ export component TvScreen {
     animate scroll { duration: Theme.row-scroll; easing: Theme.ease; }
 
     // ---------------------------------------------------------- top ----
-    HorizontalLayout {
-        x: Theme.margin-x;
-        y: Theme.margin-y;
-        width: 600px;
-        height: 30px;
-        spacing: 8px;
-        alignment: start;
-        Icon {
-            y: (parent.height - self.height) / 2;
-            data: Icons.chevron-left;
-            size: 22px;
-            color: Theme.text-2;
-        }
-        Text {
-            text: "Home";
-            vertical-alignment: center;
-            color: Theme.text-2;
-            font-family: Theme.ui-font;
-            font-size: 22px;
-            font-weight: 500;
-        }
-    }
-    HorizontalLayout {
-        x: root.width - Theme.margin-x - self.width;
-        y: Theme.margin-y;
-        width: self.preferred-width;
-        height: 30px;
-        spacing: 24px;
-        // (With no channels yet, the empty state says it instead.)
-        if root.refreshing && !root.empty: ActivityIndicator {
-            y: (parent.height - self.height) / 2;
-            size: 24px;
-            color: Theme.text-3;
-        }
-        if root.refreshing && !root.empty: Text {
-            text: "Updating channels…";
-            vertical-alignment: center;
-            color: Theme.text-3;
-            font-family: Theme.ui-font;
-            font-size: 22px;
-        }
-        Text {
-            text: root.clock;
-            vertical-alignment: center;
-            color: Theme.text;
-            font-family: Theme.ui-font;
-            font-size: 26px;
-            font-weight: 600;
-        }
-    }
     // The heading, until something is focused that says more.
-    if !root.hero-shown: Text {
+    if !root.hero.shown: Text {
         x: Theme.margin-x;
-        y: 100px;
+        y: root.hero-y;
         text: "Live TV";
         color: Theme.text;
         font-family: Theme.display-font;
@@ -229,11 +115,12 @@ export component TvScreen {
         font-weight: 600;
         letter-spacing: -0.5px;
     }
-    // The preview's place: the shell draws the channel's picture over it
-    // (decision 0034); until it comes, or if it can't, the channel.
-    if root.hero-shown: Rectangle {
+    // The preview's place (PREVIEW in live_tab.rs): the channel's picture
+    // is drawn over it (app.slint); until it comes, or if it can't, the
+    // channel.
+    if root.hero.shown: Rectangle {
         x: root.width - Theme.margin-x - 480px;
-        y: 96px;
+        y: root.hero-y;
         width: 480px;
         height: 270px;
         border-radius: Theme.radius-tile;
@@ -246,15 +133,15 @@ export component TvScreen {
             width: 192px;
             height: 108px;
             background: transparent;
-            has-logo: root.hero-has-logo;
-            logo: root.hero-logo;
-            name: root.hero-channel;
+            has-logo: root.hero.has-logo;
+            logo: root.hero.logo;
+            name: root.hero.channel;
             font: 24px;
         }
     }
-    if root.hero-shown: Rectangle {
+    if root.hero.shown: Rectangle {
         x: Theme.margin-x;
-        y: 96px;
+        y: root.hero-y;
         width: 1180px;
         height: 250px;
         // The channel.
@@ -263,13 +150,13 @@ export component TvScreen {
             height: 54px;
             spacing: 16px;
             alignment: start;
-            if root.hero-has-logo: LogoPlate {
+            if root.hero.has-logo: LogoPlate {
                 width: 96px;
                 has-logo: true;
-                logo: root.hero-logo;
+                logo: root.hero.logo;
             }
-            if root.hero-number != "": Text {
-                text: root.hero-number;
+            if root.hero.number != "": Text {
+                text: root.hero.number;
                 vertical-alignment: center;
                 color: Theme.text;
                 font-family: Theme.display-font;
@@ -277,21 +164,21 @@ export component TvScreen {
                 font-weight: 600;
             }
             Text {
-                text: root.hero-channel;
+                text: root.hero.channel;
                 vertical-alignment: center;
                 color: Theme.text-2;
                 font-family: Theme.ui-font;
                 font-size: 26px;
                 font-weight: 500;
             }
-            if root.hero-favourite: Icon {
+            if root.hero.favourite: Icon {
                 y: (parent.height - self.height) / 2;
                 data: Icons.star;
                 filled: true;
                 color: Theme.warning;
                 size: 24px;
             }
-            if root.hero-live: LivePill {
+            if root.hero.live: LivePill {
                 y: (parent.height - self.height) / 2;
             }
         }
@@ -301,7 +188,7 @@ export component TvScreen {
             spacing: 20px;
             alignment: start;
             Text {
-                text: root.hero-title;
+                text: root.hero.title;
                 vertical-alignment: center;
                 overflow: elide;
                 color: Theme.text;
@@ -309,8 +196,8 @@ export component TvScreen {
                 font-size: 48px;
                 font-weight: 600;
             }
-            if root.hero-subtitle != "": Text {
-                text: root.hero-subtitle;
+            if root.hero.subtitle != "": Text {
+                text: root.hero.subtitle;
                 vertical-alignment: center;
                 overflow: elide;
                 color: Theme.text-2;
@@ -323,7 +210,7 @@ export component TvScreen {
             height: 32px;
             spacing: 24px;
             alignment: start;
-            if root.hero-progress >= 0: Rectangle {
+            if root.hero.progress >= 0: Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: 120px;
                 height: 6px;
@@ -331,21 +218,21 @@ export component TvScreen {
                 background: Theme.text.with-alpha(0.2);
                 Rectangle {
                     x: 0;
-                    width: parent.width * root.hero-progress;
+                    width: parent.width * root.hero.progress;
                     border-radius: 3px;
                     background: Theme.accent;
                 }
             }
             Text {
-                text: root.hero-meta;
+                text: root.hero.meta;
                 vertical-alignment: center;
                 overflow: elide;
                 color: Theme.text-2;
                 font-family: Theme.ui-font;
                 font-size: 24px;
             }
-            if root.hero-hint != "" && root.zone > 0: Text {
-                text: root.hero-hint;
+            if root.hero.hint != "" && root.zone > 0: Text {
+                text: root.hero.hint;
                 vertical-alignment: center;
                 color: Theme.text-3;
                 font-family: Theme.ui-font;
@@ -358,7 +245,7 @@ export component TvScreen {
             y: 186px;
             width: 1100px;
             height: 64px;
-            text: root.hero-description;
+            text: root.hero.description;
             wrap: word-wrap;
             overflow: elide;
             color: Theme.text-2;
@@ -377,6 +264,27 @@ export component TvScreen {
             y: -root.scroll;
             height: 4000px;
 
+            // Channel apps publishing again, at the end of the filters' line.
+            // (With no channels yet, the empty state says it instead.)
+            if root.refreshing && !root.empty: HorizontalLayout {
+                x: root.width - Theme.margin-x - self.width;
+                y: 0;
+                width: self.preferred-width;
+                height: 56px;
+                spacing: 16px;
+                ActivityIndicator {
+                    y: (parent.height - self.height) / 2;
+                    size: 24px;
+                    color: Theme.text-3;
+                }
+                Text {
+                    text: "Updating channels…";
+                    vertical-alignment: center;
+                    color: Theme.text-3;
+                    font-family: Theme.ui-font;
+                    font-size: 22px;
+                }
+            }
             // The filters.
             HorizontalLayout {
                 x: Theme.margin-x;
@@ -661,7 +569,7 @@ export component TvScreen {
     // No channels at all.
     if root.empty: VerticalLayout {
         x: Theme.margin-x;
-        y: 360px;
+        y: root.content-top;
         width: 1100px;
         spacing: 32px;
         alignment: start;

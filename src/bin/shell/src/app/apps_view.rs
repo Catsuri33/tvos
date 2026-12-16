@@ -17,7 +17,7 @@ use matte_ipc::app::{
 /// rather than scale it.
 const CARD: (f32, f32) = (420.0, 237.0);
 /// App tile pictures, at the size of a focused tile (`AppTile` shows less
-/// of them unfocused): on Home 208x117 grown 10%; in All apps a sixth of
+/// of them unfocused): on Home 208x117 grown 10%; in the Apps tab a sixth of
 /// the row less the gaps, 16:9, grown 8% (allapps.slint).
 pub(super) const HOME_TILE: (f32, f32) = (208.0 * 1.1, 117.0 * 1.1);
 /// App icons beside a toast or a notification (`Toast`, quick.slint).
@@ -72,7 +72,7 @@ pub(super) type SystemNews = (
 );
 
 impl Shell {
-    /// Load the apps and what they published; fill Home and All apps.
+    /// Load the apps and what they published; fill Home and the Apps tab.
     pub(super) fn apps_init(&mut self, ui: &AppWindow) {
         let policy = match matte_policy::AppsPolicy::load() {
             Ok(p) => Some(p),
@@ -327,7 +327,7 @@ impl Shell {
         }
     }
 
-    /// Start app `i` of Home's list (Home, All apps).
+    /// Start app `i` of Home's list (Home, the Apps tab).
     pub(super) fn launch_index(&mut self, i: usize) {
         if let Some(id) = self
             .apps
@@ -426,8 +426,12 @@ impl Shell {
         }
     }
 
-    /// Open `uri` with the app that handles it.
+    /// Open `uri` with the app that handles it; a channel's (`tv://`) in
+    /// the Live tab.
     pub(super) fn open_uri(&mut self, uri: &str) {
+        if let Some(c) = matte_live::parse_uri(uri) {
+            return self.open_channel(c);
+        }
         match self
             .apps
             .registry
@@ -883,18 +887,9 @@ impl Shell {
     /// Rebuild Home's rows from what is published, decoding pictures not
     /// seen yet (off the UI thread: the cards show without them meanwhile).
     pub(super) fn home_rows_changed(&mut self) {
-        // Live TV's On now row, after Continue watching.
-        let on_now = self.on_now_row();
         let order = self.app_order();
         let order: Vec<&str> = order.iter().map(String::as_str).collect();
-        let mut rows = self.apps.content.rows(&order);
-        if let Some(c) = &on_now {
-            let at = rows
-                .iter()
-                .take_while(|(_, r)| r.kind == ChannelKind::ContinueWatching)
-                .count();
-            rows.insert(at, (TV_APP, c));
-        }
+        let rows = self.apps.content.rows(&order);
         let mut missing = Vec::new();
         let mut model = Vec::new();
         self.apps.rows.clear();

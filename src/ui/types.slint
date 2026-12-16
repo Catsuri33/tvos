@@ -126,3 +126,71 @@ export struct LiveRow {
     // The channel on.
     on: bool,
 }
+
+// The Live tab (decision 0034): a filter above the guide.
+export struct LiveChip {
+    label: string,
+    icon: string,
+}
+
+// A card of the Live tab's On now row.
+export struct LiveCard {
+    title: string,
+    channel: string,
+    // "12 min left".
+    left: string,
+    // How far into it, 0 to 1; below 0: no bar.
+    progress: float,
+    has-picture: bool,
+    picture: image,
+    has-logo: bool,
+    logo: image,
+}
+
+// A programme (or a stretch without information) on a guide row: where it
+// is on the time line, in fractions of it.
+export struct GuideCell {
+    x: float,
+    w: float,
+    title: string,
+    time: string,
+    focused: bool,
+    // On now.
+    on: bool,
+    // Nothing known of this stretch.
+    gap: bool,
+}
+
+export struct GuideRow {
+    number: string,
+    name: string,
+    has-logo: bool,
+    logo: image,
+    favourite: bool,
+    channel-focused: bool,
+    cells: [GuideCell],
+}
+
+// A half hour on the time line, where it is (0 to 1).
+export struct GuideTick {
+    x: float,
+    label: string,
+}
+
+// What is focused in the Live tab, at its top.
+export struct LiveHero {
+    shown: bool,
+    number: string,
+    channel: string,
+    logo: image,
+    has-logo: bool,
+    favourite: bool,
+    live: bool,
+    title: string,
+    subtitle: string,
+    meta: string,
+    description: string,
+    // Below 0: no bar.
+    progress: float,
+    hint: string,
+}

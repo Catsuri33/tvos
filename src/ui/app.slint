@@ -2,21 +2,26 @@
 // this file only renders it.
 
 import { Theme, Icons } from "@matte/theme.slint";
-import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow, LyricsRow } from "types.slint";
+import { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow, LyricsRow, LiveChip, LiveCard, GuideCell, GuideRow, GuideTick, LiveHero } from "types.slint";
 import { Icon, Toast, DialogButton, VolumeBar, ActivityIndicator } from "@matte/components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
+import { LiveScreen } from "live.slint";
+import { TopBar } from "topbar.slint";
 import { QuickSettingsPanel } from "quick.slint";
 import { PlayerScreen } from "player.slint";
 import { KeyboardScreen } from "keyboard.slint";
 import { Splash } from "splash.slint";
 
-export { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow, LyricsRow, Icons }
+export { FeaturedItem, AppEntry, HomeRow, HomeCard, NotificationRow, InfoRow, PanelRow, BarSegment, QuickTileData, DialogOption, ChoiceRow, KeyCap, LiveRow, LyricsRow, LiveChip, LiveCard, GuideCell, GuideRow, GuideTick, LiveHero, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
 component Layer {
     in property <bool> shown;
+    // The stage, also inside another layer (Home's tabs).
+    width: 1920px;
+    height: 1080px;
     opacity: self.shown ? 1 : 0;
     visible: self.opacity > 0;
     animate opacity { duration: self.shown ? Theme.screen-in : Theme.screen-out; easing: Theme.ease; }
@@ -46,7 +51,9 @@ export component AppWindow inherits Window {
     // A key went up: OK's release tells a press from a hold.
     callback key-up(string) -> bool;
 
-    in property <int> screen; // 0 splash, 1 home, 2 all apps, 3 app, 4 player, 5 keyboard
+    in property <int> screen; // 0 splash, 1 home (its tabs), 3 app, 4 player, 5 keyboard
+    in property <int> tab; // on Home: 0 Home, 1 Live, 2 Apps
+    property <bool> home-on: root.screen == 1 && !root.overlay;
     in property <bool> quick-open;
     in property <bool> dialog-open;
     in property <int> dialog-focus;
@@ -88,8 +95,9 @@ export component AppWindow inherits Window {
     // Its banner, for the tile while it starts (else its colour).
     in property <image> app-banner;
     in property <bool> app-has-banner;
-    // Live TV's preview (decision 0034): a channel's picture over the app's
-    // frame, where the app asked (on the 1920x1080 stage).
+    // Live TV's preview (decision 0034): a channel's picture over the Live
+    // tab or the app's frame, where it was asked for (on the 1920x1080
+    // stage).
     in property <bool> preview-shown;
     in property <image> preview-image;
     in property <float> preview-x;
@@ -99,6 +107,21 @@ export component AppWindow inherits Window {
 
     in property <[AppEntry]> all-apps;
     in property <int> all-apps-focus;
+
+    // The Live tab (live.slint): 0 the filters, 1 On now, 2 the guide.
+    in property <[LiveChip]> live-filters;
+    in property <int> live-filter;
+    in property <int> live-zone;
+    in property <[LiveCard]> live-cards;
+    in property <int> live-card;
+    in property <[GuideRow]> live-rows;
+    in property <[GuideTick]> live-ticks;
+    in property <float> live-now-x;
+    in property <bool> live-refreshing;
+    in property <LiveHero> live-hero;
+    in property <string> live-empty;
+    in property <string> live-empty-action;
+    in property <bool> live-list-empty;
 
     in property <int> quick-focus;
     in property <[QuickTileData]> quick-tiles;
@@ -235,21 +258,73 @@ export component AppWindow inherits Window {
 
         Rectangle { background: root.player-video || root.app-video ? transparent : Theme.ground; }
 
+        // Home and its tabs, under the top bar.
         Layer {
             shown: root.screen == 1;
-            home := HomeScreen {
-                active: root.screen == 1 && !root.overlay;
-                zone: root.home-zone;
+            Layer {
+                shown: root.tab == 0;
+                HomeScreen {
+                    active: root.home-on && root.tab == 0;
+                    zone: root.home-zone;
+                    app-focus: root.home-app;
+                    moving: root.home-moving;
+                    can-uninstall: root.home-can-uninstall;
+                    apps: root.home-apps;
+                    featured: root.featured;
+                    featured-index: root.featured-index;
+                    rows: root.home-rows;
+                    row-focus: root.home-row;
+                    card-focus: root.home-card;
+                }
+            }
+            Layer {
+                shown: root.tab == 1;
+                LiveScreen {
+                    active: root.home-on && root.tab == 1 && root.home-zone != 0;
+                    filters: root.live-filters;
+                    filter: root.live-filter;
+                    zone: root.live-zone;
+                    cards: root.live-cards;
+                    card: root.live-card;
+                    rows: root.live-rows;
+                    ticks: root.live-ticks;
+                    now-x: root.live-now-x;
+                    refreshing: root.live-refreshing;
+                    hero: root.live-hero;
+                    empty-text: root.live-empty;
+                    empty-action: root.live-empty-action;
+                    list-empty: root.live-list-empty;
+                }
+                if root.preview-shown && root.screen == 1: Rectangle {
+                    x: root.preview-x * 1px;
+                    y: root.preview-y * 1px;
+                    width: root.preview-w * 1px;
+                    height: root.preview-h * 1px;
+                    border-radius: Theme.radius-tile;
+                    clip: true;
+                    background: black;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.preview-image;
+                        image-fit: fill;
+                    }
+                }
+            }
+            Layer {
+                shown: root.tab == 2;
+                AllAppsScreen {
+                    active: root.home-on && root.tab == 2 && root.home-zone != 0;
+                    apps: root.all-apps;
+                    focus-index: root.all-apps-focus;
+                }
+            }
+            bar := TopBar {
+                x: 0;
+                y: 0;
+                focused: root.home-on && root.home-zone == 0;
                 top-focus: root.home-top;
-                app-focus: root.home-app;
-                moving: root.home-moving;
-                can-uninstall: root.home-can-uninstall;
-                apps: root.home-apps;
-                featured: root.featured;
-                featured-index: root.featured-index;
-                rows: root.home-rows;
-                row-focus: root.home-row;
-                card-focus: root.home-card;
+                tab: root.tab;
                 clock: root.clock;
                 unread: root.unread-notifications;
                 music: root.quick-music;
@@ -263,14 +338,6 @@ export component AppWindow inherits Window {
                 vpn-blocked: root.vpn-blocked;
                 battery-low-icon: root.battery-low-icon;
                 battery-low-level: root.battery-low-level;
-            }
-        }
-        Layer {
-            shown: root.screen == 2;
-            AllAppsScreen {
-                active: root.screen == 2 && !root.overlay;
-                apps: root.all-apps;
-                focus-index: root.all-apps-focus;
             }
         }
         // An app (decision 0022): what it drew, full stage. Until its
@@ -491,7 +558,7 @@ export component AppWindow inherits Window {
         Rectangle {
             property <length> w: toast.preferred-width;
             property <bool> on-home: root.screen == 1 && !root.quick-open;
-            x: self.on-home ? home.quick-left - 16px - self.w + (root.toast-visible ? 0px : 24px)
+            x: self.on-home ? bar.quick-left - 16px - self.w + (root.toast-visible ? 0px : 24px)
                 : root.quick-open ? parent.width - 640px - 32px - self.w
                 : parent.width - Theme.margin-x - self.w;
             y: self.on-home ? 48px + (64px - self.height) / 2 : root.toast-visible ? 48px : 24px;

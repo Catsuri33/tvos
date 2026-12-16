@@ -1,18 +1,20 @@
 # 0034: Live TV
 
-**Decision.** Live TV is a system app, Live TV (`matte.tv`, `src/apps/tv`).
-It doesn't know where channels come from: *channel providers* do. Any app
-can be one, the system's or an installed one, by declaring it in its
-manifest (`provides = ["live-tv"]`). A provider publishes its channels
-and their guide to the shell, which keeps them. Live TV reads them all
-and asks the shell to play a channel. The system's first provider is
+**Decision.** Live TV is the Live tab of the Home screen, the shell's own
+(`src/bin/shell/src/app/live_tab.rs`, `src/ui/live.slint`). It doesn't
+know where channels come from: *channel providers* do. Any app can be
+one, the system's or an installed one, by declaring it in its manifest
+(`provides = ["live-tv"]`). A provider publishes its channels and their
+guide to the shell, which keeps them, shows them all in the Live tab and
+plays them. The system's first provider is
 IPTV (`matte.iptv`, `src/apps/iptv`), which reads M3U playlists and their
 XMLTV guide. The API is documented in [docs/apps/live-tv.md](../apps/live-tv.md).
 
 Live TV was built in phases: channel providers, the app and MPEG-TS
 streams first, then HLS, then the preview of the focused channel, then
-pausing live TV. The last phase is DVB tuners (an Antenna app, another
-provider).
+pausing live TV. It was a system app (`matte.tv`) until it became a tab
+of Home, beside Home's own tab and Apps ("Why", below). The last phase is
+DVB tuners (an Antenna app, another provider).
 
 ## Providers publish; the shell keeps
 
@@ -23,11 +25,11 @@ provider).
   keeps them in `<data>/live` (`matte-live`, `src/lib/live`): a lineup per
   provider, and a file per channel's guide, written whole and renamed
   into place.
-- **One writer.** Only the shell writes there. Live TV is a system app and
-  reads the files itself; a revision in the system news
+- **One writer.** Only the shell writes there. The Live tab reads the
+  files for the rows on screen only, again when what is kept changes. A
+  system app can read them too; a revision in the system news
   (`SystemEvent::LiveTv`) tells it when they changed. Sending 7 days of
-  guide over the app socket for every change would be megabytes; the
-  files are read for the rows on screen only.
+  guide over the app socket for every change would be megabytes.
 - **What is kept.** A provider's channels are refused whole when they are
   wrong: an id twice, a picture given by a relative path, a stream that
   isn't http(s). The guide keeps the programmes that haven't ended and
@@ -36,8 +38,8 @@ provider).
   3,000 channels a provider and 2,000 programmes a channel. A provider no
   longer installed loses what it published.
 - **The viewer's channels.** Favourites and the channels watched last are
-  in `viewer.json`, also written by the shell: Live TV asks
-  (`SetFavourite`), and the shell notes each channel tuned to.
+  in `viewer.json`, also written by the shell: OK on a channel in the
+  guide (or a system app's `SetFavourite`), and each channel tuned to.
 
 ## A run without a screen
 
@@ -49,8 +51,9 @@ provider (`ResolveChannel`), and plays what it answers.
 If the provider isn't running, the shell starts it *without a screen*: the
 same process, socket and surface as any run, but nothing is shown, and it
 gets `ResolveChannel` instead of `Open`. Once it has answered (10 s at
-most) it is stopped as usual. The same goes for `RefreshLineup`: when Live
-TV opens (`SystemRequest::RefreshLive`), every provider whose lineup is
+most) it is stopped as usual. The same goes for `RefreshLineup`: when the
+Live tab shows (or a system app asks, `SystemRequest::RefreshLive`), every
+provider whose lineup is
 12 h old or more is asked to publish again, one after the other, 60 s at
 most each. A run without a screen may only publish and answer. Anything
 else it asks is ignored. If the viewer opens the app meanwhile, that run
@@ -58,15 +61,16 @@ comes on screen rather than a second one starting.
 
 This bends decision 0022's rule that nothing runs in the background. It
 does so only while the shell waits for an answer, and only because the
-viewer did something: tuned to a channel, or opened Live TV.
+viewer did something: tuned to a channel, or went to the Live tab.
 
 ## Watching
 
-- **The shell plays.** Live TV asks `SystemRequest::Watch { channel, zap }`.
-  The shell plays the channel with the system's player, the same screen
-  as everything else (decision 0026). Zapping, the banner and the channel
-  list are the player's, because the app is under the player and can't
-  draw over it.
+- **The shell plays.** From the Live tab, or a system app's
+  `SystemRequest::Watch { channel, zap }`, the shell plays the channel
+  with the system's player, the same screen as everything else (decision
+  0026). Zapping, the banner and the channel list are the player's: an
+  app under the player couldn't draw over it, and the tab needs nothing
+  else.
 - **Keys.** Channel +/− zap through `zap` (the list the viewer
   tuned from: All channels, Favourites, a provider, a kind), round the
   list. OK and Guide open the channel list over the picture. Left, Right
@@ -84,9 +88,10 @@ viewer did something: tuned to a channel, or opened Live TV.
   end filled up to now, the time left, and what is next. It shows when
   tuning, when the picture comes, and on a key.
 - **A channel that can't play** stays on screen with why, so the viewer
-  zaps on rather than being dropped back in the app.
-- When it stops, the app hears `PlaybackEnded` with the channel's `tv://`
-  URI, and focuses that channel in the guide.
+  zaps on rather than being dropped back in the guide.
+- When it stops, the Live tab's guide is on the channel watched last. A
+  system app that asked hears `PlaybackEnded` with the channel's `tv://`
+  URI.
 
 ## Live streams
 
@@ -219,17 +224,17 @@ with the channel: zapping, Back and Home let it go.
 
 ## The preview
 
-The channel focused in Live TV plays, muted, in a window at the top right
-of its screen, beside what is on it, as on Google TV.
+The channel focused in the Live tab plays, muted, in a window at the top
+right, beside what is on it, as on Google TV.
 
-- **The app asks, the shell plays.** `SystemRequest::Preview { channel,
-  rect }`: a channel and a rectangle of the app's stage. The app asks once
-  focus has rested on a channel for 0.7 s, so that scrolling through the
-  guide opens no stream per row.
-- **When.** While that app is on screen (not under the player, the
-  keyboard, another app), the box awake, and nothing else plays. Watching
-  takes the player; back in the app, the preview plays again by itself.
-  Home, or the app closing, ends it.
+- **Once focus rests.** The tab asks for it once focus has rested on a
+  channel for 0.7 s, so that scrolling through the guide opens no stream
+  per row. A system app can ask too: `SystemRequest::Preview { channel,
+  rect }`, a channel and a rectangle of its stage.
+- **When.** While the Live tab (or the app that asked) is on screen, not
+  under the player, the keyboard or an app, the box awake, and nothing
+  else plays. Watching takes the player; back in the tab, the preview
+  plays again by itself. Another tab, or the app closing, ends it.
 - **Muted.** `PlayerCommand::Open { muted: true }`: no sound decoded nor
   played, no sound device opened (a receiver doesn't switch for a
   preview), the clock is the system's.
@@ -237,7 +242,7 @@ of its screen, beside what is on it, as on Google TV.
   window's size (`Output`), in SDR, never on a display plane, and the
   display doesn't switch mode or go HDR. A thread of the shell reads the
   frame due by the media clock from the player's frame ring and draws it
-  as an image over the app's frame, its corners rounded. So it works the
+  as an image over the tab (or the app's frame), its corners rounded. So it works the
   same on every backend (KMS, a desktop window, headless), and the full
   screen video path (decisions 0007, 0017) isn't involved. At 480x270 a
   frame is half a megabyte to convert, 25 times a second.
@@ -249,9 +254,11 @@ of its screen, beside what is on it, as on Google TV.
   (one title at a time). Watching a channel opens it anew, full screen
   with sound, rather than taking over the preview's.
 
-## The app
+## The Live tab
 
-As Google TV's Live tab, on one screen:
+Home's top bar has three tabs right of the logo: Home, Live and Apps.
+Focusing one shows it; Down goes into it, and Up from its top (or Back)
+comes back to the tabs. Under the bar, as Google TV's Live tab:
 
 - **The top** describes what is focused: the channel (logo, number, name,
   favourite, LIVE), the programme, its time, what is left, its kinds, its
@@ -266,10 +273,10 @@ As Google TV's Live tab, on one screen:
   it a favourite or not. OK on what is on now watches it; on a later
   programme it says when it starts (no reminders yet). Channel +/− page
   through the channels. Only the rows on screen are read from disk.
-- **Home's On now row** belongs to the app, but the shell makes it: the
-  app isn't running to keep its progress bars moving. It shows what is on
-  the channels watched last, the favourites, then the others. It sits
-  after Continue watching, and opens `tv://channel/<provider>/<id>`.
+- **No channels yet:** why (channel apps are publishing; none publishes),
+  and Open IPTV when it is there.
+- **`tv://channel/<provider>/<id>` links** play the channel, the Live tab
+  behind it.
 
 ## IPTV
 
@@ -293,17 +300,23 @@ As Google TV's Live tab, on one screen:
 
 ## Why
 
-- **Providers rather than a TV app that knows sources.** A tuner, a
+- **Providers rather than a guide that knows sources.** A tuner, a
   service and a playlist differ in everything but what the viewer sees: a
-  channel and what is on it. The TV app, the player, Home and favourites
+  channel and what is on it. The guide, the player, Home and favourites
   stay the same for each.
+- **A tab of Home rather than an app.** Live TV is where a TV starts, as
+  much as Home: one key from it, not a tile among the apps. An app is a
+  process drawing the whole screen, so it can't be a tab under Home's
+  bar. In the shell, the guide reads what the shell keeps without the
+  system news, and Home needs no On now row of its own: the tab is next
+  to it.
 - **The shell keeps, rather than providers serving on demand.** A guide
   that starts an app per provider whenever it opens would be slow, and
   each app would have to be up for the guide to draw. Published data
   costs a disk write when it changes, and nothing when it is read.
 - **System-only Watch.** Zapping needs the channel list and the guide.
-  Only a system app reads those. A provider shows its own channels
-  through Live TV; other apps open a `tv://` link.
+  Only the shell and system apps read those. A provider shows its own
+  channels through the Live tab; other apps open a `tv://` link.
 
 ## Not yet
 

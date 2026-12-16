@@ -1,13 +1,13 @@
 //! IPTV: the system app that makes channels of M3U playlists, with their
 //! XMLTV guide, for Live TV. A channel provider (decision 0034): it
-//! publishes its lineup and guide to the shell, which keeps them; the TV
-//! app shows and plays them.
+//! publishes its lineup and guide to the shell, which keeps them, shows
+//! them in Home's Live tab and plays them.
 //!
 //! A playlist is an address (an IPTV service's, a tuner's: HDHomeRun,
 //! tvheadend) or a file on a USB drive, copied in. Its guide is the one it
 //! names (`url-tvg`), an address typed, or a file next to it on the drive.
-//! They are fetched again when the shell asks (the TV app is open and they
-//! are half a day old), when the app opens and they are, and on Update
+//! They are fetched again when the shell asks (the Live tab is open and
+//! they are half a day old), when the app opens and they are, and on Update
 //! now.
 
 slint::include_modules!();

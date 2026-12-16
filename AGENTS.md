@@ -10,7 +10,7 @@ Apps are installed from the App Store (Catalogue); the base image stays minimal.
 
 - `bin/` daemons + UI:
   - `init`: PID 1, starts the listed services.
-  - `shell`: UI, owns the display and reads input.
+  - `shell`: UI (Home and its tabs: Home, Live TV, Apps), owns the display and reads input.
   - `player`: thin wrapper over `lib/playback`.
   - `appd` / `appctl`: install and run OCI apps.
   - `audiod`, `btd` (BlueZ), `cecd`, `devd` (hotplug, USB), `netd` (links, DHCP, time, VPN), `storaged` (drives for apps).
@@ -21,7 +21,7 @@ Apps are installed from the App Store (Catalogue); the base image stays minimal.
   - Media: `playback` (Video Playback API), `av` (FFmpeg / VA-API / ALSA), `media` (clock, pacing, probing), `alsa`, `disc`, `live`, `picture`.
   - Graphics and input: `display` (KMS, EDID, mode policy), `gl` (GLES on EGL/GBM), `input` (evdev).
   - Platform: `http`, `storage`, `settings`, `policy`, `dbus`, `watch`, `wireguard`, `disk` (GPT/MBR edits), `release` (versions, update channels).
-- `apps/` first-party apps: `files`, `settings`, `store`, `discs`, `tv`, `iptv`.
+- `apps/` first-party apps: `files`, `settings`, `store`, `discs`, `iptv`. Live TV is the shell's Live tab.
 - `ui/` shell Slint files.
 
 Elsewhere:

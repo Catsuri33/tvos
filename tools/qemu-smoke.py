@@ -198,7 +198,7 @@ def install_jellyfin(q):
     """Install Jellyfin from the App Store: the official repository lists it,
     its latest release is found, downloaded, checked, unpacked, on Home."""
     at = mark()
-    q.key("home", *["left"] * 8, *["right"] * 5, "ret")  # Files, Live TV, DVD/Blu-ray, IPTV, Settings, [App Store]
+    q.key("home", *["left"] * 8, *["right"] * 4, "ret")  # Files, DVD/Blu-ray, IPTV, Settings, [App Store]
     check(wait_for("apps: matte.store drew its first frame", 15, at), "App Store started as its own process and drew")
     check(wait_re(r"store: refreshing ", 10, at), "App Store: refreshing its repositories")
     time.sleep(3)
@@ -229,7 +229,7 @@ def jellyfin(q, address, user, password, search=None):
 
     at = mark()
     # Home's focus is where it was left: to the apps row's start first.
-    q.key("home", *["left"] * 8, *["right"] * 6, "ret")  # the system's six, then [Jellyfin]
+    q.key("home", *["left"] * 8, *["right"] * 5, "ret")  # the system's five, then [Jellyfin]
     check(wait_for("apps: dev.dimmarr.jellyfin drew its first frame", 15, at), "Jellyfin started as its own process and drew")
     time.sleep(0.5)
     q.key("ret")
@@ -418,7 +418,9 @@ try:
     q.key("right", "right")
     q.shot("03-home-apps-focus")
     launched = mark()
-    q.key("up", "up", "right", "ret")  # the top bar's Settings button (past the featured title, if any)
+    # The top bar's Settings button (past the featured title, if any): the
+    # tabs (Home, Live, Apps), then quick settings, then Settings.
+    q.key("up", "up", *["right"] * 4, "ret")
     check(wait_for("apps: matte.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     time.sleep(0.6)
     q.shot("05-settings-display")
@@ -614,7 +616,7 @@ try:
     check(wait_for("QEMU USB Audio, hw:1,0) [active]", 5), "the USB audio device is in use (plugged in last)")
     time.sleep(2.5)  # the shell's next audiod poll
     launched = mark()
-    q.key("home", "up", "up", "right", "ret", "left", "down", "right")  # Settings > Sound
+    q.key("home", "up", "up", *["right"] * 4, "ret", "left", "down", "right")  # Settings > Sound
     check(wait_for("apps: matte.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     time.sleep(0.6)
     q.shot("09c-settings-sound")
@@ -652,7 +654,7 @@ try:
     check(wait_for("bt: connected to bluetoothd", 5) and wait_for("bt: adapter /org/bluez/hci0", 10),
           "btd registered its agent and found the box's adapter")
     launched = mark()
-    q.key("up", "up", "right", "ret", "left", "down", "down")  # Settings > Remotes & devices
+    q.key("up", "up", *["right"] * 4, "ret", "left", "down", "down")  # Settings > Remotes & devices
     check(wait_for("apps: matte.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     time.sleep(1.0)
     q.key("right", "down", "ret")  # Pair a new device, under the Bluetooth switch
@@ -750,7 +752,7 @@ try:
     # Open the layout choice with a remote which advertises KEY_OK but no
     # KEY_ENTER. Choose French through a gamepad hat and its South button.
     launched = mark()
-    q.key("home", "up", "up", "right", "ret", "left", "down", "down", "right")
+    q.key("home", "up", "up", *["right"] * 4, "ret", "left", "down", "down", "right")
     check(wait_for("apps: matte.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     q.key(*["down"] * 30)  # Keyboard layout is always the last row
     input_bin = os.path.join(OUT, "input-fixture")
@@ -796,7 +798,7 @@ try:
     # The speaker is still the active output. Its Name field shows that
     # the physical position for Q now types A, and the number row types é.
     launched = mark()
-    q.key("up", "up", "right", "ret", "left", "down", "right")  # Settings > Sound
+    q.key("up", "up", *["right"] * 4, "ret", "left", "down", "right")  # Settings > Sound
     check(wait_for("apps: matte.settings drew its first frame", 15, launched), "Settings started as its own process and drew")
     q.key("down", "ret", "down", "ret")  # active output > Name
     q.key("c", "q", "f", "2", "caps_lock", "2", "caps_lock")
@@ -938,7 +940,7 @@ try:
     # Live TV (decision 0034): IPTV adds the playlist on the stick; its
     # channels and guide come from the host (tools/live-testbed.py).
     at = mark()
-    q.key("home", *["left"] * 8, "right", "right", "right", "ret")  # Files, Live TV, DVD/Blu-ray, [IPTV]
+    q.key("home", *["left"] * 8, "right", "right", "ret")  # Files, DVD/Blu-ray, [IPTV]
     check(wait_for("apps: matte.iptv drew its first frame", 15, at), "IPTV started as its own process and drew")
     # It looks for playlists on the drives on a thread of its own.
     time.sleep(3)
@@ -947,12 +949,12 @@ try:
     time.sleep(1)
     q.shot("21a-iptv-playlist")
     at = mark()
-    q.key("home", *["left"] * 8, "right", "ret")  # Live TV
-    check(wait_for("apps: matte.tv drew its first frame", 15, at), "Live TV started as its own process and drew")
+    q.key("home", "up", "up", "right")  # Home's tabs: Live
+    check(wait_for("live: the Live tab shows 2 channels", 10, at), "the Live tab shows IPTV's channels")
     time.sleep(1.5)
     q.shot("21b-live-tv")
     at = mark()
-    q.key("down", "ret")  # On now's first card
+    q.key("down", "down", "ret")  # the filters, On now's first card
     check(wait_for("live: tuning to Test One", 10, at), "Live TV tuned to the first channel")
     check(wait_for("live: the first picture is at", 15, at), "the live stream started at its first picture")
     check(wait_for("shell info: video: showing frames", 10, at), "the shell shows the channel's frames")
@@ -988,7 +990,7 @@ try:
     # The VPN on the stick: Settings > Network & internet > VPN (the last
     # row) > Add a VPN > From a USB drive > Test VPN > Add and connect.
     at = mark()
-    q.key("home", "up", "up", "right", "ret")
+    q.key("home", "up", "up", *["right"] * 4, "ret")
     check(wait_for("apps: matte.settings drew its first frame", 15, at), "Settings opened for the VPN")
     time.sleep(0.6)
     q.key("left", "up", "right", *["down"] * 25)

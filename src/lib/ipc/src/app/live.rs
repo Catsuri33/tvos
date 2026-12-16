@@ -17,8 +17,8 @@ pub struct LiveChannel {
     /// or WebP), in the app's data folder or its own files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
-    /// What kind of channel it is ("News", "Sports"): the TV app filters
-    /// by them.
+    /// What kind of channel it is ("News", "Sports"): the Live tab
+    /// filters by them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<String>,
     pub source: ChannelSource,

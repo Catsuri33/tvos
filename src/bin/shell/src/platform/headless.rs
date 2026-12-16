@@ -480,6 +480,10 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
             // then opens the channel list).
             with_shell(|s| s.live_demo());
             advance(400);
+        } else if step == "live-tab-demo" {
+            // Home's Live tab with those channels, focus on its filters.
+            with_shell(|s| s.live_tab_demo());
+            advance(400);
         } else if step == "live-demo-paused" {
             // The same, paused 2:31 behind live, 8 minutes kept.
             with_shell(|s| s.live_demo_paused());

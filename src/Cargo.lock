@@ -3522,19 +3522,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "matte-tv"
-version = "0.0.0-dev"
-dependencies = [
- "log",
- "matte-app",
- "matte-app-build",
- "matte-live",
- "matte-picture",
- "png 0.17.16",
- "slint",
-]
-
-[[package]]
 name = "matte-updated"
 version = "0.0.0-dev"
 dependencies = [

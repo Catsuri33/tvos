@@ -1,7 +1,7 @@
 //! Installs the system runs (decision 0060): from its manifest on, an app
 //! being installed has a tile at the start of Home's row, ringed with its
 //! progress (an app being updated, its own tile); a notification says how
-//! it ended. And uninstalling, from Home and All apps.
+//! it ended. And uninstalling, from Home and the Apps tab.
 
 use super::*;
 use matte_api::appd::Job;

@@ -1,9 +1,9 @@
 # Live TV: channel providers
 
-Live TV (`matte.tv`) shows and plays the channels *channel providers*
-publish: IPTV's playlists, and any app that says it is one
-([decision 0034](../decisions/0034-live-tv.md)). The viewer sees them all
-in one guide, with one player, favourites and Home's On now row.
+Live TV, the Live tab of the Home screen, shows and plays the channels
+*channel providers* publish: IPTV's playlists, and any app that says it is
+one ([decision 0034](../decisions/0034-live-tv.md)). The viewer sees them
+all in one guide, with one player and favourites.
 
 ## Being a provider
 
@@ -26,7 +26,7 @@ app.publish_lineup(vec![LiveChannel {
     number: "2".into(),                      // listed by it; empty: by name, after
     name: "News 24".into(),
     logo: Some(format!("{}/logos/news24.png", app.data_dir().display())),
-    groups: vec!["News".into()],             // Live TV's filters
+    groups: vec!["News".into()],             // the Live tab's filters
     source: ChannelSource::Stream(LiveStream {
         url: "https://example.com/live/news24.ts".into(),
         headers: vec![("Authorization".into(), format!("Bearer {token}"))],
@@ -121,8 +121,8 @@ If the viewer opens the app meanwhile, that run comes on screen and gets
 
 ## What the viewer gets
 
-- Live TV's guide, its filters (each provider when there are several,
-  each of the channels' `groups`), favourites, On now.
+- The Live tab's guide, its filters (each provider when there are
+  several, each of the channels' `groups`), favourites, On now.
 - The system player: Channel +/− zap through the list the
   viewer tuned from, OK and Guide open a channel list over the picture,
   and the banner shows the channel, the programme and what is next.
@@ -130,14 +130,13 @@ If the viewer opens the app meanwhile, that run comes on screen and gets
   or on disk where the box's policy says, up to 30 minutes), and Left and
   Right rewind and fast-forward in it; Right past the end, or Go to live,
   goes back to live. Providers have nothing to do for it.
-- Home's On now row, with what is on the channels watched last.
-- `tv://channel/<provider>/<channel>` links (`matte_live::uri`) open the
-  channel in Live TV: from Home, or from the app itself with
+- `tv://channel/<provider>/<channel>` links (`matte_live::uri`) play the
+  channel, the Live tab behind it: from the app itself with
   `app.open_uri`.
 
 ## For system apps
 
-Live TV itself uses the [system API](system.md): `Watch`, `SetFavourite`,
-`Preview`
-and `RefreshLive`, and the `LiveTv` news. It reads what was published
-with `matte_live::Store`.
+The Live tab is the shell's own. A system app can do what it does with
+the [system API](system.md): `Watch`, `SetFavourite`, `Preview` and
+`RefreshLive`, and the `LiveTv` news. It reads what was published with
+`matte_live::Store`.

@@ -1,10 +1,10 @@
 //! Live TV (decision 0034): what channel providers publish, the provider
 //! runs without a screen (to say where a channel plays, or to publish
 //! again), watching a channel with the system player (zapping, the banner,
-//! the channel list) and Home's On now row.
+//! the channel list). The Live tab shows it all (`live_tab`).
 //!
 //! The shell keeps what providers publish in `matte_live::Store`, and is
-//! the only one to write there; the TV app reads it.
+//! the only one to write there.
 
 use super::*;
 use crate::apps::process::Running;
@@ -19,10 +19,6 @@ use matte_live::time;
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
 /// And this long to publish again.
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(60);
-/// The TV app: it opens `tv://` links (Home's On now row is its).
-pub(super) const TV_APP: &str = "matte.tv";
-/// Cards in Home's On now row.
-const ON_NOW_CARDS: usize = 12;
 /// Channel logos, at their largest (the banner's), fitted in their box.
 const LOGO: (f32, f32) = (160.0, 90.0);
 
@@ -66,7 +62,8 @@ pub(super) struct Session {
 
 pub(super) struct LiveView {
     pub(super) store: matte_live::Store,
-    /// Bumped whenever what is kept changes: the TV app reads it again.
+    /// Bumped whenever what is kept changes: the Live tab and apps read it
+    /// again.
     pub(super) revision: u64,
     /// Provider runs started without a screen, for `calls`.
     pub(super) background: Vec<Running>,
@@ -75,13 +72,11 @@ pub(super) struct LiveView {
     /// Providers to ask to publish again, one after the other.
     refresh_queue: VecDeque<String>,
     pub(super) session: Option<Session>,
-    /// The TV app's preview (`preview.rs`).
+    /// The Live tab's preview, or an app's (`preview.rs`).
     pub(super) preview: PreviewView,
+    pub(super) tab: LiveTab,
     /// Logos, decoded, by path (`None`: it didn't load, or is loading).
     logos: HashMap<String, Option<slint::Image>>,
-    /// The minute Home's On now row was made at (its progress bars move
-    /// each minute).
-    on_now_minute: i64,
 }
 
 impl Default for LiveView {
@@ -95,8 +90,8 @@ impl Default for LiveView {
             refresh_queue: VecDeque::new(),
             session: None,
             preview: PreviewView::default(),
+            tab: LiveTab::default(),
             logos: HashMap::new(),
-            on_now_minute: 0,
         }
     }
 }
@@ -150,20 +145,16 @@ impl Shell {
         self.live_forget_removed_providers();
     }
 
-    /// Something kept changed: the TV app (system news) and Home follow.
+    /// Something kept changed: the Live tab and apps (system news) follow.
     pub(super) fn live_changed(&mut self) {
         self.live.revision += 1;
-        self.live.on_now_minute = 0;
-        self.home_rows_changed();
         self.system_news();
     }
 
-    /// Many guides come one after the other: the TV app hears once they
-    /// have (`system_news` compares at the next sync), Home at its next
-    /// minute.
+    /// Many guides come one after the other: apps hear once they have
+    /// (`system_news` compares at the next sync).
     fn live_changed_soon(&mut self) {
         self.live.revision += 1;
-        self.live.on_now_minute = 0;
         self.system_news();
     }
 
@@ -359,8 +350,8 @@ impl Shell {
         self.system_news();
     }
 
-    /// Calls not answered in time, the programme on that changed, Home's
-    /// row each minute. Whether the screen changed.
+    /// Calls not answered in time, the programme on that changed, the Live
+    /// tab's preview and minute. Whether the screen changed.
     pub(super) fn live_tick(&mut self, now: Instant) -> bool {
         let (late, keep): (Vec<Call>, Vec<Call>) = std::mem::take(&mut self.live.calls)
             .into_iter()
@@ -384,11 +375,8 @@ impl Shell {
             self.system_news();
         }
         let programme = self.live_programmes();
-        let home = self.nav.screen == Screen::Home && time::now() / 60 != self.live.on_now_minute;
-        if home {
-            self.home_rows_changed();
-        }
-        !late.is_empty() || programme || home
+        let tab = self.live_tab_tick(now);
+        !late.is_empty() || programme || tab
     }
 
     /// When `live_tick` has something to do next: a call's deadline, the
@@ -404,7 +392,10 @@ impl Shell {
             };
             Some(Instant::now() + Duration::from_secs((at - t).max(1) as u64))
         });
-        [calls, ends].into_iter().flatten().min()
+        [calls, ends, self.live_tab_next_tick()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Run `generation` ended: if it was one of ours, its calls fail.
@@ -704,10 +695,14 @@ impl Shell {
         true
     }
 
-    /// Live TV stopped (Back, Home, another title).
+    /// Live TV stopped (Back, Home, another title). Started from the Live
+    /// tab, the guide is on the channel watched last.
     pub(super) fn live_stopped(&mut self) {
-        if self.live.session.take().is_some() {
+        if let Some(s) = self.live.session.take() {
             log::info!("live: stopped");
+            if let (0, Some(c)) = (s.owner, s.zap.get(s.at)) {
+                self.live_tab_watched(c);
+            }
         }
     }
 
@@ -954,7 +949,7 @@ impl Shell {
 
     /// A channel's logo, fitted in its box; decoded on a thread the first
     /// time (`None` meanwhile).
-    fn live_logo(&mut self, path: Option<String>) -> Option<slint::Image> {
+    pub(super) fn live_logo(&mut self, path: Option<String>) -> Option<slint::Image> {
         let path = path?;
         if let Some(l) = self.live.logos.get(&path) {
             return l.clone();
@@ -993,6 +988,46 @@ impl Shell {
     /// Live TV as if it played (headless renders): channels and a guide in
     /// the store, the second channel on, its banner up. No player.
     pub fn live_demo(&mut self) {
+        let channels = self.live_demo_channels();
+        let p = "matte.iptv";
+        let zap: Vec<ChannelRef> = channels
+            .iter()
+            .map(|c| ChannelRef {
+                provider: p.into(),
+                channel: c.id.clone(),
+            })
+            .collect();
+        self.live.session = Some(Session {
+            owner: 0,
+            channel: channels[1].clone(),
+            zap,
+            at: 1,
+            tune: 1,
+            resolving: false,
+            error: None,
+            on: None,
+            next: None,
+        });
+        self.live_programmes();
+        self.player.now = Some(self.live_now_playing());
+        self.player.state = Some(PlaybackState::Playing);
+        self.nav.open_player();
+        self.show_controls();
+        self.sync();
+    }
+
+    /// The Live tab with the demo's channels (headless renders), focus on
+    /// its filters.
+    pub fn live_tab_demo(&mut self) {
+        self.live_demo_channels();
+        self.live_changed();
+        self.nav.open_tab(Tab::Live);
+        self.nav.home_zone = HomeZone::Apps;
+        self.sync();
+    }
+
+    /// The demo's four channels and their guide, published as IPTV's.
+    fn live_demo_channels(&mut self) -> Vec<LiveChannel> {
         use matte_ipc::app::LiveStream;
         let now = time::now();
         let base = now - now.rem_euclid(1800);
@@ -1046,30 +1081,7 @@ impl Shell {
             ];
             let _ = self.live.store.publish_guide(p, &c.id, guide, now);
         }
-        let zap: Vec<ChannelRef> = channels
-            .iter()
-            .map(|c| ChannelRef {
-                provider: p.into(),
-                channel: c.id.clone(),
-            })
-            .collect();
-        self.live.session = Some(Session {
-            owner: 0,
-            channel: channels[1].clone(),
-            zap,
-            at: 1,
-            tune: 1,
-            resolving: false,
-            error: None,
-            on: None,
-            next: None,
-        });
-        self.live_programmes();
-        self.player.now = Some(self.live_now_playing());
-        self.player.state = Some(PlaybackState::Playing);
-        self.nav.open_player();
-        self.show_controls();
-        self.sync();
+        channels
     }
 
     /// `live_demo`, paused 2:31 behind live with 8 minutes kept.
@@ -1083,74 +1095,5 @@ impl Shell {
         self.live_programmes();
         self.show_controls();
         self.sync();
-    }
-
-    // ------------------------------------------------------- Home ----
-
-    /// Home's On now row (a row of the TV app's, made by the shell: the
-    /// app doesn't run to keep it up to date): what is on the channels
-    /// watched last, then the favourites, then the others. None
-    /// while the TV app isn't on Home, or nothing is on.
-    pub(super) fn on_now_row(&mut self) -> Option<matte_ipc::app::Channel> {
-        use matte_ipc::app::{Channel, ChannelKind, ContentItem};
-        if !self.home_ids.iter().any(|id| id == TV_APP) {
-            return None;
-        }
-        let now = time::now();
-        self.live.on_now_minute = now / 60;
-        let viewer = self.live.store.viewer();
-        let mut channels: Vec<ChannelRef> =
-            viewer.recent.iter().map(|w| w.channel.clone()).collect();
-        for f in &viewer.favourites {
-            if !channels.contains(f) {
-                channels.push(f.clone());
-            }
-        }
-        // Then the others, in their order, to fill the row.
-        for p in self.live.store.providers() {
-            if channels.len() >= ON_NOW_CARDS {
-                break;
-            }
-            if let Some(l) = self.live.store.lineup(&p) {
-                for c in l.channels {
-                    let r = ChannelRef {
-                        provider: p.clone(),
-                        channel: c.id,
-                    };
-                    if !channels.contains(&r) {
-                        channels.push(r);
-                    }
-                }
-            }
-        }
-        let mut items = Vec::new();
-        for c in channels {
-            if items.len() >= ON_NOW_CARDS {
-                break;
-            }
-            let Some(ch) = self.live.store.channel(&c) else {
-                continue; // gone since
-            };
-            let guide = self.live.store.guide(&c);
-            let (p, _) = matte_live::now_next(&guide, now);
-            items.push(ContentItem {
-                id: matte_live::uri(&c),
-                title: p.map_or(ch.name.clone(), |p| p.title.clone()),
-                subtitle: match p {
-                    Some(p) => format!("{} · {}", ch.name, time::left(p.end - now)),
-                    None => ch.name.clone(),
-                },
-                uri: matte_live::uri(&c),
-                image: p.and_then(|p| p.image.clone()),
-                progress: p.map(|p| elapsed(p, now)),
-                featured: None,
-            });
-        }
-        (!items.is_empty()).then(|| Channel {
-            id: "on-now".into(),
-            kind: ChannelKind::Other,
-            title: "On now".into(),
-            items,
-        })
     }
 }

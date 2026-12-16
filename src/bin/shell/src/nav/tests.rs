@@ -107,15 +107,16 @@ fn home_has_the_music_at_the_left_of_its_bar() {
     };
     let mut n = booted();
     n.handle(Action::Up, &c);
+    assert_eq!((n.home_top, n.tab), (TOP_TAB, Tab::Home));
     n.handle(Action::Left, &c);
     assert_eq!((n.home_zone, n.home_top), (HomeZone::Top, TOP_MUSIC));
     assert!(n.handle(Action::Left, &c).is_empty());
     assert_eq!(n.handle(Action::Ok, &c), vec![Effect::OpenPlayer]);
     // The music ends: the focus isn't left on nothing.
     n.clamp(&counts());
-    assert_eq!(n.home_top, TOP_QUICK);
+    assert_eq!((n.home_top, n.tab), (TOP_TAB, Tab::Home));
     assert!(n.handle(Action::Left, &counts()).is_empty());
-    assert_eq!(n.home_top, TOP_QUICK);
+    assert_eq!(n.home_top, TOP_TAB);
 }
 
 #[test]
@@ -207,12 +208,50 @@ fn home_moves_between_zones() {
     let mut n = booted();
     assert_eq!(n.home_zone, HomeZone::Apps);
     n.handle(Action::Up, &c);
-    assert_eq!(n.home_zone, HomeZone::Top);
-    n.handle(Action::Right, &c);
-    assert_eq!(n.home_top, TOP_SETTINGS);
-    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::OpenUri("settings:")]);
+    assert_eq!((n.home_zone, n.home_top), (HomeZone::Top, TOP_TAB));
     n.handle(Action::Down, &c);
     assert_eq!(n.home_zone, HomeZone::Apps);
+}
+
+#[test]
+fn the_top_bar_goes_through_the_tabs_then_quick_settings() {
+    let c = counts();
+    let mut n = booted();
+    n.handle(Action::Up, &c);
+    // Focusing a tab shows it.
+    n.handle(Action::Right, &c);
+    assert_eq!((n.home_top, n.tab), (TOP_TAB, Tab::Live));
+    n.handle(Action::Right, &c);
+    assert_eq!((n.home_top, n.tab), (TOP_TAB, Tab::Apps));
+    n.handle(Action::Right, &c);
+    assert_eq!((n.home_top, n.tab), (TOP_QUICK, Tab::Apps), "the tab stays");
+    n.handle(Action::Right, &c);
+    assert_eq!(n.home_top, TOP_SETTINGS);
+    assert!(n.handle(Action::Right, &c).is_empty());
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::OpenUri("settings:")]);
+    // Back to the tab shown, not the first.
+    n.handle(Action::Left, &c);
+    n.handle(Action::Left, &c);
+    assert_eq!((n.home_top, n.tab), (TOP_TAB, Tab::Apps));
+    // Back on the tabs: Home's tab, on its apps.
+    n.handle(Action::Back, &c);
+    assert_eq!((n.tab, n.home_zone, n.home_app), (Tab::Home, HomeZone::Apps, 0));
+}
+
+#[test]
+fn the_live_tab_has_its_actions_and_up_leaves_it() {
+    let c = counts();
+    let mut n = booted();
+    n.open_tab(Tab::Live);
+    assert_eq!(n.handle(Action::Down, &c), vec![Effect::Moved]);
+    assert_eq!(n.home_zone, HomeZone::Apps);
+    assert_eq!(n.handle(Action::Up, &c), vec![Effect::Live(Action::Up)]);
+    // The shell sends focus back to the tabs.
+    n.focus_tabs();
+    assert_eq!((n.home_zone, n.tab), (HomeZone::Top, Tab::Live));
+    // Home: Home's tab.
+    n.handle(Action::Home, &c);
+    assert_eq!((n.tab, n.home_zone), (Tab::Home, HomeZone::Apps));
 }
 
 #[test]
@@ -227,22 +266,21 @@ fn edges_do_not_wrap() {
 }
 
 #[test]
-fn last_home_tile_opens_all_apps_and_back_returns() {
+fn the_last_home_tile_is_an_app() {
     let c = counts();
     let mut n = booted();
     n.home_app = 7;
-    n.handle(Action::Ok, &c);
-    assert_eq!(n.screen, Screen::AllApps);
-    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::LaunchApp(0)]);
-    n.handle(Action::Back, &c);
-    assert_eq!(n.screen, Screen::Home);
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::LaunchHome(7)]);
 }
 
 #[test]
 fn all_apps_grid() {
     let c = counts(); // 14 apps: rows of 6, 6, 2
     let mut n = booted();
-    n.open_all_apps();
+    n.open_tab(Tab::Apps);
+    n.handle(Action::Down, &c);
+    assert_eq!((n.home_zone, n.all_apps), (HomeZone::Apps, 0));
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::LaunchApp(0)]);
     n.handle(Action::Down, &c);
     n.handle(Action::Right, &c);
     assert_eq!(n.all_apps, 7);
@@ -251,10 +289,16 @@ fn all_apps_grid() {
     n.handle(Action::Up, &c);
     n.handle(Action::Up, &c);
     assert_eq!(n.all_apps, 1);
-    assert!(
-        n.handle(Action::Up, &c).is_empty(),
-        "nothing above the top row"
+    n.handle(Action::Up, &c);
+    assert_eq!(
+        (n.home_zone, n.home_top, n.tab),
+        (HomeZone::Top, TOP_TAB, Tab::Apps),
+        "above the top row: the tabs"
     );
+    // Back from the grid: the tabs too.
+    n.handle(Action::Down, &c);
+    n.handle(Action::Back, &c);
+    assert_eq!(n.home_zone, HomeZone::Top);
 }
 
 #[test]
@@ -895,10 +939,10 @@ fn app_options_and_moving_on_home() {
         !n.quick_open && n.handle(Action::Menu, &c).is_empty(),
         "not even Quick settings"
     );
-    n.home_app = 6;
+    n.home_app = 7;
     assert!(
         n.handle(Action::Right, &c).is_empty(),
-        "never past All apps"
+        "never past the last tile"
     );
     assert_eq!(n.handle(Action::Back, &c), vec![Effect::MoveDone(false)]);
     assert!(!n.home_moving);
@@ -919,8 +963,9 @@ fn app_options_and_moving_on_home() {
         n.handle(Action::Ok, &c),
         vec![Effect::AppOption(AppChoice::ToggleHome)]
     );
-    // In All apps: Add or Remove, then Cancel.
-    n.open_all_apps();
+    // In the Apps tab: Add or Remove, then Cancel.
+    n.open_tab(Tab::Apps);
+    n.handle(Action::Down, &c);
     assert_eq!(n.handle(Action::Ok, &c), vec![Effect::LaunchApp(0)]);
     n.dialog = Some(Dialog {
         kind: DialogKind::AppOptions {

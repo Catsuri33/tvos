@@ -9,9 +9,9 @@
 # an installed app can't take a system app's place.
 dirs = ["/usr/share/matte/apps", "/data/apps"]
 
-# Home and All apps show these first, in this order; any other app after
-# them, by name.
-order = ["matte.files", "matte.tv", "matte.discs", "matte.iptv", "matte.settings", "matte.store"]
+# Home and the Apps tab show these first, in this order; any other app
+# after them, by name.
+order = ["matte.files", "matte.discs", "matte.iptv", "matte.settings", "matte.store"]
 
 # A stopped app (the viewer left it) has this long to save and exit before
 # it is killed, in ms.
@@ -31,7 +31,6 @@ software_renderer = []
 [uri]
 "file" = "matte.files"
 "settings" = "matte.settings"
-"tv" = "matte.tv"
 
 # The apps' caches (CacheStorage, decision 0031): values an app can fetch or
 # make again, which the system takes away, the least recently used first,

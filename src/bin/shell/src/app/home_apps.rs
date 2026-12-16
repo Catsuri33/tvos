@@ -1,6 +1,6 @@
 //! The apps on Home, as the viewer arranged them (decision 0023): holding
 //! OK on an app tile opens its options; on Home it can be moved along the
-//! row or taken off it (it stays in All apps), and All apps puts it back.
+//! row or taken off it (it stays in the Apps tab), and the Apps tab puts it back.
 
 use super::*;
 
@@ -54,19 +54,23 @@ impl Shell {
     }
 
     /// The app tile OK is pressed on, if it is one where holding OK opens
-    /// its options: (its id, on Home or in All apps).
+    /// its options: (its id, on Home or in the Apps tab).
     fn hold_target(&self) -> Option<(String, bool)> {
         let n = &self.nav;
         if n.dialog.is_some() || n.quick_open || self.asleep || n.home_moving {
             return None;
         }
         match n.screen {
-            Screen::Home if n.home_zone == HomeZone::Apps => self
-                .home_ids
-                .get(n.home_app)
-                .filter(|id| !self.is_pending(id))
-                .map(|id| (id.clone(), true)),
-            Screen::AllApps => self
+            Screen::Home if n.home_zone != HomeZone::Top && n.tab == Tab::Home => {
+                if n.home_zone != HomeZone::Apps {
+                    return None;
+                }
+                self.home_ids
+                    .get(n.home_app)
+                    .filter(|id| !self.is_pending(id))
+                    .map(|id| (id.clone(), true))
+            }
+            Screen::Home if n.home_zone != HomeZone::Top && n.tab == Tab::Apps => self
                 .apps
                 .registry
                 .apps
@@ -147,7 +151,7 @@ impl Shell {
 
     /// OK held on a tile. On Home it is picked up at once (no dialog,
     /// issue #86): Left and Right move it, OK places it, Back puts it back,
-    /// Down takes it off Home. In All apps: its options.
+    /// Down takes it off Home. In the Apps tab: its options.
     fn open_app_options(&mut self) {
         let Some((id, from_home)) = self.hold_target() else {
             return;
@@ -194,12 +198,12 @@ impl Shell {
         if from_home {
             (
                 name,
-                "It stays in All apps.".into(),
+                "It stays in Apps.".into(),
                 vec![opt("Move"), opt("Remove from Home"), opt("Cancel")],
             )
         } else {
             let (body, toggle) = if on_home {
-                ("It stays here, in All apps.", "Remove from Home")
+                ("It stays here, in Apps.", "Remove from Home")
             } else {
                 ("Back on Home, at the end of the row.", "Add to Home")
             };
@@ -255,7 +259,7 @@ impl Shell {
                 });
                 match saved {
                     Ok(()) if removing => self.flash(
-                        format!("{name} removed from Home. It's still in All apps."),
+                        format!("{name} removed from Home. It's still in Apps."),
                         0,
                     ),
                     Ok(()) => self.flash(format!("{name} added to Home"), 0),

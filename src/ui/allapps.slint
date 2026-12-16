@@ -2,6 +2,7 @@ import { Theme, Icons } from "@matte/theme.slint";
 import { AppEntry } from "types.slint";
 import { Icon, AppTile, Hint } from "@matte/components.slint";
 
+// The Apps tab: every app, in a grid under the top bar (topbar.slint).
 export component AllAppsScreen {
     in property <[AppEntry]> apps;
     in property <int> focus-index;
@@ -15,62 +16,13 @@ export component AllAppsScreen {
     width: 1920px;
     height: 1080px;
 
-    // Header
-    Rectangle {
-        x: Theme.margin-x;
-        y: Theme.margin-y;
-        width: root.width - 2 * Theme.margin-x;
-        height: 120px;
-        VerticalLayout {
-            alignment: end;
-            spacing: 8px;
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                Icon {
-                    y: (parent.height - self.height) / 2;
-                    data: Icons.chevron-left;
-                    size: 22px;
-                    color: Theme.text-2;
-                }
-                Text {
-                    text: "Home";
-                    color: Theme.text-2;
-                    font-family: Theme.ui-font;
-                    font-size: 22px;
-                    font-weight: 500;
-                }
-            }
-            HorizontalLayout {
-                spacing: 16px;
-                alignment: start;
-                Text {
-                    text: "Apps";
-                    color: Theme.text;
-                    font-family: Theme.display-font;
-                    font-size: 56px;
-                    font-weight: 600;
-                    letter-spacing: -0.5px;
-                }
-                Text {
-                    vertical-alignment: bottom;
-                    text: root.apps.length + " installed";
-                    color: Theme.text-3;
-                    font-family: Theme.ui-font;
-                    font-size: 28px;
-                    font-weight: 500;
-                }
-            }
-        }
-    }
-
     // Grid. It clips while it scrolls, with room around the tiles for a
     // focused one (it grows, gets a ring and a shadow); the tiles sit at the
     // margins as before.
     property <length> grid-pad: 40px;
     Rectangle {
         x: Theme.margin-x - root.grid-pad;
-        y: Theme.margin-y + 120px + 56px - root.grid-pad;
+        y: 176px - root.grid-pad;
         width: root.width - 2 * Theme.margin-x + 2 * root.grid-pad;
         height: root.height - self.y - 120px;
         clip: true;

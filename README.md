@@ -25,7 +25,7 @@ X11 or Wayland, no PipeWire. A custom kernel, our own init and a handful of
 Rust services do the work, in a download of under 80 MB.
 
 > [!WARNING]
-> Matte is experimental. It comes with Files, Live TV, CD/DVD/Blu-ray, IPTV, Settings and the App Store;
+> Matte is experimental. It comes with Live TV, Files, CD/DVD/Blu-ray, IPTV, Settings and the App Store;
 > the App Store installs the other apps, so far
 > [Jellyfin](https://github.com/DimMarr/matte-jellyfin) (your own server's
 > films and shows). There are no streaming services' apps yet (apps can be
@@ -134,8 +134,8 @@ Imager, "Bootloader"); the board notes above have the details.
 | **Input** | Remotes, keyboards and game controllers over USB or Bluetooth; the TV's own remote through HDMI-CEC; battery levels, with a warning when one runs low |
 | **Network** | Ethernet, and, on the `intel` board, Wi-Fi with WPA2/WPA3 Personal; WireGuard VPN, from a file on a USB drive or typed in, with a kill switch; the clock set from the network, in the time zone chosen |
 | **Interface** | Drawn by the GPU (Slint's FemtoVG on OpenGL ES), by the CPU where the GPU can't; made for a D-pad at three metres; Home, Quick settings with notifications and a sleep timer, and Diagnostics showing what the TV and audio devices report |
-| **Live TV** | A guide of every channel channel providers publish, as Google TV's Live tab: what is on now, filters, favourites, channels down and time across; the focused channel playing muted in a corner; zapping, a now/next banner and a channel list over the picture; pausing live TV, rewinding and going back to live (kept in memory, or on disk by policy); On now on Home. IPTV, the first provider, reads M3U playlists (an address or a USB drive) and their XMLTV guide; MPEG-TS over HTTP and HLS (AES-128 too) play ([docs/apps/live-tv.md](docs/apps/live-tv.md)) |
-| **Apps** | Each app its own process drawing its own UI, on the GPU when the shell does (its buffers shown as they are, no copy), with the system's player, rows on Home and links between apps; Files, Live TV, DVD/Blu-ray, IPTV, Settings and the App Store come with the system, the others live in their own repositories; data kept in LocalStorage and CacheStorage, emptied when the disk runs short ([docs/apps](docs/apps/)) |
+| **Live TV** | A guide of every channel channel providers publish, as Google TV's Live tab: what is on now, filters, favourites, channels down and time across; the focused channel playing muted in a corner; zapping, a now/next banner and a channel list over the picture; pausing live TV, rewinding and going back to live (kept in memory, or on disk by policy); the Live tab of Home, beside Home's own and Apps. IPTV, the first provider, reads M3U playlists (an address or a USB drive) and their XMLTV guide; MPEG-TS over HTTP and HLS (AES-128 too) play ([docs/apps/live-tv.md](docs/apps/live-tv.md)) |
+| **Apps** | Each app its own process drawing its own UI, on the GPU when the shell does (its buffers shown as they are, no copy), with the system's player, rows on Home and links between apps; Files, DVD/Blu-ray, IPTV, Settings and the App Store come with the system, the others live in their own repositories; data kept in LocalStorage and CacheStorage, emptied when the disk runs short ([docs/apps](docs/apps/)) |
 | **App Store** | Installs, updates and removes apps from repositories: [matte-repo.toml](matte-repo.toml), the official one, and those the viewer adds; each app from its latest GitHub release, checked with its SHA-256 |
 | **Jellyfin** | From the App Store: films and shows from a Jellyfin server, played directly by the system's player and resumed where they were left ([DimMarr/matte-jellyfin](https://github.com/DimMarr/matte-jellyfin)) |
 | **Encore** | From the App Store: Spotify on the TV, made for the remote (Home, search, your library, albums, artists, playlists, podcasts, Now Playing and Up Next), or the TV as a Spotify Connect speaker, with Spotify's own Soloist player; apps can play sound they make themselves while they stay on screen ([GhadiSaab/tvos-encore](https://github.com/GhadiSaab/tvos-encore)) |
@@ -158,7 +158,7 @@ Imager, "Bootloader"); the board notes above have the details.
 | Key | Action |
 | --- | --- |
 | Arrows, Enter | Move, OK |
-| Hold Enter on an app | Its options: move it on Home, take it off Home (it stays in All apps) or put it back |
+| Hold Enter on an app | Its options: move it on Home, take it off Home (it stays in the Apps tab) or put it back |
 | Esc or Backspace | Back |
 | H | Home |
 | M | Quick settings; audio and subtitles in the player |

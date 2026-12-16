@@ -3,9 +3,10 @@
 **Decision.** Holding OK on an app tile for half a second acts on it. On
 Home the tile is picked up, with no dialog (issue #86): it lifts off the
 row, Left and Right move it along the row, OK places it, Back leaves it
-where it was, and Down takes it off Home (it stays in All apps); on a
-sandboxed app's tile, Up asks to uninstall it (decision 0060). In All
-apps it opens the tile's options: Remove from Home, or Add to Home (at the
+where it was, and Down takes it off Home (it stays in the Apps tab); on a
+sandboxed app's tile, Up asks to uninstall it (decision 0060). In the
+Apps tab (All apps until Home had tabs, decision 0034) it opens the
+tile's options: Remove from Home, or Add to Home (at the
 end of the row), and Uninstall for a sandboxed app. A shorter press opens
 the app, as before.
 
@@ -16,7 +17,7 @@ name between ‹ and ›, and "▾ Remove" under it.
 
 **Why holding OK.** It is what TV remotes already do (Google TV, Apple TV),
 every remote, keyboard and controller has OK, and nothing else on Home or
-in All apps needs a long press. Menu keeps meaning Quick settings
+in the Apps tab needs a long press. Menu keeps meaning Quick settings
 everywhere.
 
 **How a hold is told from a press.** On an app tile only, the shell waits
@@ -33,8 +34,9 @@ last arranged it, and `home_hidden`, the apps taken off Home. Home is the
 apps in `home_order`, then every other app in apps.toml's order, less
 `home_hidden`. An app installed later is put first in the saved row (the
 latest installed first), the others keeping their places; an app removed
-from the box drops out of the lists by itself. All apps always lists every
-app, in apps.toml's order.
+from the box drops out of the lists by itself. The Apps tab always lists
+every app, in apps.toml's order. Home's row has no All apps tile at its
+end any more: the Apps tab is in the top bar.
 
 **Rows and featured titles follow Home.** What an app publishes for Home
 (decision 0022) is shown in the order of Home's row; an app taken off

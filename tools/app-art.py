@@ -41,7 +41,6 @@ APPS = [
     ("src/apps/settings", "#3A404A", "gear"),
     ("src/apps/store", "#2B6CB0", "bag"),
     ("src/apps/discs", "#8C3A55", "disc"),
-    ("src/apps/tv", "#B8432F", "tv"),
     ("src/apps/iptv", "#2C7484", "broadcast"),
     ("examples/hello", "#6A4BC4", "smile"),
 ]
