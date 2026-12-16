@@ -16,7 +16,8 @@
 //!
 //! Prerelease identifiers compare as text: `beta < nightly < rc`. Nightlies
 //! are numbered as the *next* release (`0.3.0-nightly.*` once `0.2.0` is
-//! out) so they sort above the stable they follow.
+//! out, `0.3.1-nightly.*` once `0.3.1-beta.0` is) so they sort above the
+//! stable and the betas they follow.
 //!
 //! Moving tags (`latest`, `beta`) are for people browsing the registry; a
 //! box never reads them, it computes the version itself.

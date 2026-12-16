@@ -4,9 +4,10 @@
 # result to ghcr.io/<owner>/matte-system as
 # X.Y.Z-nightly.YYYYMMDD, signed like a release, for boxes on the nightly
 # channel. X.Y.Z is the release after the newest stable tag (0.3.0 once
-# 0.2.0 is out), so nightlies sort above the stable they follow. Only the
-# registry: no git tag, no GitHub release, no disk images. `nightly` moves
-# with it, for people browsing the registry.
+# 0.2.0 is out), or the release a newer beta or rc tag is for (0.3.1 once
+# 0.3.1-beta.0 is out), so nightlies sort above the stable and the betas
+# they follow. Only the registry: no git tag, no GitHub release, no disk
+# images. `nightly` moves with it, for people browsing the registry.
 name: Nightly
 
 on:
@@ -39,14 +40,19 @@ jobs:
           MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           set -eu
-          # The newest stable tag, then its next minor release; else 0.1.0
-          # (the workspace's version is 0.0.0-dev).
-          stable=$(git tag -l '[0-9]*.[0-9]*.[0-9]*' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+          # The next minor release after the newest stable tag (else 0.1.0:
+          # the workspace's version is 0.0.0-dev), or the release a newer
+          # prerelease tag is for (0.3.1 from 0.3.1-beta.1), whichever is
+          # higher: a nightly must outrank the betas the channel accepts.
+          tags=$(git tag -l '[0-9]*.[0-9]*.[0-9]*')
+          stable=$(echo "$tags" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
           if [ -n "$stable" ]; then
             next=$(echo "$stable" | awk -F. '{print $1"."$2+1".0"}')
           else
             next=0.1.0
           fi
+          pre=$(echo "$tags" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+-' | sed 's/-.*//' || true)
+          next=$(printf '%s\n' "$next" $pre | sort -V | tail -n1)
           echo "version=$next-nightly.$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
           if [ "$MANUAL" = true ] || [ -n "$(git log --since='25 hours ago' --format=%H -n1 origin/main)" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"

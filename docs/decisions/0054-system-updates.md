@@ -147,9 +147,11 @@ only if higher than the one running: **never a downgrade**, so leaving
 nightly for stable waits for a stable newer than the installed nightly.
 Prerelease identifiers compare as text (`beta < nightly < rc`), so
 nightlies are numbered as the next release (`0.3.0-nightly.*` after
-`0.2.0`). Release candidates go to beta; there is no rc channel. The
-moving tags (`latest`, `beta`, `nightly`) are for people; boxes compute
-the version. A version whose trial failed is not offered again.
+`0.2.0`), or as the release of a newer beta or rc tag (`0.3.1-nightly.*`
+after `0.3.1-beta.0`): numbered after the stable alone, they would sort
+below that beta and boxes on nightly would stop taking them. Release
+candidates go to beta; there is no rc channel. The moving tags
+(`latest`, `beta`, `nightly`) are for people; boxes compute the version. A version whose trial failed is not offered again.
 
 The version and board are in the image: `/etc/matte/version` and
 `/etc/matte/board`, both written by `post-build.sh`. The version has one
