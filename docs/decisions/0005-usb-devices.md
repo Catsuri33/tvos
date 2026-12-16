@@ -9,8 +9,14 @@ announced by their volumes instead, hubs not at all).
 What is decided is which drivers exist: the kernel is built without
 modules, so a device works only if its driver is in the board's
 `linux.fragment`. Besides generic HID, that is xpad (Xbox and XInput
-pads), sony / playstation (PS3, PS4, PS5), nintendo (Switch Pro), and the
-Apple, Logitech and Microsoft HID drivers for keyboards with quirks. What
+pads on a cable, the Xbox 360 receiver), microsoft (Xbox One S and Series
+over Bluetooth), sony / playstation (PS3, PS4, PS5), nintendo (Switch Pro,
+Joy-Con), steam (Steam Controller, Steam Deck), and the Apple, Logitech
+and Microsoft HID drivers for keyboards with quirks. The controllers'
+drivers are built with their rumble (force feedback) for the games an app
+streams; nothing uses it before apps get the controllers whole. The Xbox
+Wireless Adapter's driver, out of tree, is built in too, and its firmware
+downloaded when the viewer asks (decision 0063). What
 the buttons do is in `policy/keymaps/`. The shell detects keyboards,
 remotes and gamepads from each node's capabilities (decision 0018). A
 controller's D-pad, hat and left stick all move the focus.

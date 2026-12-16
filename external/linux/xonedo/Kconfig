@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The Xbox Wireless Adapter (xonedo), built in: the GIP bus, the dongle and
+# the gamepad driver. Its headset, chatpad and third-party drivers are left
+# out. Added by Matte's linux/linux-ext-xonedo.mk.
+
+config JOYSTICK_XONE
+	bool "Xbox Wireless Adapter (xonedo)"
+	depends on INPUT_JOYSTICK && USB && CFG80211=y && FW_LOADER
+	depends on LEDS_CLASS=y && POWER_SUPPLY=y
+	select INPUT_FF_MEMLESS
+	select CRYPTO_SHA256
+	select CRYPTO_HMAC
+	select CRYPTO_ECDH
+	select CRYPTO_RSA
+	help
+	  Xbox One and Series controllers over the Xbox Wireless Adapter
+	  (USB 045e:02e6, 02fe, 02f9, 091e). The adapter needs Microsoft's
+	  firmware, xone_dongle_<product>.bin, which is not shipped.

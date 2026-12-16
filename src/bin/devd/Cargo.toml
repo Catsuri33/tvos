@@ -12,3 +12,7 @@ libc.workspace = true
 log.workspace = true
 matte-ipc.workspace = true
 matte-policy.workspace = true
+matte-settings.workspace = true
+matte-http.workspace = true
+sha2.workspace = true
+cab.workspace = true

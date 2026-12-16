@@ -133,6 +133,9 @@ pub struct Shell {
     /// told about them and Bluetooth's (decision 0036).
     batteries: Option<Vec<Battery>>,
     battery_watch: matte_settings::batteries::Watch,
+    /// The Xbox Wireless Adapter devd sees, if one is plugged in (decision
+    /// 0063).
+    xbox_adapter: Option<XboxAdapter>,
     apps: AppsView,
     /// Live TV (decision 0034).
     live: LiveView,
@@ -316,6 +319,7 @@ impl Shell {
             cec: None,
             volumes: None,
             batteries: None,
+            xbox_adapter: None,
             battery_watch: Default::default(),
             apps: AppsView::default(),
             live: LiveView::default(),
@@ -1110,6 +1114,7 @@ impl Shell {
                     let first = self.batteries.replace(batteries).is_none();
                     self.batteries_changed(first);
                 }
+                DevEvent::XboxAdapter { adapter } => self.xbox_adapter_changed(adapter),
             },
             Update::DevLost => self.batteries = None,
             Update::Shell(ShellMessage::Action { action }) => return self.action(action),

@@ -55,6 +55,77 @@ impl Settings {
         }
     }
 
+    /// The Xbox Wireless Adapter, when one is plugged in (decision 0063):
+    /// its software from Microsoft first, then pairing controllers.
+    pub(super) fn xbox_adapter_rows(&self, rows: &mut Rows, ui: &SettingsWindow) {
+        use matte_ipc::AdapterFirmware as Fw;
+        let Some(a) = &self.xbox_adapter else {
+            return;
+        };
+        let r = match &a.firmware {
+            Fw::Downloading { bytes } => {
+                let r = rows.info("Downloading its software…", format!("{} KB", bytes / 1024));
+                r.busy = true;
+                r.description = "From Microsoft, once.".into();
+                r
+            }
+            Fw::Missing | Fw::Failed { .. } => {
+                let failed = matches!(a.firmware, Fw::Failed { .. });
+                let r = rows.push(
+                    RowId::XboxAdapterDownload,
+                    if failed {
+                        "Try again"
+                    } else {
+                        "Download its software"
+                    },
+                    "",
+                );
+                r.kind = kind::ACTION;
+                r.icon = icon("download", ui);
+                r.description = match &a.firmware {
+                    Fw::Failed { message } => {
+                        r.tone = tone::WARNING;
+                        message.clone()
+                    }
+                    _ => format!(
+                        "Needed to work. From Microsoft, under its terms: {}",
+                        a.terms.trim_start_matches("https://")
+                    ),
+                }
+                .into();
+                r
+            }
+            Fw::Ready => {
+                let connected = match a.controllers {
+                    0 => "No controller connected".to_string(),
+                    1 => "1 controller connected".into(),
+                    n => format!("{n} controllers connected"),
+                };
+                let r = rows.push(
+                    RowId::XboxAdapterPair,
+                    if a.pairing {
+                        "Stop pairing"
+                    } else {
+                        "Pair a controller"
+                    },
+                    if a.pairing { "Pairing…" } else { "" },
+                );
+                r.kind = kind::ACTION;
+                r.icon = icon("gamepad", ui);
+                r.busy = a.pairing;
+                r.description = if a.pairing {
+                    "Hold the controller's pair button until its Xbox button flashes fast."
+                        .to_string()
+                } else {
+                    connected
+                }
+                .into();
+                r
+            }
+        };
+        r.header = a.name.to_uppercase().into();
+    }
+
     /// A paired device's page: its state, Auto connect, connect or
     /// disconnect, forget.
     pub(crate) fn bt_device_rows(&self, address: &str) -> (Vec<SettingRow>, Vec<RowId>) {
@@ -233,6 +304,7 @@ impl Settings {
     pub(crate) fn devices_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
         let accessories = |rows: &mut Rows| {
+            self.xbox_adapter_rows(rows, ui);
             self.battery_rows(rows);
             self.input_rows(rows)
         };

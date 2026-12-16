@@ -273,6 +273,24 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
             last_error: None,
         };
         s.update(Update::Bt(Some(status)));
+    } else if let Some(firmware) = step.strip_prefix("xbox-demo") {
+        // An Xbox Wireless Adapter (decision 0063): "xbox-demo" without its
+        // software, "xbox-demo-ready" with it and two controllers,
+        // "xbox-demo-pairing" listening for one.
+        use matte_ipc::AdapterFirmware;
+        let (firmware, pairing, controllers) = match firmware {
+            "-ready" => (AdapterFirmware::Ready, false, 2),
+            "-pairing" => (AdapterFirmware::Ready, true, 1),
+            _ => (AdapterFirmware::Missing, false, 0),
+        };
+        s.update(Update::XboxAdapter(Some(matte_ipc::XboxAdapter {
+            name: "Xbox Wireless Adapter".into(),
+            product: "02fe".into(),
+            firmware,
+            pairing,
+            controllers,
+            terms: "https://www.microsoft.com/en-us/legal/terms-of-use".into(),
+        })));
     } else if step == "battery-demo" {
         s.update(Update::Batteries(matte_settings::batteries::demo()));
     } else if step == "net-demo" {

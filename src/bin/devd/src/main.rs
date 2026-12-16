@@ -10,16 +10,19 @@
 //! published to subscribers as a volume list. Without it (development) it
 //! only reports.
 //!
-//! It also publishes the batteries of connected devices (see `battery.rs`).
+//! It also publishes the batteries of connected devices (see `battery.rs`),
+//! and the Xbox Wireless Adapter: its firmware, downloaded when the viewer
+//! asks, and pairing (see `xbox.rs`).
 
 mod battery;
 mod storage;
+mod xbox;
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use matte_ipc::*;
-use matte_policy::StoragePolicy;
+use matte_policy::{StoragePolicy, XboxAdapterPolicy};
 
 /// What subscribers are told when they come.
 #[derive(Default)]
@@ -27,9 +30,108 @@ struct State {
     volumes: Vec<Volume>,
     /// `None` until they were read.
     batteries: Option<Vec<Battery>>,
+    /// The Xbox Wireless Adapter plugged in, as last told.
+    xbox: Option<XboxAdapter>,
+    /// What devd is doing about the adapter's firmware: downloading it,
+    /// or the last download's failure.
+    xbox_download: Option<AdapterFirmware>,
 }
 
 type Shared = Arc<Mutex<State>>;
+
+/// Where USB devices are in sysfs.
+const SYS_USB: &str = "/sys/bus/usb/devices";
+
+/// xbox-adapter.toml, `None` if it can't be read: devd goes on without the
+/// adapter rather than without drives.
+fn xbox_policy() -> Option<&'static XboxAdapterPolicy> {
+    static POLICY: std::sync::OnceLock<Option<XboxAdapterPolicy>> = std::sync::OnceLock::new();
+    POLICY
+        .get_or_init(|| {
+            XboxAdapterPolicy::load()
+                .map_err(|e| log::error!("{e}"))
+                .ok()
+        })
+        .as_ref()
+}
+
+/// Look at the Xbox Wireless Adapter again, and tell subscribers if it
+/// changed. Returns it.
+fn xbox_refresh(state: &Shared, subs: &Publisher) -> Option<XboxAdapter> {
+    let policy = xbox_policy()?;
+    let mut s = state.lock().unwrap();
+    let adapter = xbox::find(Path::new(SYS_USB), policy).map(|f| {
+        xbox::status(
+            &f,
+            &xbox::firmware_dir(),
+            s.xbox_download.as_ref(),
+            &policy.terms,
+        )
+    });
+    if adapter != s.xbox {
+        s.xbox = adapter.clone();
+        subs.publish(&DevEvent::XboxAdapter {
+            adapter: adapter.clone(),
+        });
+    }
+    adapter
+}
+
+/// Download the adapter's firmware in a thread of its own; its progress
+/// and outcome are published as the adapter's state. Then plug the adapter
+/// in again so the driver loads it.
+fn xbox_download(state: &Shared, subs: &Publisher) {
+    let Some(found) = xbox_policy().and_then(|p| xbox::find(Path::new(SYS_USB), p)) else {
+        return;
+    };
+    {
+        let mut s = state.lock().unwrap();
+        if matches!(s.xbox_download, Some(AdapterFirmware::Downloading { .. })) {
+            return;
+        }
+        s.xbox_download = Some(AdapterFirmware::Downloading { bytes: 0 });
+    }
+    xbox_refresh(state, subs);
+    let (state, subs) = (state.clone(), subs.clone());
+    std::thread::spawn(move || {
+        let mut shown = 0;
+        let r = xbox::download(&found.model, &xbox::firmware_dir(), |n| {
+            // A state each 64 KB, not one a read.
+            if n >> 16 != shown {
+                shown = n >> 16;
+                state.lock().unwrap().xbox_download =
+                    Some(AdapterFirmware::Downloading { bytes: n });
+                xbox_refresh(&state, &subs);
+            }
+        });
+        state.lock().unwrap().xbox_download =
+            r.err().map(|message| AdapterFirmware::Failed { message });
+        xbox_refresh(&state, &subs);
+        if state.lock().unwrap().xbox_download.is_none() {
+            if let Err(e) = xbox::replug(&found) {
+                log::warn!("xbox adapter: can't plug it in again: {e}");
+            }
+        }
+    });
+}
+
+/// Let controllers pair with the adapter, or stop; the driver stops by
+/// itself after a minute, so look again then.
+fn xbox_pair(state: &Shared, subs: &Publisher, on: bool) {
+    let Some(found) = xbox_policy().and_then(|p| xbox::find(Path::new(SYS_USB), p)) else {
+        return;
+    };
+    if let Err(e) = xbox::pair(&found, on) {
+        log::warn!("xbox adapter: {e}");
+    }
+    if on {
+        let (state, subs) = (state.clone(), subs.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(61));
+            xbox_refresh(&state, &subs);
+        });
+    }
+}
 
 /// Replace the published volume list and tell every subscriber.
 fn publish(state: &Shared, subs: &Publisher, volumes: Vec<Volume>) {
@@ -229,11 +331,26 @@ fn main() {
                             .clone()
                             .map(|batteries| DevEvent::Batteries { batteries }),
                     );
+                    if s.xbox.is_some() {
+                        first.push(DevEvent::XboxAdapter {
+                            adapter: s.xbox.clone(),
+                        });
+                    }
                     subs.subscribe_all(&c, &first);
                 }
                 Ok(Some(DevRequest::Eject { id })) => {
                     let ev = eject(&storage, &state, &subs, &id);
                     let _ = c.send(&ev);
+                }
+                Ok(Some(DevRequest::XboxAdapterDownload)) => {
+                    xbox_download(&state, &subs);
+                    let adapter = state.lock().unwrap().xbox.clone();
+                    let _ = c.send(&DevEvent::XboxAdapter { adapter });
+                }
+                Ok(Some(DevRequest::XboxAdapterPair { on })) => {
+                    xbox_pair(&state, &subs, on);
+                    let adapter = xbox_refresh(&state, &subs);
+                    let _ = c.send(&DevEvent::XboxAdapter { adapter });
                 }
                 _ => {}
             });
@@ -260,6 +377,7 @@ fn main() {
     }
     // Open the socket before coldplug so nothing plugged in meanwhile is missed.
     coldplug();
+    xbox_refresh(&state, &subs);
     if !manage {
         log::info!("observe-only mode (pass --manage to mount drives)");
     }
@@ -321,6 +439,15 @@ fn main() {
         if get("SUBSYSTEM") == "power_supply" {
             batteries.wake();
             continue;
+        }
+        // The Xbox Wireless Adapter: it comes or goes, its driver binds,
+        // or a controller connects through it (the GIP bus).
+        if get("SUBSYSTEM") == "xone-gip"
+            || (get("SUBSYSTEM") == "usb"
+                && ids_from_product(get("PRODUCT"))
+                    .is_some_and(|(v, _)| v == matte_policy::XBOX_ADAPTER_VENDOR))
+        {
+            xbox_refresh(&state, &subs);
         }
         if get("SUBSYSTEM") != "usb" || get("DEVTYPE") != "usb_device" {
             continue;

@@ -21,6 +21,7 @@ mod storage;
 mod text;
 mod time;
 mod video;
+mod xbox;
 
 pub use apps::*;
 pub use audio::*;
@@ -32,6 +33,7 @@ pub use storage::*;
 pub use text::*;
 pub use time::*;
 pub use video::*;
+pub use xbox::*;
 
 #[derive(Debug)]
 pub struct PolicyError {
