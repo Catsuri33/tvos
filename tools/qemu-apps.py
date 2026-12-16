@@ -51,7 +51,8 @@ SAMPLE = os.path.join(ROOT, "output", "oci-sample")
 subprocess.run([os.path.join(ROOT, "tools", "make-oci-sample.sh"), SAMPLE], check=True)
 bundle = os.path.join(OUT, "apps.tar")
 with tarfile.open(bundle, "w") as t:
-    for name in ["oci-hello", "oci-escape", "hello-sandboxed", "matte-repo.toml"]:
+    for name in ["oci-hello", "oci-escape", "hello-sandboxed", "realtime-stream-sandboxed",
+                 "matte-repo.toml"]:
         t.add(os.path.join(SAMPLE, name), arcname=name)
     t.add(os.path.join(ROOT, "tools", "audit-sockets.sh"), arcname="audit-sockets.sh")
 size = os.path.getsize(bundle)
@@ -195,6 +196,23 @@ try:
     time.sleep(1)
     q.shot("apps-05-home-row")
 
+    # 4c. A realtime stream (examples/realtime-stream-sandboxed, decision 0066):
+    # IVF pictures and WAV sound written into the player's pipes as they are
+    # made, the latency shown over them. virtio-gpu has no content type: the
+    # TV isn't told it is a game (decision 0068).
+    ok, at = sh("matte-appctl install oci:/run/apps/realtime-stream-sandboxed:1.0.0 --repo /run/apps/matte-repo.toml; echo 'ins''tall-rc-'$?", "install-rc-", 90)
+    check("install-rc-0" in serial_text()[at:], "Realtime stream installed")
+    time.sleep(1)
+    at = mark()
+    q.key("home", *["left"] * 10, "ret")  # first on Home: just installed
+    check(wait_re(r'stream: app run \d+: video Some\("ivf"\), sound Some\("wav"\) \(offset 0 ms\), realtime', 20, at),
+          "the shell opened its realtime stream")
+    time.sleep(5)
+    q.shot("apps-06-realtime-stream")
+    at = mark()
+    q.key("esc")
+    check(wait_re(r"apps: dev\.matte\.realtime-stream-sandboxed (exit status 0|exited)", 10, at), "Back closed it")
+
     # 5. Sockets an app on the host network could reach.
     ok, at = sh("sh /run/apps/audit-sockets.sh --allow-udp 67; echo 'aud''it-rc-'$?", "audit-rc-", 10)
     text = serial_text()[at:]
@@ -213,21 +231,33 @@ finally:
 
 
 def tone(path):
-    """Seconds of sound in a recording and its frequency (zero crossings),
-    from QEMU's wav backend: S16LE, the header's rate and channels. The
-    box's volume (50% on a new one) makes the tone quiet: a few hundred."""
+    """Seconds of the first sound in a recording and its frequency (zero
+    crossings), from QEMU's wav backend: S16LE, the header's rate and
+    channels. The box's volume (50% on a new one) makes the tone quiet: a
+    few hundred. It ends where a tenth of a second no longer sounds like
+    it: later apps' sound (the realtime stream's beeps) follows it with no
+    gap, as QEMU records only what is played."""
     import struct
     with open(path, "rb") as f:
         data = f.read()
     channels, rate = struct.unpack_from("<HI", data, 22)
     samples = struct.unpack_from(f"<{(len(data) - 44) // 2}h", data, 44)[::channels]
-    loud = [i for i, v in enumerate(samples) if abs(v) > 100]
-    if not loud:
+    loud = next((i for i, v in enumerate(samples) if abs(v) > 100), None)
+    if loud is None:
         return 0.0, 0.0
-    part = samples[loud[0]:loud[-1]]
-    crossings = sum(1 for a, b in zip(part, part[1:]) if (a < 0) != (b < 0))
+
+    def crossings(part):
+        return sum(1 for a, b in zip(part, part[1:]) if (a < 0) != (b < 0))
+
+    step = rate // 10
+    end = loud
+    while end + step <= len(samples) and 400 < crossings(samples[end:end + step]) * 5 < 480:
+        end += step
+    if end == loud:
+        end = len(samples)  # not the tone at all: say what it is
+    part = samples[loud:end]
     seconds = len(part) / rate
-    return seconds, crossings / 2 / seconds if seconds else 0.0
+    return seconds, crossings(part) / 2 / seconds if seconds else 0.0
 
 
 if os.path.exists(SOUND):

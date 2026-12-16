@@ -1,0 +1,66 @@
+// The stream's measures over its picture. The window is transparent: the
+// player's video shows wherever the app draws nothing.
+
+import { Theme } from "@matte/theme.slint";
+
+component Measure inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 2px;
+    Text {
+        text: root.label;
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 20px;
+    }
+    Text {
+        text: root.value;
+        color: Theme.text;
+        font-family: Theme.display-font;
+        font-size: 40px;
+        font-weight: 600;
+    }
+}
+
+export component StreamWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: transparent;
+    in property <string> latency: "–";
+    in property <string> dropped: "–";
+    in property <string> sent: "–";
+    in property <string> note;
+
+    Rectangle {
+        x: Theme.margin-x;
+        y: Theme.margin-y;
+        width: 560px;
+        height: panel.preferred-height;
+        background: Theme.ground.with-alpha(0.8);
+        border-radius: Theme.radius-tile;
+        panel := VerticalLayout {
+            padding: 32px;
+            spacing: 20px;
+            Text {
+                text: "Realtime stream";
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-size: 36px;
+                font-weight: 600;
+            }
+            HorizontalLayout {
+                spacing: 32px;
+                Measure { label: "Latency"; value: root.latency; }
+                Measure { label: "Dropped"; value: root.dropped; }
+                Measure { label: "Sent"; value: root.sent; }
+            }
+            Text {
+                text: root.note;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 20px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
