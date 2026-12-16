@@ -64,6 +64,19 @@ impl Settings {
         }
         .into();
 
+        // Decision 0068: a game streams with the TV's game mode.
+        let r = rows.push(RowId::TvGameMode, "TV game mode", "");
+        r.kind = kind::SWITCH;
+        r.on = s.tv_game_mode;
+        r.description = match (s.tv_game_mode, &disp) {
+            (false, _) => "The TV keeps its picture mode while a game streams.",
+            (true, Some(d)) if !d.game_content => {
+                "This TV doesn't say it has a game mode: pick it on the TV."
+            }
+            (true, _) => "While a game streams, the TV switches to its game mode: less lag.",
+        }
+        .into();
+
         // Decision 0063: the CPU decodes what the hardware can't, or not.
         let (no_software, viewer_sets) = self.no_software();
         let mode = s.software_decoding;

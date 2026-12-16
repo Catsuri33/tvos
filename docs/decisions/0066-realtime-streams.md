@@ -77,8 +77,8 @@ the PC sends a picture when it has drawn one.
   (`apps/stream_pipes.rs`) are not in it. The copy is kept: it moves bytes
   as they come, and the player is handed the app's descriptors only if a
   measure shows it costs.
-- The TV's own processing is outside the box. Telling it to go into its game
-  mode (the HDMI content type) is a change of its own.
+- The TV's own processing is outside the box: while a realtime stream
+  plays, the TV is told it is a game, for its game mode (decision 0068).
 
 **Not chosen.** Synchronising picture and sound by their times, as a film
 does: the PC already sends them together, and a late picture is worse than a

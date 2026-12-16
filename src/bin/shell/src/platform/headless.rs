@@ -136,7 +136,7 @@ fn shoot(ui: &Ui, buf: &mut [Xrgb], path: &str) {
 
 /// A simulated TV running the UI at 1080p, for rendering display settings
 /// without a GPU.
-struct FakeTv {
+pub(crate) struct FakeTv {
     mode: std::cell::Cell<matte_display::Mode>,
     ui_mode: std::cell::Cell<matte_display::Mode>,
     /// The simulated GPU can drive the TV's VRR range.
@@ -151,7 +151,7 @@ impl FakeTv {
     /// 120 Hz at 1080p and 60 at 2160p, a few PC resolutions, GPU with VRR.
     /// `tv-novrr`: the same TV, GPU without VRR.
     /// `tv-basic`: 1080p SDR, 50 and 60 Hz only, no VRR.
-    fn new(kind: &str) -> Self {
+    pub(crate) fn new(kind: &str) -> Self {
         use matte_display::Mode;
         let m = Mode::new(1920, 1080, 60.0);
         let film = [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0];
@@ -219,6 +219,8 @@ impl app::Host for FakeTv {
             ui_renderer: "CPU · a headless run".into(),
             max_bpc: Some((8, 12)),
             hdr_metadata: self.hdr,
+            // The full TVs: their EDID declares the Game content type.
+            game_content: self.hdr,
         })
     }
     fn set_blank(&self, _: bool) {}
@@ -228,6 +230,13 @@ impl app::Host for FakeTv {
     }
     fn set_vrr(&self, on: bool) -> Result<(), String> {
         log::info!("display: (simulated) VRR {}", if on { "on" } else { "off" });
+        Ok(())
+    }
+    fn set_game(&self, on: bool) -> Result<(), String> {
+        log::info!(
+            "display: (simulated) content type {}",
+            if on { "Game" } else { "No Data" }
+        );
         Ok(())
     }
     fn set_hdr(

@@ -12,7 +12,8 @@ decisions depend on it, so the QEMU kernel gets this EDID instead
     above 60 Hz too,
   - HDR static metadata: SDR, HDR10 (PQ) and HLG, plus HDR10+,
   - 10 and 12-bit deep colour (RGB and YCbCr 4:4:4), YCbCr 4:4:4 and
-    4:2:2, BT.2020 and DCI-P3 colorimetry, ALLM,
+    4:2:2, BT.2020 and DCI-P3 colorimetry, ALLM, the Graphics and Game
+    content types (the TV's game mode when a game streams),
   - sound like a TV's: stereo LPCM, AC-3 5.1 and E-AC-3 with Atmos, with
     its speakers (front left/right, centre, LFE),
   - HDMI 2.1 VRR from 48 Hz up to the mode's refresh (HDMI Forum VSDB,
@@ -90,8 +91,9 @@ def cta_block():
     hdr10plus = bytes([(7 << 5) | 5, 0x01, 0x8B, 0x84, 0x90, 0x01])  # HDR10+ (OUI 90-84-8B), application version 1
     # HDMI 1.4 VSDB (OUI 00-0C-03, physical address 1.0.0.0, max TMDS 340 MHz),
     # required before the HDMI Forum block.
-    # Deep colour 30 and 36 bit, in YCbCr 4:4:4 too.
-    hdmi = bytes([(3 << 5) | 7, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x38, 340 // 5])
+    # Deep colour 30 and 36 bit, in YCbCr 4:4:4 too. Content types (CNC):
+    # Graphics and Game.
+    hdmi = bytes([(3 << 5) | 8, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x38, 340 // 5, 0x09])
     # HDMI Forum VSDB: version 1, max TMDS 600 MHz, SCDC; ALLM; VRRmin 48, VRRmax 0.
     hf_payload = [0xD8, 0x5D, 0xC4, 1, 600 // 5, 0x80, 0, 0x02, 48, 0]
     hf = bytes([(3 << 5) | len(hf_payload)] + hf_payload)

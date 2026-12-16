@@ -37,6 +37,17 @@ pub struct Edid {
     pub raw: Vec<u8>,
 }
 
+impl Edid {
+    /// The TV tunes its picture for games when a source says it sends one
+    /// (HDMI content type Game, CNC3): its game mode, with less lag.
+    pub fn game_content_type(&self) -> bool {
+        self.cta
+            .as_ref()
+            .and_then(|c| c.hdmi.as_ref())
+            .is_some_and(|h| h.content_types.contains(&"Game"))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum VrrSource {
     /// HDMI Forum vendor-specific block (HDMI 2.1 VRR).
@@ -101,6 +112,9 @@ pub struct HdmiVsdb {
     /// Deep colour in YCbCr 4:4:4 too.
     pub deep_color_444: bool,
     pub max_tmds_mhz: Option<u32>,
+    /// The content types the TV tunes its picture for when a source names
+    /// one (CNC bits): "Graphics", "Photo", "Cinema", "Game".
+    pub content_types: Vec<&'static str>,
 }
 
 /// HDMI Forum vendor-specific data block (HDMI 2.x).
@@ -290,8 +304,12 @@ fn deep_colors(flags: u8, first_bit: u8) -> Vec<u8> {
         .collect()
 }
 
+/// The CNC bits of the HDMI 1.4 VSDB, from bit 0.
+const CONTENT_TYPES: [&str; 4] = ["Graphics", "Photo", "Cinema", "Game"];
+
 /// HDMI 1.4 VSDB payload, OUI included: physical address at 3..5, deep
-/// colour flags at 5, max TMDS clock (× 5 MHz) at 6.
+/// colour flags at 5, max TMDS clock (× 5 MHz) at 6, content types (CNC)
+/// at 7 bits 3..0.
 fn hdmi_vsdb(p: &[u8]) -> HdmiVsdb {
     let (ab, cd) = (
         p.get(3).copied().unwrap_or(0),
@@ -303,6 +321,12 @@ fn hdmi_vsdb(p: &[u8]) -> HdmiVsdb {
         deep_color: deep_colors(flags, 4),
         deep_color_444: flags & 0x08 != 0,
         max_tmds_mhz: p.get(6).filter(|&&v| v != 0).map(|&v| v as u32 * 5),
+        content_types: CONTENT_TYPES
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| p.get(7).is_some_and(|v| v & (1 << i) != 0))
+            .map(|(_, t)| t)
+            .collect(),
     }
 }
 
@@ -580,6 +604,7 @@ mod tests {
         );
         assert!(e.hdr.sdr && e.hdr.hdr10_plus && !e.hdr.dolby_vision);
         assert!((e.hdr.max_frame_avg.unwrap() - 351.25).abs() < 0.1);
+        assert!(e.game_content_type());
         let cta = e.cta.unwrap();
         assert!(cta.underscan && cta.basic_audio && cta.ycbcr444 && cta.ycbcr422 && !cta.ycbcr420);
         assert_eq!(
@@ -596,6 +621,7 @@ mod tests {
             ),
             ([1, 0, 0, 0], vec![30, 36], true, Some(340))
         );
+        assert_eq!(hdmi.content_types, vec!["Graphics", "Game"]);
         let hf = cta.hdmi_forum.unwrap();
         assert_eq!(
             (hf.max_tmds_mhz, hf.scdc, hf.allm, hf.max_frl),
@@ -664,6 +690,27 @@ mod tests {
                 source: VrrSource::FreeSync
             })
         );
+    }
+
+    #[test]
+    fn parses_the_content_types_a_tv_tunes_its_picture_for() {
+        // HDMI 1.4 VSDB, physical address 1.0.0.0, no deep colour, max TMDS
+        // 165 MHz, CNC: Photo and Game.
+        let vsdb = [0x68, 0x03, 0x0c, 0x00, 0x10, 0x00, 0x00, 33, 0x0a];
+        let e = parse(&with_cta_block(&vsdb)).unwrap();
+        let hdmi = e.cta.as_ref().unwrap().hdmi.as_ref().unwrap();
+        assert_eq!(hdmi.content_types, vec!["Photo", "Game"]);
+        assert!(e.game_content_type());
+
+        // Without the byte (a short block), or with no CNC bit: none.
+        let short = [0x67, 0x03, 0x0c, 0x00, 0x10, 0x00, 0x00, 33];
+        let latency_only = [0x68, 0x03, 0x0c, 0x00, 0x10, 0x00, 0x00, 33, 0x80];
+        for vsdb in [&short[..], &latency_only[..]] {
+            let e = parse(&with_cta_block(vsdb)).unwrap();
+            let hdmi = e.cta.as_ref().unwrap().hdmi.as_ref().unwrap();
+            assert!(hdmi.content_types.is_empty());
+            assert!(!e.game_content_type());
+        }
     }
 
     #[test]

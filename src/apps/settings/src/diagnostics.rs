@@ -423,6 +423,12 @@ fn signal_lines(e: &Edid, d: &DisplayState) -> Vec<Line> {
                 out.push(line("Auto low-latency mode", yes_no(hf.allm)));
             }
             if let Some(h) = &c.hdmi {
+                let types = if h.content_types.is_empty() {
+                    "None".to_string()
+                } else {
+                    h.content_types.join(", ")
+                };
+                out.push(line("Content types", types));
                 let a = h.physical_address;
                 out.push(line(
                     "CEC physical address",
@@ -764,6 +770,7 @@ mod tests {
             driver: "virtio_gpu".into(),
             max_bpc: None,
             hdr_metadata: false,
+            game_content: false,
         };
         let lines = display_lines(Some(&d));
         let get = |label: &str| {
@@ -779,6 +786,7 @@ mod tests {
         assert_eq!(get("Colour formats"), "RGB · YCbCr 4:4:4 · YCbCr 4:2:2");
         assert_eq!(get("VRR"), "From 48 Hz · HDMI 2.1");
         assert_eq!(get("HDMI"), "HDMI 2.x · TMDS 600 MHz");
+        assert_eq!(get("Content types"), "Graphics, Game");
         assert_eq!(get("E-AC-3"), "8 ch · Atmos");
         assert_eq!(get("1920 × 1080 (native)"), "2 rates");
         assert_eq!(lines[0].header, "DISPLAY · Matte Test TV");

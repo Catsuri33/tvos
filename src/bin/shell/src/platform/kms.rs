@@ -717,6 +717,7 @@ impl Host for KmsHost {
             max_bpc: d.info.max_bpc,
             hdr_metadata: d.info.hdr_metadata,
             video_planes: d.info.video_planes && !self.planes_refused.get(),
+            game_content: d.info.content_type && edid.is_some_and(|e| e.game_content_type()),
         })
     }
 
@@ -752,6 +753,13 @@ impl Host for KmsHost {
         self.display
             .borrow_mut()
             .set_vrr(on)
+            .map_err(|e| e.to_string())
+    }
+
+    fn set_game(&self, on: bool) -> Result<(), String> {
+        self.display
+            .borrow_mut()
+            .set_game(on)
             .map_err(|e| e.to_string())
     }
 

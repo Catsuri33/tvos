@@ -41,6 +41,8 @@ pub(super) enum RowId {
     BtEnabled,
     TakeOverInput,
     FollowTvStandby,
+    /// The TV's game mode while a game streams (decision 0068).
+    TvGameMode,
     /// Whether the box updates on its own (decision 0054).
     AutomaticUpdates,
     /// A codec (FFmpeg's name) the CPU may decode, or not, while software
@@ -574,6 +576,8 @@ impl Settings {
             RowId::FollowTvStandby => self
                 .store
                 .update(move |s| s.cec_follow_tv_standby = !s.cec_follow_tv_standby),
+            // The shell reads it when a stream starts or settings change.
+            RowId::TvGameMode => self.store.update(move |s| s.tv_game_mode = !s.tv_game_mode),
             // updated reads it at its next check (within a minute).
             RowId::AutomaticUpdates => self
                 .store

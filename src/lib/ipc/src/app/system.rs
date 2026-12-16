@@ -125,6 +125,10 @@ pub struct DisplayInfo {
     /// and why the GPU doesn't.
     #[serde(default)]
     pub ui_renderer: String,
+    /// The TV goes to its game mode when a game streams (decision 0068):
+    /// it declares the Game content type and the driver can say it.
+    #[serde(default)]
+    pub game_content: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

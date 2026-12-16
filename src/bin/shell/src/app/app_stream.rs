@@ -72,6 +72,13 @@ fn audio_demuxer(format: Option<&str>) -> &'static str {
     }
 }
 
+/// Whether the TV is told a game plays (decision 0068): a realtime stream,
+/// with TV game mode on, on a TV that has a game mode the driver can ask
+/// for.
+fn tv_game(realtime: bool, setting: bool, display: Option<&DisplayState>) -> bool {
+    realtime && setting && display.is_some_and(|d| d.game_content)
+}
+
 /// The player's input for an app's stream.
 pub(super) fn stream_input(spec: &StreamSpec) -> PlayerInput {
     PlayerInput::Custom(CustomInput {
@@ -223,6 +230,30 @@ impl Shell {
             position_ms: 0,
             realtime: spec.realtime,
         });
+        self.stream_tv_game();
+    }
+
+    /// Tell the TV a game plays while a realtime stream does, as TV game
+    /// mode says; nothing in particular otherwise.
+    pub(super) fn stream_tv_game(&mut self) {
+        let display = self.display();
+        let on = self.app_stream.as_ref().is_some_and(|s| {
+            tv_game(
+                s.realtime,
+                self.store.get().tv_game_mode,
+                display.as_deref(),
+            )
+        });
+        if on == self.tv_game {
+            return;
+        }
+        self.tv_game = on;
+        if let Err(e) = self.host.set_game(on) {
+            log::warn!(
+                "stream: the TV's game mode can't be {}: {e}",
+                if on { "asked" } else { "left" }
+            );
+        }
     }
 
     /// End the stream, telling its app why (`error`) if it is still there.
@@ -242,6 +273,8 @@ impl Shell {
             if let Some(ui) = self.ui.upgrade() {
                 ui.set_app_video(false);
             }
+            // A new stream says for itself (a game seeking stays a game).
+            self.stream_tv_game();
         }
         if let Some(r) = self.running(s.generation) {
             r.send(&AppEvent::PlaybackEnded(PlaybackResult {
@@ -409,5 +442,17 @@ mod tests {
         };
         assert!(c.video.is_none());
         assert_eq!(c.audio.len(), 1);
+    }
+
+    #[test]
+    fn only_a_realtime_stream_asks_for_the_game_mode_of_a_tv_that_has_one() {
+        use crate::platform::headless::FakeTv;
+        let tv = FakeTv::new("tv").display().unwrap();
+        let basic = FakeTv::new("tv-basic").display().unwrap();
+        assert!(tv_game(true, true, Some(&tv)));
+        assert!(!tv_game(false, true, Some(&tv)), "a film");
+        assert!(!tv_game(true, false, Some(&tv)), "TV game mode off");
+        assert!(!tv_game(true, true, Some(&basic)), "no Game content type");
+        assert!(!tv_game(true, true, None), "no display of our own");
     }
 }
