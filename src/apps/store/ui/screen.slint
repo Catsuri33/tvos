@@ -404,7 +404,7 @@ export component StoreScreen {
                     }
                 }
                 Text {
-                    y: root.tile-h + (card.f ? 26px : 18px);
+                    y: root.tile-h + 26px;
                     width: parent.width;
                     text: c.name;
                     overflow: elide;
@@ -414,7 +414,7 @@ export component StoreScreen {
                     font-weight: 600;
                 }
                 Text {
-                    y: root.tile-h + (card.f ? 62px : 54px);
+                    y: root.tile-h + 62px;
                     width: parent.width;
                     text: c.summary;
                     overflow: elide;
@@ -425,7 +425,7 @@ export component StoreScreen {
                 }
                 if c.badge != "": Pill {
                     x: 0;
-                    y: root.tile-h + (card.f ? 98px : 90px);
+                    y: root.tile-h + 98px;
                     text: c.badge;
                     tone: c.badge-tone;
                     icon: c.badge-tone == 1 ? Icons.check : c.badge-tone == 2 ? Icons.download : "";
