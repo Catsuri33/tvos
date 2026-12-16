@@ -1,9 +1,12 @@
 #!/bin/sh
 # Build the sample sandboxed apps (decisions 0035 to 0039) as signed OCI
-# artifacts: examples/oci-hello (an animation, the drives listed) and
-# examples/oci-escape (escape probes). Each is built static, packed into
-# an OCI layout <out>/<name> at tag 1.0.0, and a repository file (format 2)
-# holding the development key lists both.
+# artifacts: examples/oci-hello (an animation, the drives listed),
+# examples/oci-escape (escape probes), examples/hello-sandboxed (a Slint
+# UI) and examples/realtime-stream-sandboxed (a game-like stream, its clip
+# made by its make-clip.sh: needs ffmpeg with libx264). Each is built
+# static, packed into an OCI layout <out>/<name> at tag 1.0.0 (with its
+# share/ folder as /app/share), and a repository file (format 2) holding
+# the development key lists them.
 #
 #   tools/make-oci-sample.sh [out]        (default: output/oci-sample)
 #
@@ -26,7 +29,7 @@ APPCTL="cargo run -q --manifest-path $ROOT/src/Cargo.toml -p matte-appctl --"
     echo 'name = "Sample apps (development key)"'
 } > "$OUT/matte-repo.toml"
 
-for name in oci-hello oci-escape hello-sandboxed; do
+for name in oci-hello oci-escape hello-sandboxed realtime-stream-sandboxed; do
     EX="$ROOT/examples/$name"
     (cd "$EX" && RUSTFLAGS="-C target-feature=+crt-static" \
         cargo build -q --release --target x86_64-unknown-linux-gnu)
@@ -38,6 +41,9 @@ for name in oci-hello oci-escape hello-sandboxed; do
     rm -rf "$STAGE" "$OUT/$name"
     mkdir -p "$STAGE/app/bin"
     cp "$BIN" "$STAGE/app/bin/$name"
+    # Files the app reads (a clip), made once by the example's own script.
+    if [ -x "$EX/make-clip.sh" ] && [ ! -d "$EX/share" ]; then "$EX/make-clip.sh"; fi
+    if [ -d "$EX/share" ]; then cp -r "$EX/share" "$STAGE/app/share"; fi
     id=$(sed -n 's/.*"id": "\([^"]*\)".*/\1/p' "$EX/manifest.json")
     BANNER=""
     [ -f "$EX/banner.png" ] && BANNER="--banner $EX/banner.png"
@@ -52,6 +58,6 @@ for name in oci-hello oci-escape hello-sandboxed; do
         printf 'keys = [{ id = "dev", pem = """\n%s\n""" }]\n' "$(cat "$OUT/key/key.pub")"
     } >> "$OUT/matte-repo.toml"
 done
-for name in oci-hello oci-escape hello-sandboxed; do
+for name in oci-hello oci-escape hello-sandboxed realtime-stream-sandboxed; do
     $APPCTL inspect "oci:$OUT/$name:1.0.0" --repo "$OUT/matte-repo.toml" | grep -E "^(artifact|signature)"
 done

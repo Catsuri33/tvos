@@ -51,7 +51,8 @@ SAMPLE = os.path.join(ROOT, "output", "oci-sample")
 subprocess.run([os.path.join(ROOT, "tools", "make-oci-sample.sh"), SAMPLE], check=True)
 bundle = os.path.join(OUT, "apps.tar")
 with tarfile.open(bundle, "w") as t:
-    for name in ["oci-hello", "oci-escape", "hello-sandboxed", "matte-repo.toml"]:
+    for name in ["oci-hello", "oci-escape", "hello-sandboxed", "realtime-stream-sandboxed",
+                 "matte-repo.toml"]:
         t.add(os.path.join(SAMPLE, name), arcname=name)
     t.add(os.path.join(ROOT, "tools", "audit-sockets.sh"), arcname="audit-sockets.sh")
 size = os.path.getsize(bundle)
@@ -113,7 +114,8 @@ try:
     check(ok, "sample apps copied into the guest")
 
     for name, app in [("oci-hello", "dev.matte.ocihello"), ("oci-escape", "dev.matte.escape"),
-                      ("hello-sandboxed", "dev.matte.hello-sandboxed")]:
+                      ("hello-sandboxed", "dev.matte.hello-sandboxed"),
+                      ("realtime-stream-sandboxed", "dev.matte.realtime-stream-sandboxed")]:
         ok, at = sh(f"matte-appctl install oci:/run/apps/{name}:1.0.0 --repo /run/apps/matte-repo.toml; echo 'ins''tall-rc-'$?", "install-rc-", 90)
         text = serial_text()[at:]
         check("install-rc-0" in text, f"{app} installed ({text.strip().splitlines()[-2] if ok else 'timeout'})")
@@ -194,6 +196,20 @@ try:
     check("hello: row published" in serial_text()[at:], "its row went to Home through org.matte.content.v1")
     time.sleep(1)
     q.shot("apps-05-home-row")
+
+    # 4c. A realtime stream (examples/realtime-stream-sandboxed, decision 0066):
+    # IVF pictures and WAV sound written into the player's pipes as they are
+    # made, the latency shown over them. virtio-gpu has no content type: the
+    # TV isn't told it is a game (decision 0068).
+    at = mark()
+    sh("matte-appctl launch dev.matte.realtime-stream-sandboxed; echo 'rt''-launched'", "rt-launched", 20)
+    check(wait_re(r'stream: app run \d+: video Some\("ivf"\), sound Some\("wav"\) \(offset 0 ms\), realtime', 20, at),
+          "the shell opened its realtime stream")
+    time.sleep(5)
+    q.shot("apps-06-realtime-stream")
+    at = mark()
+    q.key("esc")
+    check(wait_re(r"apps: dev\.matte\.realtime-stream-sandboxed (exit status 0|exited)", 10, at), "Back closed it")
 
     # 5. Sockets an app on the host network could reach.
     ok, at = sh("sh /run/apps/audit-sockets.sh --allow-udp 67; echo 'aud''it-rc-'$?", "audit-rc-", 10)

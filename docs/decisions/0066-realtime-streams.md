@@ -27,7 +27,7 @@ the PC sends a picture when it has drawn one.
 **What realtime changes.**
 
 - **Opening.** `probesize` 32, `analyzeduration` 1 µs (0 would mean FFmpeg's
-  5 s), `fflags nobuffer`: the format is given and the parameters are in the
+  5 s): the format is given and the parameters are in the
   first packets, so looking further only waits for the stream. WAV packets
   are 1024 bytes (5 ms of 48 kHz stereo), not 4096.
 - **Decoding.** `AV_CODEC_FLAG_LOW_DELAY` and slice threads only: a frame
@@ -69,7 +69,9 @@ the PC sends a picture when it has drawn one.
   PCM (340 ms of 48 kHz stereo): the stream starts once that much sound has
   come, then plays 30 ms behind, the rest dropped. Raw `s16le` has no such
   wait but makes packets of 16 KiB (85 ms), each waited for whole: worse
-  for the whole stream than once at its start.
+  for the whole stream than once at its start. An app avoids the wait by
+  writing 64 KiB of silence first: what is more than 30 ms ahead is
+  dropped (docs/apps/game-streaming.md).
 - `fflags nobuffer` is not used: it drops the packets read while probing,
   the first of which holds the parameters and the first picture.
 - `latency_us` starts when the player has read the bytes: the app's own

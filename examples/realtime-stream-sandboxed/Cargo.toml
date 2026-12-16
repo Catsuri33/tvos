@@ -1,0 +1,34 @@
+# A realtime stream (decision 0066), as a game streaming client feeds one:
+# H.264 pictures in IVF and PCM sound in WAV, written into the system
+# player's pipes as they are "made", with the latency the player reports
+# shown over the picture. The pictures come from share/clip.h264
+# (make-clip.sh); a real client gets them from the network. In an app's own
+# repository these come from git:
+#
+#   matte-sdk = { git = "https://github.com/RichardDorian/tvos" }
+#   matte-app-build = { git = "https://github.com/RichardDorian/tvos" }
+
+[package]
+name = "realtime-stream-sandboxed"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+matte-sdk = { path = "../../src/lib/sdk" }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-path"] }
+# Slint's font stack would link fontconfig; a payload has no libraries.
+# The design system embeds its fonts (Inter, Space Grotesk).
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
+
+[build-dependencies]
+matte-app-build = { path = "../../src/lib/app-build" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = "symbols"
+
+# Not a member of src/'s workspace.
+[workspace]
