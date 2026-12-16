@@ -125,11 +125,15 @@ impl Settings {
                 .unwrap_or_default(),
         }
         .into();
+        let automatic = self.store.get().automatic_updates;
         if u.state == State::Ready {
             let r = rows.push(RowId::UpdateRestart, "Restart to update", "");
             r.kind = kind::ACTION;
-            r.description = "Or it updates on its own while the TV is off.".into();
+            if automatic {
+                r.description = "Or it updates on its own while the TV is off.".into();
+            }
         }
+        self.automatic_updates_row(&mut rows);
         let r = rows.push(
             RowId::Choice(ChoiceKind::UpdateChannel),
             "Channel",
@@ -138,6 +142,19 @@ impl Settings {
         r.header = "CHANNEL".into();
         r.description = update_channel_description(u.channel).into();
         rows.finish()
+    }
+
+    /// The Automatic updates switch, on System > Updates and in setup.
+    pub(super) fn automatic_updates_row(&self, rows: &mut Rows) {
+        let r = rows.push(RowId::AutomaticUpdates, "Automatic updates", "");
+        r.kind = kind::SWITCH;
+        r.on = self.store.get().automatic_updates;
+        r.description = if r.on {
+            "Updates download on their own and install while the TV is off."
+        } else {
+            "Updates come only when you choose Check now."
+        }
+        .into();
     }
 
     /// The page of System that is open, if one is.

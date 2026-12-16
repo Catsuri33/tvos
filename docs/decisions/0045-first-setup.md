@@ -13,6 +13,7 @@ already has, with its reasons (decisions 0004, 0013, 0025 and others).
 | Time zone | always | System > Time zone's regions, focus on the first one |
 | Display | always | Resolution, Refresh rate (confirm or go back, as in Settings), Wake switches TV input |
 | Sound | always | Audio output |
+| Updates | always | Automatic updates, on (decision 0054) |
 | Done | always | **Go to Home** |
 
 **Settings' own rows.** Each step's rows are taken from the Settings page

@@ -41,6 +41,8 @@ pub(super) enum RowId {
     BtEnabled,
     TakeOverInput,
     FollowTvStandby,
+    /// Whether the box updates on its own (decision 0054).
+    AutomaticUpdates,
     /// A codec (FFmpeg's name) the CPU may decode, or not, while software
     /// video decoding is Partially allowed (decision 0063).
     SoftwareCodec(String),
@@ -572,6 +574,10 @@ impl Settings {
             RowId::FollowTvStandby => self
                 .store
                 .update(move |s| s.cec_follow_tv_standby = !s.cec_follow_tv_standby),
+            // updated reads it at its next check (within a minute).
+            RowId::AutomaticUpdates => self
+                .store
+                .update(move |s| s.automatic_updates = !s.automatic_updates),
             RowId::SoftwareCodec(codec) => {
                 // The list in effect (the board's, until the viewer has
                 // one of their own), with this codec switched.

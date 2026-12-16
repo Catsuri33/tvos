@@ -27,12 +27,14 @@ pub enum Step {
     Display,
     /// Where sound goes.
     Sound,
+    /// Whether the box updates on its own (decision 0054).
+    Updates,
     /// What was chosen; then Home.
     Done,
 }
 
 impl Step {
-    pub const ALL: [Step; 7] = [
+    pub const ALL: [Step; 8] = [
         Step::Welcome,
         // Before Network: a Wi-Fi password is typed with that layout.
         Step::Keyboard,
@@ -40,6 +42,7 @@ impl Step {
         Step::TimeZone,
         Step::Display,
         Step::Sound,
+        Step::Updates,
         Step::Done,
     ];
 
@@ -52,6 +55,7 @@ impl Step {
             Step::Keyboard => "Keyboard",
             Step::Display => "Display",
             Step::Sound => "Sound",
+            Step::Updates => "Updates",
             Step::Done => "Done",
         }
     }
@@ -65,6 +69,7 @@ impl Step {
             Step::Keyboard => "Your keyboard",
             Step::Display => "Your TV",
             Step::Sound => "Your sound",
+            Step::Updates => "Stay up to date",
             Step::Done => "All set",
         }
     }
@@ -77,6 +82,7 @@ impl Step {
             Step::Keyboard => "keyboard",
             Step::Display => "tv",
             Step::Sound => "volume",
+            Step::Updates => "download",
             Step::Done => "check-circle",
         }
     }
@@ -87,7 +93,7 @@ impl Step {
         match self {
             Step::Welcome | Step::Keyboard => CAT_DEVICES,
             Step::Network => CAT_NETWORK,
-            Step::TimeZone | Step::Done => CAT_SYSTEM,
+            Step::TimeZone | Step::Updates | Step::Done => CAT_SYSTEM,
             Step::Display => CAT_DISPLAY,
             Step::Sound => CAT_SOUND,
         }

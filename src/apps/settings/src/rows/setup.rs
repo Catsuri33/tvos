@@ -118,6 +118,12 @@ impl Settings {
                 }
                 .into();
             }
+            Step::Updates => {
+                next.description =
+                    "New versions of Matte bring fixes and features. Keep the box up to date on its own?"
+                        .into();
+                self.automatic_updates_row(&mut rows);
+            }
             Step::Done => {
                 next.label = "Go to Home".into();
                 next.description = "More apps are in the App Store, on Home.".into();
