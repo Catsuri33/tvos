@@ -43,6 +43,9 @@ use matte_display::hdr::{Eotf, SdrInHdr};
 use matte_display::kms::{Dmabuf, GpuBuffer, KmsDisplay, Placement, UiPlane, VideoFb};
 use matte_media::video::{mono_ns, Encoding, Kind, Pick, Ring, SubtitleLayer};
 
+/// Realtime latencies kept between two reports: a second at 240 Hz and more.
+const MAX_LATENCIES: usize = 1024;
+
 const CLEAR: PremultipliedRgbaColor = PremultipliedRgbaColor {
     red: 0,
     green: 0,
@@ -68,6 +71,8 @@ pub struct VideoLayer {
     /// Since the start: frames shown, dropped, and the summed lateness of
     /// shown frames at the moment they were picked (µs).
     pub totals: FrameTotals,
+    /// A realtime ring: each frame's latency (µs) since the last report.
+    latencies: Vec<u32>,
     /// The TV's HDR signal: frames are 10-bit in it, the UI is converted.
     hdr: Option<SdrInHdr>,
     /// In HDR: the UI converted into the signal, premultiplied 10-bit
@@ -247,6 +252,7 @@ impl VideoLayer {
             fresh: true,
             stats: (0, 0, Instant::now()),
             totals: FrameTotals::default(),
+            latencies: Vec::new(),
             ui_hdr,
             colours: ColourCache::new(),
             hdr: hdr.map(SdrInHdr::new),
@@ -804,6 +810,12 @@ impl VideoLayer {
         }
     }
 
+    /// A realtime ring: the median latency (µs) of the frames shown since
+    /// the last call, which starts a new count.
+    pub fn take_latency(&mut self) -> Option<u64> {
+        median(&mut self.latencies).map(u64::from)
+    }
+
     /// Take the frame due at the coming refresh (`lead` from now). True if
     /// it's a new one.
     pub fn tick(&mut self, lead: Duration) -> bool {
@@ -825,6 +837,14 @@ impl VideoLayer {
                 let pts = self.ring.pts_ns(slot);
                 if clock.rate != 0 {
                     self.totals.late_us_sum += ((now - pts).max(0) / 1000) as u64;
+                }
+                // Realtime: its time is when its bytes reached the player.
+                if self.ring.realtime() {
+                    let us = (mono_ns() + lead.as_nanos() as i64 - pts).max(0) / 1000;
+                    if self.latencies.len() >= MAX_LATENCIES {
+                        self.latencies.remove(0);
+                    }
+                    self.latencies.push(us.min(u32::MAX as i64) as u32);
                 }
                 true
             }
@@ -1050,9 +1070,28 @@ impl Drop for VideoLayer {
     }
 }
 
+/// The median of `v` (the upper one of an even count), which is emptied.
+fn median(v: &mut Vec<u32>) -> Option<u32> {
+    if v.is_empty() {
+        return None;
+    }
+    let mid = v.len() / 2;
+    let m = *v.select_nth_unstable(mid).1;
+    v.clear();
+    Some(m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn latency_is_the_median_since_the_last_report() {
+        let mut v = vec![9_000, 40_000, 11_000, 10_000, 12_000];
+        assert_eq!(median(&mut v), Some(11_000));
+        assert!(v.is_empty());
+        assert_eq!(median(&mut v), None);
+    }
 
     #[test]
     fn ui_blends_over_the_picture_only_where_it_paints() {

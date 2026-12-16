@@ -164,7 +164,8 @@ struct Header {
     /// decoder's surfaces do; entries below `table_len` are valid.
     table_gen: AtomicU64,
     table_len: AtomicU32,
-    _pad3: u32,
+    /// 1: a realtime stream (`Ring::set_realtime`).
+    realtime: AtomicU32,
     table: [Surface; MAX_SURFACES],
     /// Subtitle buffers (after the frames).
     subs: u32,
@@ -333,6 +334,19 @@ impl Ring {
 
     pub fn slots(&self) -> usize {
         self.header().slots as usize
+    }
+
+    /// A realtime stream (decision 0066): each frame's time is when its
+    /// bytes reached the player (CLOCK_MONOTONIC), and the clock runs on
+    /// the monotonic clock itself, so the newest frame decoded is always
+    /// due. What the shell shows minus a frame's time is its latency.
+    pub fn realtime(&self) -> bool {
+        self.header().realtime.load(Ordering::Relaxed) == 1
+    }
+
+    /// Mark it realtime, before the shell is told of it.
+    pub fn set_realtime(&self) {
+        self.header().realtime.store(1, Ordering::Relaxed);
     }
 
     pub fn kind(&self) -> Kind {
@@ -813,6 +827,33 @@ mod tests {
             panic!()
         };
         assert_eq!((slot, r.yuv_pixels(slot)), (j, None));
+    }
+
+    #[test]
+    fn realtime_shows_the_newest_frame_at_the_next_refresh() {
+        let (w, r) = ring();
+        assert!(!r.realtime());
+        w.set_realtime();
+        assert!(r.realtime());
+        // Frames are stamped with when their bytes came, the clock is the
+        // monotonic clock: whatever was decoded is due.
+        w.set_clock(ClockPoint {
+            media_ns: 7,
+            mono_ns: 7,
+            rate: 1,
+        });
+        let now = mono_ns();
+        let ms = |t: i64| (now - t * 1_000_000) / 1_000_000;
+        put(&w, ms(30), 0);
+        put(&w, ms(14), 0);
+        put(&w, ms(2), 0);
+        let c = r.clock();
+        let Pick::Show { slot, dropped } = r.pick(c.at(mono_ns() + 8_000_000), false) else {
+            panic!()
+        };
+        // The newest one, the two before never shown.
+        assert_eq!((r.frame(slot)[0], dropped), (ms(2) as u8, 2));
+        assert_eq!(r.pick(c.at(mono_ns()), false), Pick::Keep);
     }
 
     #[test]

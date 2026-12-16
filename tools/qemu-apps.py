@@ -53,7 +53,8 @@ SAMPLE = os.path.join(ROOT, "output", "oci-sample")
 subprocess.run([os.path.join(ROOT, "tools", "make-oci-sample.sh"), SAMPLE], check=True)
 bundle = os.path.join(OUT, "apps.tar")
 with tarfile.open(bundle, "w") as t:
-    for name in ["oci-hello", "oci-escape", "hello-sandboxed", "gamepad-sandboxed", "matte-repo.toml"]:
+    for name in ["oci-hello", "oci-escape", "hello-sandboxed", "gamepad-sandboxed", "realtime-stream-sandboxed",
+                 "matte-repo.toml"]:
         t.add(os.path.join(SAMPLE, name), arcname=name)
     t.add(os.path.join(ROOT, "tools", "audit-sockets.sh"), arcname="audit-sockets.sh")
     # The smoke test's controllers made through uhid, built for the guest.
@@ -202,6 +203,23 @@ try:
     time.sleep(1)
     q.shot("apps-05-home-row")
 
+    # 4c. A realtime stream (examples/realtime-stream-sandboxed, decision 0066):
+    # IVF pictures and WAV sound written into the player's pipes as they are
+    # made, the latency shown over them. virtio-gpu has no content type: the
+    # TV isn't told it is a game (decision 0068).
+    ok, at = sh("matte-appctl install oci:/run/apps/realtime-stream-sandboxed:1.0.0 --repo /run/apps/matte-repo.toml; echo 'ins''tall-rc-'$?", "install-rc-", 90)
+    check("install-rc-0" in serial_text()[at:], "Realtime stream installed")
+    time.sleep(1)
+    at = mark()
+    q.key("home", *["left"] * 10, "ret")  # first on Home: just installed
+    check(wait_re(r'stream: app run \d+: video Some\("ivf"\), sound Some\("wav"\) \(offset 0 ms\), realtime', 20, at),
+          "the shell opened its realtime stream")
+    time.sleep(5)
+    q.shot("apps-06-realtime-stream")
+    at = mark()
+    q.key("esc")
+    check(wait_re(r"apps: dev\.matte\.realtime-stream-sandboxed (exit status 0|exited)", 10, at), "Back closed it")
+
     # 4d. The controllers in full for the app on screen (decision 0065,
     # examples/gamepad-sandboxed): a DualSense made through uhid is the
     # app's. Its left trigger runs the strong motor, OK on the remote
@@ -219,7 +237,7 @@ try:
     check(wait_for("fake pad rumbles: strong 255 weak 0", 5, pad), "its left trigger ran its strong motor")
     check(wait_for("fake pad rumbles: strong 0 weak 0", 5, pad), "and let go, stopped it")
     time.sleep(0.5)
-    q.shot("apps-06-controllers")
+    q.shot("apps-07-controllers")
     at = mark()
     q.key("ret")
     check(wait_for("fake pad rumbles: strong 255 weak 255", 5, at), "OK on the remote rumbled it")

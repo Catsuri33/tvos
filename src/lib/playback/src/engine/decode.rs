@@ -12,14 +12,22 @@ pub(super) struct Merger {
     pub(super) fmt: AudioFormat,
     pub(super) pts: i64,
     pub(super) data: Vec<u8>,
+    /// How long a chunk is at least (µs).
+    chunk_us: i64,
 }
 
 impl Merger {
     pub(super) fn new() -> Self {
+        Self::with_chunk(MERGE_US)
+    }
+
+    /// Chunks of at least `chunk_us`: a realtime stream's are short.
+    pub(super) fn with_chunk(chunk_us: i64) -> Self {
         Self {
             fmt: AudioFormat::default(),
             pts: 0,
             data: Vec::new(),
+            chunk_us,
         }
     }
 
@@ -46,12 +54,13 @@ impl Merger {
             self.pts = pts;
             if self.data.capacity() == 0 {
                 // Room for two chunks' worth, so pieces rarely reallocate.
-                let bytes = (MERGE_US * 2 * f.rate as i64 / 1_000_000) as usize * f.frame_bytes();
+                let bytes =
+                    (self.chunk_us * 2 * f.rate as i64 / 1_000_000) as usize * f.frame_bytes();
                 self.data.reserve(bytes.max(samples.len()));
             }
         }
         self.data.extend_from_slice(samples);
-        if f.us(self.data.len()) >= MERGE_US {
+        if f.us(self.data.len()) >= self.chunk_us {
             if let Some((p, d)) = self.take() {
                 out(p, d);
             }
@@ -75,6 +84,17 @@ pub(super) fn queue_audio(sh: &Shared, gen: u64, pts: i64, data: Vec<u8>, f: &Au
     let mut q = sh.audio.lock().unwrap();
     q.chunks.push_back((gen, pts, data));
     q.queued_us += dur;
+    // Realtime: heard as it comes. What the device can't take in time
+    // (the app's clock runs ahead of the output's, a stall) goes, oldest
+    // first, rather than be heard late from then on.
+    while sh.realtime && q.queued_us > sh.audio_ahead_us && q.chunks.len() > 1 {
+        let (_, _, old) = q.chunks.pop_front().unwrap();
+        q.queued_us -= f.us(old.len());
+        log::debug!(
+            "realtime: {} ms of late sound dropped",
+            f.us(old.len()) / 1000
+        );
+    }
     drop(q);
     sh.audio_cv.notify_all();
 }
@@ -113,7 +133,10 @@ pub(super) fn make_ring(
             while r.generation() < gen {
                 r.flush();
             }
-            r.set_clock(*sh.clock.lock().unwrap());
+            if sh.realtime {
+                r.set_realtime();
+            }
+            r.set_clock(sh.ring_clock(*sh.clock.lock().unwrap()));
             *sh.ring.lock().unwrap() = Some(r);
             media.set_video_output(w, h);
             media.set_hdr_output(match signal {
@@ -212,7 +235,11 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
         40_000
     };
     let mut stats = (0u64, 0u64); // video frames, audio chunks
-    let mut merger = Merger::new();
+    let mut merger = if sh.realtime {
+        Merger::with_chunk(REALTIME_MERGE_US)
+    } else {
+        Merger::new()
+    };
     let mut errors_logged = 0u64;
     let mut tone = u8::MAX; // set before the first frame
     let slot_wait = Duration::from_micros((frame_us / 4).clamp(2_000, 10_000) as u64);
@@ -432,8 +459,12 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
             }
             continue;
         }
-        // Don't run further ahead of the sound than the queue allows.
-        if sh.fmt().channels > 0 && sh.audio.lock().unwrap().queued_us > sh.audio_ahead_us {
+        // Don't run further ahead of the sound than the queue allows (a
+        // realtime stream's oldest sound goes instead: see `queue_audio`).
+        if !sh.realtime
+            && sh.fmt().channels > 0
+            && sh.audio.lock().unwrap().queued_us > sh.audio_ahead_us
+        {
             std::thread::sleep(Duration::from_millis(20));
             continue;
         }
@@ -468,7 +499,9 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 // Already late while playing: converting it would only make
                 // the next ones later and starve the sound (the same thread
                 // reads it). Skip it; the shell shows the next one in time.
+                // Realtime: the newest frame is always due.
                 if sh.playing.load(Ordering::Relaxed)
+                    && !sh.realtime
                     && !sh.seeking()
                     && pts + frame_us < sh.now_us()
                 {
@@ -478,6 +511,13 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                     }
                     continue;
                 }
+                // Its time in the ring. Realtime: when its bytes came, on
+                // the monotonic clock the ring runs on (`ring_clock`).
+                let ring_ns = if sh.realtime {
+                    media.video_arrival_ns()
+                } else {
+                    pts * 1000
+                };
                 // The curve first: HDR for an SDR screen is tone-mapped on
                 // the GPU (and goes on a plane) only with the GPU's curve.
                 let t = sh.tone_mapping.load(Ordering::Relaxed);
@@ -591,7 +631,7 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                                 subtitles,
                                 hdr: pf.hdr.map(ring_hdr),
                             };
-                            ring.publish_plane(slot, &f, pts * 1000, gen);
+                            ring.publish_plane(slot, &f, ring_ns, gen);
                             sh.last_video_pts.store(pts, Ordering::Relaxed);
                             stats.0 += 1;
                             if ring.clock().rate == 0 {
@@ -630,9 +670,9 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                                     ),
                                     hdr: ring_hdr(p.hdr),
                                 };
-                                ring.publish_yuv(slot, &f, pts * 1000, gen);
+                                ring.publish_yuv(slot, &f, ring_ns, gen);
                             }
-                            None => ring.publish(slot, pts * 1000, gen),
+                            None => ring.publish(slot, ring_ns, gen),
                         }
                         sh.last_video_pts.store(pts, Ordering::Relaxed);
                         stats.0 += 1;

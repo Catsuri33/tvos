@@ -661,6 +661,7 @@ impl Session {
             output: Mutex::new(sink.clone()),
             has_video,
             live,
+            realtime: matches!(input, PlayerInput::Custom(c) if c.realtime),
             timeshift: timeshift.filter(|_| keep.is_some()),
             anchor: Mutex::new(None),
             anchor_base: Mutex::new(None),

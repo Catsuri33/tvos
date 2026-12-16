@@ -320,6 +320,7 @@ impl Link {
                     duration_ms: p.duration_ms as i64,
                     paused: Some(p.paused),
                     dropped_frames: p.dropped_frames.map(|n| n as i64),
+                    latency_us: p.latency_us.map(|n| n as i64),
                     finished: None,
                     error: None,
                 },
@@ -333,6 +334,7 @@ impl Link {
                     duration_ms: r.duration_ms as i64,
                     paused: None,
                     dropped_frames: None,
+                    latency_us: None,
                     finished: Some(r.finished),
                     error: r.error.clone(),
                 },
@@ -637,7 +639,22 @@ fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Si
                         serde_json::json!({ "reason": "neither video nor sound" }),
                     ));
                 }
-                let pipes = super::stream_pipes::open(generation, video, audio).map_err(|e| {
+                let video_format = match p.video_format.unwrap_or_default() {
+                    player::VideoFormat::Ivf => "ivf",
+                    player::VideoFormat::H264 => "h264",
+                    player::VideoFormat::Hevc => "hevc",
+                    player::VideoFormat::Av1 => "av1",
+                };
+                let audio_format = match p.audio_format.unwrap_or_default() {
+                    player::AudioFormat::Adts => "adts",
+                    player::AudioFormat::Wav => "wav",
+                };
+                let pipes = super::stream_pipes::open(
+                    generation,
+                    video.map(|v| (v, video_format)),
+                    audio.map(|a| (a, audio_format)),
+                )
+                .map_err(|e| {
                     log::warn!("stream: {e}");
                     Fault::new(
                         player::ERROR_STREAM_REFUSED,
@@ -645,9 +662,12 @@ fn serve_media(s: UnixStream, api: &str, link: &Link, generation: u64, sink: &Si
                     )
                 })?;
                 to_shell(AppRequest::Stream(matte_ipc::app::StreamRequest::Start {
+                    video_format: pipes.video.is_some().then(|| video_format.into()),
+                    audio_format: pipes.audio.is_some().then(|| audio_format.into()),
                     video: pipes.video,
                     audio: pipes.audio,
                     audio_offset_ms: p.audio_offset_ms,
+                    realtime: p.realtime.unwrap_or(false),
                 }));
                 ok(&mut c)
             }),

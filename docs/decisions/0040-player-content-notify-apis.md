@@ -52,12 +52,15 @@ APIs as apps need them".
 system API stay with system apps.
 
 **App-fed video.** A foreground app that demuxes its own media
-can give the player read ends of IVF and ADTS pipes with `OpenStream`.
+can give the player read ends of IVF and ADTS pipes with `OpenStream`
+(raw H.264, HEVC and AV1, and WAV too, and realtime streams for games:
+decision 0066).
 The shell owns playback and stops it when the app leaves the foreground.
 The app can use `StreamBounds` to position its own stream under the UI.
 Coordinates are ten-thousandths of the stage so UI resolution can change
 independently of video resolution. The shell checks that the rectangle
 fits the stage and applies it to the video layer. The default is full screen.
-Only streams that request bounds receive the optional `dropped_frames`
-count on progress events. This keeps the event format unchanged for older
-clients that reject unknown fields.
+Only streams that request bounds, or are realtime, receive the optional
+`dropped_frames` count on progress events (and realtime ones
+`latency_us`). This keeps the event format unchanged for older clients
+that reject unknown fields.

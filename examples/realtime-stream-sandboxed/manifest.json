@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.matte.realtime-stream-sandboxed",
+  "version": "1.0.0",
+  "name": "Realtime stream",
+  "entrypoint": ["/app/bin/realtime-stream-sandboxed"],
+  "arch": "x86_64",
+  "min_api": { "ui": 1, "lifecycle": 1, "player": 1 },
+  "permissions": [],
+  "limits": { "memory_mib": 128, "pids": 16 },
+  "color": "#2F7D5B",
+  "mono": "Rt"
+}

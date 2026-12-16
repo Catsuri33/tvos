@@ -434,6 +434,10 @@ pub struct Settings {
     pub hdr: HdrMode,
     /// How HDR video is shown while the TV isn't in HDR.
     pub tone_mapping: ToneMapping,
+    /// While a game streams, tell the TV the picture is a game, so that a
+    /// TV with a game mode goes to it (decision 0068). On by default:
+    /// it changes nothing for anything else.
+    pub tv_game_mode: bool,
     /// Minutes of inactivity before the screen saver; 0 = never.
     pub screen_saver_minutes: u32,
     /// What the power button does, see [`PowerButton`].
@@ -574,6 +578,7 @@ impl Default for Settings {
             match_frame_rate: FrameRateMatching::Always,
             hdr: HdrMode::Auto,
             tone_mapping: ToneMapping::Natural,
+            tv_game_mode: true,
             screen_saver_minutes: 10,
             power_button: PowerButton::Sleep,
             audio_devices: Default::default(),

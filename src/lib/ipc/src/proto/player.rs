@@ -212,6 +212,11 @@ pub struct CustomInput {
     /// so controls and new samples reach the output promptly.
     #[serde(default, skip_serializing_if = "is_false")]
     pub live: bool,
+    /// Made as it is watched (a game, decision 0066): the newest picture
+    /// shows at the next refresh whatever its time, and the sound is kept
+    /// just ahead of the output. Implies `live`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub realtime: bool,
     /// The video: its first video stream. Without, sound only.
     #[serde(default)]
     pub video: Option<SourceSpec>,

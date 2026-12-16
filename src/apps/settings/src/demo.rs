@@ -571,5 +571,6 @@ fn fake_tv(kind: &str) -> DisplayState {
         driver: if gpu_vrr { "amdgpu" } else { "i915" }.into(),
         max_bpc: Some((8, 12)),
         hdr_metadata: hdr,
+        game_content: hdr,
     }
 }

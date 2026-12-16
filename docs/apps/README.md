@@ -44,6 +44,7 @@ the system's own apps stay as above for now.
 |---|---|
 | [Quickstart](sdk-quickstart.md) | `matte-sdk`: a surface, frames, events |
 | [System APIs](api.md) | `org.matte.lifecycle.v1`, `ui.v1`, `storage.v1`, `player.v1`, `content.v1`, `notify.v1`, `audio.v1` |
+| [Streaming a game](game-streaming.md) | `OpenStream` in realtime: IVF and WAV pipes, latency, the TV's game mode |
 | [Publishing](oci-publishing.md) | The manifest, the payload, `oras push`, `cosign sign`, the repository's keys |
 | [Manifest schema](oci-manifest.schema.json) | JSON Schema of the app manifest |
 

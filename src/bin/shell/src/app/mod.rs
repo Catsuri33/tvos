@@ -175,6 +175,8 @@ pub struct Shell {
     /// The player's title of the last app stream that ended: one it
     /// finishes opening after that is stopped (`stream_opened_late`).
     stream_left: Option<u64>,
+    /// The TV is told a game plays (`stream_tv_game`, decision 0068).
+    tv_game: bool,
     revert_mode_at: Option<Instant>,
     mode_switched: bool,
     /// VRR is on for the current video (seamless matching).
@@ -342,6 +344,7 @@ impl Shell {
             app_audio: None,
             app_stream: None,
             stream_left: None,
+            tv_game: false,
             revert_mode_at: None,
             mode_switched: false,
             vrr_on: false,
@@ -516,6 +519,8 @@ impl Shell {
         }
         self.home_changed();
         self.setup_check();
+        // TV game mode switched while a game streams.
+        self.stream_tv_game();
     }
 
     /// `asleep` and `playing` in the run directory, while they hold, for

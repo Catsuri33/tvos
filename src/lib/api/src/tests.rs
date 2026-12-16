@@ -228,6 +228,7 @@ fn player_content_notify_match_their_idls() {
             duration_ms: 0,
             paused: Some(false),
             dropped_frames: Some(3),
+            latency_us: Some(12_000),
             finished: Some(true),
             error: Some("e".into()),
         };
@@ -236,6 +237,9 @@ fn player_content_notify_match_their_idls() {
             video_fd: Some(0),
             audio_fd: Some(1),
             audio_offset_ms: 0,
+            video_format: Some(VideoFormat::H264),
+            audio_format: Some(AudioFormat::Wav),
+            realtime: Some(true),
         };
         check_method(&i, OPEN_STREAM, &open, &Empty {});
         check_method(

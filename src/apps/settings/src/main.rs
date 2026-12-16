@@ -80,6 +80,8 @@ pub struct DisplayState {
     pub video_planes: bool,
     /// What draws the UI: "GPU · ..." or "CPU · why".
     pub ui_renderer: String,
+    /// The TV goes to its game mode when a game streams.
+    pub game_content: bool,
 }
 
 impl DisplayState {
@@ -103,6 +105,7 @@ impl DisplayState {
             hdr_metadata: d.hdr_metadata,
             video_planes: d.video_planes,
             ui_renderer: d.ui_renderer,
+            game_content: d.game_content,
         }
     }
 

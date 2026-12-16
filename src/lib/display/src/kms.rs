@@ -101,6 +101,9 @@ pub struct DisplayInfo {
     /// Video can go on a display plane under a UI plane (atomic API, a
     /// plane that takes YCbCr, one taking ARGB8888 above it).
     pub video_planes: bool,
+    /// The driver can tell the TV what the picture is (connector property
+    /// `content type`, in the AVI InfoFrame): HDMI on i915, amdgpu, vc4.
+    pub content_type: bool,
 }
 
 /// How the UI plane is set in a plane commit.
@@ -166,6 +169,8 @@ pub struct KmsDisplay {
     pub auto_mode: Mode,
     pub info: DisplayInfo,
     vrr_on: bool,
+    /// The TV is told the picture is a game (see [`Self::set_game`]).
+    game: bool,
     /// The HDR signal the TV gets, if any (see [`Self::set_hdr`]): the
     /// buffers are then 10-bit BT.2020 and the UI is converted into them.
     hdr: Option<SdrInHdr>,
@@ -314,6 +319,11 @@ impl KmsDisplay {
             )
         });
         let hdr_metadata = prop_value(&card, conn.handle(), "HDR_OUTPUT_METADATA").is_some();
+        let content_type = prop_value(&card, conn.handle(), "content type").is_some();
+        // A shell that stopped during a game left the TV in its game mode.
+        let stale_game = prop_value(&card, conn.handle(), "content type")
+            .zip(enum_value(&card, conn.handle(), "content type", "No Data"))
+            .is_some_and(|(v, none)| v != none);
         let usable_modes: Vec<drm::control::Mode> =
             conn.modes().iter().filter(|m| usable(m)).copied().collect();
         let offered: Vec<Mode> = usable_modes.iter().map(to_mode).collect();
@@ -417,7 +427,7 @@ impl KmsDisplay {
                 .unwrap_or_else(|| "none".into())
         );
 
-        Ok(Self {
+        let mut display = Self {
             card,
             crtc,
             connector: conn.handle(),
@@ -446,8 +456,10 @@ impl KmsDisplay {
                 max_bpc,
                 hdr_metadata,
                 video_planes: planes.is_some(),
+                content_type,
             },
             vrr_on: false,
+            game: stale_game,
             hdr: None,
             sdr_bpc: None,
             hdr_blob: None,
@@ -463,7 +475,11 @@ impl KmsDisplay {
             gpu_front: None,
             released: Vec::new(),
             dumb_stale: false,
-        })
+        };
+        if display.game {
+            let _ = display.set_game(false);
+        }
+        Ok(display)
     }
 
     pub fn present_mode(&self) -> Present {
@@ -926,6 +942,27 @@ impl KmsDisplay {
             "display: variable refresh rate {}",
             if on { "on" } else { "off" }
         );
+        Ok(())
+    }
+
+    /// Tell the TV the picture is a game, or nothing in particular (HDMI
+    /// content type Game or No Data, connector property `content type`):
+    /// a TV that declares the Game type (CNC3) goes to its game mode, with
+    /// less lag. Some drivers resync the output to change it.
+    pub fn set_game(&mut self, on: bool) -> io::Result<()> {
+        if on == self.game {
+            return Ok(());
+        }
+        let name = if on { "Game" } else { "No Data" };
+        let value =
+            enum_value(&self.card, self.connector, "content type", name).ok_or_else(|| {
+                io::Error::other(format!(
+                    "the driver has no content type {name} on this output"
+                ))
+            })?;
+        self.set_conn_prop("content type", value)?;
+        self.game = on;
+        log::info!("display: content type {name}");
         Ok(())
     }
 
@@ -1475,6 +1512,7 @@ impl KmsDisplay {
 
 impl Drop for KmsDisplay {
     fn drop(&mut self) {
+        let _ = self.set_game(false);
         let _ = self.leave_planes();
         for (_, fb) in self.gpu_fbs.drain(..) {
             let _ = self.card.destroy_framebuffer(fb);

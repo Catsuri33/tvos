@@ -132,6 +132,17 @@ impl Waker {
 
 pub type Error = CallError;
 
+/// How [`App::open_stream_with`]'s pipes are framed and played.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StreamOptions {
+    pub video_format: player::VideoFormat,
+    pub audio_format: player::AudioFormat,
+    /// Where the sound starts on the video's timeline.
+    pub audio_offset_ms: i64,
+    /// Made as it is watched: a game or a remote desktop.
+    pub realtime: bool,
+}
+
 fn dir() -> PathBuf {
     std::env::var_os("MATTE_API_DIR")
         .map(PathBuf::from)
@@ -455,11 +466,31 @@ impl App {
         audio: Option<BorrowedFd>,
         audio_offset_ms: i64,
     ) -> Result<(), Error> {
+        let options = StreamOptions {
+            audio_offset_ms,
+            ..Default::default()
+        };
+        self.open_stream_with(video, audio, &options)
+    }
+
+    /// [`App::open_stream`] with its formats, and realtime for a game or a
+    /// remote desktop: the newest picture shows at the next refresh and
+    /// the sound is kept just ahead (decision 0066). Progress then comes
+    /// every second with `latency_us` and `dropped_frames`.
+    pub fn open_stream_with(
+        &self,
+        video: Option<BorrowedFd>,
+        audio: Option<BorrowedFd>,
+        options: &StreamOptions,
+    ) -> Result<(), Error> {
         let fds: Vec<BorrowedFd> = video.into_iter().chain(audio).collect();
         let req = matte_api::player::OpenStream {
             video_fd: video.map(|_| 0),
             audio_fd: audio.map(|_| if video.is_some() { 1 } else { 0 }),
-            audio_offset_ms,
+            audio_offset_ms: options.audio_offset_ms,
+            video_format: Some(options.video_format),
+            audio_format: Some(options.audio_format),
+            realtime: options.realtime.then_some(true),
         };
         let mut c = connect("player")?;
         rpc::call::<_, Empty>(&mut c, matte_api::player::OPEN_STREAM, &req, &fds).map(|_| ())

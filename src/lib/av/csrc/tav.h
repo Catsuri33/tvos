@@ -178,6 +178,10 @@ struct tav_open_opts {
     int no_software_all;
     const char *const *no_software;
     int n_no_software;
+    /* Made as it is watched (decision 0066): probing stops at the first
+     * packets, the video decoder holds no frame back, and each video
+     * frame knows when its packet came (tav_video_arrival_ns). */
+    int realtime;
 };
 
 /* The video can't be decoded but by the CPU, and the options keep the CPU
@@ -269,6 +273,11 @@ int tav_remove_subtitle(tav *t, int id);
 /* The video has no timestamps (raw video): its frames are timed from the
  * frame rate, and a seek goes back to the start. */
 int tav_no_timestamps(tav *t);
+/* A realtime stream: when the bytes of the last video frame's packet were
+ * read (CLOCK_MONOTONIC ns). */
+int64_t tav_video_arrival_ns(tav *t);
+/* Bytes read from the source and not yet demuxed. */
+int tav_buffered(tav *t);
 /* Font for text subtitles that name none the file carries. */
 void tav_set_subtitle_font(tav *t, const char *path);
 /* The viewer's look for text subtitles (decision 0050): `scale` on their
@@ -291,6 +300,9 @@ void tav_set_dvd_palette(tav *t, const uint32_t palette[16]);
 /* `bits`: 16 (S16_LE) or 24/32 (S32_LE), as tav_set_audio_output. `dev`
  * is any ALSA name ("plughw:0,3"). */
 tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, int bits, char *err, int errlen);
+/* The same with `latency_us` of buffer (200 ms above). */
+tav_pcm *tav_pcm_open_latency(const char *dev, int rate, int channels, int bits, int latency_us, char *err,
+                              int errlen);
 /* An HDMI or S/PDIF output for passthrough: its IEC958 status (control
  * `ctl_index` of `card`) set to non-audio while it is open, hw:card,device
  * opened as S16_LE with `channels` at `rate` (tav_set_passthrough's). */

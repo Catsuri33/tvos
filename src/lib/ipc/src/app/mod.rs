@@ -240,6 +240,7 @@ mod tests {
             },
             AppEvent::PlaybackProgress(PlaybackProgress {
                 dropped_frames: None,
+                latency_us: Some(9_000),
                 url: "x".into(),
                 position_ms: 1,
                 duration_ms: 2,

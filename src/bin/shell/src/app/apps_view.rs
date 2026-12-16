@@ -830,6 +830,7 @@ impl Shell {
         if let Some(r) = self.running(generation) {
             r.send(&AppEvent::PlaybackProgress(PlaybackProgress {
                 dropped_frames: None,
+                latency_us: None,
                 url,
                 position_ms,
                 duration_ms,
@@ -1101,6 +1102,7 @@ pub(super) fn play_input(
         title: None,
         duration_ms: None,
         live: false,
+        realtime: false,
         video: Some(source(url)),
         audio,
         subtitles: subtitles

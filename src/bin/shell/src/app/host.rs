@@ -28,6 +28,11 @@ pub trait Host {
     fn set_ui_mode(&self, mode: Mode) -> Result<(), String>;
     /// Variable refresh rate on or off (seamless frame rate matching).
     fn set_vrr(&self, on: bool) -> Result<(), String>;
+    /// Tell the TV the picture is a game (its game mode, decision 0068),
+    /// or nothing in particular.
+    fn set_game(&self, _on: bool) -> Result<(), String> {
+        Err("no display owned in this backend".into())
+    }
     /// Switch the TV to an HDR signal for HDR video, or back to SDR.
     fn set_hdr(
         &self,
@@ -81,6 +86,12 @@ pub trait Host {
     fn video_totals(&self) -> Option<crate::platform::video::FrameTotals> {
         None
     }
+    /// A realtime stream: the median latency (µs) of the frames shown
+    /// since the last call, from their bytes reaching the player to the
+    /// refresh that showed them.
+    fn video_latency(&self) -> Option<u64> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -122,6 +133,9 @@ pub struct DisplayState {
     /// Video decoded on the GPU can go on a display plane as it is
     /// (decision 0017), and hasn't been refused for this title.
     pub video_planes: bool,
+    /// The TV goes to its game mode when told the picture is a game: it
+    /// declares the Game content type and the driver can say it.
+    pub game_content: bool,
 }
 
 impl DisplayState {

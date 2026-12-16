@@ -6,8 +6,9 @@ place. In order, most used first:
 
 1. **Network & internet**: Wi-Fi, Ethernet, connection details, VPN (a page of its own).
 2. **Display**: Picture (Resolution, Refresh rate), Video (HDR, Tone
-   mapping, Match content frame rate), TV (what the TV reports, HDMI-CEC,
-   Wake switches TV input, Sleep when the TV turns off).
+   mapping, Match content frame rate, TV game mode: decision 0068), TV
+   (what the TV reports, HDMI-CEC, Wake switches TV input, Sleep when the
+   TV turns off).
 3. **Sound**: output devices and their own pages.
 4. **Remotes & devices**: Bluetooth (switch, paired devices, pairing),
    every input device read and its profile, the remote and controller
