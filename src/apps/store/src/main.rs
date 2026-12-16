@@ -40,6 +40,12 @@ use matte_policy::{AppsPolicy, StorePolicy};
 /// This system's version, for an app's `min_os`.
 const OS_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Whether this system is older than an app's `min_os`. A development
+/// build (`0.0.0-dev`, CI sets the real version) is never too old.
+fn too_old(min_os: &str) -> bool {
+    OS_VERSION != "0.0.0-dev" && repo::older(OS_VERSION, min_os)
+}
+
 /// Grid columns (as screen.slint).
 const COLS: usize = 4;
 
@@ -1009,7 +1015,7 @@ impl Store {
                     None if a
                         .min_os
                         .as_deref()
-                        .is_some_and(|m| repo::older(OS_VERSION, m)) =>
+                        .is_some_and(too_old) =>
                     {
                         vec![]
                     }
@@ -1766,7 +1772,7 @@ impl Store {
             Some(_) => ("Installed".into(), 1),
             // Not installed: nothing to say, unless it can't be.
             None => match &a.min_os {
-                Some(m) if repo::older(OS_VERSION, m) => (format!("Needs Matte {m}"), 2),
+                Some(m) if too_old(m) => (format!("Needs Matte {m}"), 2),
                 _ => (String::new(), 0),
             },
         }
@@ -2069,7 +2075,7 @@ impl Store {
                     (None, _)
                         if a.min_os
                             .as_deref()
-                            .is_some_and(|m| repo::older(OS_VERSION, m)) =>
+                            .is_some_and(too_old) =>
                     {
                         (
                             format!(
