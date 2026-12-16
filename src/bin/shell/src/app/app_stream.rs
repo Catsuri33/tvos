@@ -1,8 +1,10 @@
 //! Video and sound a sandboxed app feeds,
 //! played by the system player under the app's UI (Starboard's punch-out).
 //!
-//! The app downloads and demuxes; it writes compressed video (IVF) and
-//! sound (ADTS) into pipes (`org.matte.player.v1.OpenStream`). The shell
+//! The app downloads and demuxes; it writes compressed video (IVF, or raw
+//! H.264, HEVC, AV1) and sound (ADTS, WAV) into pipes
+//! (`org.matte.player.v1.OpenStream`). A realtime one (a game, decision
+//! 0066) shows its newest picture at once and reports its latency. The shell
 //! opens the player on them as a live custom input and shows its frames
 //! under the UI the way the player screen does (a display plane, or drawn
 //! by the GPU), with the app's screen left transparent: the app's own
@@ -34,25 +36,57 @@ pub(super) struct AppStream {
     video: bool,
     bounds: Option<[u32; 4]>,
     position_ms: u64,
+    /// Made as it is watched: its progress carries latency and drops.
+    realtime: bool,
+}
+
+/// What an app asks for: how its pipes are framed (`OpenStream`'s names),
+/// where the sound starts on the video's timeline, and whether it is made
+/// as it is watched.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct StreamSpec<'a> {
+    pub video: Option<&'a str>,
+    pub audio: Option<&'a str>,
+    pub video_format: Option<&'a str>,
+    pub audio_format: Option<&'a str>,
+    pub audio_offset_ms: i64,
+    pub realtime: bool,
+}
+
+/// The FFmpeg demuxer for an `OpenStream` video format.
+fn video_demuxer(format: Option<&str>) -> &'static str {
+    match format {
+        Some("h264") => "h264",
+        Some("hevc") => "hevc",
+        // The low overhead OBU format; FFmpeg's "av1" is Annex B.
+        Some("av1") => "obu",
+        _ => "ivf",
+    }
+}
+
+/// The FFmpeg demuxer for an `OpenStream` sound format.
+fn audio_demuxer(format: Option<&str>) -> &'static str {
+    match format {
+        Some("wav") => "wav",
+        _ => "aac",
+    }
 }
 
 /// The player's input for an app's stream.
-pub(super) fn stream_input(
-    video: Option<&str>,
-    audio: Option<&str>,
-    audio_offset_ms: i64,
-) -> PlayerInput {
+pub(super) fn stream_input(spec: &StreamSpec) -> PlayerInput {
     PlayerInput::Custom(CustomInput {
         live: true,
-        video: video.map(|v| SourceSpec {
-            format: Some("ivf".into()),
+        realtime: spec.realtime,
+        video: spec.video.map(|v| SourceSpec {
+            format: Some(video_demuxer(spec.video_format).into()),
             ..SourceSpec::new(v)
         }),
-        audio: audio
+        audio: spec
+            .audio
             .map(|a| AudioSpec {
                 source: SourceSpec {
-                    format: Some("aac".into()),
-                    offset_ms: audio_offset_ms,
+                    format: Some(audio_demuxer(spec.audio_format).into()),
+                    offset_ms: spec.audio_offset_ms,
                     ..SourceSpec::new(a)
                 },
                 language: None,
@@ -77,7 +111,20 @@ impl Shell {
                 video,
                 audio,
                 audio_offset_ms,
-            } => self.stream_start(generation, top, video, audio, audio_offset_ms),
+                video_format,
+                audio_format,
+                realtime,
+            } => {
+                let spec = StreamSpec {
+                    video: video.as_deref(),
+                    audio: audio.as_deref(),
+                    video_format: video_format.as_deref(),
+                    audio_format: audio_format.as_deref(),
+                    audio_offset_ms,
+                    realtime,
+                };
+                self.stream_start(generation, top, &spec)
+            }
             StreamRequest::Bounds { rect } => {
                 if let Some(s) = self
                     .app_stream
@@ -124,15 +171,13 @@ impl Shell {
         }
     }
 
-    fn stream_start(
-        &mut self,
-        generation: u64,
-        top: bool,
-        video: Option<String>,
-        audio: Option<String>,
-        audio_offset_ms: i64,
-    ) {
-        let paths: Vec<String> = video.iter().chain(audio.iter()).cloned().collect();
+    fn stream_start(&mut self, generation: u64, top: bool, spec: &StreamSpec) {
+        let paths: Vec<String> = spec
+            .video
+            .iter()
+            .chain(&spec.audio)
+            .map(|p| p.to_string())
+            .collect();
         let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
         if !top || self.nav.screen != Screen::App {
             return self.stream_refused(generation, &refs, "Only the app on screen can play");
@@ -153,14 +198,16 @@ impl Shell {
         self.player.title = self.player.title.wrapping_add(1).max(1);
         let title = self.player.title;
         log::info!(
-            "stream: app run {generation}: video {}, sound {} (offset {audio_offset_ms} ms)",
-            video.is_some(),
-            audio.is_some()
+            "stream: app run {generation}: video {:?}, sound {:?} (offset {} ms){}",
+            spec.video.and(spec.video_format.or(Some("ivf"))),
+            spec.audio.and(spec.audio_format.or(Some("adts"))),
+            spec.audio_offset_ms,
+            if spec.realtime { ", realtime" } else { "" }
         );
         // Full screen, as the player screen asks: planes or the GPU.
         self.send_output();
         self.services.player(PlayerCommand::Open {
-            input: stream_input(video.as_deref(), audio.as_deref(), audio_offset_ms),
+            input: stream_input(spec),
             start_ms: 0,
             title,
             muted: false,
@@ -174,6 +221,7 @@ impl Shell {
             video: false,
             bounds: None,
             position_ms: 0,
+            realtime: spec.realtime,
         });
     }
 
@@ -265,13 +313,21 @@ impl Shell {
             } if *title == s.title || *title == 0 => {
                 s.position_ms = *position_ms;
                 let generation = s.generation;
-                let dropped_frames = if s.video && s.bounds.is_some() {
+                // Only for streams that asked (bounds, realtime): older
+                // apps refuse fields they don't know.
+                let dropped_frames = if s.video && (s.bounds.is_some() || s.realtime) {
                     self.host.video_totals().map(|t| t.dropped)
+                } else {
+                    None
+                };
+                let latency_us = if s.video && s.realtime {
+                    self.host.video_latency()
                 } else {
                     None
                 };
                 let p = PlaybackProgress {
                     dropped_frames,
+                    latency_us,
                     url: matte_api::player::STREAM_URL.into(),
                     position_ms: *position_ms,
                     duration_ms: *duration_ms,
@@ -300,12 +356,15 @@ mod tests {
 
     #[test]
     fn the_stream_is_ivf_video_and_adts_sound_on_one_timeline() {
-        let PlayerInput::Custom(c) =
-            stream_input(Some("/run/matte/v.ivf"), Some("/run/matte/a.aac"), 40)
-        else {
+        let PlayerInput::Custom(c) = stream_input(&StreamSpec {
+            video: Some("/run/matte/v.ivf"),
+            audio: Some("/run/matte/a.aac"),
+            audio_offset_ms: 40,
+            ..Default::default()
+        }) else {
             panic!("custom");
         };
-        assert!(c.live);
+        assert!(c.live && !c.realtime);
         let v = c.video.unwrap();
         assert_eq!(v.uri, "/run/matte/v.ivf");
         assert_eq!(v.format.as_deref(), Some("ivf"));
@@ -315,8 +374,37 @@ mod tests {
     }
 
     #[test]
+    fn each_format_is_read_by_its_demuxer() {
+        let demuxers = |v: &str, a: &str| {
+            let PlayerInput::Custom(c) = stream_input(&StreamSpec {
+                video: Some("/v"),
+                audio: Some("/a"),
+                video_format: Some(v),
+                audio_format: Some(a),
+                realtime: true,
+                ..Default::default()
+            }) else {
+                panic!("custom");
+            };
+            assert!(c.live && c.realtime);
+            (
+                c.video.unwrap().format.unwrap(),
+                c.audio[0].source.format.clone().unwrap(),
+            )
+        };
+        assert_eq!(demuxers("h264", "wav"), ("h264".into(), "wav".into()));
+        assert_eq!(demuxers("hevc", "adts"), ("hevc".into(), "aac".into()));
+        // Low overhead OBUs: FFmpeg's "av1" demuxer reads Annex B.
+        assert_eq!(demuxers("av1", "wav").0, "obu");
+        assert_eq!(demuxers("ivf", "wav").0, "ivf");
+    }
+
+    #[test]
     fn sound_alone_has_no_video_source() {
-        let PlayerInput::Custom(c) = stream_input(None, Some("/a.aac"), 0) else {
+        let PlayerInput::Custom(c) = stream_input(&StreamSpec {
+            audio: Some("/a.aac"),
+            ..Default::default()
+        }) else {
             panic!("custom");
         };
         assert!(c.video.is_none());

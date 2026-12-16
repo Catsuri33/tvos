@@ -41,10 +41,21 @@ typedef unsigned int VASurfaceID;
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 /* Decoding errors in a row (one decoder) before a title is given up on:
  * a few seconds of video that won't decode at all. */
 #define MAX_DECODE_ERRORS 100
+
+/* Video packets a realtime stream remembers the arrival of: far more than
+ * a decoder holds. */
+#define TAV_ARRIVALS 64
+
+static int64_t mono_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
 
 /* Picture subtitles (PGS, DVD, DVB) decoded ahead of the video, each with
  * the time it shows; drawn into the frames they cover. */
@@ -99,6 +110,13 @@ struct tav {
     int synth;
     int64_t synth_n;
     AVRational synth_fps;
+    /* A realtime stream (decision 0066): when each video packet's bytes
+     * were read (CLOCK_MONOTONIC ns), by a number the packet carries into
+     * its frame (AV_CODEC_FLAG_COPY_OPAQUE), and the last frame's. */
+    int realtime;
+    uint64_t pkt_seq;
+    int64_t arrival[TAV_ARRIVALS];
+    int64_t last_arrival_ns, varrival_ns;
     /* After a seek: video packets before this time (µs) are decoded only
      * to reach it, without their non-reference frames (skip_frame). */
     int64_t skip_until;
@@ -476,6 +494,13 @@ static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwacce
         goto fail;
     c->pkt_timebase = st->time_base;
     c->opaque = t;
+    if (t->realtime) {
+        /* A frame out as soon as its packet is in: no reordering (a game
+         * stream has no B-frames) and no frame threads, each of which holds
+         * a frame back. The packet's arrival rides along to its frame. */
+        c->flags |= AV_CODEC_FLAG_LOW_DELAY | AV_CODEC_FLAG_COPY_OPAQUE;
+        c->thread_type = FF_THREAD_SLICE;
+    }
     if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
         c->thread_count = 0; /* as many as there are cores */
         if (t->be) {
@@ -600,6 +625,7 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
     }
     t->vi = t->ai = t->si = -1;
     t->skip_until = AV_NOPTS_VALUE;
+    t->realtime = o->realtime;
     /* The stream whose decoder couldn't be opened: named in the error. */
     int failed = -1;
     int r = io ? io_open(t, io) : 0;
@@ -621,6 +647,17 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
      * other files' protocols): only what the caller allows. */
     if (!io && o->protocols && *o->protocols)
         av_dict_set(&dict, "protocol_whitelist", o->protocols, 0);
+    if (o->realtime) {
+        /* The format is given and the parameters are in the first packets:
+         * looking further only waits for the stream (analyzeduration 0
+         * would mean FFmpeg's 5 s). The packets read meanwhile are kept
+         * (not `nobuffer`: the first holds the parameters and the first
+         * picture). WAV packets of 1024 bytes, 5 ms of 48 kHz stereo, not
+         * 4096. Options a demuxer lacks are left. */
+        av_dict_set(&dict, "probesize", "32", 0);
+        av_dict_set(&dict, "analyzeduration", "1", 0);
+        av_dict_set(&dict, "max_size", "1024", 0);
+    }
     r = avformat_open_input(&t->fmt, io ? NULL : url, ifmt, &dict);
     av_dict_free(&dict);
     if (r < 0)
@@ -1239,6 +1276,12 @@ int tav_next(tav *t, int64_t *pts_us) {
                 t->frames_decoded++;
                 t->last_format = t->frame->format;
                 t->gpu_frames += hw_frame(t, t->frame);
+                if (t->realtime) {
+                    /* A decoder that drops the number (some wrappers) gets
+                     * the last packet's arrival: low delay, that's its. */
+                    uint64_t seq = (uint64_t)(uintptr_t)t->frame->opaque;
+                    t->varrival_ns = seq ? t->arrival[seq % TAV_ARRIVALS] : t->last_arrival_ns;
+                }
                 /* GPU frames stay on the GPU until shown (tav_video). */
                 av_frame_move_ref(t->vlast, t->frame);
                 if (t->synth)
@@ -1291,6 +1334,13 @@ int tav_next(tav *t, int64_t *pts_us) {
         if (c) {
             if (video && t->skip_until != AV_NOPTS_VALUE)
                 preroll_packet(t, t->pkt);
+            if (video && t->realtime) {
+                /* Numbered from 1: 0 is a frame that carries none. The
+                 * packet is whole now; reading it waited for its bytes. */
+                uint64_t seq = ++t->pkt_seq;
+                t->last_arrival_ns = t->arrival[seq % TAV_ARRIVALS] = mono_now_ns();
+                t->pkt->opaque = (void *)(uintptr_t)seq;
+            }
             r = avcodec_send_packet(c, t->pkt);
             /* A packet the decoder refuses (corrupt) is skipped. */
             if (r < 0 && r != AVERROR(EAGAIN) && (r = decode_error(t, video ? &t->verr_run : &t->aerr_run, r)) < 0) {
@@ -3069,6 +3119,15 @@ int tav_no_timestamps(tav *t) {
     return t->synth;
 }
 
+int64_t tav_video_arrival_ns(tav *t) {
+    return t->varrival_ns;
+}
+
+int tav_buffered(tav *t) {
+    const AVIOContext *pb = t->fmt ? t->fmt->pb : NULL;
+    return pb ? (int)(pb->buf_end - pb->buf_ptr) : 0;
+}
+
 int tav_remove_subtitle(tav *t, int id) {
     int k = id - TAV_EXTERNAL;
     if (id < TAV_EXTERNAL || k >= t->next || t->ext[k].removed)
@@ -3159,16 +3218,21 @@ tav_pcm *tav_pcm_open_iec(int card, int device, int ctl_index, int rate, int cha
 }
 
 tav_pcm *tav_pcm_open(const char *dev, int rate, int channels, int bits, char *err, int errlen) {
+    /* 200 ms of buffer: enough to ride over a slow decode, short enough
+     * that pause and seek answer at once. */
+    return tav_pcm_open_latency(dev, rate, channels, bits, 200000, err, errlen);
+}
+
+tav_pcm *tav_pcm_open_latency(const char *dev, int rate, int channels, int bits, int latency_us, char *err,
+                              int errlen) {
     snd_pcm_t *pcm;
     int r = snd_pcm_open(&pcm, dev, SND_PCM_STREAM_PLAYBACK, 0);
     if (r < 0) {
         snprintf(err, errlen, "%s", snd_strerror(r));
         return NULL;
     }
-    /* 200 ms of buffer: enough to ride over a slow decode, short enough
-     * that pause and seek answer at once. */
     r = snd_pcm_set_params(pcm, bits > 16 ? SND_PCM_FORMAT_S32_LE : SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
-                           channels, rate, 1, 200000);
+                           channels, rate, 1, latency_us);
     if (r < 0) {
         snprintf(err, errlen, "%s", snd_strerror(r));
         snd_pcm_close(pcm);

@@ -113,14 +113,22 @@ pub enum AppRequest {
 #[serde(tag = "call", rename_all = "kebab-case")]
 pub enum StreamRequest {
     /// Open it, paused: the pipes the shell made in its run folder and
-    /// pumps the app's into (IVF video, ADTS sound), and where the sound
-    /// starts on the video's timeline. A stream already open ends first.
+    /// pumps the app's into, how each is framed (an `OpenStream` format:
+    /// `ivf`, `h264`, `hevc`, `av1`; `adts`, `wav`), where the sound
+    /// starts on the video's timeline, and whether it is made as it is
+    /// watched (decision 0066). A stream already open ends first.
     Start {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         video: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         audio: Option<String>,
         audio_offset_ms: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        video_format: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio_format: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        realtime: bool,
     },
     /// Top-left and size, in ten-thousandths of the stage.
     Bounds {
@@ -448,6 +456,9 @@ pub struct Chapter {
 pub struct PlaybackProgress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped_frames: Option<u64>,
+    /// Median µs from a picture's bytes reaching the player to the screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_us: Option<u64>,
     pub url: String,
     pub position_ms: u64,
     /// The title's length; 0 when unknown (a stream).

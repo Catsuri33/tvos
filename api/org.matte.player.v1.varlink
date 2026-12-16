@@ -98,8 +98,12 @@ method Events() -> (
   position_ms: int,
   # 0 when unknown (a stream)
   duration_ms: int,
-  # Video frames missed by the shell for a positioned stream.
+  # Video frames missed by the shell for a positioned or realtime stream.
   dropped_frames: ?int,
+  # A realtime stream: the median time, in microseconds, from a picture's
+  # bytes reaching the player to the picture on screen, over the pictures
+  # shown since the last report.
+  latency_us: ?int,
   paused: ?bool,
   finished: ?bool,
   # why it couldn't be played, for the viewer
@@ -109,14 +113,30 @@ method Events() -> (
 # A stream the app feeds and controls, played
 # under its UI (Starboard's punch-out). The app downloads and demuxes; the
 # player only decodes and shows. video_fd and audio_fd are the indices,
-# among the call's fds (SCM_RIGHTS), of the read ends of pipes: video in
-# IVF (VP9, AV1), sound in ADTS (AAC). audio_offset_ms: where the sound
-# starts on the video's timeline. It opens paused: StreamPlay starts it.
-# The app's frame shows the video wherever it is transparent. Events says
-# where it is, with url "stream". One per app; the app on screen only.
-method OpenStream(video_fd: ?int, audio_fd: ?int, audio_offset_ms: int) -> ()
+# among the call's fds (SCM_RIGHTS), of the read ends of pipes.
+# video_format: ivf (the default: VP9, AV1, H.264 or HEVC, by the header's
+# fourcc), or raw h264 and hevc (Annex B) or av1 (OBUs, low overhead
+# format), which cost a frame of latency: a picture is known to be whole
+# only when the next one starts. audio_format: adts (the default, AAC) or
+# wav (PCM S16LE, the header org.matte.audio.v1 takes). audio_offset_ms:
+# where the sound starts on the video's timeline. realtime: a game or a
+# remote desktop, made as it is watched: the newest picture decoded goes
+# up at the next refresh whatever its time, the sound is kept a few tens
+# of milliseconds ahead and dropped beyond, and progress reports come
+# every second. It opens paused: StreamPlay starts it. The app's frame
+# shows the video wherever it is transparent. Events says where it is,
+# with url "stream". One per app; the app on screen only.
+method OpenStream(
+  video_fd: ?int,
+  audio_fd: ?int,
+  audio_offset_ms: int,
+  video_format: ?(ivf, h264, hevc, av1),
+  audio_format: ?(adts, wav),
+  realtime: ?bool
+) -> ()
 # Rectangle in ten-thousandths of the stage. Only for the caller's own
-# stream. Requests dropped frame counts with subsequent progress reports.
+# stream. Requests dropped frame counts and latency with subsequent
+# progress reports.
 method StreamBounds(x: int, y: int, w: int, h: int) -> ()
 method StreamPlay() -> ()
 method StreamPause() -> ()

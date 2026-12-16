@@ -80,6 +80,7 @@ struct RawOpenOpts {
     no_software_all: c_int,
     no_software: *const *const c_char,
     n_no_software: c_int,
+    realtime: c_int,
 }
 
 /// `TAV_ENOSOFTWARE` (tav.h): the CPU would decode the video, and must not.
@@ -342,6 +343,8 @@ extern "C" {
     ) -> c_int;
     fn tav_remove_subtitle(t: *mut tav, id: c_int) -> c_int;
     fn tav_no_timestamps(t: *mut tav) -> c_int;
+    fn tav_video_arrival_ns(t: *mut tav) -> i64;
+    fn tav_buffered(t: *mut tav) -> c_int;
     fn tav_set_subtitle_font(t: *mut tav, path: *const c_char);
     fn tav_set_subtitle_style(t: *mut tav, scale: f64, rgb: u32, background: c_int);
     fn tav_set_subtitle_hdr_white(t: *mut tav, nits: f64);
@@ -349,11 +352,12 @@ extern "C" {
     fn tav_set_duration(t: *mut tav, us: i64);
     fn tav_set_dvd_palette(t: *mut tav, palette: *const u32);
     fn tav_strerror(e: c_int, buf: *mut c_char, len: c_int);
-    fn tav_pcm_open(
+    fn tav_pcm_open_latency(
         dev: *const c_char,
         rate: c_int,
         ch: c_int,
         bits: c_int,
+        latency_us: c_int,
         err: *mut c_char,
         len: c_int,
     ) -> *mut tav;
@@ -646,6 +650,10 @@ pub struct OpenOptions {
     /// With `hwaccel`: video the CPU may decode when no hardware decoder
     /// takes it. Without, the CPU decodes everything.
     pub software_video: SoftwareVideo,
+    /// Made as it is watched (decision 0066): probing stops at the first
+    /// packets, the video decoder holds no frame back, and each video
+    /// frame knows when its packet came ([`Media::video_arrival_ns`]).
+    pub realtime: bool,
 }
 
 impl Default for OpenOptions {
@@ -658,6 +666,7 @@ impl Default for OpenOptions {
             audio: true,
             protocols: None,
             software_video: SoftwareVideo::Allowed,
+            realtime: false,
         }
     }
 }
@@ -877,6 +886,7 @@ impl Media {
                 no_software.as_ptr()
             },
             n_no_software: no_software.len() as c_int,
+            realtime: o.realtime as c_int,
         };
         let mut err = [0 as c_char; 256];
         let t = unsafe { tav_open_ex(url, io, &raw, err.as_mut_ptr(), err.len() as c_int) };
@@ -1373,6 +1383,18 @@ impl Media {
         unsafe { tav_no_timestamps(self.t) != 0 }
     }
 
+    /// Opened realtime: when the bytes of the last video frame's packet
+    /// were read (CLOCK_MONOTONIC ns; 0 before the first).
+    pub fn video_arrival_ns(&self) -> i64 {
+        unsafe { tav_video_arrival_ns(self.t) }
+    }
+
+    /// Bytes read from the source and not yet demuxed: the next frame may
+    /// need no more reading.
+    pub fn buffered(&self) -> usize {
+        unsafe { tav_buffered(self.t) }.max(0) as usize
+    }
+
     /// The font for text subtitles (their files may carry their own).
     pub fn set_subtitle_font(&mut self, path: &str) {
         if let Ok(p) = CString::new(path) {
@@ -1444,14 +1466,27 @@ unsafe impl Send for Pcm {}
 impl Pcm {
     /// `bits` as Media::set_audio_output: 16 is S16_LE, 24 and 32 S32_LE.
     pub fn open(dev: &str, rate: u32, channels: u32, bits: u32) -> Result<Self, String> {
+        Self::open_with_latency(dev, rate, channels, bits, 200_000)
+    }
+
+    /// The same with `latency_us` of buffer, not 200 ms: a realtime
+    /// stream's few tens of ms (decision 0066).
+    pub fn open_with_latency(
+        dev: &str,
+        rate: u32,
+        channels: u32,
+        bits: u32,
+        latency_us: u32,
+    ) -> Result<Self, String> {
         let d = CString::new(dev).map_err(|e| e.to_string())?;
         let mut err = [0 as c_char; 256];
         let p = unsafe {
-            tav_pcm_open(
+            tav_pcm_open_latency(
                 d.as_ptr(),
                 rate as c_int,
                 channels as c_int,
                 bits as c_int,
+                latency_us.min(i32::MAX as u32) as c_int,
                 err.as_mut_ptr(),
                 err.len() as c_int,
             )

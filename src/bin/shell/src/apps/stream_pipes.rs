@@ -22,15 +22,16 @@ pub struct Pipes {
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-/// Make the named pipes and start copying into them.
+/// Make the named pipes and start copying into them: each read end with
+/// its format (`OpenStream`'s), which names the pipe's extension.
 pub fn open(
     generation: u64,
-    video: Option<OwnedFd>,
-    audio: Option<OwnedFd>,
+    video: Option<(OwnedFd, &str)>,
+    audio: Option<(OwnedFd, &str)>,
 ) -> Result<Pipes, String> {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let start = |fd: Option<OwnedFd>, kind: &str, ext: &str| -> Result<Option<String>, String> {
-        let Some(fd) = fd else {
+    let start = |fd: Option<(OwnedFd, &str)>, kind: &str| -> Result<Option<String>, String> {
+        let Some((fd, ext)) = fd else {
             return Ok(None);
         };
         let path = matte_ipc::run_dir().join(format!("stream-{generation}-{n}-{kind}.{ext}"));
@@ -43,8 +44,8 @@ pub fn open(
         Ok(Some(path.to_string_lossy().into_owned()))
     };
     Ok(Pipes {
-        video: start(video, "video", "ivf")?,
-        audio: start(audio, "audio", "aac")?,
+        video: start(video, "video")?,
+        audio: start(audio, "audio")?,
     })
 }
 

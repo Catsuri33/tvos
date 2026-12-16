@@ -77,7 +77,8 @@ pub(super) fn audio_loop(sh: Arc<Shared>) {
             written_us = 0;
             replay.clear();
             if let Some((s, f)) = &want {
-                match open_pcm(s, f) {
+                let latency = sh.realtime.then_some(REALTIME_PCM_LATENCY_US);
+                match open_pcm(s, f, latency) {
                     Ok((p, dev)) => {
                         log::info!(
                             "sound: {dev}, {} Hz, {} channels, {}, lip-sync delay {} ms",
@@ -150,7 +151,7 @@ pub(super) fn audio_loop(sh: Arc<Shared>) {
                 let first = q
                     .chunks
                     .front()
-                    .filter(|c| c.0 == gen && written.is_empty() && sh.has_video)
+                    .filter(|c| c.0 == gen && written.is_empty() && sh.has_video && !sh.realtime)
                     .map(|c| c.1);
                 if let (Some(pts), Some((sink, _, _))) = (first, &pcm) {
                     let due = pts + sink.delay_ms as i64 * 1000;
@@ -359,7 +360,13 @@ pub(super) fn iec958_index(card: u32, device: u32) -> u32 {
 
 /// Open the sink for this format: passthrough bit for bit on hw: with the
 /// output marked non-audio, PCM through plughw: (it converts if it must).
-pub(super) fn open_pcm(s: &Sink, f: &AudioFormat) -> Result<(Pcm, String), String> {
+/// `latency_us`: the device's buffer for PCM, a realtime stream's short one
+/// (None: 200 ms).
+pub(super) fn open_pcm(
+    s: &Sink,
+    f: &AudioFormat,
+    latency_us: Option<u32>,
+) -> Result<(Pcm, String), String> {
     if f.passthrough.is_some() {
         let (card, device) =
             hw_device(&s.pcm).ok_or_else(|| format!("{} can't take a bitstream", s.pcm))?;
@@ -368,7 +375,11 @@ pub(super) fn open_pcm(s: &Sink, f: &AudioFormat) -> Result<(Pcm, String), Strin
         return Ok((p, format!("{} (IEC958 #{ctl}, non-audio)", s.pcm)));
     }
     let dev = s.pcm.replacen("hw:", "plughw:", 1);
-    Ok((Pcm::open(&dev, f.rate, f.channels, f.bits)?, dev))
+    let p = match latency_us {
+        Some(us) => Pcm::open_with_latency(&dev, f.rate, f.channels, f.bits, us)?,
+        None => Pcm::open(&dev, f.rate, f.channels, f.bits)?,
+    };
+    Ok((p, dev))
 }
 
 /// The sample size to send: the device's Bit depth setting, else (Auto)

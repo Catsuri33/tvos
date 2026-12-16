@@ -20,6 +20,7 @@
 use super::*;
 use matte_av::{Info, OpenOptions, SubtitleOptions, Track as AvTrack};
 use matte_ipc::app::SubtitleChoice;
+use std::os::fd::{AsRawFd, OwnedFd};
 
 /// Raw video can only seek by starting over from its first frame. A target
 /// at most this far behind where it was read to (a track switch: the
@@ -47,6 +48,13 @@ struct Part {
     last_us: i64,
     /// Raw video: a seek starts over (see `RAW_SLACK_US`).
     no_timestamps: bool,
+    /// A realtime source's pipe, opened again without blocking to see
+    /// whether bytes wait in it: the sources are read as their bytes come,
+    /// not by their times (see `Pipeline::next_ready`).
+    ready: Option<OwnedFd>,
+    /// When it was last read, among the sources (the next one read is the
+    /// one that waited longest).
+    turn: u64,
 }
 
 impl Part {
@@ -58,7 +66,24 @@ impl Part {
             done: false,
             last_us: 0,
             no_timestamps,
+            ready: None,
+            turn: 0,
         }
+    }
+
+    /// Read as its bytes come: `uri` is a local pipe.
+    fn realtime(mut self, uri: &str) -> Self {
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = uri.strip_prefix("file://").unwrap_or(uri);
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+        {
+            Ok(f) => self.ready = Some(f.into()),
+            Err(e) => log::warn!("realtime: can't watch {path}: {e}; read in turn"),
+        }
+        self
     }
 }
 
@@ -122,6 +147,7 @@ fn open_part(
     closed: &Cancel,
     video: bool,
     audio: bool,
+    realtime: bool,
 ) -> Result<Media, String> {
     let o = OpenOptions {
         hwaccel: video,
@@ -135,6 +161,7 @@ fn open_part(
         } else {
             matte_av::SoftwareVideo::Allowed
         },
+        realtime,
     };
     if is_remote(&spec.uri) {
         let stream = Stream::open(&spec.uri, spec.headers.clone(), closed.clone())?;
@@ -154,7 +181,7 @@ fn open_part(
 /// is chosen: done by the caller before `select_audio`, so a server that
 /// is slow to answer doesn't hold up the decode thread.
 pub(super) fn open_audio(spec: &SourceSpec, closed: &Cancel) -> Result<Media, String> {
-    open_part(spec, closed, false, true)
+    open_part(spec, closed, false, true, false)
 }
 
 fn offset_us(spec: &SourceSpec) -> i64 {
@@ -232,16 +259,17 @@ impl Pipeline {
     /// each on its own thread: each may be on a server. `closed`: the title
     /// was closed meanwhile, give up.
     pub(super) fn custom(input: CustomInput, closed: Cancel) -> Result<Self, String> {
+        let realtime = input.realtime;
         let (video_media, audio_media) = std::thread::scope(|scope| {
             let closed = &closed;
             let video = input
                 .video
                 .as_ref()
-                .map(|v| scope.spawn(move || open_part(v, closed, true, false)));
+                .map(|v| scope.spawn(move || open_part(v, closed, true, false, realtime)));
             let audio: Vec<_> = input
                 .audio
                 .iter()
-                .map(|a| scope.spawn(move || open_part(&a.source, closed, false, true)))
+                .map(|a| scope.spawn(move || open_part(&a.source, closed, false, true, realtime)))
                 .collect();
             let join = |h: std::thread::ScopedJoinHandle<'_, Result<Media, String>>| {
                 h.join().unwrap_or_else(|_| Err("opening it failed".into()))
@@ -259,7 +287,12 @@ impl Pipeline {
                 return Err(format!("no video in {}", v.uri));
             }
             video = Some(parts.len());
-            parts.push(Part::new(media, offset_us(v)));
+            let part = Part::new(media, offset_us(v));
+            parts.push(if realtime && !is_remote(&v.uri) {
+                part.realtime(&v.uri)
+            } else {
+                part
+            });
         }
         // Every audio source is listed with its codec and channels; the one
         // that plays first stays open.
@@ -284,7 +317,13 @@ impl Pipeline {
             tracks.push(audio_track(n, spec, media.as_ref().map(|m| m.info())));
             if Some(n) == first {
                 audio = media.map(|m| {
-                    parts.push(Part::new(m, offset_us(&spec.source)));
+                    let part = Part::new(m, offset_us(&spec.source));
+                    let uri = &spec.source.uri;
+                    parts.push(if realtime && !is_remote(uri) {
+                        part.realtime(uri)
+                    } else {
+                        part
+                    });
                     parts.len() - 1
                 });
             }
@@ -415,7 +454,7 @@ impl Pipeline {
         }
         let media = match opened {
             Some(m) => m?,
-            None => open_part(&spec.source, &c.closed, false, true)?,
+            None => open_part(&spec.source, &c.closed, false, true, false)?,
         };
         let part = Part::new(media, offset_us(&spec.source));
         match self.audio {
@@ -603,6 +642,17 @@ impl Pipeline {
 
     // -------------------------------------------------------------- info --
 
+    /// A realtime input: when the last video frame's bytes were read
+    /// (CLOCK_MONOTONIC ns; 0 before the first).
+    pub(super) fn video_arrival_ns(&self) -> i64 {
+        let v = if self.custom.is_some() {
+            self.video
+        } else {
+            Some(0)
+        };
+        v.map_or(0, |v| self.parts[v].media.video_arrival_ns())
+    }
+
     pub(super) fn info(&self) -> Info {
         let Some(c) = &self.custom else {
             return self.parts[0].media.info();
@@ -647,7 +697,52 @@ impl Pipeline {
 
     // ---------------------------------------------------------- reading --
 
-    /// The next frame, from the source that is behind.
+    /// A realtime input's source to read next: one whose bytes are in (in
+    /// its pipe, or read and not demuxed yet), the one that waited longest
+    /// first. Reading by times would block on one pipe while the other's
+    /// picture or sound waits, and a raw video's times are made up. Waits
+    /// for one; None when it was closed or every source is done.
+    fn next_ready(&mut self) -> Option<usize> {
+        let mut wait = 0;
+        loop {
+            if self.custom.as_ref().is_some_and(|c| (c.closed)()) {
+                return None;
+            }
+            let open: Vec<usize> = (0..self.parts.len())
+                .filter(|&k| !self.parts[k].done)
+                .collect();
+            if open.is_empty() {
+                return None;
+            }
+            // A source without a pipe to watch is always read (in turn).
+            let mut fds: Vec<libc::pollfd> = open
+                .iter()
+                .map(|&k| libc::pollfd {
+                    fd: self.parts[k].ready.as_ref().map_or(-1, |f| f.as_raw_fd()),
+                    events: libc::POLLIN,
+                    revents: 0,
+                })
+                .collect();
+            unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait) };
+            let next = open
+                .iter()
+                .zip(&fds)
+                .filter(|(&k, fd)| {
+                    let p = &self.parts[k];
+                    p.ready.is_none() || fd.revents != 0 || p.media.buffered() > 0
+                })
+                .map(|(&k, _)| k)
+                .min_by_key(|&k| self.parts[k].turn);
+            if next.is_some() {
+                return next;
+            }
+            // Nothing yet: wait for bytes, looking at `closed` now and then.
+            wait = 50;
+        }
+    }
+
+    /// The next frame, from the source that is behind (realtime: whose
+    /// bytes are in).
     pub(super) fn next_frame(&mut self) -> Result<Frame, String> {
         let live = self.custom.as_ref().is_some_and(|c| c.input.live);
         if self.parts.len() == 1 {
@@ -678,14 +773,21 @@ impl Pipeline {
                 }
             });
         }
+        let realtime = self.custom.as_ref().is_some_and(|c| c.input.realtime);
         loop {
-            let Some(k) = (0..self.parts.len())
-                .filter(|k| !self.parts[*k].done)
-                .min_by_key(|k| self.parts[*k].last_us)
-            else {
+            let next = if realtime {
+                self.next_ready()
+            } else {
+                (0..self.parts.len())
+                    .filter(|k| !self.parts[*k].done)
+                    .min_by_key(|k| self.parts[*k].last_us)
+            };
+            let Some(k) = next else {
                 return Ok(Frame::End);
             };
+            let turn = self.parts.iter().map(|p| p.turn).max().unwrap_or(0) + 1;
             let p = &mut self.parts[k];
+            p.turn = turn;
             let frame = match p.media.next_frame() {
                 Ok(f) => f,
                 Err(e) if live => {
@@ -1102,6 +1204,7 @@ mod tests {
             title: Some("A film".into()),
             duration_ms: Some(3000),
             live: false,
+            realtime: false,
             video: Some(raw(v.into(), "hevc")),
             audio: vec![
                 audio(a1.into(), "eng", false),
@@ -1493,6 +1596,130 @@ mod tests {
             (1_800_000..=2_100_000).contains(&last_v) && (1_800_000..=2_100_000).contains(&last_a),
             "both reach two seconds: video {last_v}, sound {last_a}"
         );
+    }
+
+    /// A game streamed: raw H.264 and WAV in two pipes, realtime. The
+    /// pictures come as their bytes do, each with when they came, even
+    /// while the sound stalls (reading by times would wait on its pipe).
+    #[test]
+    fn a_realtime_stream_reads_whichever_pipe_has_bytes() {
+        let Some(v) = make(
+            "game.h264",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x240:rate=60:duration=0.5",
+                "-c:v",
+                "libx264",
+                "-tune",
+                "zerolatency",
+                "-bf",
+                "0",
+                "-f",
+                "h264",
+            ],
+        ) else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("matte-pipeline-{}", std::process::id()));
+        let fifo = |name: &str| {
+            let path = dir.join(name);
+            let _ = std::fs::remove_file(&path);
+            let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+            path
+        };
+        let (vp, ap) = (fifo("game-video.h264"), fifo("game-audio.wav"));
+        let vpath = vp.clone();
+        let video_writer = std::thread::spawn(move || {
+            use std::io::Write;
+            let bytes = std::fs::read(v).unwrap();
+            let mut f = std::fs::OpenOptions::new().write(true).open(vpath).unwrap();
+            for piece in bytes.chunks(4096) {
+                f.write_all(piece).unwrap();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        // The sound: 400 ms (opening reads 64 KiB of WAV, looking for S/PDIF
+        // in it), then nothing until the pictures are all in.
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let apath = ap.clone();
+        let sound_writer = std::thread::spawn(move || {
+            use std::io::Write;
+            let mut h = [0u8; 44];
+            h[0..4].copy_from_slice(b"RIFF");
+            h[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+            h[8..16].copy_from_slice(b"WAVEfmt ");
+            h[16..20].copy_from_slice(&16u32.to_le_bytes());
+            h[20..22].copy_from_slice(&1u16.to_le_bytes());
+            h[22..24].copy_from_slice(&2u16.to_le_bytes());
+            h[24..28].copy_from_slice(&48_000u32.to_le_bytes());
+            h[28..32].copy_from_slice(&192_000u32.to_le_bytes());
+            h[32..34].copy_from_slice(&4u16.to_le_bytes());
+            h[34..36].copy_from_slice(&16u16.to_le_bytes());
+            h[36..40].copy_from_slice(b"data");
+            h[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
+            let mut f = std::fs::OpenOptions::new().write(true).open(apath).unwrap();
+            f.write_all(&h).unwrap();
+            // 5 ms pieces, as an app decoding Opus would write them.
+            let piece = vec![0x10u8; 960];
+            for _ in 0..80 {
+                f.write_all(&piece).unwrap();
+            }
+            let woken = wait.recv_timeout(Duration::from_secs(5)).is_ok();
+            for _ in 0..20 {
+                f.write_all(&piece).unwrap();
+            }
+            woken
+        });
+        let input = CustomInput {
+            live: true,
+            realtime: true,
+            video: Some(SourceSpec {
+                format: Some("h264".into()),
+                ..SourceSpec::new(vp.to_string_lossy())
+            }),
+            audio: vec![AudioSpec {
+                source: SourceSpec {
+                    format: Some("wav".into()),
+                    ..SourceSpec::new(ap.to_string_lossy())
+                },
+                language: None,
+                title: None,
+                default: true,
+            }],
+            ..Default::default()
+        };
+        let mut p = Pipeline::custom(input, Arc::new(|| false)).expect("opens");
+        assert!(p.info().video.is_some(), "it has a picture");
+        p.set_video_output(320, 240);
+        p.set_audio_output(48_000, 2, 16).unwrap();
+        let (mut frames, mut arrived, mut sound) = (0, 0i64, 0usize);
+        loop {
+            match p.next_frame().unwrap() {
+                Frame::Video(_) => {
+                    let at = p.video_arrival_ns();
+                    assert!(
+                        at > 0 && at >= arrived && at <= mono_ns(),
+                        "came in order, before now"
+                    );
+                    arrived = at;
+                    frames += 1;
+                    // All the pictures read while the sound waits.
+                    if frames == 30 {
+                        go.send(()).unwrap();
+                    }
+                }
+                Frame::Audio(_) => sound += p.audio().unwrap().len(),
+                Frame::End => break,
+            }
+        }
+        video_writer.join().unwrap();
+        let woken = sound_writer.join().unwrap();
+        assert_eq!(frames, 30, "every picture");
+        assert!(woken, "the pictures didn't wait for the sound");
+        assert_eq!(sound, 100 * 960, "and the sound came whole");
     }
 
     /// The first video frame from here on: its time.

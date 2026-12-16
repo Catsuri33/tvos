@@ -81,6 +81,12 @@ pub trait Host {
     fn video_totals(&self) -> Option<crate::platform::video::FrameTotals> {
         None
     }
+    /// A realtime stream: the median latency (µs) of the frames shown
+    /// since the last call, from their bytes reaching the player to the
+    /// refresh that showed them.
+    fn video_latency(&self) -> Option<u64> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]

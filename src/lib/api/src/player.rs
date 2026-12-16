@@ -167,6 +167,41 @@ pub struct OpenStream {
     #[serde(default)]
     pub audio_fd: Option<i64>,
     pub audio_offset_ms: i64,
+    /// Without: IVF.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_format: Option<VideoFormat>,
+    /// Without: ADTS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_format: Option<AudioFormat>,
+    /// Made as it is watched (a game): the newest picture shows at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realtime: Option<bool>,
+}
+
+/// How an app-fed stream's video is framed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoFormat {
+    /// IVF: VP9, AV1, H.264 or HEVC, by the header's fourcc.
+    #[default]
+    Ivf,
+    /// Raw H.264, Annex B.
+    H264,
+    /// Raw HEVC, Annex B.
+    Hevc,
+    /// Raw AV1 OBUs (low overhead format).
+    Av1,
+}
+
+/// How an app-fed stream's sound is framed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioFormat {
+    /// AAC in ADTS.
+    #[default]
+    Adts,
+    /// PCM S16LE in WAV, as `org.matte.audio.v1` takes it.
+    Wav,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,6 +222,8 @@ pub struct Event {
     pub paused: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped_frames: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_us: Option<i64>,
     #[serde(default)]
     pub finished: Option<bool>,
     #[serde(default)]

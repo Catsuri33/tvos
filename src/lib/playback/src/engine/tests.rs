@@ -1,7 +1,7 @@
 use super::{
     audio_ahead_us, hw_device, output_bits, output_rate, passthrough_mode, scale, summary,
     take_back, timeshift, volume_now, AudioFormat, Merger, OutSize, SentVolume, Session, Sink,
-    AUDIO_AHEAD_US, LIVE_AUDIO_AHEAD_US,
+    AUDIO_AHEAD_US, LIVE_AUDIO_AHEAD_US, REALTIME_AUDIO_AHEAD_US,
 };
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -92,7 +92,7 @@ fn a_refused_video_is_explained() {
 }
 
 #[test]
-fn live_audio_has_a_short_decode_queue() {
+fn live_and_realtime_audio_have_short_decode_queues() {
     let normal = PlayerInput::container("film.mkv", vec![]);
     let live = PlayerInput::Custom(CustomInput {
         live: true,
@@ -100,6 +100,12 @@ fn live_audio_has_a_short_decode_queue() {
     });
     assert_eq!(audio_ahead_us(&normal), AUDIO_AHEAD_US);
     assert_eq!(audio_ahead_us(&live), LIVE_AUDIO_AHEAD_US);
+    let realtime = PlayerInput::Custom(CustomInput {
+        live: true,
+        realtime: true,
+        ..Default::default()
+    });
+    assert_eq!(audio_ahead_us(&realtime), REALTIME_AUDIO_AHEAD_US);
 }
 
 /// A Blu-ray's folder made by tools/make-test-disc.py, in
@@ -1340,6 +1346,7 @@ fn a_custom_input_plays_and_changes_its_subtitles_without_a_seek() {
         title: None,
         duration_ms: Some(6000),
         live: false,
+        realtime: false,
         video: Some(SourceSpec {
             format: Some("hevc".into()),
             frame_rate: Some((25, 1)),

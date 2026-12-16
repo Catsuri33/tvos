@@ -61,6 +61,13 @@ const AUDIO_AHEAD_US: i64 = 2_000_000;
 /// A live app stream has no video clock to protect: keep enough for
 /// scheduling jitter without making its controls feel seconds behind.
 const LIVE_AUDIO_AHEAD_US: i64 = 250_000;
+/// A realtime stream (decision 0066) keeps this much sound decoded ahead
+/// of the device, and drops the oldest beyond: it is heard as it comes.
+const REALTIME_AUDIO_AHEAD_US: i64 = 30_000;
+/// ... and that much in the device (200 ms otherwise).
+const REALTIME_PCM_LATENCY_US: u32 = 40_000;
+/// ... and queues its sound in chunks this long (`MERGE_US` otherwise).
+const REALTIME_MERGE_US: i64 = 5_000;
 /// Decoded sound is queued in chunks of at least this long: some decoders
 /// give tiny frames (TrueHD: 40 samples, 1200 a second), and each chunk
 /// costs the sound thread locks, a write, a delay query and a clock update.
@@ -80,6 +87,7 @@ type Emit = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
 
 fn audio_ahead_us(input: &PlayerInput) -> i64 {
     match input {
+        PlayerInput::Custom(c) if c.realtime => REALTIME_AUDIO_AHEAD_US,
         PlayerInput::Custom(c) if c.live => LIVE_AUDIO_AHEAD_US,
         _ => AUDIO_AHEAD_US,
     }
@@ -188,6 +196,11 @@ struct Shared {
     has_video: bool,
     /// A live stream (decision 0034): it starts at its first picture.
     live: bool,
+    /// Made as it is watched (decision 0066): the ring's frames are timed
+    /// by when their bytes came and its clock is the monotonic clock (the
+    /// newest is always due), the sound is kept just ahead of the device
+    /// and doesn't hold the picture.
+    realtime: bool,
     /// A live channel that can be paused: what it sends is kept there, and
     /// a seek (`seek_to`) is a byte offset in it.
     timeshift: Option<Arc<Timeshift>>,
@@ -342,7 +355,21 @@ impl Shared {
     fn publish_clock(&self, clock: &mut ClockPoint, c: ClockPoint) {
         *clock = c;
         if let Some(r) = self.ring.lock().unwrap().as_ref() {
-            r.set_clock(c);
+            r.set_clock(self.ring_clock(c));
+        }
+    }
+
+    /// The ring's copy of clock `c`. Realtime: the monotonic clock itself,
+    /// running or stopped as `c` is, for frames timed by their arrival.
+    fn ring_clock(&self, c: ClockPoint) -> ClockPoint {
+        if !self.realtime {
+            return c;
+        }
+        let now = mono_ns();
+        ClockPoint {
+            media_ns: now,
+            mono_ns: now,
+            rate: c.rate,
         }
     }
 

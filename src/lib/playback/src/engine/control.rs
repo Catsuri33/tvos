@@ -16,6 +16,8 @@ const PRELOAD_BEFORE_MS: u64 = 15_000;
 
 /// Where it is is told this often while playing.
 const PROGRESS_EVERY: Duration = Duration::from_secs(10);
+/// ... and every second for a realtime stream, whose app shows its latency.
+const REALTIME_PROGRESS_EVERY: Duration = Duration::from_secs(1);
 
 struct Inner {
     emit: Emit,
@@ -54,8 +56,12 @@ impl Inner {
     }
 
     fn progress(&self, s: &Session, paused: bool) {
-        *self.progress_at.lock().unwrap() =
-            (!paused).then(|| std::time::Instant::now() + PROGRESS_EVERY);
+        let every = if s.sh.realtime {
+            REALTIME_PROGRESS_EVERY
+        } else {
+            PROGRESS_EVERY
+        };
+        *self.progress_at.lock().unwrap() = (!paused).then(|| std::time::Instant::now() + every);
         self.send(PlayerEvent::Progress {
             position_ms: s.position_ms(),
             duration_ms: s.info.duration_ms,

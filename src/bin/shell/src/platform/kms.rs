@@ -878,6 +878,13 @@ impl Host for KmsHost {
         self.video.borrow().as_ref().map(|v| v.totals)
     }
 
+    fn video_latency(&self) -> Option<u64> {
+        self.video
+            .borrow_mut()
+            .as_mut()
+            .and_then(|v| v.take_latency())
+    }
+
     fn video(&self, path: Option<&str>) {
         let (size, hdr) = {
             let d = self.display.borrow();
