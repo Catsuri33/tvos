@@ -143,9 +143,9 @@ try:
     time.sleep(1)
     q.shot("apps-01-home")  # OCI Hello's tile: its banner layer
     launched = mark()
-    # Files, Live TV, Discs, IPTV, Settings, App Store, Escape probes,
-    # Hello (sandboxed), [OCI Hello]
-    q.key("home", *["left"] * 10, *["right"] * 8, "ret")
+    # A new app comes first on Home (decision 0023): Hello (sandboxed),
+    # Escape probes, [OCI Hello], Files, ...
+    q.key("home", *["left"] * 10, *["right"] * 2, "ret")
     check(wait_for("in its sandbox", 15, launched), "the shell launched OCI Hello through appd")
     check(wait_for("drew its first frame", 15, launched), "OCI Hello's first frame reached the shell")
     check(wait_re(r"audio: a stream for app run \d+, 48000 Hz, 2 channels", 10, launched),
@@ -180,7 +180,7 @@ try:
     # 4b. A Slint app ported from the old system (examples/hello-sandboxed):
     # the design system, a row on Home.
     at = mark()
-    q.key("home", *["left"] * 10, *["right"] * 7, "ret")
+    q.key("home", *["left"] * 10, "ret")
     check(wait_re(r"dev\.matte\.hello-sandboxed.*in its sandbox", 15, at), "the shell launched Hello (sandboxed)")
     check(wait_re(r"dev\.matte\.hello-sandboxed drew its first frame", 20, at), "its Slint UI reached the screen")
     time.sleep(2)
