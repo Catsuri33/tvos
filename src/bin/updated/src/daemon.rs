@@ -27,6 +27,9 @@ const IDLE_FOR: Duration = Duration::from_secs(300);
 const FIRST_CHECK: Duration = Duration::from_secs(90);
 /// After a failed check.
 const RETRY: Duration = Duration::from_secs(30 * 60);
+/// While updates aren't automatic: how often to look whether they are
+/// again (the settings file, nothing more).
+const AUTOMATIC_AGAIN: Duration = Duration::from_secs(60);
 /// The largest kernel layer (a Pi's boot files with their device trees).
 const MAX_KERNEL: u64 = 256 << 20;
 
@@ -399,9 +402,11 @@ impl Daemon {
     }
 
     /// The worker: checks on a timer and when asked, restarts into a ready
-    /// update once the box has been idle a while.
+    /// update once the box has been idle a while. The timer and the
+    /// restart only while updates are automatic; asked, always.
     pub fn run(mut self, rx: mpsc::Receiver<Cmd>) {
         low_priority();
+        let mut settings = matte_settings::Reader::at(self.paths.settings.clone());
         let every = Duration::from_secs(self.cfg.file.check_hours.max(1) * 3600);
         let mut next_check = Instant::now() + FIRST_CHECK;
         let mut idle_since: Option<Instant> = None;
@@ -438,12 +443,19 @@ impl Daemon {
                     }
                 }
                 None if Instant::now() >= next_check => {
-                    let ok = self.check().is_ok();
-                    next_check = Instant::now() + if ok { jitter(every) } else { RETRY };
+                    next_check = if automatic(&mut settings) {
+                        let ok = self.check().is_ok();
+                        Instant::now() + if ok { jitter(every) } else { RETRY }
+                    } else {
+                        Instant::now() + AUTOMATIC_AGAIN
+                    };
                 }
                 None => {}
             }
-            if self.shared.inner.lock().unwrap().state == api::State::Ready && self.idle() {
+            if self.shared.inner.lock().unwrap().state == api::State::Ready
+                && self.idle()
+                && automatic(&mut settings)
+            {
                 let since = *idle_since.get_or_insert_with(Instant::now);
                 if since.elapsed() >= IDLE_FOR {
                     log::info!("the box is idle: restarting into the update");
@@ -457,6 +469,13 @@ impl Daemon {
             }
         }
     }
+}
+
+/// Whether the box updates on its own: the viewer's setting, once the
+/// first setup is done (it asks; nothing is downloaded before).
+pub fn automatic(settings: &mut matte_settings::Reader) -> bool {
+    let s = settings.get();
+    s.automatic_updates && s.setup_done()
 }
 
 pub fn status_of(shared: &Shared, cfg: &Config, slot: Option<Slot>) -> api::Status {

@@ -3546,6 +3546,7 @@ dependencies = [
  "matte-ipc",
  "matte-oci",
  "matte-release",
+ "matte-settings",
  "matte-watch",
  "serde",
  "serde_json",

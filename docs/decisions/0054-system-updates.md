@@ -201,6 +201,15 @@ with the smallest CPU and I/O weights, slower still while something plays
 (1 MiB/s on the Pi 3, 4 MiB/s elsewhere) unless the viewer asked for it
 now ("Check now" then the download runs at full speed through `Apply`).
 
+**Automatic updates** (`automatic_updates` in settings.toml, on by
+default) is the viewer's switch, asked in first setup (decision 0045) and
+in Settings > Updates. Off, matte-updated neither checks on its timer nor
+restarts into a ready update when idle: only Check now (which checks and
+downloads) and Restart to update do. It reads the setting before each
+timed check, and on a new box only once setup is done, so nothing is
+downloaded before the viewer has answered. An older system without the
+key ignores it and updates on its own, as it did.
+
 ## Data compatibility
 
 Both systems share `/data`, and a rollback runs the **older** system on
@@ -218,7 +227,8 @@ data the newer one may have touched. So:
 
 System > Version opens Updates: the version, Check now (with the state,
 the progress, why it failed), Restart to update when one is ready, the
-channel, and a warning row after a rollback. The channel row opens the
+Automatic updates switch, the channel, and a warning row after a
+rollback. The channel row opens the
 Choice screen, as Tone mapping does: Stable "Tested releases.", Beta
 "Release candidates, a few weeks early.", Nightly "Built every night. May
 break."

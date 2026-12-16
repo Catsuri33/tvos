@@ -21,6 +21,7 @@ matte-app-trust.workspace = true
 matte-release.workspace = true
 matte-disk.workspace = true
 matte-watch.workspace = true
+matte-settings.workspace = true
 
 [dev-dependencies]
 matte-app-trust = { workspace = true, features = ["signing"] }

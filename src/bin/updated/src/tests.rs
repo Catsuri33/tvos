@@ -106,6 +106,7 @@ impl World {
             run: self.dir.join("run"),
             cmdline: self.dir.join("cmdline"),
             credentials: self.dir.join("credentials.json"),
+            settings: self.dir.join("settings.toml"),
         }
     }
 
@@ -356,6 +357,24 @@ fn channels_and_no_downgrade() {
     d.check().unwrap();
     assert_eq!(state_of(&d), api::State::Ready);
     assert_eq!(d.status().available.as_deref(), Some("0.2.1-rc.1"));
+}
+
+#[test]
+fn automatic_only_once_set_up_and_while_on() {
+    let w = World::new("automatic");
+    let file = w.paths().settings;
+    let mut r = matte_settings::Reader::at(file.clone());
+    assert!(!daemon::automatic(&mut r), "a new box, before setup");
+    let mut s = matte_settings::Settings {
+        setup_version: matte_settings::SETUP_VERSION,
+        ..Default::default()
+    };
+    std::fs::write(&file, toml::to_string(&s).unwrap()).unwrap();
+    assert!(daemon::automatic(&mut r), "on by default once set up");
+    s.automatic_updates = false;
+    // Another size: the reader sees the change without waiting a second.
+    std::fs::write(&file, toml::to_string(&s).unwrap() + "\n").unwrap();
+    assert!(!daemon::automatic(&mut r), "the viewer turned it off");
 }
 
 #[test]

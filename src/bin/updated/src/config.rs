@@ -55,6 +55,8 @@ pub struct Paths {
     pub cmdline: PathBuf,
     /// The registry sign-ins appd keeps (decision 0053).
     pub credentials: PathBuf,
+    /// The viewer's settings: whether updates are automatic.
+    pub settings: PathBuf,
 }
 
 impl Paths {
@@ -65,6 +67,7 @@ impl Paths {
             run: matte_ipc::run_dir(),
             cmdline: "/proc/cmdline".into(),
             credentials: "/data/appd/credentials.json".into(),
+            settings: matte_settings::data_dir().join("settings.toml"),
         }
     }
 }

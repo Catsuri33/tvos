@@ -511,6 +511,10 @@ pub struct Settings {
     /// Apps the viewer removed from Home (ids): only in All apps.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub home_hidden: Vec<String>,
+    /// Whether matte-updated looks for, downloads and installs system
+    /// updates on its own (decision 0054). On by default; off, only
+    /// Settings > Updates' Check now and Restart to update do.
+    pub automatic_updates: bool,
     /// The first setup's steps the viewer went through (decision 0045):
     /// below [`SETUP_VERSION`], the shell shows setup before Home. A box
     /// with no settings file has none; a file written before this key
@@ -565,6 +569,7 @@ impl Default for Settings {
             bt_profiles_off: Default::default(),
             home_order: Vec::new(),
             home_hidden: Vec::new(),
+            automatic_updates: true,
             setup_version: 0,
             unknown: toml::Table::new(),
         }
