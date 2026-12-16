@@ -100,14 +100,20 @@ export component KeyboardScreen {
         background: Theme.surface-1;
         border-width: 2px;
         border-color: root.hint-warn ? Theme.warning : Theme.line;
-        HorizontalLayout {
-            padding-left: 32px;
-            padding-right: 32px;
-            spacing: 4px;
-            alignment: start;
-            Text {
+        // Text longer than the field slides left, so its end and the
+        // caret stay in view; what goes past the padding is clipped.
+        field := Rectangle {
+            x: 32px;
+            width: parent.width - 64px;
+            clip: true;
+            property <length> caret-room: 4px + 3px;
+            value := Text {
+                x: min(0px, field.width - field.caret-room - self.preferred-width);
+                width: self.preferred-width;
+                height: parent.height;
                 text: root.text;
                 vertical-alignment: center;
+                wrap: no-wrap;
                 color: Theme.text;
                 font-family: Theme.ui-font;
                 font-size: 36px;
@@ -116,6 +122,7 @@ export component KeyboardScreen {
             }
             // Caret
             Rectangle {
+                x: value.x + value.width + 4px;
                 y: (parent.height - self.height) / 2;
                 width: 3px;
                 height: 44px;

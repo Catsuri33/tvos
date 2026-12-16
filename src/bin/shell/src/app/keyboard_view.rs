@@ -194,6 +194,20 @@ impl Shell {
         }
     }
 
+    /// The keyboard screen as an app would open it, for headless scripts
+    /// (no app gets the text).
+    pub fn keyboard_demo(&mut self) {
+        self.keyboard = KeyboardView {
+            request: matte_ipc::app::TextRequest {
+                title: "Playlist address".into(),
+                subtitle: "for IPTV".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        self.nav.open_keyboard();
+    }
+
     /// Characters typed on a desktop keyboard or by a headless script.
     pub fn type_text(&mut self, text: &str) -> bool {
         if self.nav.screen != Screen::Keyboard {

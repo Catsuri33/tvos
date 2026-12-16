@@ -403,3 +403,22 @@ fn an_app_being_installed_is_on_home_with_its_progress() {
     let p = render("install-failed", "boot install-demo:0.5 install-demo:failed wait:300");
     assert!(!near(pixel(&p, 130, 800), [0x10, 0x30, 0x60]));
 }
+
+#[test]
+fn text_longer_than_the_field_keeps_its_end_in_view() {
+    // The field spans x 340..1568 at y 250..354. Text twice its width
+    // slides left: nothing drawn past its right edge, the caret inside it.
+    let p = render(
+        "keyboard-long",
+        "boot keyboard-demo type:https://iptv.example.com/playlists/everything-on-air-tonight.m3u?token=abcdefghijklmnop wait:400",
+    );
+    let rgb = pixels(&p);
+    for y in [290, 302, 314] {
+        for x in 1572..1920 {
+            let i = (y * 1920 + x) * 3;
+            assert_eq!(rgb[i..i + 3], GROUND, "nothing drawn past the field at ({x}, {y})");
+        }
+    }
+    let caret = find(&p, 302, [0x7A, 0xB8, 0xFF]).expect("the caret is drawn");
+    assert!((1400..1540).contains(&caret), "the caret at the field's end, at {caret}");
+}

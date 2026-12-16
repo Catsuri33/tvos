@@ -647,6 +647,10 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
                 })
             });
             advance(400);
+        } else if step == "keyboard-demo" {
+            // The system keyboard, as an app asks for it.
+            with_shell(|s| s.keyboard_demo());
+            advance(400);
         } else if let Some(n) = step.strip_prefix("battery-demo:") {
             // The first N of these devices.
             let batteries: Vec<_> = matte_settings::batteries::demo()
