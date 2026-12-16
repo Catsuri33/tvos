@@ -9,6 +9,8 @@ to 0039) on the real thing: kernel, crun, cgroups, Landlock, fs-verity.
   4. the shell lists the sandboxed app, launches it through appd from
      Home, its frames reach the screen, its tone (org.matte.audio.v1)
      plays, Back closes it and ends the sound,
+     4d. a game controller made through uhid is the app's in full
+     (examples/gamepad-sandboxed) and rumbles,
   5. listening sockets are audited (abstract and network listeners).
 
 usage: tools/qemu-apps.py <images-dir> <out-dir>
@@ -51,9 +53,14 @@ SAMPLE = os.path.join(ROOT, "output", "oci-sample")
 subprocess.run([os.path.join(ROOT, "tools", "make-oci-sample.sh"), SAMPLE], check=True)
 bundle = os.path.join(OUT, "apps.tar")
 with tarfile.open(bundle, "w") as t:
-    for name in ["oci-hello", "oci-escape", "hello-sandboxed", "matte-repo.toml"]:
+    for name in ["oci-hello", "oci-escape", "hello-sandboxed", "gamepad-sandboxed", "matte-repo.toml"]:
         t.add(os.path.join(SAMPLE, name), arcname=name)
     t.add(os.path.join(ROOT, "tools", "audit-sockets.sh"), arcname="audit-sockets.sh")
+    # The smoke test's controllers made through uhid, built for the guest.
+    fixture = os.path.join(OUT, "input-fixture")
+    subprocess.run([os.path.join(IMAGES, "..", "host", "bin", "x86_64-linux-gcc"), "-Wall", "-Wextra", "-Werror", "-Os", "-s",
+                    os.path.join(ROOT, "tools", "qemu-input.c"), "-o", fixture], check=True)
+    t.add(fixture, arcname="input-fixture")
 size = os.path.getsize(bundle)
 with open(bundle, "r+b") as f:
     f.truncate((size + 511) // 512 * 512)
@@ -194,6 +201,38 @@ try:
     check("hello: row published" in serial_text()[at:], "its row went to Home through org.matte.content.v1")
     time.sleep(1)
     q.shot("apps-05-home-row")
+
+    # 4d. The controllers in full for the app on screen (decision 0065,
+    # examples/gamepad-sandboxed): a DualSense made through uhid is the
+    # app's. Its left trigger runs the strong motor, OK on the remote
+    # rumbles it for half a second, and the remote's Back still leaves.
+    ok, at = sh("matte-appctl install oci:/run/apps/gamepad-sandboxed:1.0.0 --repo /run/apps/matte-repo.toml; echo 'ins''tall-rc-'$?", "install-rc-", 90)
+    check("install-rc-0" in serial_text()[at:], "Controllers installed")
+    time.sleep(1)
+    at = mark()
+    q.key("home", *["left"] * 10, "ret")  # first on Home: just installed
+    check(wait_re(r"dev\.matte\.gamepad-sandboxed drew its first frame", 20, at), "Controllers reached the screen")
+    pad = mark()
+    qemu.stdin.write(b"\n/run/apps/input-fixture dualsense 4; echo 'pad''-gone'\n")
+    qemu.stdin.flush()
+    check(wait_for("fake pad sent its controls", 15, pad), "the DualSense sent its controls")
+    check(wait_for("fake pad rumbles: strong 255 weak 0", 5, pad), "its left trigger ran its strong motor")
+    check(wait_for("fake pad rumbles: strong 0 weak 0", 5, pad), "and let go, stopped it")
+    time.sleep(0.5)
+    q.shot("apps-06-controllers")
+    at = mark()
+    q.key("ret")
+    check(wait_for("fake pad rumbles: strong 255 weak 255", 5, at), "OK on the remote rumbled it")
+    check(wait_for("fake pad rumbles: strong 0 weak 0", 5, at), "and stopped it half a second later")
+    check(wait_for("pad-gone", 10, pad), "the DualSense left")
+    at = mark()
+    q.key("esc")
+    check(wait_re(r"apps: dev\.matte\.gamepad-sandboxed (exit status 0|exited)", 10, at), "Back on the remote closed it")
+    ok, at = sh("matte-appctl logs dev.matte.gamepad-sandboxed | tail -12; echo 'gp''-logs'", "gp-logs", 10)
+    text = serial_text()[at:]
+    check(re.search(r"gamepad: pad \d+ added: .*DualSense.* \(player 1, rumbles\)", text) is not None,
+          "the app got the DualSense, player 1, with its motors")
+    check(re.search(r"gamepad: pad \d+ removed", text) is not None, "and saw it leave")
 
     # 5. Sockets an app on the host network could reach.
     ok, at = sh("sh /run/apps/audit-sockets.sh --allow-udp 67; echo 'aud''it-rc-'$?", "audit-rc-", 10)

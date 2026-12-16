@@ -76,6 +76,12 @@ while it is on screen ([decision 0065](../decisions/0065-controllers-for-apps.md
 Meanwhile the controllers send no actions: the remote still does. Guide
 (Xbox, PS, Steam) pressed is the app's; held a second, it goes Home.
 
+[examples/gamepad-sandboxed](../../examples/gamepad-sandboxed) is the
+complete app: it draws each controller as it moves and runs its motors
+from its triggers. Installed on a box (`tools/make-oci-sample.sh`, then
+`matte-appctl install`), it also checks a controller: every button, both
+sticks, the triggers and the rumble.
+
 ## Focus
 
 The app keeps its own focus: which row, which tile. Keep it in Rust and

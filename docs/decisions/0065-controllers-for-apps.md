@@ -33,6 +33,9 @@ press is the app's (games open their own menu with it).
 - `matte-sdk`: `Event::PadAdded`, `Event::PadRemoved`, `Event::Pad`,
   `App::rumble`, and `buttons` and `axes` constants.
 - The Store lists the permission as "Reads your game controllers".
+- `examples/gamepad-sandboxed` shows them; `tools/qemu-apps.py` checks it
+  in QEMU with a DualSense made through uhid (its trigger and OK rumble
+  it).
 
 **Not done.** System apps (the native SDK) don't get controllers. A
 keyboard and a mouse as they are (remote desktop) would be a permission of
