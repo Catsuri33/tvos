@@ -157,7 +157,8 @@ source, `[workspace.package]` in `src/Cargo.toml`, read and written by
 `tools/version.sh`: CI sets it to the tag (or the nightly's number), semver
 checked, before it builds, so the crates (`CARGO_PKG_VERSION`), the matte
 package and the image all say the same version. The change is not
-committed.
+committed: the workspace says `0.0.0-dev`, so a local build is never
+mistaken for a release.
 
 ## matte-updated
 

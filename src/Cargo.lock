@@ -2929,7 +2929,7 @@ dependencies = [
 
 [[package]]
 name = "matte-alsa"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -2939,7 +2939,7 @@ dependencies = [
 
 [[package]]
 name = "matte-api"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -2949,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "matte-app"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "fontique",
  "libc",
@@ -2967,14 +2967,14 @@ dependencies = [
 
 [[package]]
 name = "matte-app-build"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "slint-build",
 ]
 
 [[package]]
 name = "matte-app-manifest"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "serde",
  "serde_json",
@@ -2982,7 +2982,7 @@ dependencies = [
 
 [[package]]
 name = "matte-app-trust"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "base64 0.22.1",
  "p256",
@@ -2995,7 +2995,7 @@ dependencies = [
 
 [[package]]
 name = "matte-appctl"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "log",
  "matte-api",
@@ -3008,7 +3008,7 @@ dependencies = [
 
 [[package]]
 name = "matte-appd"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -3027,7 +3027,7 @@ dependencies = [
 
 [[package]]
 name = "matte-appstore"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3042,7 +3042,7 @@ dependencies = [
 
 [[package]]
 name = "matte-audiod"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3057,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "matte-av"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "cc",
  "libc",
@@ -3067,7 +3067,7 @@ dependencies = [
 
 [[package]]
 name = "matte-btd"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3080,7 +3080,7 @@ dependencies = [
 
 [[package]]
 name = "matte-cdda"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3088,7 +3088,7 @@ dependencies = [
 
 [[package]]
 name = "matte-cecd"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3100,7 +3100,7 @@ dependencies = [
 
 [[package]]
 name = "matte-dbus"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "log",
  "matte-watch",
@@ -3109,7 +3109,7 @@ dependencies = [
 
 [[package]]
 name = "matte-devd"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3120,14 +3120,14 @@ dependencies = [
 
 [[package]]
 name = "matte-disc"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "matte-discs"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "log",
  "matte-app",
@@ -3144,14 +3144,14 @@ dependencies = [
 
 [[package]]
 name = "matte-disk"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "matte-display"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "drm 0.15.0",
  "drm-ffi",
@@ -3163,7 +3163,7 @@ dependencies = [
 
 [[package]]
 name = "matte-files"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "log",
  "matte-app",
@@ -3179,7 +3179,7 @@ dependencies = [
 
 [[package]]
 name = "matte-gl"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "glow",
  "libc",
@@ -3190,7 +3190,7 @@ dependencies = [
 
 [[package]]
 name = "matte-http"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "aes",
  "cbc",
@@ -3202,7 +3202,7 @@ dependencies = [
 
 [[package]]
 name = "matte-init"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3214,7 +3214,7 @@ dependencies = [
 
 [[package]]
 name = "matte-input"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3225,7 +3225,7 @@ dependencies = [
 
 [[package]]
 name = "matte-ipc"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3236,7 +3236,7 @@ dependencies = [
 
 [[package]]
 name = "matte-iptv"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "flate2",
  "log",
@@ -3256,7 +3256,7 @@ dependencies = [
 
 [[package]]
 name = "matte-live"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3268,7 +3268,7 @@ dependencies = [
 
 [[package]]
 name = "matte-lookup"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -3284,7 +3284,7 @@ dependencies = [
 
 [[package]]
 name = "matte-media"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3293,7 +3293,7 @@ dependencies = [
 
 [[package]]
 name = "matte-netd"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3309,7 +3309,7 @@ dependencies = [
 
 [[package]]
 name = "matte-oci"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "futures-util",
  "log",
@@ -3323,7 +3323,7 @@ dependencies = [
 
 [[package]]
 name = "matte-picture"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "image",
  "slint",
@@ -3331,7 +3331,7 @@ dependencies = [
 
 [[package]]
 name = "matte-playback"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3349,7 +3349,7 @@ dependencies = [
 
 [[package]]
 name = "matte-player"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3359,7 +3359,7 @@ dependencies = [
 
 [[package]]
 name = "matte-policy"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "matte-ipc",
  "serde",
@@ -3368,7 +3368,7 @@ dependencies = [
 
 [[package]]
 name = "matte-release"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "serde",
  "serde_json",
@@ -3376,7 +3376,7 @@ dependencies = [
 
 [[package]]
 name = "matte-sandbox"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3387,7 +3387,7 @@ dependencies = [
 
 [[package]]
 name = "matte-sdk"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3398,7 +3398,7 @@ dependencies = [
 
 [[package]]
 name = "matte-settings"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3410,7 +3410,7 @@ dependencies = [
 
 [[package]]
 name = "matte-settings-app"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3434,7 +3434,7 @@ dependencies = [
 
 [[package]]
 name = "matte-shell"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "drm 0.15.0",
  "fontique",
@@ -3469,7 +3469,7 @@ dependencies = [
 
 [[package]]
 name = "matte-storage"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3479,7 +3479,7 @@ dependencies = [
 
 [[package]]
 name = "matte-storaged"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3491,7 +3491,7 @@ dependencies = [
 
 [[package]]
 name = "matte-store"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "log",
  "matte-api",
@@ -3512,7 +3512,7 @@ dependencies = [
 
 [[package]]
 name = "matte-tailscale"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "flate2",
  "serde",
@@ -3523,7 +3523,7 @@ dependencies = [
 
 [[package]]
 name = "matte-tv"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "log",
  "matte-app",
@@ -3536,7 +3536,7 @@ dependencies = [
 
 [[package]]
 name = "matte-updated"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3556,7 +3556,7 @@ dependencies = [
 
 [[package]]
 name = "matte-watch"
-version = "0.2.0"
+version = "0.0.0-dev"
 dependencies = [
  "libc",
  "log",
@@ -3564,7 +3564,7 @@ dependencies = [
 
 [[package]]
 name = "matte-wireguard"
-version = "0.2.0"
+version = "0.0.0-dev"
 
 [[package]]
 name = "memchr"

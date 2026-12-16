@@ -25,7 +25,7 @@ before landing.
 ### Image builds (Buildroot, `external/package/matte/matte.mk`)
 
 - A `generic-package` with `SITE_METHOD = local`. Buildroot rsyncs the
-  repository into `output/<board>/build/matte-0.2.0`, then `MATTE_RSYNC_DELETE`
+  repository into `output/<board>/build/matte-0.0.0-dev`, then `MATTE_RSYNC_DELETE`
   rsyncs it again with `--delete`. The cargo target dir lives in that copy, so
   each board has its own and builds Rust from scratch the first time.
 - `cargo build --release --locked --workspace --no-default-features` runs with
