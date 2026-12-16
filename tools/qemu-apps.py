@@ -270,21 +270,33 @@ finally:
 
 
 def tone(path):
-    """Seconds of sound in a recording and its frequency (zero crossings),
-    from QEMU's wav backend: S16LE, the header's rate and channels. The
-    box's volume (50% on a new one) makes the tone quiet: a few hundred."""
+    """Seconds of the first sound in a recording and its frequency (zero
+    crossings), from QEMU's wav backend: S16LE, the header's rate and
+    channels. The box's volume (50% on a new one) makes the tone quiet: a
+    few hundred. It ends where a tenth of a second no longer sounds like
+    it: later apps' sound (the realtime stream's beeps) follows it with no
+    gap, as QEMU records only what is played."""
     import struct
     with open(path, "rb") as f:
         data = f.read()
     channels, rate = struct.unpack_from("<HI", data, 22)
     samples = struct.unpack_from(f"<{(len(data) - 44) // 2}h", data, 44)[::channels]
-    loud = [i for i, v in enumerate(samples) if abs(v) > 100]
-    if not loud:
+    loud = next((i for i, v in enumerate(samples) if abs(v) > 100), None)
+    if loud is None:
         return 0.0, 0.0
-    part = samples[loud[0]:loud[-1]]
-    crossings = sum(1 for a, b in zip(part, part[1:]) if (a < 0) != (b < 0))
+
+    def crossings(part):
+        return sum(1 for a, b in zip(part, part[1:]) if (a < 0) != (b < 0))
+
+    step = rate // 10
+    end = loud
+    while end + step <= len(samples) and 400 < crossings(samples[end:end + step]) * 5 < 480:
+        end += step
+    if end == loud:
+        end = len(samples)  # not the tone at all: say what it is
+    part = samples[loud:end]
     seconds = len(part) / rate
-    return seconds, crossings / 2 / seconds if seconds else 0.0
+    return seconds, crossings(part) / 2 / seconds if seconds else 0.0
 
 
 if os.path.exists(SOUND):
