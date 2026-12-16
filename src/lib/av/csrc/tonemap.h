@@ -26,8 +26,9 @@ void tone_setup(struct tone_map *m, int profile, int transfer, double peak_nits,
 void tone_apply(struct tone_map *m, const uint16_t *src, int src_stride, uint8_t *dst, int dst_stride, int w, int h);
 
 /* An SDR colour (8-bit BT.709, gamma 2.4) in an HDR signal (BT.2408):
- * BT.2020, SDR white at 203 nits (PQ) or 75% (HLG), as 10-bit codes. */
-void tone_sdr_in_hdr(int transfer, uint8_t r, uint8_t g, uint8_t b, uint16_t out[3]);
+ * BT.2020, SDR white at `white` nits (TONE_SDR_WHITE: 203 in PQ, 75% in
+ * HLG, the reference; HLG scales its scene light as much), as 10-bit codes. */
+void tone_sdr_in_hdr(int transfer, double white, uint8_t r, uint8_t g, uint8_t b, uint16_t out[3]);
 
 /* A curve on its own: brightness `nits` of content peaking at `peak`
  * nits, as a share of the SDR screen's white (0..1, linear light). */

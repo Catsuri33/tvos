@@ -205,6 +205,9 @@ struct tav {
     double style_scale;
     uint32_t style_rgb;
     int style_background;
+    /* Every subtitle's white in an HDR signal, nits (0: the reference,
+     * TONE_SDR_WHITE). */
+    double style_hdr_white;
     /* The shown track is authored ASS/SSA: only the size is the viewer's. */
     int sub_authored;
     struct ext_sub *ext;
@@ -1391,11 +1394,11 @@ struct subcol {
     int layer; /* a layer of its own: premultiplied ARGB8888 */
 };
 
-static struct subcol sub_colour(int transfer, int layer, int r, int g, int b) {
+static struct subcol sub_colour(int transfer, double white, int layer, int r, int g, int b) {
     struct subcol s = {{r, g, b}, transfer != 0 && !layer, layer};
     if (transfer) {
         uint16_t o[3];
-        tone_sdr_in_hdr(transfer, (uint8_t)r, (uint8_t)g, (uint8_t)b, o);
+        tone_sdr_in_hdr(transfer, white > 0 ? white : TONE_SDR_WHITE, (uint8_t)r, (uint8_t)g, (uint8_t)b, o);
         /* A layer is 8 bits a colour: the signal's top 8. */
         int sh = layer ? 2 : 0;
         s.c[0] = o[0] >> sh, s.c[1] = o[1] >> sh, s.c[2] = o[2] >> sh;
@@ -1436,12 +1439,13 @@ static void drawn_rows(int y0, int y1) {
         drawn_y1 = y1;
 }
 
-static void blend_ass(uint8_t *dst, int stride, int ow, int oh, const ASS_Image *im, int transfer, int layer) {
+static void blend_ass(uint8_t *dst, int stride, int ow, int oh, const ASS_Image *im, int transfer, double white,
+                      int layer) {
     uint32_t c = im->color;
     int opacity = 255 - (int)(c & 0xff);
     if (!opacity)
         return;
-    struct subcol col = sub_colour(transfer, layer, (int)(c >> 24), (int)(c >> 16) & 255, (int)(c >> 8) & 255);
+    struct subcol col = sub_colour(transfer, white, layer, (int)(c >> 24), (int)(c >> 16) & 255, (int)(c >> 8) & 255);
     drawn_rows(im->dst_y < 0 ? 0 : im->dst_y, im->dst_y + im->h > oh ? oh : im->dst_y + im->h);
     for (int y = 0; y < im->h; y++) {
         int dy = im->dst_y + y;
@@ -1473,7 +1477,7 @@ static int draw_ass(tav *t, uint8_t *dst, int stride, int64_t pts_us, int x0, in
     }
     int drew = 0;
     for (ASS_Image *im = ass_render_frame(t->assr, t->asst, pts_us / 1000, NULL); im; im = im->next) {
-        blend_ass(dst, stride, t->out_w, t->out_h, im, transfer, 0);
+        blend_ass(dst, stride, t->out_w, t->out_h, im, transfer, t->style_hdr_white, 0);
         drew = 1;
     }
     return drew;
@@ -1520,7 +1524,7 @@ static int draw_bitmaps_to(tav *t, uint8_t *dst, int stride, int64_t pts_us, int
             struct subcol cols[256];
             int ncol = r->nb_colors > 0 && r->nb_colors <= 256 ? r->nb_colors : 256;
             for (int i = 0; i < ncol; i++)
-                cols[i] = sub_colour(transfer, layer, (int)(pal[i] >> 16) & 255, (int)(pal[i] >> 8) & 255, (int)pal[i] & 255);
+                cols[i] = sub_colour(transfer, t->style_hdr_white, layer, (int)(pal[i] >> 16) & 255, (int)(pal[i] >> 8) & 255, (int)pal[i] & 255);
             int dx0 = x0 + (int)((int64_t)r->x * w / cw), dy0 = y0 + (int)((int64_t)r->y * h / ch);
             int dw = (int)((int64_t)r->w * w / cw), dh = (int)((int64_t)r->h * h / ch);
             drawn_rows(dy0 < 0 ? 0 : dy0, dy0 + dh > t->out_h ? t->out_h : dy0 + dh);
@@ -2364,7 +2368,7 @@ int tav_subtitle_draw(tav *t, uint8_t *dst, int stride, int *y0, int *y1) {
     } else if (t->asst && t->assr) {
         /* The images tav_subtitle_sig had libass lay out. */
         for (ASS_Image *im = t->ass_imgs; im; im = im->next) {
-            blend_ass(dst, stride, t->out_w, t->out_h, im, transfer, 1);
+            blend_ass(dst, stride, t->out_w, t->out_h, im, transfer, t->style_hdr_white, 1);
             drew = 1;
         }
     }
@@ -2757,6 +2761,12 @@ void tav_set_subtitle_style(tav *t, double scale, uint32_t rgb, int background) 
     t->style_rgb = rgb & 0xffffff;
     t->style_background = background;
     apply_style(t);
+}
+
+void tav_set_subtitle_hdr_white(tav *t, double nits) {
+    t->style_hdr_white = nits;
+    /* What was drawn is redrawn. */
+    t->ass_sig++;
 }
 
 void tav_set_stream_language(tav *t, int id, const char *lang) {

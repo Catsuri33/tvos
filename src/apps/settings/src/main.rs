@@ -41,7 +41,8 @@ use matte_ipc::*;
 use matte_policy::DisplayPolicy;
 use matte_settings::{
     FrameRateMatching, HdrMode, KeyboardLayout, PowerButton, SoftwareDecoding, Store,
-    SubtitleBackground, SubtitleColour, SubtitleSize, SurroundMode, ToneMapping,
+    SubtitleBackground, SubtitleColour, SubtitleHdrBrightness, SubtitleSize, SurroundMode,
+    ToneMapping,
 };
 
 /// The Bluetooth scan's lease (btd stops it after two minutes) is renewed

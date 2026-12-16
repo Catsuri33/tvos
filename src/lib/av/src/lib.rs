@@ -344,6 +344,7 @@ extern "C" {
     fn tav_no_timestamps(t: *mut tav) -> c_int;
     fn tav_set_subtitle_font(t: *mut tav, path: *const c_char);
     fn tav_set_subtitle_style(t: *mut tav, scale: f64, rgb: u32, background: c_int);
+    fn tav_set_subtitle_hdr_white(t: *mut tav, nits: f64);
     fn tav_set_stream_language(t: *mut tav, id: c_int, lang: *const c_char);
     fn tav_set_duration(t: *mut tav, us: i64);
     fn tav_set_dvd_palette(t: *mut tav, palette: *const u32);
@@ -558,12 +559,16 @@ pub enum SubtitleBackground {
 }
 
 /// The viewer's look for text subtitles (decision 0050): the size for all
-/// of them, the colour and background for plain text (not authored ASS).
+/// of them, the colour and background for plain text (not authored ASS);
+/// and how bright every subtitle, pictures too, is in an HDR signal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SubtitleStyle {
     pub scale: f32,
     pub rgb: [u8; 3],
     pub background: SubtitleBackground,
+    /// Their white's light in an HDR signal, nits (203: BT.2408's
+    /// reference white).
+    pub hdr_white_nits: f32,
 }
 
 impl Default for SubtitleStyle {
@@ -572,6 +577,7 @@ impl Default for SubtitleStyle {
             scale: 1.0,
             rgb: [0xFF; 3],
             background: SubtitleBackground::Outline,
+            hdr_white_nits: 203.0,
         }
     }
 }
@@ -1384,7 +1390,10 @@ impl Media {
             SubtitleBackground::SemiTransparentBox => 2,
             SubtitleBackground::Box => 3,
         };
-        unsafe { tav_set_subtitle_style(self.t, s.scale as f64, rgb, background) };
+        unsafe {
+            tav_set_subtitle_style(self.t, s.scale as f64, rgb, background);
+            tav_set_subtitle_hdr_white(self.t, s.hdr_white_nits as f64);
+        }
     }
 
     pub fn seek(&mut self, us: i64) -> Result<(), String> {
@@ -2311,6 +2320,7 @@ mod tests {
                 scale: 1.6,
                 rgb: [0xFF, 0xE0, 0x30],
                 background: SubtitleBackground::Box,
+                ..SubtitleStyle::default()
             },
         )
         .unwrap();
@@ -2371,6 +2381,17 @@ mod tests {
         let pq = white(&mut m);
         // 203 nits in PQ: 58% of the signal.
         assert!((140..=156).contains(&pq), "white in the PQ signal: {pq}");
+        // The viewer's brightness: 100 nits is 51% of the signal, 300 is 62%.
+        let mut at = |nits| {
+            m.set_subtitle_style(&SubtitleStyle {
+                hdr_white_nits: nits,
+                ..SubtitleStyle::default()
+            });
+            white(&mut m)
+        };
+        let (dim, bright) = (at(100.0), at(300.0));
+        assert!((122..=138).contains(&dim), "100 nits: {dim}");
+        assert!((150..=166).contains(&bright), "300 nits: {bright}");
     }
 
     #[test]

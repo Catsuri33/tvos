@@ -2,9 +2,10 @@
 
 **Decision.** Settings > Accessibility has a Subtitles section: Size
 (Small, Default, Large, Extra large), Text colour (White, Yellow, Cyan,
-Green) and Background (Outline, Drop shadow, Semi-transparent box, Black
-box). Default, White and Outline are the look subtitles always had. The
-player reads them when a title opens: a change shows from the next title.
+Green), Background (Outline, Drop shadow, Semi-transparent box, Black
+box) and Brightness in HDR (below). Default, White and Outline are the
+look subtitles always had. The player reads them when a title opens: a
+change shows from the next title.
 
 **Why.** Subtitles have to be read from three metres, over any picture: a
 bright sky under white letters, a viewer who sees less well. Apple TV and
@@ -30,6 +31,17 @@ in the back colour, 3 units around the text), black at 0x60 transparency
 or opaque. Not BorderStyle 3: it draws a box per line, and on two lines
 they overlap, a darker band between them. Sizes are 0.75, 1, 1.3 and 1.6
 of what the subtitle gives.
+
+**Brightness in HDR.** While the TV is in HDR, the player puts subtitles
+in its signal as SDR in HDR (BT.2408): their white at the reference white,
+203 nits in PQ, 75% in HLG. A fifth setting, Brightness in HDR, moves that
+white: Dim (100 nits), Slightly dim (150), Default (203, the look they
+always had) and Bright (300). It takes every subtitle, pictures too: it is
+where their colours go into the signal (`tone_sdr_in_hdr`), not a style.
+In HLG, the scene light is scaled as much. Over SDR video, or HDR
+tone-mapped for an SDR screen, it changes nothing. Why: 203 nits of white
+text glares in a dark room on a TV that shows it at full strength, and is
+dim next to a film's 1000-nit highlights on another.
 
 **The sample.** Above Size, a line over a light picture shows the choice.
 Settings draws it with Slint, at the size the player draws plain text (a

@@ -360,6 +360,44 @@ impl SubtitleBackground {
     }
 }
 
+/// How bright subtitles are over HDR video, while the TV is in HDR
+/// (decision 0050): the light of their white, every subtitle (disc ones
+/// included). SDR white sits at BT.2408's reference white, 203 nits, which
+/// some find glaring in a dark room and others too dim over a bright film.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SubtitleHdrBrightness {
+    Dim,
+    SlightlyDim,
+    /// The reference white: how subtitles always looked in HDR.
+    #[default]
+    Default,
+    Bright,
+}
+
+impl SubtitleHdrBrightness {
+    pub const ALL: [Self; 4] = [Self::Dim, Self::SlightlyDim, Self::Default, Self::Bright];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dim => "Dim",
+            Self::SlightlyDim => "Slightly dim",
+            Self::Default => "Default",
+            Self::Bright => "Bright",
+        }
+    }
+
+    /// Their white's light, in nits (cd/m²).
+    pub fn nits(self) -> f32 {
+        match self {
+            Self::Dim => 100.0,
+            Self::SlightlyDim => 150.0,
+            Self::Default => 203.0,
+            Self::Bright => 300.0,
+        }
+    }
+}
+
 /// Whether the CPU decodes video no hardware decoder takes (issue #126,
 /// decision 0063). It can't keep up with every codec: a video that would
 /// stutter isn't played, and the viewer is told why.
@@ -418,6 +456,8 @@ pub struct Settings {
     pub subtitle_size: SubtitleSize,
     pub subtitle_colour: SubtitleColour,
     pub subtitle_background: SubtitleBackground,
+    /// How bright subtitles are while the TV is in HDR.
+    pub subtitle_hdr_brightness: SubtitleHdrBrightness,
     /// Whether the CPU decodes video no hardware decoder takes (decision
     /// 0063), read by the player when a title opens.
     pub software_decoding: SoftwareDecoding,
@@ -544,6 +584,7 @@ impl Default for Settings {
             subtitle_size: SubtitleSize::Default,
             subtitle_colour: SubtitleColour::White,
             subtitle_background: SubtitleBackground::Outline,
+            subtitle_hdr_brightness: SubtitleHdrBrightness::Default,
             software_decoding: SoftwareDecoding::Partial,
             no_software_codecs: None,
             show_ui_fps: false,
@@ -1089,15 +1130,23 @@ mod tests {
             ),
             "files from before the settings: the look subtitles had"
         );
+        assert_eq!(old.subtitle_hdr_brightness.nits(), 203.0);
         let s = Settings {
             subtitle_size: SubtitleSize::ExtraLarge,
             subtitle_colour: SubtitleColour::Yellow,
             subtitle_background: SubtitleBackground::SemiTransparent,
+            subtitle_hdr_brightness: SubtitleHdrBrightness::SlightlyDim,
             ..Settings::default()
         };
         let text = toml::to_string(&s).unwrap();
         assert!(text.contains("subtitle_size = \"extra-large\""), "{text}");
         assert!(text.contains("subtitle_background = \"semi-transparent\""));
+        assert!(text.contains("subtitle_hdr_brightness = \"slightly-dim\""));
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(
+            back.subtitle_hdr_brightness,
+            SubtitleHdrBrightness::SlightlyDim
+        );
         let back: Settings = toml::from_str(&text).unwrap();
         assert_eq!(
             (

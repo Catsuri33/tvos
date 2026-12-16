@@ -1143,7 +1143,7 @@ pub(super) fn software_refused_words(codec: &str) -> String {
     )
 }
 
-/// The viewer's look for text subtitles, from the settings.
+/// The viewer's look for subtitles, from the settings.
 pub(super) fn subtitle_style(s: &matte_settings::Settings) -> matte_av::SubtitleStyle {
     use matte_av::SubtitleBackground as B;
     use matte_settings::SubtitleBackground as S;
@@ -1156,6 +1156,7 @@ pub(super) fn subtitle_style(s: &matte_settings::Settings) -> matte_av::Subtitle
             S::SemiTransparent => B::SemiTransparentBox,
             S::Black => B::Box,
         },
+        hdr_white_nits: s.subtitle_hdr_brightness.nits(),
     }
 }
 

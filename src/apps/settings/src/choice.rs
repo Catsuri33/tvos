@@ -24,6 +24,7 @@ pub(super) enum ChoiceKind {
     SubtitleSize,
     SubtitleColour,
     SubtitleBackground,
+    SubtitleHdrBrightness,
     KeyboardLayout,
     /// One keyboard's own layout (its `InputDevice::key`).
     KeyboardLayoutOf(String),
@@ -59,6 +60,7 @@ pub(super) enum ChoiceValue {
     SubtitleSize(SubtitleSize),
     SubtitleColour(SubtitleColour),
     SubtitleBackground(SubtitleBackground),
+    SubtitleHdrBrightness(SubtitleHdrBrightness),
     KeyboardLayout(KeyboardLayout),
     /// The UI mode: the settings to save (None = Auto) and the TV's mode
     /// they give.
@@ -659,6 +661,29 @@ impl Settings {
                     })
                     .collect(),
             ),
+            ChoiceKind::SubtitleHdrBrightness => (
+                "Subtitle brightness in HDR",
+                "Every subtitle, disc ones too, while the TV is in HDR. From the next title.",
+                SubtitleHdrBrightness::ALL
+                    .into_iter()
+                    .map(|v| {
+                        let description = match v {
+                            SubtitleHdrBrightness::Dim => "Half as bright: for a dark room.",
+                            SubtitleHdrBrightness::SlightlyDim => "A little softer.",
+                            SubtitleHdrBrightness::Default => {
+                                "As bright as the TV shows SDR white."
+                            }
+                            SubtitleHdrBrightness::Bright => "Easier to read over bright scenes.",
+                        };
+                        opt(
+                            v.label(),
+                            format!("{description} {} nits.", v.nits()),
+                            None,
+                            ChoiceValue::SubtitleHdrBrightness(v),
+                        )
+                    })
+                    .collect(),
+            ),
             ChoiceKind::KeyboardLayout => (
                 "Keyboard layout",
                 "Layout for physical USB and Bluetooth keyboards.",
@@ -744,6 +769,9 @@ impl Settings {
             ChoiceKind::SubtitleBackground => {
                 Some(ChoiceValue::SubtitleBackground(s.subtitle_background))
             }
+            ChoiceKind::SubtitleHdrBrightness => Some(ChoiceValue::SubtitleHdrBrightness(
+                s.subtitle_hdr_brightness,
+            )),
             ChoiceKind::KeyboardLayout => Some(ChoiceValue::KeyboardLayout(s.keyboard_layout)),
             ChoiceKind::KeyboardLayoutOf(ref key) => Some(ChoiceValue::KeyboardLayout(
                 s.keyboard_layout_of(Some(key.as_str())),
@@ -863,6 +891,9 @@ impl Settings {
             ChoiceValue::SubtitleColour(v) => self.store.update(move |s| s.subtitle_colour = v),
             ChoiceValue::SubtitleBackground(v) => {
                 self.store.update(move |s| s.subtitle_background = v)
+            }
+            ChoiceValue::SubtitleHdrBrightness(v) => {
+                self.store.update(move |s| s.subtitle_hdr_brightness = v)
             }
             ChoiceValue::KeyboardLayout(v) if !target.is_empty() => self.store.update(move |s| {
                 s.keyboard_layouts.insert(target.clone(), v);

@@ -323,14 +323,15 @@ static double hlg_from_scene(double e) {
     return e <= 1.0 / 12 ? sqrt(3 * fmax(e, 0)) : a * log(12 * e - b) + c;
 }
 
-void tone_sdr_in_hdr(int transfer, uint8_t r, uint8_t g, uint8_t b, uint16_t out[3]) {
+void tone_sdr_in_hdr(int transfer, double white, uint8_t r, uint8_t g, uint8_t b, uint16_t out[3]) {
     double lr = pow(r / 255.0, 2.4), lg = pow(g / 255.0, 2.4), lb = pow(b / 255.0, 2.4);
     /* BT.709 to BT.2020 (BT.2087). */
     double c[3] = {0.6274 * lr + 0.3293 * lg + 0.0433 * lb, 0.0691 * lr + 0.9195 * lg + 0.0114 * lb,
                    0.0164 * lr + 0.0880 * lg + 0.8956 * lb};
     for (int i = 0; i < 3; i++) {
-        /* HLG scene light 0.2647 encodes to 75%. */
-        double v = transfer == TONE_HLG ? hlg_from_scene(c[i] * 0.2647) : nits_to_pq(c[i] * TONE_SDR_WHITE);
+        /* HLG scene light 0.2647 encodes to 75%: the reference white. */
+        double v = transfer == TONE_HLG ? hlg_from_scene(c[i] * 0.2647 * white / TONE_SDR_WHITE)
+                                        : nits_to_pq(c[i] * white);
         v = v * 1023 + 0.5;
         out[i] = (uint16_t)(v > 1023 ? 1023 : v < 0 ? 0 : v);
     }

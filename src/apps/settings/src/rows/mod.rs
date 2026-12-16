@@ -856,6 +856,12 @@ impl Settings {
                     background,
                 );
                 r.description = "From the next title. Not disc subtitles.".into();
+                let r = rows.push(
+                    RowId::Choice(ChoiceKind::SubtitleHdrBrightness),
+                    "Brightness in HDR",
+                    s.subtitle_hdr_brightness.label(),
+                );
+                r.description = "Every subtitle, while the TV is in HDR.".into();
                 let r = rows.push(RowId::ReduceMotion, "Reduce motion", "");
                 r.header = "MOTION".into();
                 r.kind = kind::SWITCH;

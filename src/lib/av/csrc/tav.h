@@ -276,6 +276,9 @@ void tav_set_subtitle_font(tav *t, const char *path);
  * colour (0xRRGGBB) and what is behind it. Picture subtitles keep theirs. */
 enum { TAV_SUB_OUTLINE, TAV_SUB_SHADOW, TAV_SUB_BOX_SEMI, TAV_SUB_BOX };
 void tav_set_subtitle_style(tav *t, double scale, uint32_t rgb, int background);
+/* How bright every subtitle (pictures too) is in an HDR signal: its
+ * white's light, nits; 0 is the reference white (203, BT.2408). */
+void tav_set_subtitle_hdr_white(tav *t, double nits);
 /* What the source knows that the container doesn't say (a disc's
  * playlist or IFO), right after opening. The stream whose AVStream.id is
  * `id` (an MPEG-TS PID, an MPEG-PS sub-stream) is in language `lang`. */
