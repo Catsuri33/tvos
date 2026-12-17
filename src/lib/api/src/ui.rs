@@ -11,6 +11,7 @@ pub const COMMIT: &str = "org.matte.ui.v1.Commit";
 pub const REQUEST_TEXT: &str = "org.matte.ui.v1.RequestText";
 pub const EVENTS: &str = "org.matte.ui.v1.Events";
 pub const RUMBLE: &str = "org.matte.ui.v1.Rumble";
+pub const CAPTURE_INPUT: &str = "org.matte.ui.v1.CaptureInput";
 
 pub const ERROR_TOO_LARGE: &str = "org.matte.ui.v1.TooLarge";
 pub const ERROR_BAD_FORMAT: &str = "org.matte.ui.v1.BadFormat";
@@ -132,6 +133,8 @@ pub enum EventKind {
     PadAdded,
     PadRemoved,
     Pad,
+    Key,
+    Pointer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +167,18 @@ pub struct Event {
     pub buttons: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axes: Option<Vec<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dx: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dy: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wheel: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hwheel: Option<i64>,
 }
 
 impl Event {
@@ -183,6 +198,12 @@ impl Event {
             rumble: None,
             buttons: None,
             axes: None,
+            key: None,
+            pressed: None,
+            dx: None,
+            dy: None,
+            wheel: None,
+            hwheel: None,
         }
     }
 }
@@ -195,6 +216,14 @@ pub struct Rumble {
     pub strong: i64,
     pub weak: i64,
     pub duration_ms: i64,
+}
+
+/// `CaptureInput`: see the IDL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureInput {
+    pub keyboard: bool,
+    pub mouse: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

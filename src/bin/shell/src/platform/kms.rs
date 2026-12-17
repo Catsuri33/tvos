@@ -30,6 +30,8 @@ enum Event {
     PadControl(std::sync::Arc<matte_input::PadControl>),
     Pads(Vec<matte_input::PadInfo>),
     PadStates(Vec<(u64, matte_input::PadState)>),
+    /// Keys and pointer motion an app captures (decision 0069).
+    Raw(Vec<matte_input::RawKey>, Vec<matte_input::Pointer>),
     Invoke(Box<dyn FnOnce() + Send>),
     Quit,
 }
@@ -374,6 +376,9 @@ impl Platform for Kms {
                     }
                     Event::PadStates(states) => {
                         with_shell(|s| s.update(services::Update::PadStates(states)));
+                    }
+                    Event::Raw(keys, pointer) => {
+                        with_shell(|s| s.update(services::Update::RawInput { keys, pointer }));
                     }
                     Event::Invoke(f) => f(),
                     Event::Quit => return Ok(()),
@@ -1058,11 +1063,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let states = Some(reader.take_pads())
                     .filter(|s| !s.is_empty())
                     .map(Event::PadStates);
+                let (keys, pointer) = reader.take_raw();
+                let raw = (!keys.is_empty() || !pointer.is_empty()).then(|| Event::Raw(keys, pointer));
                 for ev in devices
                     .map(Event::Devices)
                     .into_iter()
                     .chain(pads)
                     .chain(states)
+                    .chain(raw)
                     .chain(events.into_iter().map(Event::Input))
                 {
                     if input_tx.send(ev).is_err() {

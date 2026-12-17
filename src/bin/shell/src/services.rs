@@ -28,6 +28,17 @@ pub enum Update {
     Pads(Vec<matte_input::PadInfo>),
     /// Controllers' states changed (only while an app has them).
     PadStates(Vec<(u64, matte_input::PadState)>),
+    /// Keys and pointer motion an app captures (decision 0069).
+    RawInput {
+        keys: Vec<matte_input::RawKey>,
+        pointer: Vec<matte_input::Pointer>,
+    },
+    /// An app captures the keyboards, the mice (`org.matte.ui.v1.CaptureInput`).
+    CaptureInput {
+        generation: u64,
+        keyboard: bool,
+        mouse: bool,
+    },
     /// An app asks a controller to rumble (`org.matte.ui.v1.Rumble`).
     PadRumble {
         generation: u64,

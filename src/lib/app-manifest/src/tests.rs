@@ -253,6 +253,8 @@ fn permission_names_are_the_manifests() {
         Permission::InstallApps,
         Permission::Gpu,
         Permission::InputGamepad,
+        Permission::InputKeyboard,
+        Permission::InputMouse,
     ] {
         assert_eq!(serde_json::to_value(p).unwrap(), p.name());
     }

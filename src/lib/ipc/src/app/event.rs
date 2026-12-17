@@ -44,6 +44,19 @@ pub enum AppEvent {
         buttons: u32,
         axes: [i16; 6],
     },
+    /// A key of a keyboard the app captures (`input.keyboard`, decision
+    /// 0069): its evdev code, down or up.
+    Key { code: u16, pressed: bool },
+    /// What the mice and touchpads the app captures did (`input.mouse`):
+    /// relative motion, the `matte_input::pointer_buttons` held during it,
+    /// and the wheels in 120ths of a notch (up and right positive).
+    Pointer {
+        dx: i32,
+        dy: i32,
+        buttons: u32,
+        wheel: i32,
+        hwheel: i32,
+    },
     /// The viewer's preferences changed.
     Preferences(Preferences),
     /// Where playback started with `Play` is, while it plays.

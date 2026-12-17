@@ -983,6 +983,7 @@ impl Shell {
     /// preferences, the size to draw at. Called on every sync.
     pub(super) fn sync_apps(&mut self) {
         self.sync_pads();
+        self.sync_capture();
         let seen = self
             .apps
             .running

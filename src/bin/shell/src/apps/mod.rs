@@ -29,6 +29,10 @@ pub struct Entry {
     /// Its manifest has `input.gamepad`: the controllers are its while it
     /// is on screen (decision 0065).
     pub gamepads: bool,
+    /// Its manifest has `input.keyboard`, `input.mouse`: it may capture
+    /// the keyboards, the mice and touchpads (decision 0069).
+    pub keyboard: bool,
+    pub mouse: bool,
 }
 
 impl Entry {
@@ -100,6 +104,8 @@ impl Registry {
                             source,
                             sandboxed: false,
                             gamepads: false,
+                            keyboard: false,
+                            mouse: false,
                         }),
                     },
                     Err(e) => {
@@ -225,6 +231,8 @@ impl Registry {
                 source: AppSource::Sandboxed,
                 sandboxed: true,
                 gamepads: m.has(matte_app_manifest::Permission::InputGamepad),
+                keyboard: m.has(matte_app_manifest::Permission::InputKeyboard),
+                mouse: m.has(matte_app_manifest::Permission::InputMouse),
             });
         }
     }

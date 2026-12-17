@@ -286,6 +286,27 @@ impl Link {
                 ev.axes = Some(axes.iter().map(|&a| i64::from(a)).collect());
                 send_on(&mut s.ui, &ui_event(ev))
             }
+            AppEvent::Key { code, pressed } => {
+                let mut ev = ui::Event::new(ui::EventKind::Key);
+                ev.key = Some(i64::from(*code));
+                ev.pressed = Some(*pressed);
+                send_on(&mut s.ui, &ui_event(ev))
+            }
+            AppEvent::Pointer {
+                dx,
+                dy,
+                buttons,
+                wheel,
+                hwheel,
+            } => {
+                let mut ev = ui::Event::new(ui::EventKind::Pointer);
+                ev.dx = Some(i64::from(*dx));
+                ev.dy = Some(i64::from(*dy));
+                ev.buttons = Some(i64::from(*buttons));
+                ev.wheel = Some(i64::from(*wheel));
+                ev.hwheel = Some(i64::from(*hwheel));
+                send_on(&mut s.ui, &ui_event(ev))
+            }
             AppEvent::Visible { visible } => {
                 let mut ev = ui::Event::new(ui::EventKind::Visible);
                 ev.visible = Some(*visible);
@@ -1178,6 +1199,26 @@ fn serve_ui(s: UnixStream, link: &Arc<Link>, generation: u64, size: (u32, u32, f
                 }
             }
         }
+        // The shell honours it only for the app on screen, and each half
+        // only with its permission.
+        if req.method == ui::CAPTURE_INPUT {
+            match req.params::<ui::CaptureInput>() {
+                Ok(p) => {
+                    sink(Update::CaptureInput {
+                        generation,
+                        keyboard: p.keyboard,
+                        mouse: p.mouse,
+                    });
+                    if rpc::reply(&mut c, &matte_api::Empty {}, false, &[]).is_err() {
+                        return;
+                    }
+                }
+                Err(f) => {
+                    let _ = rpc::reply_error(&mut c, &f);
+                }
+            }
+            continue;
+        }
         // The shell drops it unless this run has the controllers.
         if req.method == ui::RUMBLE {
             match req.params::<ui::Rumble>() {
@@ -1486,6 +1527,11 @@ mod tests {
                     weak,
                     duration_ms,
                 } => format!("rumble {generation} {pad} {strong} {weak} {duration_ms}"),
+                Update::CaptureInput {
+                    generation,
+                    keyboard,
+                    mouse,
+                } => format!("capture {generation} {keyboard} {mouse}"),
                 _ => "other".into(),
             };
             let _ = tx.lock().unwrap().send(s);
@@ -1561,6 +1607,37 @@ mod tests {
         assert_eq!(rx.recv().unwrap(), "rumble 7 3 65535 1000 200");
         link.send(&AppEvent::PadRemoved { pad: 3 });
         assert_eq!(next(), matte_sdk::Event::PadRemoved(3));
+        // The keyboards and mice, captured: keys and pointer motion.
+        app.capture_input(true, false).unwrap();
+        assert_eq!(rx.recv().unwrap(), "capture 7 true false");
+        link.send(&AppEvent::Key {
+            code: 30,
+            pressed: true,
+        });
+        assert_eq!(
+            next(),
+            matte_sdk::Event::Key {
+                code: 30,
+                pressed: true
+            }
+        );
+        link.send(&AppEvent::Pointer {
+            dx: 4,
+            dy: -2,
+            buttons: matte_sdk::pointer::LEFT,
+            wheel: 120,
+            hwheel: 0,
+        });
+        assert_eq!(
+            next(),
+            matte_sdk::Event::Pointer {
+                dx: 4,
+                dy: -2,
+                buttons: matte_sdk::pointer::LEFT,
+                wheel: 120,
+                hwheel: 0
+            }
+        );
         app.request_quit().unwrap();
         assert_eq!(rx.recv().unwrap(), "Close");
         link.send(&AppEvent::Stop);
