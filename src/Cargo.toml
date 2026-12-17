@@ -50,6 +50,7 @@ members = [
     "bin/appd",
     "bin/storaged",
     "bin/updated",
+    "bin/bridge",
 ]
 
 [workspace.package]

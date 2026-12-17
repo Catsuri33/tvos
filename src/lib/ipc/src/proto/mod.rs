@@ -4,6 +4,7 @@
 //! type is `matte_ipc::<Type>` whichever service it belongs to.
 
 mod audio;
+mod bridge;
 mod bluetooth;
 mod cec;
 mod devd;
@@ -13,6 +14,7 @@ mod net;
 mod player;
 
 pub use audio::*;
+pub use bridge::*;
 pub use bluetooth::*;
 pub use cec::*;
 pub use devd::*;

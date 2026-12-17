@@ -564,6 +564,12 @@ pub struct Settings {
     /// updates on its own (decision 0054). On by default; off, only
     /// Settings > Updates' Check now and Restart to update do.
     pub automatic_updates: bool,
+    /// The debug bridge (decision 0065): matte-bridged listens on
+    /// `debug_bridge_port` and gives a root shell to the computers the
+    /// viewer allows on screen. Off by default: nothing listens.
+    pub debug_bridge: bool,
+    /// Its TCP port, [`DEFAULT_DEBUG_BRIDGE_PORT`] unless set in the file.
+    pub debug_bridge_port: u16,
     /// The first setup's steps the viewer went through (decision 0045):
     /// below [`SETUP_VERSION`], the shell shows setup before Home. A box
     /// with no settings file has none; a file written before this key
@@ -622,11 +628,16 @@ impl Default for Settings {
             home_order: Vec::new(),
             home_hidden: Vec::new(),
             automatic_updates: true,
+            debug_bridge: false,
+            debug_bridge_port: DEFAULT_DEBUG_BRIDGE_PORT,
             setup_version: 0,
             unknown: toml::Table::new(),
         }
     }
 }
+
+/// The debug bridge's port when settings.toml names none (decision 0065).
+pub const DEFAULT_DEBUG_BRIDGE_PORT: u16 = 6574;
 
 /// The first setup's version: raised when a step is added that boxes
 /// already set up should go through too (decision 0045).

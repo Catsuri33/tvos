@@ -3067,6 +3067,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "matte-bridge"
+version = "0.0.0-dev"
+dependencies = [
+ "libc",
+ "log",
+ "matte-ipc",
+ "matte-settings",
+ "matte-watch",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "matte-btd"
 version = "0.0.0-dev"
 dependencies = [
