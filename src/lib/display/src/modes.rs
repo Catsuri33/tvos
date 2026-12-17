@@ -231,13 +231,20 @@ pub fn playback_size(
         .unwrap_or(here)
 }
 
+/// With multiples preferred, the rate the picture is kept at or above when
+/// the TV offers a multiple that high: menus over a video (the player's
+/// controls, subtitles moving) stay smooth, as they aren't at 24 Hz.
+pub const SMOOTH_HZ: f64 = 50.0;
+
 /// Decide the output for a video from the setting, the policy, what the TV
 /// offers and its usable VRR range (TV declares one AND the driver reports
 /// vrr_capable), given as (min, max) Hz. A video larger than the current
 /// mode may also change the resolution ([`playback_size`]).
+#[allow(clippy::too_many_arguments)]
 pub fn choose_playback_output(
     policy: &DisplayPolicy,
     setting: FrameRateMatching,
+    prefer_multiples: bool,
     offered: &[Mode],
     current: Mode,
     vrr: Option<(f64, f64)>,
@@ -254,7 +261,8 @@ pub fn choose_playback_output(
         // A larger resolution: at the rate refresh matching picks there,
         // else at the current rate, else its highest up to the current.
         let at = Mode::new(size.0, size.1, current.refresh);
-        let matched = choose_playback_mode(policy, setting, offered, at, content_rate);
+        let matched =
+            choose_playback_mode(policy, setting, prefer_multiples, offered, at, content_rate);
         let same_rate = || {
             offered
                 .iter()
@@ -275,8 +283,15 @@ pub fn choose_playback_output(
         }
     }
     if setting != FrameRateMatching::SeamlessOnly {
-        return choose_playback_mode(policy, setting, offered, current, content_rate)
-            .map_or(PlaybackOutput::Stay, PlaybackOutput::Mode);
+        return choose_playback_mode(
+            policy,
+            setting,
+            prefer_multiples,
+            offered,
+            current,
+            content_rate,
+        )
+        .map_or(PlaybackOutput::Stay, PlaybackOutput::Mode);
     }
     let Some((min, max)) = vrr.filter(|_| policy.refresh_matching.vrr) else {
         return PlaybackOutput::Stay;
@@ -291,10 +306,19 @@ pub fn choose_playback_output(
         return PlaybackOutput::Stay;
     }
     // Lowest multiple inside the VRR range: 24 fps on a 48-120 Hz TV is
-    // shown at 48 Hz, each frame twice (low framerate compensation).
-    (1..=6)
+    // shown at 48 Hz, each frame twice (low framerate compensation). With
+    // multiples preferred, the lowest from SMOOTH_HZ up if there is one.
+    let in_range: Vec<(u32, f64)> = (1..=6)
         .map(|k| (k, content_rate * k as f64))
-        .find(|&(_, hz)| hz >= min - tol && hz <= max + tol)
+        .filter(|&(_, hz)| hz >= min - tol && hz <= max + tol)
+        .collect();
+    let smooth = in_range
+        .iter()
+        .find(|&&(_, hz)| hz >= SMOOTH_HZ - tol)
+        .filter(|_| prefer_multiples && policy.refresh_matching.allow_multiples);
+    smooth
+        .or(in_range.first())
+        .copied()
         .map_or(PlaybackOutput::Stay, |(k, hz)| PlaybackOutput::Vrr {
             refresh: hz,
             repeat: k,
@@ -305,9 +329,12 @@ pub fn choose_playback_output(
 ///
 /// Keeps the current resolution and looks for a refresh that equals the
 /// content rate (exact match first, then integer multiples if allowed).
+/// `prefer_multiples`: the lowest multiple from [`SMOOTH_HZ`] up first (24
+/// fps at 72 or 120 Hz rather than 24), else the highest one offered.
 pub fn choose_playback_mode(
     policy: &DisplayPolicy,
     setting: FrameRateMatching,
+    prefer_multiples: bool,
     offered: &[Mode],
     current: Mode,
     content_rate: f64,
@@ -328,22 +355,30 @@ pub fn choose_playback_mode(
         .filter(|m| m.width == current.width && m.height == current.height && allowed(m))
         .collect();
 
-    let exact = candidates
-        .iter()
-        .find(|m| (m.refresh - content_rate).abs() <= tol);
-    let best = exact.or_else(|| {
-        if !policy.refresh_matching.allow_multiples {
-            return None;
-        }
+    // The offered rate k times the content's.
+    let multiple = |k: u32| {
+        let target = content_rate * k as f64;
+        candidates
+            .iter()
+            .find(|m| (m.refresh - target).abs() <= tol * k as f64)
+            .copied()
+    };
+    let best = if !policy.refresh_matching.allow_multiples || content_rate <= 0.0 {
+        multiple(1)
+    } else if prefer_multiples {
+        // Every multiple up to 240 Hz, lowest first.
+        let all: Vec<&Mode> = (1..=(240.0 / content_rate) as u32)
+            .filter_map(multiple)
+            .collect();
+        all.iter()
+            .find(|m| m.refresh >= SMOOTH_HZ - tol)
+            .or(all.last())
+            .copied()
+    } else {
         // Lowest multiple first: 50 Hz for 25 fps beats 100 Hz.
-        (2..=4).find_map(|k| {
-            let target = content_rate * k as f64;
-            candidates
-                .iter()
-                .find(|m| (m.refresh - target).abs() <= tol * k as f64)
-        })
-    })?;
-    let best = **best;
+        multiple(1).or_else(|| (2..=4).find_map(multiple))
+    }?;
+    let best = *best;
     // Already there: don't touch the display.
     if best.same_rate(current.refresh) {
         return None;
@@ -474,6 +509,7 @@ mod tests {
                 choose_playback_output(
                     &p,
                     FrameRateMatching::Always,
+                    false,
                     &tv(),
                     ui,
                     None,
@@ -486,7 +522,7 @@ mod tests {
         // Matching Off or Seamless only: the TV never blanks, no switch.
         for setting in [FrameRateMatching::Off, FrameRateMatching::SeamlessOnly] {
             assert_eq!(
-                choose_playback_output(&p, setting, &tv(), ui, None, 24.0, (3840, 2160)),
+                choose_playback_output(&p, setting, false, &tv(), ui, None, 24.0, (3840, 2160)),
                 PlaybackOutput::Stay
             );
         }
@@ -497,6 +533,7 @@ mod tests {
             choose_playback_output(
                 &p,
                 FrameRateMatching::Always,
+                false,
                 &old,
                 ui,
                 None,
@@ -519,6 +556,7 @@ mod tests {
         let m = choose_playback_mode(
             &policy(),
             FrameRateMatching::Always,
+            false,
             &tv(),
             cur,
             24000.0 / 1001.0,
@@ -536,7 +574,7 @@ mod tests {
             (24.0, 24.0),
         ] {
             assert_eq!(
-                choose_playback_mode(&policy(), FrameRateMatching::Always, &tv(), cur, fps),
+                choose_playback_mode(&policy(), FrameRateMatching::Always, false, &tv(), cur, fps),
                 Some(Mode::new(1920, 1080, hz)),
                 "{fps} fps"
             );
@@ -548,7 +586,14 @@ mod tests {
         let offered = vec![Mode::new(1920, 1080, 50.0), Mode::new(1920, 1080, 60.0)];
         let cur = Mode::new(1920, 1080, 60.0);
         assert_eq!(
-            choose_playback_mode(&policy(), FrameRateMatching::Always, &offered, cur, 25.0),
+            choose_playback_mode(
+                &policy(),
+                FrameRateMatching::Always,
+                false,
+                &offered,
+                cur,
+                25.0
+            ),
             Some(Mode::new(1920, 1080, 50.0))
         );
     }
@@ -560,6 +605,7 @@ mod tests {
             choose_playback_mode(
                 &policy(),
                 FrameRateMatching::Always,
+                false,
                 &tv(),
                 cur,
                 60000.0 / 1001.0
@@ -567,7 +613,7 @@ mod tests {
             None
         );
         assert_eq!(
-            choose_playback_mode(&policy(), FrameRateMatching::Off, &tv(), cur, 24.0),
+            choose_playback_mode(&policy(), FrameRateMatching::Off, false, &tv(), cur, 24.0),
             None
         );
     }
@@ -616,6 +662,7 @@ mod tests {
             choose_playback_output(
                 &policy(),
                 FrameRateMatching::SeamlessOnly,
+                false,
                 &tv(),
                 cur,
                 Some((48.0, 120.0)),
@@ -631,6 +678,7 @@ mod tests {
         match choose_playback_output(
             &policy(),
             FrameRateMatching::SeamlessOnly,
+            false,
             &tv(),
             cur,
             Some((48.0, 120.0)),
@@ -648,6 +696,7 @@ mod tests {
             choose_playback_output(
                 &policy(),
                 FrameRateMatching::SeamlessOnly,
+                false,
                 &tv(),
                 cur,
                 Some((24.0, 60.0)),
@@ -661,6 +710,7 @@ mod tests {
             choose_playback_output(
                 &policy(),
                 FrameRateMatching::SeamlessOnly,
+                false,
                 &tv(),
                 cur,
                 None,
@@ -674,6 +724,7 @@ mod tests {
             choose_playback_output(
                 &policy(),
                 FrameRateMatching::SeamlessOnly,
+                false,
                 &tv(),
                 cur,
                 Some((48.0, 120.0)),
@@ -692,6 +743,7 @@ mod tests {
             choose_playback_output(
                 &policy(),
                 FrameRateMatching::Always,
+                false,
                 &tv(),
                 cur,
                 vrr,
@@ -704,6 +756,7 @@ mod tests {
             choose_playback_output(
                 &policy(),
                 FrameRateMatching::Off,
+                false,
                 &tv(),
                 cur,
                 vrr,
@@ -711,6 +764,59 @@ mod tests {
                 (1920, 1080)
             ),
             PlaybackOutput::Stay
+        );
+    }
+
+    #[test]
+    fn multiples_are_preferred_from_smooth_rates_up() {
+        let mut offered = tv();
+        for r in [47.952, 48.0, 71.928, 72.0, 100.0, 119.88, 120.0] {
+            offered.push(Mode::new(1920, 1080, r));
+        }
+        let cur = Mode::new(1920, 1080, 60.0);
+        let pick = |prefer, offered: &[Mode], fps| {
+            choose_playback_mode(
+                &policy(),
+                FrameRateMatching::Always,
+                prefer,
+                offered,
+                cur,
+                fps,
+            )
+            .map(|m| m.refresh)
+        };
+        // Without the preference: the exact rate.
+        assert_eq!(pick(false, &offered, 24.0), Some(24.0));
+        // With it: the lowest multiple from 50 Hz up.
+        assert_eq!(pick(true, &offered, 24.0), Some(72.0));
+        assert_eq!(pick(true, &offered, 24000.0 / 1001.0), Some(71.928));
+        assert_eq!(pick(true, &offered, 25.0), Some(50.0));
+        assert_eq!(pick(true, &offered, 30.0), None, "60 Hz already");
+        // No 72: 120.
+        let no72: Vec<Mode> = offered
+            .iter()
+            .copied()
+            .filter(|m| m.refresh != 72.0)
+            .collect();
+        assert_eq!(pick(true, &no72, 24.0), Some(120.0));
+        // None that smooth: the highest multiple there is.
+        assert_eq!(pick(true, &tv(), 24.0), Some(24.0));
+        // Seamless: the lowest multiple in the VRR range from 50 Hz up.
+        assert_eq!(
+            choose_playback_output(
+                &policy(),
+                FrameRateMatching::SeamlessOnly,
+                true,
+                &tv(),
+                cur,
+                Some((48.0, 120.0)),
+                24.0,
+                (1920, 1080)
+            ),
+            PlaybackOutput::Vrr {
+                refresh: 72.0,
+                repeat: 3
+            }
         );
     }
 

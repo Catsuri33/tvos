@@ -21,6 +21,7 @@ const LINGER_SECS: u32 = 8;
 #[derive(Debug, Clone, Copy)]
 pub struct Settings {
     pub match_frame_rate: FrameRateMatching,
+    pub prefer_refresh_multiples: bool,
     pub hdr: HdrMode,
     pub tone_mapping: ToneMapping,
 }
@@ -29,6 +30,7 @@ impl From<&matte_settings::Settings> for Settings {
     fn from(s: &matte_settings::Settings) -> Self {
         Self {
             match_frame_rate: s.match_frame_rate,
+            prefer_refresh_multiples: s.prefer_refresh_multiples,
             hdr: s.hdr,
             tone_mapping: s.tone_mapping,
         }
@@ -88,6 +90,7 @@ fn rate(
     match choose_playback_output(
         policy,
         s.match_frame_rate,
+        s.prefer_refresh_multiples,
         &offered,
         current,
         caps.vrr,
@@ -194,6 +197,7 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             match_frame_rate: FrameRateMatching::Always,
+            prefer_refresh_multiples: false,
             hdr: HdrMode::Auto,
             tone_mapping: ToneMapping::Natural,
         }
@@ -237,6 +241,7 @@ mod tests {
     fn off_or_matching_stays_and_says_so() {
         let off = Settings {
             match_frame_rate: FrameRateMatching::Off,
+            prefer_refresh_multiples: false,
             ..settings()
         };
         let p = plan(
@@ -264,6 +269,7 @@ mod tests {
         c.vrr = Some((48.0, 120.0));
         let s = Settings {
             match_frame_rate: FrameRateMatching::SeamlessOnly,
+            prefer_refresh_multiples: false,
             ..settings()
         };
         let p = plan(

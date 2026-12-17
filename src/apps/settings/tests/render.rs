@@ -191,6 +191,28 @@ fn the_box_is_named_from_system() {
 }
 
 #[test]
+fn refresh_rate_multiples_need_frame_rate_matching() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
+    // Display: after Resolution, Refresh rate, HDR, Tone mapping and Match
+    // content frame rate.
+    let row = "open:settings:display down down down down down";
+    render("multiples", &format!("{row} ok"));
+    let saved = std::fs::read_to_string(dir.join("data-multiples/settings.toml")).unwrap();
+    assert!(saved.contains("prefer_refresh_multiples = true"), "{saved}");
+    // Matching Off (Always, Seamless only, Off): OK on it does nothing.
+    render(
+        "multiples-off",
+        &format!("{row} up ok down down ok down ok"),
+    );
+    let saved = std::fs::read_to_string(dir.join("data-multiples-off/settings.toml")).unwrap();
+    assert!(saved.contains("match_frame_rate = \"off\""), "{saved}");
+    assert!(
+        saved.contains("prefer_refresh_multiples = false"),
+        "{saved}"
+    );
+}
+
+#[test]
 fn batteries_are_listed_without_bluetooth() {
     // Remotes & devices without btd: the batteries still show.
     let with = render("batteries", "battery-demo left down down right");

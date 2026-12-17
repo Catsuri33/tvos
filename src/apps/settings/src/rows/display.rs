@@ -63,6 +63,23 @@ impl Settings {
             FrameRateMatching::Off => format!("Video plays at {at}, the refresh rate above."),
         }
         .into();
+        let r = rows.push(
+            RowId::PreferRefreshMultiples,
+            "Prefer refresh rate multiples",
+            "",
+        );
+        r.kind = kind::SWITCH;
+        r.disabled = matching == FrameRateMatching::Off;
+        // Greyed out, it does nothing: shown off, whatever is saved.
+        r.on = s.prefer_refresh_multiples && !r.disabled;
+        r.description = if r.disabled {
+            "Needs Match content frame rate."
+        } else if r.on {
+            "24 fps plays at 72 or 120 Hz if the TV offers it: menus stay smooth."
+        } else {
+            "Video plays at its own rate, even 24 Hz, where menus stutter."
+        }
+        .into();
 
         // Decision 0063: the CPU decodes what the hardware can't, or not.
         let (no_software, viewer_sets) = self.no_software();

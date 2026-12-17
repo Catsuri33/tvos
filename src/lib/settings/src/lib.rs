@@ -431,6 +431,10 @@ impl SoftwareDecoding {
 #[serde(default)]
 pub struct Settings {
     pub match_frame_rate: FrameRateMatching,
+    /// Matching a video's frame rate, prefer a multiple of it from 50 Hz up
+    /// (24 fps at 72 or 120 Hz) to the rate itself, so what is drawn over
+    /// the video stays smooth (decision 0004). Off: the exact rate.
+    pub prefer_refresh_multiples: bool,
     pub hdr: HdrMode,
     /// How HDR video is shown while the TV isn't in HDR.
     pub tone_mapping: ToneMapping,
@@ -577,6 +581,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             match_frame_rate: FrameRateMatching::Always,
+            prefer_refresh_multiples: false,
             hdr: HdrMode::Auto,
             tone_mapping: ToneMapping::Natural,
             screen_saver_minutes: 10,

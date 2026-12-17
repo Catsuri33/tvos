@@ -41,6 +41,8 @@ pub(super) enum RowId {
     /// The Bluetooth switch.
     BtEnabled,
     TakeOverInput,
+    /// Display: refresh rate multiples over the video's own (decision 0004).
+    PreferRefreshMultiples,
     FollowTvStandby,
     /// Whether the box updates on its own (decision 0054).
     AutomaticUpdates,
@@ -571,6 +573,15 @@ impl Settings {
             RowId::BtEnabled => self
                 .store
                 .update(move |s| s.bluetooth_enabled = !s.bluetooth_enabled),
+            RowId::PreferRefreshMultiples
+                if self.effective_frame_rate_matching() == FrameRateMatching::Off =>
+            {
+                self.flash("Turn on Match content frame rate first", 2);
+                Ok(())
+            }
+            RowId::PreferRefreshMultiples => self
+                .store
+                .update(move |s| s.prefer_refresh_multiples = !s.prefer_refresh_multiples),
             RowId::TakeOverInput => self
                 .store
                 .update(move |s| s.cec_take_over_input = !s.cec_take_over_input),

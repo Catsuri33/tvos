@@ -5,7 +5,8 @@
   (removed: the box adapts to whatever plays). Old settings files that say
   `film-only` read as Always.
 * Exact match first: 23.976 content gets 23.976 Hz, never 24.
-* Integer multiples are accepted if no exact match (50 Hz for 25 fps).
+* Integer multiples are accepted if no exact match (50 Hz for 25 fps),
+  or before it with "Prefer refresh rate multiples" (below).
 * Resolution changes for playback only upward (issue #95,
   `[resolution_matching]` in display-modes.toml): a video larger than the
   UI's mode (a 2160p film with the UI at 1080p, chosen in Settings or
@@ -83,3 +84,22 @@ on, frames still go out at the display's refresh cadence; flipping at the
 content's own cadence needs the video plane. virtio-gpu has no VRR, so in
 QEMU the "GPU can't" path is what runs; amdgpu reports `vrr_capable` on
 VRR TVs.
+
+## Prefer refresh rate multiples (added later)
+
+At 24 Hz what is drawn over a video (the player's controls, Quick
+settings, a toast) moves 24 times a second and stutters. Settings >
+Display > **Prefer refresh rate multiples** (`prefer_refresh_multiples`,
+off by default: the exact rate stays the purist's default) picks the
+lowest multiple of the video's rate from 50 Hz up (`SMOOTH_HZ`): 24 fps
+at 72 Hz, else 120; 25 fps at 50; 30 fps at 60. Each frame is shown the
+same number of times, so the video doesn't judder either. Without a
+multiple that high, the highest multiple offered (24 fps at 48 Hz, else
+24). Multiples go up to 240 Hz, and only to rates `[[playback]]` lists
+(72, 100 and 120 Hz were added) and only with `allow_multiples`. With
+Seamless only, the VRR rate is chosen the same way inside the TV's range.
+
+The switch is greyed out (outlined, as an unavailable option) while Match
+content frame rate is Off, or does nothing on this TV: OK on it says to
+turn matching on first. Greyed out, it shows off whatever is saved; the
+saved value is kept and shows again once matching is back.

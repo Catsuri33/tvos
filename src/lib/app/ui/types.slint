@@ -17,6 +17,8 @@ export struct SettingRow {
     // Something about this row is under way ("Connecting…"): an
     // ActivityIndicator before its value.
     busy: bool,
+    // Greyed out: it does nothing now (its description says why).
+    disabled: bool,
 }
 
 export struct ChoiceRow {

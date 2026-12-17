@@ -351,6 +351,9 @@ export component ListRow {
     // Under way: an ActivityIndicator before the value, the switch or the
     // chevron.
     in property <bool> busy;
+    // Greyed out and outlined, as an unavailable option is: it does nothing
+    // now. Focus still lands on it, to read why.
+    in property <bool> disabled;
     property <bool> card: root.kind == 4;
     property <color> tone-color: root.tone == 1 ? Theme.success : root.tone == 2 ? Theme.warning : root.tone == 3 ? Theme.danger : Theme.text-2;
     property <length> grow: root.focused ? root.width * 0.0075 : 0px;
@@ -364,8 +367,8 @@ export component ListRow {
         width: root.width + 2 * root.grow;
         height: root.height + 2 * root.grow;
         border-radius: Theme.radius-tile;
-        background: root.focused ? Theme.focus : root.card ? Theme.surface-1 : Theme.surface-2;
-        border-width: root.card && !root.focused ? 2px : 0px;
+        background: root.focused ? Theme.focus : root.disabled ? transparent : root.card ? Theme.surface-1 : Theme.surface-2;
+        border-width: (root.card || root.disabled) && !root.focused ? 2px : 0px;
         border-color: Theme.line;
         drop-shadow-offset-y: root.focused ? Theme.shadow-1-y : 0px;
         drop-shadow-blur: root.focused ? Theme.shadow-1-blur : 0px;
@@ -409,14 +412,14 @@ export component ListRow {
             Text {
                 text: root.label;
                 overflow: elide;
-                color: root.focused ? Theme.ground : root.tone == 3 && root.kind != 4 ? Theme.danger : Theme.text;
+                color: root.focused ? Theme.ground : root.disabled ? Theme.disabled : root.tone == 3 && root.kind != 4 ? Theme.danger : Theme.text;
                 font-family: Theme.ui-font;
                 font-size: root.card ? 26px : 24px;
                 font-weight: root.focused || root.card ? 600 : 500;
             }
             if root.card || root.description != "": Text {
                 text: root.card ? root.value : root.description;
-                color: root.focused ? Theme.on-focus-2 : root.tone-color;
+                color: root.focused ? Theme.on-focus-2 : root.disabled ? Theme.text-3 : root.tone-color;
                 font-family: Theme.ui-font;
                 font-size: 20px;
                 font-weight: root.card ? 500 : 400;
@@ -447,6 +450,7 @@ export component ListRow {
             y: (parent.height - self.height) / 2;
             on: root.on;
             on-white: root.focused;
+            opacity: root.disabled ? 0.4 : 1;
         }
         // Cards (a link's status) show something; nothing opens.
         if root.kind == 0 || root.kind == 3: Icon {
