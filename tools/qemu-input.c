@@ -3,7 +3,10 @@
  * drivers read as real ones (a DualSense, a cheap USB pad), through uhid.
  * Run inside the QEMU guest with access to /dev/uinput and /dev/uhid:
  *   qemu-input remote | gamepad | battery [level]
- *   qemu-input dualsense | usbpad [seconds]   (stays forever without) */
+ *   qemu-input dualsense | usbpad [seconds]   (stays forever without)
+ * and, through uinput, a mouse and a touchpad that move, click and scroll
+ * (decision 0069):
+ *   qemu-input mouse | touchpad */
 #include <fcntl.h>
 #include <linux/uhid.h>
 #include <linux/uinput.h>
@@ -275,8 +278,111 @@ static int fake_pad(int dualsense, int seconds)
     return 0; /* closing uhid unplugs it */
 }
 
+/* Events, then one SYN_REPORT: a packet. */
+static int packet(int fd, const struct input_event *events, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (write(fd, &events[i], sizeof(events[i])) != sizeof(events[i]))
+            return 0;
+    const struct input_event syn = { .type = EV_SYN, .code = SYN_REPORT };
+    return write(fd, &syn, sizeof(syn)) == sizeof(syn);
+}
+
+#define EV(t, c, v) { .type = (t), .code = (c), .value = (v) }
+
+/* A USB mouse: 100 right and 20 up, a left click, a wheel notch up. */
+static int mouse(int fd)
+{
+    for (int i = 0; i < 10; i++) {
+        const struct input_event move[] = { EV(EV_REL, REL_X, 10), EV(EV_REL, REL_Y, -2) };
+        if (!packet(fd, move, 2))
+            return 0;
+        usleep(10000);
+    }
+    const struct input_event down[] = { EV(EV_KEY, BTN_LEFT, 1) };
+    const struct input_event up[] = { EV(EV_KEY, BTN_LEFT, 0) };
+    const struct input_event wheel[] = { EV(EV_REL, REL_WHEEL, 1) };
+    return packet(fd, down, 1) && usleep(60000) == 0 && packet(fd, up, 1)
+        && usleep(60000) == 0 && packet(fd, wheel, 1);
+}
+
+/* A touchpad, 10 units a millimetre: one finger 20 mm right, a tap, then
+ * two fingers 8 mm down (a scroll). */
+static int touchpad(int fd)
+{
+    const struct input_event land[] = {
+        EV(EV_KEY, BTN_TOUCH, 1), EV(EV_KEY, BTN_TOOL_FINGER, 1),
+        EV(EV_ABS, ABS_X, 100), EV(EV_ABS, ABS_Y, 100),
+    };
+    const struct input_event lift[] = { EV(EV_KEY, BTN_TOUCH, 0), EV(EV_KEY, BTN_TOOL_FINGER, 0) };
+    if (!packet(fd, land, 4))
+        return 0;
+    for (int x = 120; x <= 300; x += 20) {
+        const struct input_event move[] = { EV(EV_ABS, ABS_X, x) };
+        if (!packet(fd, move, 1))
+            return 0;
+        usleep(15000);
+    }
+    if (!packet(fd, lift, 2))
+        return 0;
+    usleep(300000);
+    if (!packet(fd, land, 4) || usleep(50000) || !packet(fd, lift, 2))
+        return 0;
+    usleep(300000);
+    const struct input_event two[] = {
+        EV(EV_KEY, BTN_TOUCH, 1), EV(EV_KEY, BTN_TOOL_DOUBLETAP, 1),
+        EV(EV_ABS, ABS_X, 500), EV(EV_ABS, ABS_Y, 100),
+    };
+    if (!packet(fd, two, 4))
+        return 0;
+    for (int y = 120; y <= 180; y += 20) {
+        const struct input_event move[] = { EV(EV_ABS, ABS_Y, y) };
+        if (!packet(fd, move, 1))
+            return 0;
+        usleep(15000);
+    }
+    const struct input_event off[] = { EV(EV_KEY, BTN_TOUCH, 0), EV(EV_KEY, BTN_TOOL_DOUBLETAP, 0) };
+    return packet(fd, off, 2);
+}
+
+static int pointer(int is_mouse)
+{
+    const int fd = open("/dev/uinput", O_WRONLY);
+    if (fd < 0)
+        return fail("/dev/uinput");
+    struct uinput_setup setup = { .id = { .bustype = BUS_USB, .vendor = 0x1d6b, .product = is_mouse ? 0x0101 : 0x0102 } };
+    strcpy(setup.name, is_mouse ? "Smoke USB mouse" : "Smoke touchpad");
+    int ok = ioctl(fd, UI_SET_EVBIT, EV_KEY) >= 0 && ioctl(fd, UI_SET_KEYBIT, BTN_LEFT) >= 0;
+    if (is_mouse) {
+        ok = ok && ioctl(fd, UI_SET_KEYBIT, BTN_RIGHT) >= 0 && ioctl(fd, UI_SET_EVBIT, EV_REL) >= 0
+            && ioctl(fd, UI_SET_RELBIT, REL_X) >= 0 && ioctl(fd, UI_SET_RELBIT, REL_Y) >= 0
+            && ioctl(fd, UI_SET_RELBIT, REL_WHEEL) >= 0;
+    } else {
+        struct uinput_abs_setup x = { .code = ABS_X, .absinfo = { .maximum = 1000, .resolution = 10 } };
+        struct uinput_abs_setup y = { .code = ABS_Y, .absinfo = { .maximum = 700, .resolution = 10 } };
+        ok = ok && ioctl(fd, UI_SET_KEYBIT, BTN_TOUCH) >= 0 && ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_FINGER) >= 0
+            && ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_DOUBLETAP) >= 0 && ioctl(fd, UI_SET_EVBIT, EV_ABS) >= 0
+            && ioctl(fd, UI_ABS_SETUP, &x) >= 0 && ioctl(fd, UI_ABS_SETUP, &y) >= 0
+            && ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_POINTER) >= 0
+            && ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_BUTTONPAD) >= 0;
+    }
+    if (!ok)
+        return fail("set pointer capabilities");
+    if (ioctl(fd, UI_DEV_SETUP, &setup) < 0 || ioctl(fd, UI_DEV_CREATE) < 0)
+        return fail("create evdev node");
+    sleep(1); /* let the shell open the newly registered node */
+    if (!(is_mouse ? mouse(fd) : touchpad(fd)))
+        return fail("send pointer events");
+    printf("fake %s sent its motion\n", is_mouse ? "mouse" : "touchpad");
+    fflush(stdout);
+    usleep(500000);
+    return ioctl(fd, UI_DEV_DESTROY) < 0 ? fail("remove evdev node") : 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && (!strcmp(argv[1], "mouse") || !strcmp(argv[1], "touchpad")))
+        return pointer(!strcmp(argv[1], "mouse"));
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "battery"))
         return battery(argc == 3 ? atoi(argv[2]) : -1);
     if ((argc == 2 || argc == 3) && (!strcmp(argv[1], "dualsense") || !strcmp(argv[1], "usbpad")))

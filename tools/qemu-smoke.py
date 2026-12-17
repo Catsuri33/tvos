@@ -16,7 +16,8 @@ Checks, in order:
      Advanced > Time server)
      and Diagnostics, Quick settings,
   5. any USB keyboard and mouse hot-plugged over QMP is accepted (no
-     allowlist): the keyboard drives the shell, the mouse is ignored,
+     allowlist): the keyboard drives the shell, the mouse is read for the
+     app that captures it (decision 0069),
   6. audio: the analog output, a USB audio device with its own setting
      (Stereo) and a name typed for it, Quick settings' audio output list,
      back to analog when
@@ -588,8 +589,8 @@ try:
     q.shot("09-quick-settings")
 
     # Any USB keyboard or mouse: accepted without a list. The keyboard
-    # becomes an input device of the shell; the mouse is connected but the
-    # shell has no use for it.
+    # becomes an input device of the shell; the mouse is read too, for an
+    # app that captures it (decision 0069): the shell itself has no pointer.
     q.key("esc")
     r = q.cmd("device_add", driver="usb-kbd", id="kbd0")
     check("error" not in r, "USB keyboard attached")
@@ -597,6 +598,7 @@ try:
     check(wait_for("connected 0627:0001 (QEMU USB Keyboard", 10), "devd accepted the USB keyboard")
     check(wait_for("USB Keyboard, Keyboard)", 10), "the shell reads the USB keyboard")
     check(wait_for("connected 0627:0001 (QEMU USB Mouse", 10), "devd accepted the USB mouse")
+    check(wait_for("USB Mouse, Mouse)", 10), "the shell reads the USB mouse as a mouse")
     time.sleep(0.5)
     q.shot("09b-toast-keyboard-connected")
     q.cmd("device_del", id="kbd0")

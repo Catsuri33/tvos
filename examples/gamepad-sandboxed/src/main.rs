@@ -12,12 +12,18 @@
 //!
 //! The controllers send no actions meanwhile: the remote still does (Back
 //! leaves), and Guide held a second goes Home.
+//!
+//! The keyboards, mice and touchpads (permissions `input.keyboard`,
+//! `input.mouse`, decision 0069): play/pause (Space on a keyboard) captures
+//! them with `App::capture_input`; then every key comes as `Event::Key`
+//! and the pointer as `Event::Pointer`, drawn below, until Esc lets them go
+//! (the app's choice) or Ctrl+Alt+Esc goes Home (the system's way out).
 
 mod platform;
 
 slint::include_modules!();
 
-use matte_sdk::{axes, buttons, Event};
+use matte_sdk::{axes, buttons, pointer, Event};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::rc::Rc;
 
@@ -66,6 +72,15 @@ fn motor(v: i16) -> u16 {
     (step * 65535 / (STEPS - 1)) as u16
 }
 
+/// Capture the keyboards and mice, or let them go.
+fn capture(app: &matte_sdk::App, ui: &PadsWindow, on: bool) {
+    eprintln!("keys: capture {on}");
+    if let Err(e) = app.capture_input(on, on) {
+        eprintln!("keys: capture: {e}");
+    }
+    ui.set_capturing(on);
+}
+
 fn main() {
     let app = Box::leak(Box::new(
         matte_sdk::App::connect().expect("started by Matte in its sandbox"),
@@ -76,9 +91,13 @@ fn main() {
     let views = Rc::new(VecModel::<PadView>::default());
     ui.set_pads(ModelRc::from(views.clone()));
     let mut pads: Vec<Pad> = Vec::new();
+    // The pointer, moved from the middle of the screen.
+    let mut at = (960i32, 640i32);
 
+    let weak = ui.as_weak();
     platform::on_event(move |event| {
         let app = platform::app();
+        let Some(ui) = weak.upgrade() else { return };
         match event {
             Event::PadAdded { pad, name, player, rumble } => {
                 eprintln!("gamepad: pad {pad} added: {name} (player {player}{})",
@@ -131,7 +150,28 @@ fn main() {
                     }
                 }
             }
+            Event::Key { code, pressed } => {
+                eprintln!("keys: {code} {}", if pressed { "down" } else { "up" });
+                ui.set_last_key(format!("Key {code} {}", if pressed { "down" } else { "up" }).into());
+                // KEY_ESC: this app lets them go.
+                if code == 1 && pressed {
+                    capture(app, &ui, false);
+                }
+            }
+            Event::Pointer { dx, dy, buttons: b, wheel, hwheel } => {
+                eprintln!("pointer: {dx} {dy} buttons {b} wheel {wheel} {hwheel}");
+                at = ((at.0 + dx).clamp(0, 1919), (at.1 + dy).clamp(0, 1079));
+                ui.set_pointer_x(at.0 as f32);
+                ui.set_pointer_y(at.1 as f32);
+                let names = [(pointer::LEFT, "left"), (pointer::RIGHT, "right"), (pointer::MIDDLE, "middle"), (pointer::SIDE, "back"), (pointer::EXTRA, "forward")];
+                let held: Vec<&str> = names.iter().filter(|(bit, _)| b & bit != 0).map(|(_, n)| *n).collect();
+                ui.set_pointer_buttons(held.join(" + ").into());
+                if wheel != 0 || hwheel != 0 {
+                    ui.set_last_key(format!("Wheel {wheel} · {hwheel}").into());
+                }
+            }
             Event::Action(a) => match a.as_str() {
+                "play-pause" => capture(app, &ui, true),
                 "ok" => {
                     for p in &pads {
                         eprintln!("gamepad: pad {} rumbles for 500 ms", p.id);
