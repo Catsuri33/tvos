@@ -1,6 +1,7 @@
 use crate::pad::{Capabilities, Layout, PadInputs, PadState};
+use crate::pointer::{self, Frames, Mouse, Touchpad};
 use crate::sdl::GamepadDb;
-use crate::{Bus, DeviceKind, InputDevice, InputEvent, KeyboardKey, Repeater};
+use crate::{Bus, DeviceKind, InputDevice, InputEvent, KeyboardKey, Pointer, RawKey, Repeater};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -40,6 +41,10 @@ const MODIFIER_KEYS: [u16; 6] = [
     KEY_RIGHTALT,
 ];
 const KEY_POWER: u16 = 116;
+const KEY_ESC: u16 = 1;
+const KEY_HOMEPAGE: u16 = 172;
+/// EVIOCGPROP's INPUT_PROP_DIRECT: a touchscreen, not a touchpad.
+const INPUT_PROP_DIRECT: u16 = 0x01;
 const BTN_TRIGGER: u16 = 0x120;
 const BTN_SOUTH: u16 = 0x130;
 const BTN_DPAD_UP: u16 = 0x220;
@@ -233,10 +238,22 @@ pub fn device_key(bus: Bus, vendor: u16, product: u16, name: &str) -> String {
     format!("{bus}:{vendor:04x}:{product:04x}:{name}")
 }
 
+/// What a node's controls besides its keys say.
+#[derive(Debug, Clone, Copy, Default)]
+struct Pointing {
+    /// Relative X and Y.
+    rel: bool,
+    /// Absolute X and Y.
+    abs: bool,
+    /// A touchscreen or a tablet: absolute on the screen itself.
+    direct: bool,
+}
+
 fn classify(
     has: impl Fn(u16) -> bool,
     has_hat: bool,
     remote: &HashMap<u16, Action>,
+    pointing: Pointing,
 ) -> Option<DeviceKind> {
     if [KEY_Q, KEY_A, KEY_Z, KEY_SPACE].into_iter().all(&has) {
         Some(DeviceKind::Keyboard)
@@ -255,6 +272,10 @@ fn classify(
         Some(DeviceKind::Gamepad)
     } else if remote.keys().any(|&code| code != KEY_POWER && has(code)) {
         Some(DeviceKind::Remote)
+    } else if pointing.rel && has(pointer::BTN_LEFT) {
+        Some(DeviceKind::Mouse)
+    } else if pointing.abs && !pointing.direct && has(pointer::BTN_TOOL_FINGER) {
+        Some(DeviceKind::Touchpad)
     } else {
         None
     }
@@ -274,11 +295,39 @@ fn has_bit(bits: &[u8], code: u16) -> bool {
     bits[usize::from(code) / 8] & (1 << (code % 8)) != 0
 }
 
-fn kind(f: &File, remote: &HashMap<u16, Action>) -> std::io::Result<Option<DeviceKind>> {
-    // EVIOCGBIT(EV_KEY, len)
+/// A node's role, and whether it also moves a pointer (a keyboard with a
+/// touchpad's mouse on the same node, an air-mouse remote).
+fn kind(f: &File, remote: &HashMap<u16, Action>) -> std::io::Result<Option<(DeviceKind, bool)>> {
+    // EVIOCGBIT(EV_KEY, len), EVIOCGBIT(EV_REL), EVIOCGBIT(EV_ABS), EVIOCGPROP
     let keys = bits::<{ KEY_MAX / 8 + 1 }>(f, 0x20 + EV_KEY as u8)?;
+    let rel = bits::<2>(f, 0x20 + pointer::EV_REL as u8).unwrap_or_default();
+    let abs = bits::<{ ABS_MAX as usize / 8 + 1 }>(f, 0x20 + EV_ABS as u8).unwrap_or_default();
+    let props = bits::<4>(f, 0x09).unwrap_or_default();
     let has_hat = abs_range(f, ABS_HAT0X).is_some() || abs_range(f, ABS_HAT0Y).is_some();
-    Ok(classify(|code| has_bit(&keys, code), has_hat, remote))
+    let pointing = Pointing {
+        rel: has_bit(&rel, pointer::REL_X) && has_bit(&rel, pointer::REL_Y),
+        abs: has_bit(&abs, ABS_X) && has_bit(&abs, ABS_Y),
+        direct: has_bit(&props, INPUT_PROP_DIRECT),
+    };
+    let has = |code| has_bit(&keys, code);
+    Ok(classify(has, has_hat, remote, pointing)
+        .map(|kind| (kind, pointing.rel && has(pointer::BTN_LEFT))))
+}
+
+/// A mouse's wheels (EVIOCGBIT(EV_REL)).
+fn open_mouse(f: &File) -> Mouse {
+    let rel = bits::<2>(f, 0x20 + pointer::EV_REL as u8).unwrap_or_default();
+    Mouse {
+        hi_res_wheel: has_bit(&rel, pointer::REL_WHEEL_HI_RES),
+        hi_res_hwheel: has_bit(&rel, pointer::REL_HWHEEL_HI_RES),
+    }
+}
+
+/// A touchpad's scale (EVIOCGABS's resolution and range).
+fn open_touchpad(f: &File) -> Touchpad {
+    let info = |axis| abs_info(f, axis).unwrap_or_default();
+    let (x, y) = (info(ABS_X), info(ABS_Y));
+    Touchpad::new((x[5], y[5]), (x[2] - x[1], y[2] - y[1]))
 }
 
 #[derive(Default)]
@@ -365,9 +414,9 @@ fn set_caps_led(mut file: &File, enabled: bool) -> std::io::Result<()> {
     file.write_all(bytes)
 }
 
-/// An axis' range (EVIOCGABS), or None if the device has no such axis.
-fn abs_range(f: &File, axis: u16) -> Option<(i32, i32)> {
-    // struct input_absinfo: value, minimum, maximum, fuzz, flat, resolution.
+/// An axis' struct input_absinfo (EVIOCGABS): value, minimum, maximum,
+/// fuzz, flat, resolution.
+fn abs_info(f: &File, axis: u16) -> Option<[i32; 6]> {
     let mut info = [0i32; 6];
     let r = unsafe {
         libc::ioctl(
@@ -376,7 +425,14 @@ fn abs_range(f: &File, axis: u16) -> Option<(i32, i32)> {
             info.as_mut_ptr(),
         )
     };
-    (r >= 0 && info[2] > info[1]).then_some((info[1], info[2]))
+    (r >= 0).then_some(info)
+}
+
+/// An axis' range (EVIOCGABS), or None if the device has no such axis.
+fn abs_range(f: &File, axis: u16) -> Option<(i32, i32)> {
+    abs_info(f, axis)
+        .filter(|info| info[2] > info[1])
+        .map(|info| (info[1], info[2]))
 }
 
 /// An axis' position now (EVIOCGABS).
@@ -542,6 +598,8 @@ pub struct PadControl {
 #[derive(Debug, Default)]
 struct Asked {
     report: Option<bool>,
+    /// Capture the keyboards, the mice and touchpads.
+    capture: Option<(bool, bool)>,
     rumbles: Vec<(u64, u16, u16, Duration)>,
 }
 
@@ -561,6 +619,11 @@ impl PadControl {
     /// `EvdevReader::report_pads`.
     pub fn report(&self, on: bool) {
         self.ask(|a| a.report = Some(on));
+    }
+
+    /// `EvdevReader::capture`.
+    pub fn capture(&self, keyboard: bool, mouse: bool) {
+        self.ask(|a| a.capture = Some((keyboard, mouse)));
     }
 
     /// `EvdevReader::rumble`.
@@ -666,6 +729,9 @@ struct Device {
     pad: Option<Pad>,
     gamepad: Option<Gamepad>,
     keyboard: Option<Modifiers>,
+    /// Its pointer: a mouse, or a keyboard's or remote's on the same node.
+    mouse: Option<Mouse>,
+    touchpad: Option<Touchpad>,
     caps_led: bool,
     /// The kernel dropped events (SYN_DROPPED): ignore the rest of that
     /// packet, up to the next SYN_REPORT.
@@ -722,6 +788,12 @@ pub struct EvdevReader {
     report_pads: bool,
     /// What other threads ask of the controllers.
     control: std::sync::Arc<PadControl>,
+    /// An app captures the keyboards, the mice and touchpads (decision
+    /// 0069): their keys and motion go to `take_raw`, not to actions.
+    capture_keys: bool,
+    capture_mouse: bool,
+    raw_keys: Vec<RawKey>,
+    frames: Frames,
 }
 
 impl EvdevReader {
@@ -747,6 +819,10 @@ impl EvdevReader {
             sys_input: "/sys/class/input".into(),
             report_pads: false,
             control: std::sync::Arc::new(PadControl::new().expect("eventfd")),
+            capture_keys: false,
+            capture_mouse: false,
+            raw_keys: Vec::new(),
+            frames: Frames::default(),
         }
     }
 
@@ -798,6 +874,32 @@ impl EvdevReader {
             .collect()
     }
 
+    /// Capture the keyboards (`keyboard`), the mice and touchpads (`mouse`),
+    /// for an app that reads them as they are (decision 0069): from now on
+    /// their keys and motion are kept for `take_raw` and make no actions,
+    /// but for the way out (Home: KEY_HOMEPAGE, or Ctrl+Alt+Esc). Off,
+    /// what was kept goes; mice and touchpads are read and dropped.
+    pub fn capture(&mut self, keyboard: bool, mouse: bool) {
+        if !keyboard {
+            self.raw_keys.clear();
+        }
+        if mouse && !self.capture_mouse {
+            for t in self.devices.iter_mut().filter_map(|d| d.touchpad.as_mut()) {
+                t.reset();
+            }
+        }
+        if !mouse {
+            self.frames.reset();
+        }
+        self.capture_keys = keyboard;
+        self.capture_mouse = mouse;
+    }
+
+    /// The keys and pointer motion captured since the last call.
+    pub fn take_raw(&mut self) -> (Vec<RawKey>, Vec<Pointer>) {
+        (std::mem::take(&mut self.raw_keys), self.frames.take())
+    }
+
     /// Rumble controller `id`: `strong` drives the low-frequency motor,
     /// `weak` the high-frequency one (0 to 65535), for `length`, or until
     /// the next call if it is zero. Both at 0 stop it.
@@ -833,6 +935,9 @@ impl EvdevReader {
         let asked = self.control.take();
         if let Some(on) = asked.report {
             self.report_pads(on);
+        }
+        if let Some((keyboard, mouse)) = asked.capture {
+            self.capture(keyboard, mouse);
         }
         for (id, strong, weak, length) in asked.rumbles {
             if let Err(e) = self.rumble(id, strong, weak, length) {
@@ -934,8 +1039,10 @@ impl EvdevReader {
                     None
                 }
             };
-            if let Some(kind) = kind {
+            if let Some((kind, pointing)) = kind {
                 log::info!("input: using {} ({name}, {kind:?})", path.display());
+                let mouse = (kind == DeviceKind::Mouse || pointing).then(|| open_mouse(&file));
+                let touchpad = (kind == DeviceKind::Touchpad).then(|| open_touchpad(&file));
                 let pad = (kind == DeviceKind::Gamepad).then(|| Pad {
                     stick: [abs_range(&file, ABS_X), abs_range(&file, ABS_Y)],
                     ..Default::default()
@@ -971,6 +1078,8 @@ impl EvdevReader {
                     pad,
                     gamepad,
                     keyboard,
+                    mouse,
+                    touchpad,
                     caps_led,
                     dropping: false,
                 });
@@ -1091,7 +1200,8 @@ impl EvdevReader {
                     .devices
                     .iter()
                     .any(|d| d.gamepad.as_ref().is_some_and(|g| g.changed));
-            if !out.is_empty() || self.devices_changed || pads_changed {
+            let raw = !self.raw_keys.is_empty() || self.frames.pending();
+            if !out.is_empty() || self.devices_changed || pads_changed || raw {
                 return out;
             }
         }
@@ -1128,6 +1238,61 @@ impl EvdevReader {
                     }
                 }
                 continue;
+            }
+            // Mice and touchpads count only captured (decision 0069).
+            if let Some(t) = &mut dev.touchpad {
+                if self.capture_mouse {
+                    match ev.kind {
+                        EV_KEY if matches!(ev.value, 0 | 1) => t.key(ev.code, ev.value == 1),
+                        EV_ABS => t.abs(ev.code, ev.value),
+                        EV_SYN if ev.code == SYN_REPORT => t.frame(now, &mut self.frames),
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            if let Some(m) = &dev.mouse {
+                let button = if ev.kind == EV_KEY { pointer::button(ev.code) } else { None };
+                if ev.kind == pointer::EV_REL || button.is_some() {
+                    if self.capture_mouse {
+                        match button {
+                            Some(bit) if matches!(ev.value, 0 | 1) => {
+                                self.frames.button(bit, ev.value == 1)
+                            }
+                            Some(_) => {}
+                            None => m.rel(ev.code, ev.value, &mut self.frames),
+                        }
+                    }
+                    continue;
+                }
+                if dev.info.kind == DeviceKind::Mouse {
+                    continue;
+                }
+            }
+            // A captured keyboard: every key as it is, modifiers too, but for
+            // the way out, which is Home.
+            if self.capture_keys && ev.kind == EV_KEY {
+                if let Some(modifiers) = &mut dev.keyboard {
+                    if !matches!(ev.value, 0 | 1) {
+                        continue;
+                    }
+                    let pressed = ev.value == 1;
+                    modifiers.key(ev.code, pressed);
+                    let [_, _, left_ctrl, right_ctrl, left_alt, right_alt] = modifiers.held;
+                    let ctrl_alt = (left_ctrl || right_ctrl) && (left_alt || right_alt);
+                    if pressed && (ev.code == KEY_HOMEPAGE || ev.code == KEY_ESC && ctrl_alt) {
+                        for release in [false, true] {
+                            out.push(InputEvent {
+                                action: Some(Action::Home),
+                                release,
+                                ..Default::default()
+                            });
+                        }
+                    } else {
+                        self.raw_keys.push(RawKey { device: id, code: ev.code, pressed });
+                    }
+                    continue;
+                }
             }
             if let Some(g) = &mut dev.gamepad {
                 match ev.kind {
@@ -1296,6 +1461,8 @@ mod tests {
                 pad: None,
                 gamepad: None,
                 keyboard: Some(Modifiers::default()),
+                mouse: None,
+                touchpad: None,
                 caps_led: false,
                 dropping: false,
             });
@@ -1428,7 +1595,9 @@ mod tests {
     #[test]
     fn classifies_event_nodes_by_their_controls() {
         let r = reader_with_two_keyboards();
-        let kind = |keys: &[u16], hat| classify(|code| keys.contains(&code), hat, &r.keymap);
+        let kind = |keys: &[u16], hat| {
+            classify(|code| keys.contains(&code), hat, &r.keymap, Pointing::default())
+        };
         assert_eq!(
             kind(&[KEY_Q, KEY_A, KEY_Z, KEY_SPACE, 103, 28], false),
             Some(DeviceKind::Keyboard)
@@ -1443,7 +1612,110 @@ mod tests {
         assert_eq!(kind(&[BTN_DPAD_RIGHT], false), Some(DeviceKind::Gamepad));
         assert_eq!(kind(&[], true), Some(DeviceKind::Gamepad));
         assert_eq!(kind(&[KEY_POWER], false), None);
-        assert_eq!(kind(&[0x110, 0x145], false), None); // mouse and touchpad
+        // Buttons alone don't make a mouse or a touchpad: their motion does.
+        assert_eq!(kind(&[0x110, 0x145], false), None);
+        let pointing = |keys: &[u16], pointing| {
+            classify(|code| keys.contains(&code), false, &r.keymap, pointing)
+        };
+        let rel = Pointing { rel: true, ..Default::default() };
+        let abs = Pointing { abs: true, ..Default::default() };
+        let screen = Pointing { abs: true, direct: true, ..Default::default() };
+        assert_eq!(pointing(&[0x110, 0x111], rel), Some(DeviceKind::Mouse));
+        assert_eq!(pointing(&[0x110, 0x145], abs), Some(DeviceKind::Touchpad));
+        assert_eq!(pointing(&[0x145], screen), None); // a touchscreen
+        // A keyboard with a pointer on the same node is a keyboard.
+        assert_eq!(
+            pointing(&[KEY_Q, KEY_A, KEY_Z, KEY_SPACE, 0x110], rel),
+            Some(DeviceKind::Keyboard)
+        );
+    }
+
+    fn rel(code: u16, value: i32) -> RawEvent {
+        RawEvent {
+            kind: pointer::EV_REL,
+            code,
+            value,
+            ..Default::default()
+        }
+    }
+
+    /// Keyboard 1, keyboard 2, and a mouse (device 3).
+    fn reader_with_a_mouse() -> EvdevReader {
+        let mut r = reader_with_two_keyboards();
+        r.devices.push(Device {
+            id: 3,
+            path: "/dev/input/event3".into(),
+            info: InputDevice {
+                key: "usb:0000:0003:Mouse".into(),
+                id: 3,
+                name: "Mouse".into(),
+                kind: DeviceKind::Mouse,
+                bus: Bus::Usb,
+            },
+            file: File::open("/dev/null").unwrap(),
+            pad: None,
+            gamepad: None,
+            keyboard: None,
+            mouse: Some(Mouse::default()),
+            touchpad: None,
+            caps_led: false,
+            dropping: false,
+        });
+        r
+    }
+
+    #[test]
+    fn a_captured_keyboard_gives_every_key_but_the_way_out() {
+        let mut r = reader_with_two_keyboards();
+        let (mut out, now) = (vec![], Instant::now());
+        r.capture(true, false);
+        // Shift, then Home (KEY_HOME, the PC keyboard's Home): to the app.
+        r.feed(0, &[key(KEY_LEFTSHIFT, 1), key(102, 1), key(102, 2), syn(SYN_REPORT)], now, &mut out);
+        assert!(out.is_empty(), "{out:?}");
+        let (keys, pointer) = r.take_raw();
+        let codes: Vec<_> = keys.iter().map(|k| (k.device, k.code, k.pressed)).collect();
+        assert_eq!(codes, [(1, KEY_LEFTSHIFT, true), (1, 102, true)]);
+        assert!(pointer.is_empty());
+        // Ctrl+Alt+Esc is Home, and the app doesn't get Esc.
+        r.feed(1, &[key(KEY_LEFTCTRL, 1), key(KEY_RIGHTALT, 1), key(KEY_ESC, 1)], now, &mut out);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|e| e.action == Some(Action::Home)));
+        assert!(out[1].release);
+        let (keys, _) = r.take_raw();
+        assert!(keys.iter().all(|k| k.code != KEY_ESC), "{keys:?}");
+        // Released: keys navigate again.
+        r.capture(false, false);
+        out.clear();
+        r.feed(0, &[key(KEY_LEFTSHIFT, 0), key(103, 1), syn(SYN_REPORT)], now, &mut out);
+        assert_eq!(out[0].action, Some(Action::Up));
+        assert!(r.take_raw().0.is_empty());
+    }
+
+    #[test]
+    fn a_mouse_counts_only_captured() {
+        let mut r = reader_with_a_mouse();
+        let (mut out, now) = (vec![], Instant::now());
+        r.feed(2, &[rel(pointer::REL_X, 5), key(pointer::BTN_LEFT, 1), syn(SYN_REPORT)], now, &mut out);
+        assert!(out.is_empty());
+        assert!(r.take_raw().1.is_empty());
+        r.capture(false, true);
+        r.feed(2, &[rel(pointer::REL_X, 5), rel(pointer::REL_Y, -1), key(pointer::BTN_LEFT, 1), syn(SYN_REPORT)], now, &mut out);
+        r.feed(2, &[key(pointer::BTN_LEFT, 0), syn(SYN_REPORT)], now, &mut out);
+        assert!(out.is_empty());
+        let (keys, pointer) = r.take_raw();
+        assert!(keys.is_empty());
+        let left = crate::pointer_buttons::LEFT;
+        assert_eq!(
+            pointer,
+            [
+                Pointer { dx: 5, dy: -1, ..Default::default() },
+                Pointer { buttons: left, ..Default::default() },
+                Pointer::default(),
+            ]
+        );
+        // The keyboard isn't captured: it still navigates.
+        r.feed(0, &[key(103, 1), syn(SYN_REPORT)], now, &mut out);
+        assert_eq!(out[0].action, Some(Action::Up));
     }
 
     #[test]
@@ -1462,7 +1734,7 @@ mod tests {
         reader.devices = devices;
         assert_eq!(key_name(398), None); // KEY_RED is outside our name table
         assert_eq!(
-            classify(|code| code == 398, false, &reader.keymap),
+            classify(|code| code == 398, false, &reader.keymap, Pointing::default()),
             Some(DeviceKind::Remote)
         );
         let mut out = vec![];
