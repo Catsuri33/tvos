@@ -503,6 +503,16 @@ fn permission(p: &str, icons: &Icons) -> PermissionRow {
             "Gets every button and stick, and makes them rumble, while it is on screen",
             icons.get_play(),
         ),
+        "input.keyboard" => (
+            "Reads your keyboard as it is",
+            "Gets every key you press when it asks, while it is on screen. Ctrl+Alt+Esc still goes Home",
+            icons.get_keyboard(),
+        ),
+        "input.mouse" => (
+            "Reads your mouse and touchpad",
+            "Gets their motion and clicks when it asks, while it is on screen",
+            icons.get_mouse(),
+        ),
         p => (p, "", icons.get_lock()),
     };
     PermissionRow {
