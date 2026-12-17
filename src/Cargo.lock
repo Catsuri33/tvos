@@ -3020,6 +3020,7 @@ dependencies = [
  "matte-ipc",
  "matte-oci",
  "matte-sandbox",
+ "matte-settings",
  "serde",
  "serde_json",
  "toml 0.8.23",

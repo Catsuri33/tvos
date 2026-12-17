@@ -29,6 +29,12 @@ pub struct Input<'a> {
     pub sockets: PathBuf,
     /// On screen: higher CPU weight, normal OOM score.
     pub foreground: bool,
+    /// What the viewer named the box ("Living room TV", issue #183), as
+    /// `MATTE_DEVICE_NAME`: what a cast receiver or a media server client
+    /// shows.
+    pub device_name: &'a str,
+    /// The box's hostname, made from that name: the container's too.
+    pub hostname: &'a str,
 }
 
 /// Where in the container (decision 0037).
@@ -75,6 +81,7 @@ pub fn generate(i: &Input) -> Value {
         format!("MATTE_APP_ID={}", m.id),
         format!("MATTE_APP_VERSION={}", m.version),
         format!("MATTE_API_DIR={SOCKET_DIR}"),
+        format!("MATTE_DEVICE_NAME={}", i.device_name),
         "XDG_RUNTIME_DIR=/run".into(),
         "XDG_CACHE_HOME=/cache".into(),
         "TMPDIR=/tmp".into(),
@@ -186,7 +193,7 @@ pub fn generate(i: &Input) -> Value {
             "oomScoreAdj": oom_score(i.foreground),
         },
         "root": { "path": path(&i.rootfs), "readonly": true },
-        "hostname": "app",
+        "hostname": i.hostname,
         "mounts": mounts,
         "linux": {
             "namespaces": [

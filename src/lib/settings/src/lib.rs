@@ -513,6 +513,11 @@ pub struct Settings {
     /// not connected, what should go through it is blocked.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub vpn_kill_switch: Vec<String>,
+    /// What the box is called on the network: the router's list, Spotify
+    /// Connect, Jellyfin's devices (issue #183). Its hostname is made from
+    /// it ([`hostname_of`]). `None`: [`DEFAULT_DEVICE_NAME`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
     /// The time zone ("Europe/Paris"); `None`: UTC.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
@@ -600,6 +605,7 @@ impl Default for Settings {
             vpn_active: None,
             vpn_at_startup: None,
             vpn_kill_switch: Vec::new(),
+            device_name: None,
             time_zone: None,
             time_server: None,
             dns_servers: Default::default(),
@@ -628,6 +634,16 @@ fn setup_before_the_key() -> u32 {
 }
 
 impl Settings {
+    /// What the box is called (issue #183).
+    pub fn device_name(&self) -> &str {
+        self.device_name.as_deref().unwrap_or(DEFAULT_DEVICE_NAME)
+    }
+
+    /// The box's hostname, from its name.
+    pub fn hostname(&self) -> String {
+        hostname_of(self.device_name())
+    }
+
     /// Whether the first setup is done (the shell shows Home).
     pub fn setup_done(&self) -> bool {
         self.setup_version >= SETUP_VERSION
@@ -1022,6 +1038,76 @@ pub fn parse_time_server(s: &str) -> Option<(String, u16)> {
     let digits = host.bytes().all(|b| b.is_ascii_digit() || b == b'.');
     (name && (!digits || host.parse::<std::net::Ipv4Addr>().is_ok()))
         .then(|| (host.to_string(), port))
+}
+
+/// The box's name until the viewer gives another.
+pub const DEFAULT_DEVICE_NAME: &str = "Television";
+
+/// The names Settings offers, before one typed.
+pub const DEVICE_NAMES: [&str; 6] = [
+    DEFAULT_DEVICE_NAME,
+    "Living room TV",
+    "Bedroom TV",
+    "Kitchen TV",
+    "Office TV",
+    "Kids' room TV",
+];
+
+/// The longest name, in characters.
+pub const MAX_DEVICE_NAME: usize = 40;
+
+/// A name typed for the box, tidied (spaces trimmed and collapsed);
+/// `None` if it can't be one: empty, too long, or with control characters.
+pub fn clean_device_name(s: &str) -> Option<String> {
+    let name = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!name.is_empty()
+        && name.chars().count() <= MAX_DEVICE_NAME
+        && !name.chars().any(char::is_control))
+    .then_some(name)
+}
+
+/// The hostname for name `name`: one DNS label, lower case letters, digits
+/// and hyphens ("Living room TV": "living-room-tv"). Accented Latin
+/// letters lose their accent; anything else is a hyphen. "matte" if
+/// nothing is left.
+pub fn hostname_of(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        let c = match c {
+            'a'..='z' | '0'..='9' => c,
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ą' => 'a',
+            'ç' | 'ć' | 'č' => 'c',
+            'ď' | 'đ' => 'd',
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' | 'ě' => 'e',
+            'ì' | 'í' | 'î' | 'ï' | 'ī' => 'i',
+            'ł' => 'l',
+            'ñ' | 'ń' | 'ň' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' => 'o',
+            'ř' => 'r',
+            'ś' | 'š' => 's',
+            'ť' => 't',
+            'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'ź' | 'ż' | 'ž' => 'z',
+            'ß' => {
+                out.push('s');
+                's'
+            }
+            // An apostrophe joins: "Kids' room" is "kids-room".
+            '\'' | '’' => continue,
+            _ => '-',
+        };
+        if c != '-' || !(out.is_empty() || out.ends_with('-')) {
+            out.push(c);
+        }
+    }
+    out.truncate(63);
+    let out = out.trim_end_matches('-');
+    if out.is_empty() {
+        "matte".into()
+    } else {
+        out.into()
+    }
 }
 
 /// How many DNS servers a link can be given by hand.
@@ -1478,6 +1564,29 @@ mod tests {
         ] {
             assert!(ok(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn hostnames() {
+        assert_eq!(hostname_of("Television"), "television");
+        assert_eq!(hostname_of("Living room TV"), "living-room-tv");
+        assert_eq!(hostname_of("Kids' room TV"), "kids-room-tv");
+        assert_eq!(hostname_of("  Télé du salon !"), "tele-du-salon");
+        assert_eq!(hostname_of("Straße"), "strasse");
+        assert_eq!(hostname_of("テレビ"), "matte");
+        assert_eq!(hostname_of(&"a".repeat(80)).len(), 63);
+        assert_eq!(Settings::default().hostname(), "television");
+        for n in DEVICE_NAMES {
+            assert_eq!(clean_device_name(n).as_deref(), Some(n));
+        }
+    }
+
+    #[test]
+    fn device_names() {
+        assert_eq!(clean_device_name("  Den   TV ").as_deref(), Some("Den TV"));
+        assert_eq!(clean_device_name("   "), None);
+        assert_eq!(clean_device_name(&"x".repeat(41)), None);
+        assert_eq!(clean_device_name("a\u{7}b"), None);
     }
 
     #[test]

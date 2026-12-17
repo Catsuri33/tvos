@@ -94,6 +94,7 @@ impl Runner {
             let fd = Self::make_socket(&sockets_dir, api, l.uid).map_err(|e| e.to_string())?;
             sockets.push((api, fd));
         }
+        let settings = matte_settings::Store::open();
         let spec = spec::generate(&spec::Input {
             manifest: &l.manifest,
             board: std::fs::read_to_string("/etc/matte/board").ok().as_deref(),
@@ -104,6 +105,8 @@ impl Runner {
             cache: l.cache.clone(),
             sockets: sockets_dir,
             foreground: true,
+            device_name: settings.get().device_name(),
+            hostname: &settings.get().hostname(),
         });
         let container = Container {
             crun: self.crun.clone(),

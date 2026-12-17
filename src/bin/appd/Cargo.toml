@@ -20,6 +20,7 @@ matte-app-trust.workspace = true
 matte-oci.workspace = true
 matte-appstore.workspace = true
 matte-sandbox.workspace = true
+matte-settings.workspace = true
 
 [dev-dependencies]
 matte-oci.workspace = true

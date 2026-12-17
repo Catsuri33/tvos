@@ -9,6 +9,7 @@
 # shows warnings and errors unless this is a development build
 # (`matte.dev`) or the kernel command line has `matte.console=all`.
 
+# Until netd sets the one made from the name in Settings (decision 0064).
 hostname = "matte"
 
 # The data partition holds settings. If it can't be mounted the box still

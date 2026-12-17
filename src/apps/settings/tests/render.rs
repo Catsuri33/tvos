@@ -149,9 +149,9 @@ fn a_time_zone_is_chosen_by_region_and_city() {
         "JP\tJapan\nDE\tGermany\nFR\tFrance\nGB\tBritain (UK)\n",
     )
     .unwrap();
-    // System > Time zone (after Version, Kernel, Uptime) > Europe (after
-    // UTC, Asia) > Paris (after Berlin, London): System again.
-    let system = "net-demo left down down down down down right down down down";
+    // System > Time zone (after Name, Version, Kernel, Uptime) > Europe
+    // (after UTC, Asia) > Paris (after Berlin, London): System again.
+    let system = "net-demo left down down down down down right down down down down";
     render("zone", &format!("{system} ok down down ok down down ok"));
     let saved = std::fs::read_to_string(dir.join("data-zone/settings.toml")).unwrap();
     assert!(saved.contains("time_zone = \"Europe/Paris\""), "{saved}");
@@ -162,6 +162,25 @@ fn a_time_zone_is_chosen_by_region_and_city() {
     );
     let saved = std::fs::read_to_string(dir.join("data-zone-utc/settings.toml")).unwrap();
     assert!(!saved.contains("time_zone"), "{saved}");
+}
+
+#[test]
+fn the_box_is_named_from_system() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
+    // System > Name (its first row) > Kitchen TV (after Television, Living
+    // room TV, Bedroom TV).
+    let system = "net-demo left down down down down down right";
+    render("name", &format!("{system} ok down down down ok"));
+    let saved = std::fs::read_to_string(dir.join("data-name/settings.toml")).unwrap();
+    assert!(saved.contains("device_name = \"Kitchen TV\""), "{saved}");
+    // Television again: the default, nothing saved.
+    render("name-default", &format!("{system} ok down down down ok ok up up up ok"));
+    let saved = std::fs::read_to_string(dir.join("data-name-default/settings.toml")).unwrap();
+    assert!(!saved.contains("device_name"), "{saved}");
+    // Setup asks it after Welcome and Keyboard: Continue, then the names.
+    render("name-setup", "open:settings:setup ok ok down down ok");
+    let saved = std::fs::read_to_string(dir.join("data-name-setup/settings.toml")).unwrap();
+    assert!(saved.contains("device_name = \"Living room TV\""), "{saved}");
 }
 
 #[test]

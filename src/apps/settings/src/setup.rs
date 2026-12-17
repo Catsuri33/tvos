@@ -19,6 +19,9 @@ pub enum Step {
     Welcome,
     /// Only with a keyboard connected, before Network (its password).
     Keyboard,
+    /// What the box is called, before Network: the router hears it from
+    /// the first address asked (issue #183).
+    Name,
     /// Wi-Fi or Ethernet; skippable: files and discs play without one.
     Network,
     TimeZone,
@@ -34,10 +37,11 @@ pub enum Step {
 }
 
 impl Step {
-    pub const ALL: [Step; 8] = [
+    pub const ALL: [Step; 9] = [
         Step::Welcome,
         // Before Network: a Wi-Fi password is typed with that layout.
         Step::Keyboard,
+        Step::Name,
         Step::Network,
         Step::TimeZone,
         Step::Display,
@@ -53,6 +57,7 @@ impl Step {
             Step::Network => "Network",
             Step::TimeZone => "Time zone",
             Step::Keyboard => "Keyboard",
+            Step::Name => "Name",
             Step::Display => "Display",
             Step::Sound => "Sound",
             Step::Updates => "Updates",
@@ -67,6 +72,7 @@ impl Step {
             Step::Network => "Connect to a network",
             Step::TimeZone => "Where are you?",
             Step::Keyboard => "Your keyboard",
+            Step::Name => "Name this TV",
             Step::Display => "Your TV",
             Step::Sound => "Your sound",
             Step::Updates => "Stay up to date",
@@ -80,6 +86,7 @@ impl Step {
             Step::Network => "wifi",
             Step::TimeZone => "info",
             Step::Keyboard => "keyboard",
+            Step::Name => "tv",
             Step::Display => "tv",
             Step::Sound => "volume",
             Step::Updates => "download",
@@ -93,7 +100,7 @@ impl Step {
         match self {
             Step::Welcome | Step::Keyboard => CAT_DEVICES,
             Step::Network => CAT_NETWORK,
-            Step::TimeZone | Step::Updates | Step::Done => CAT_SYSTEM,
+            Step::Name | Step::TimeZone | Step::Updates | Step::Done => CAT_SYSTEM,
             Step::Display => CAT_DISPLAY,
             Step::Sound => CAT_SOUND,
         }

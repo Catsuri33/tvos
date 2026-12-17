@@ -23,8 +23,10 @@ hand, and is small: crun creates the app's cgroup itself
 
 **The container** (from section 4.3 of the plan, unchanged unless said):
 
-- Namespaces: user, mount, pid, ipc, uts, cgroup. **Not network**: apps
-  share the host's (open question O1, decided for v1).
+- Namespaces: user, mount, pid, ipc, uts, cgroup; the uts namespace has
+  the box's hostname, and `MATTE_DEVICE_NAME` its name (decision 0064).
+  **Not network**: apps share the host's (open question O1, decided for
+  v1).
 - User namespace with two mappings: uid/gid 1000 inside, which the app
   runs as, is the app's own host uid; 0 inside is a second host uid of the
   app's that owns nothing (runtimes need root mapped to set the container

@@ -86,6 +86,14 @@ impl Settings {
                     *id == RowId::Choice(ChoiceKind::KeyboardLayout)
                 });
             }
+            Step::Name => {
+                next.description = format!(
+                    "Phones, apps and your router see this box as “{}”.",
+                    self.store.get().device_name()
+                )
+                .into();
+                rows.take(self.name_rows(), |_| true);
+            }
             Step::Display => {
                 next.description = match self.display() {
                     Some(d) => format!(

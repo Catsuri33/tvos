@@ -9,6 +9,7 @@ already has, with its reasons (decisions 0004, 0013, 0025 and others).
 |---|---|---|
 | Welcome | always | **Start**, and **Pair a Bluetooth remote**, optional |
 | Keyboard | with a keyboard connected | Keyboard layout, before Network: a Wi-Fi password is typed with it |
+| Name | always | System > Name's names, "Television" in use, and **Another name** to type one (decision 0064). Before Network: DHCP gives the router this name |
 | Network | always | Wi-Fi as Settings shows it, without VPN or Ethernet: Continue says **Connected using Ethernet** (or Wi-Fi). **Skip for now** when not connected: files and discs play without a network |
 | Time zone | always | System > Time zone's regions, focus on the first one |
 | Display | always | Resolution, Refresh rate (confirm or go back, as in Settings), Wake switches TV input |

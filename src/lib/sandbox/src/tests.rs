@@ -27,6 +27,8 @@ fn input(m: &am::Manifest) -> Input<'_> {
         sockets: "/run/appd/com.example.player/sockets".into(),
         board: None,
         foreground: true,
+        device_name: "Living room TV",
+        hostname: "living-room-tv",
     }
 }
 

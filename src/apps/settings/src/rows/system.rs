@@ -5,6 +5,13 @@ use super::*;
 impl Settings {
     pub(crate) fn system_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
+        let r = rows.push(
+            RowId::System(SystemPage::Name),
+            "Name",
+            self.store.get().device_name(),
+        );
+        r.header = "ABOUT".into();
+        r.description = format!("On the network: {}.", self.store.get().hostname()).into();
         let (version, summary) = match &self.updater {
             Some(u) => (u.version.clone(), update_summary(u)),
             None => (env!("CARGO_PKG_VERSION").to_string(), String::new()),
@@ -14,7 +21,6 @@ impl Settings {
             "Version",
             format!("Matte {version}"),
         );
-        r.header = "ABOUT".into();
         r.description = summary.into();
         rows.info("Kernel", self.kernel.as_str());
         let up = std::fs::read_to_string("/proc/uptime")
@@ -163,6 +169,48 @@ impl Settings {
         (self.nav.settings_cat == CAT_SYSTEM && depth > 0)
             .then(|| self.system_pages.get(depth - 1).cloned())
             .flatten()
+    }
+
+    /// System > Name (issue #183): the names offered, the one typed if it
+    /// isn't one of them, and a row to type another.
+    pub(crate) fn name_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
+        let mut rows = Rows::default();
+        let used = self.store.get().device_name().to_string();
+        let typed = (!matte_settings::DEVICE_NAMES.contains(&used.as_str())).then_some(&used);
+        for (i, name) in typed
+            .map(String::as_str)
+            .into_iter()
+            .chain(matte_settings::DEVICE_NAMES)
+            .enumerate()
+        {
+            let r = rows.push(RowId::DeviceName(Some(name.into())), name, "");
+            r.kind = kind::ACTION;
+            if name == used {
+                r.value = "In use".into();
+                r.tone = tone::SUCCESS;
+            }
+            if i == 0 {
+                r.header = "NAMES".into();
+            }
+        }
+        let r = rows.push(RowId::DeviceName(None), "Another name", "");
+        r.description = "Type the name you want.".into();
+        rows.finish()
+    }
+
+    /// Name `name` chosen: saved, and back to System (in setup, on
+    /// Continue).
+    pub(crate) fn name_chosen(&mut self, name: String) {
+        while self.nav.sub_depth() > 0 {
+            self.nav.close_sub_page();
+        }
+        if self.setup.is_some() {
+            self.nav.settings_row = 0;
+        }
+        let name = (name != matte_settings::DEFAULT_DEVICE_NAME).then_some(name);
+        if let Err(e) = self.store.update(move |s| s.device_name = name.clone()) {
+            self.save_failed(e);
+        }
     }
 
     /// System > Time zone: the regions, and one region's cities.

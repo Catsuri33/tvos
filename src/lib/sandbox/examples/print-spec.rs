@@ -19,6 +19,8 @@ fn main() {
         sockets: sockets.into(),
         board: None,
         foreground: true,
+        device_name: "Television",
+        hostname: "television",
     });
     println!("{}", serde_json::to_string_pretty(&spec).unwrap());
 }

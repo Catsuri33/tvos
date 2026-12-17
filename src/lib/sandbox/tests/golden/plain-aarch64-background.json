@@ -1,5 +1,5 @@
 {
-  "hostname": "app",
+  "hostname": "living-room-tv",
   "linux": {
     "cgroupsPath": "/matte/apps/com.example.player",
     "devices": [
@@ -517,6 +517,7 @@
       "MATTE_APP_ID=com.example.player",
       "MATTE_APP_VERSION=1.4.2",
       "MATTE_API_DIR=/run/matte",
+      "MATTE_DEVICE_NAME=Living room TV",
       "XDG_RUNTIME_DIR=/run",
       "XDG_CACHE_HOME=/cache",
       "TMPDIR=/tmp",

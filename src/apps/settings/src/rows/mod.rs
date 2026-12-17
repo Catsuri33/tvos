@@ -114,6 +114,8 @@ pub(super) enum RowId {
     Poweroff,
     /// Opens a page of System.
     System(SystemPage),
+    /// A name for the box (`None`: one to type): uses it.
+    DeviceName(Option<String>),
     /// A time zone (`None`: UTC): uses it.
     Zone(Option<String>),
     /// On it: the time server to type.
@@ -629,12 +631,14 @@ impl Settings {
                 self.system_pages.truncate(self.nav.sub_depth());
                 self.system_pages.push(page);
                 self.nav.open_sub_page();
-                // On the zone in use, or the way to it.
+                // On the zone or name in use, or the way to it.
                 let ids = self.build_rows(CAT_SYSTEM).2;
                 let zone = self.store.get().time_zone.clone();
                 let region = zone.as_deref().and_then(|z| z.split('/').next());
+                let name = self.store.get().device_name().to_string();
                 if let Some(i) = ids.iter().position(|id| match id {
                     RowId::Zone(z) => *z == zone,
+                    RowId::DeviceName(n) => n.as_deref() == Some(&name),
                     RowId::System(SystemPage::Region(r)) => Some(r.as_str()) == region,
                     _ => false,
                 }) {
@@ -652,6 +656,23 @@ impl Settings {
                     self.nav.settings_row = 0;
                 }
                 self.store.update(move |s| s.time_zone = zone.clone())
+            }
+            RowId::DeviceName(Some(name)) => {
+                self.name_chosen(name);
+                Ok(())
+            }
+            RowId::DeviceName(None) => {
+                let request = TextRequest {
+                    title: "Name".into(),
+                    subtitle: "What phones, apps and the router call this box".into(),
+                    initial: self.store.get().device_name().into(),
+                    max_len: matte_settings::MAX_DEVICE_NAME as u32,
+                    min_len: 1,
+                    done_label: "Save".into(),
+                    ..Default::default()
+                };
+                self.ask_text(request, TextFor::DeviceName);
+                Ok(())
             }
             RowId::TimeServer => {
                 let request = TextRequest {
@@ -799,6 +820,7 @@ impl Settings {
             _ if cat == CAT_SYSTEM && self.system_page().is_some() => match self.system_page() {
                 Some(SystemPage::Region(r)) => r,
                 Some(SystemPage::Zones) => "Time zone".into(),
+                Some(SystemPage::Name) => "Name".into(),
                 _ => "Advanced".into(),
             },
             _ if cat == CAT_APPS && self.app_sub_page().is_some() => self
@@ -905,6 +927,7 @@ impl Settings {
                 Some(SystemPage::Updates) => self.update_rows(),
                 Some(SystemPage::Zones) => self.zone_rows(None),
                 Some(SystemPage::Region(r)) => self.zone_rows(Some(&r)),
+                Some(SystemPage::Name) => self.name_rows(),
                 None => self.system_rows(),
             },
             CAT_APPS => match self.app_sub_page() {

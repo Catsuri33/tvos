@@ -26,6 +26,7 @@
 mod ctl;
 mod dhcp;
 mod dns;
+mod hostname;
 mod lease;
 mod links;
 mod manage;
@@ -466,6 +467,9 @@ fn main() {
             let _ = ctl.set_addr("lo", Ipv4Addr::LOCALHOST, Ipv4Addr::new(255, 0, 0, 0));
             let _ = ctl.set_up("lo");
         }
+        // Before any link is configured: DHCP gives the router this name.
+        hostname::apply();
+        std::thread::spawn(hostname::run);
         // Before any link is configured: the kill switch may have to be up.
         vpn::prepare(&shared);
         // Links as the kernel reports them: Ethernet ones, including USB

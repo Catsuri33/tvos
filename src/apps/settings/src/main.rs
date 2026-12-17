@@ -139,6 +139,8 @@ pub enum BtPage {
 /// A sub-page of System.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SystemPage {
+    /// The box's name (issue #183).
+    Name,
     Advanced,
     /// System updates (decision 0054).
     Updates,
@@ -158,6 +160,8 @@ enum TextFor {
     AudioName { id: String, reported: String },
     /// A field of the VPN being typed.
     Vpn(vpn::Field),
+    /// The box's name, one of the viewer's.
+    DeviceName,
     /// The time server (empty: Auto).
     TimeServer,
     /// A link's DNS servers (empty: Automatic).
@@ -743,6 +747,12 @@ impl Settings {
                 self.flash(format!("Connecting to {ssid}…"), 1);
             }
             TextFor::Vpn(f) => self.vpn_typed(f, text),
+            TextFor::DeviceName => {
+                let Some(name) = matte_settings::clean_device_name(&text) else {
+                    return self.flash("A name has 1 to 40 letters", 2);
+                };
+                self.name_chosen(name);
+            }
             TextFor::TimeServer => {
                 let server = text.trim().to_string();
                 if !server.is_empty() && matte_settings::parse_time_server(&server).is_none() {
