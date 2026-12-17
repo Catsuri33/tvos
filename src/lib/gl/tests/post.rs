@@ -167,6 +167,49 @@ fn the_final_pass_keeps_the_ui_and_converts_it_into_the_hdr_signal() {
     c.trim_targets();
 }
 
+#[test]
+fn a_buffer_trimmed_on_screen_goes_once_the_display_gives_it_back() {
+    let Ok(node) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/dri/renderD128")
+    else {
+        return eprintln!("skipped: no render node");
+    };
+    let mut g = match Gles::new(node.as_fd(), matte_gl::ARGB8888, true) {
+        Ok(g) => g,
+        Err(e) => return eprintln!("skipped: {e}"),
+    };
+    g.create_surface((W, H), &[], false).unwrap();
+    let mut c = match Compositor::new(&g) {
+        Ok(c) => c,
+        Err(e) => return eprintln!("skipped: {e}"),
+    };
+    if let Err(e) = c.begin_target((W, H), matte_gl::ARGB8888, Vec::new, [0.0; 4]) {
+        return eprintln!("skipped: {e}");
+    }
+    let shown = c.end_target().unwrap();
+    c.target_done(shown.key, true);
+    c.begin_target((W, H), matte_gl::ARGB8888, Vec::new, [0.0; 4])
+        .unwrap();
+    let free = c.end_target().unwrap();
+    c.target_done(free.key, false);
+
+    // Video gone: the free one goes now, the one on screen once it isn't.
+    assert_eq!(c.trim_targets(), [free.key]);
+    assert!(!c.has_gone());
+    assert!(c.released(shown.key));
+    assert!(c.has_gone());
+    assert_eq!(c.take_gone(), [shown.key]);
+    assert!(!c.released(shown.key), "no longer the final pass's");
+
+    // Needed again: new buffers.
+    c.begin_target((W, H), matte_gl::ARGB8888, Vec::new, [0.0; 4])
+        .unwrap();
+    let again = c.end_target().unwrap();
+    assert!(![shown.key, free.key].contains(&again.key));
+}
+
 /// XRGB2101010.
 fn pack(r: u32, g: u32, b: u32) -> u32 {
     r << 20 | g << 10 | b

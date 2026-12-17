@@ -338,6 +338,13 @@ impl GpuWindow {
                 c.released(k);
             }
         }
+        // Buffers of the final pass let go of while on screen (video gone).
+        if let Some(c) = compositor.as_mut().filter(|c| c.has_gone()) {
+            if gl.make_current().is_ok() {
+                let keys = c.take_gone();
+                display.forget_gpu_keys(&keys);
+            }
+        }
     }
 
     /// The final pass can make frames (it hasn't failed).

@@ -201,6 +201,11 @@ pub struct Compositor {
     /// Textures of surfaces let go of: deleted when the context is current.
     dead: Vec<glow::Texture>,
     targets: Vec<Target>,
+    /// Buffers of the final pass let go of while the display still showed
+    /// them: destroyed once it no longer does.
+    retired: Vec<TargetBo>,
+    /// Retired buffers the display no longer shows, for [`Self::take_gone`].
+    gone: Vec<TargetBo>,
     /// The final pass under way: the target and buffer drawn into, and the
     /// framebuffer bound before.
     bound: Option<(usize, usize, Option<glow::Framebuffer>)>,
@@ -672,6 +677,8 @@ impl Compositor {
             ui_frame: None,
             dead: Vec::new(),
             targets: Vec::new(),
+            retired: Vec::new(),
+            gone: Vec::new(),
             bound: None,
             y_dir: 1.0,
             es,
@@ -1011,8 +1018,14 @@ impl Compositor {
     }
 
     /// The display no longer shows this buffer: whether it is the final
-    /// pass's (it may be drawn into again).
+    /// pass's (it may be drawn into again, or, let go of by
+    /// [`Self::trim_targets`], goes with [`Self::take_gone`]).
     pub fn released(&mut self, key: u64) -> bool {
+        if let Some(i) = self.retired.iter().position(|b| b.buffer.key == key) {
+            let b = self.retired.swap_remove(i);
+            self.gone.push(b);
+            return true;
+        }
         match self.target_bo(key) {
             Some(b) => {
                 b.busy = false;
@@ -1022,21 +1035,64 @@ impl Compositor {
         }
     }
 
-    /// Let go of the final pass's buffers the display doesn't have (no
-    /// longer needed: back to SDR, video gone). Their keys, for the display
-    /// to let go of their framebuffers.
-    pub fn trim_targets(&mut self) -> Vec<u64> {
-        let mut gone = Vec::new();
-        for t in &mut self.targets {
-            let (free, kept): (Vec<_>, Vec<_>) = t.bos.drain(..).partition(|b| !b.busy);
-            t.bos = kept;
-            gone.extend(free);
-        }
-        self.targets.retain(|t| !t.bos.is_empty());
+    /// Whether [`Self::take_gone`] has buffers to destroy.
+    pub fn has_gone(&self) -> bool {
+        !self.gone.is_empty()
+    }
+
+    /// Destroy the buffers let go of that [`Self::released`] gave back:
+    /// their keys, for the display to let go of their framebuffers. The
+    /// context must be current.
+    pub fn take_gone(&mut self) -> Vec<u64> {
+        let gone = std::mem::take(&mut self.gone);
         let keys = gone.iter().map(|b| b.buffer.key).collect();
         for b in gone {
             self.destroy_bo(b);
         }
+        self.delete_dead();
+        keys
+    }
+
+    /// Delete the textures let go of. The context must be current.
+    fn delete_dead(&mut self) {
+        for t in self.dead.drain(..) {
+            unsafe { self.gl.delete_texture(t) };
+        }
+    }
+
+    /// Let go of the final pass's buffers and the textures of the screen's
+    /// size (no longer needed: back to SDR, video gone; made again when
+    /// they are). Those the display still shows go once it doesn't
+    /// ([`Self::released`]). The keys of the others, for the display to let
+    /// go of their framebuffers. On a Raspberry Pi 3 all of it comes out of
+    /// the contiguous memory the display, the GPU and the decoder share.
+    pub fn trim_targets(&mut self) -> Vec<u64> {
+        if self.bound.is_some() {
+            return Vec::new();
+        }
+        let mut free = Vec::new();
+        for t in self.targets.drain(..) {
+            for b in t.bos {
+                if b.busy {
+                    self.retired.push(b);
+                } else {
+                    free.push(b);
+                }
+            }
+        }
+        let keys = free.iter().map(|b| b.buffer.key).collect();
+        for b in free {
+            self.destroy_bo(b);
+        }
+        for (t, _, _) in [self.frame.take(), self.subs.take(), self.ui_frame.take()]
+            .into_iter()
+            .flatten()
+        {
+            self.dead.push(t);
+        }
+        // Not left for the next frame the compositor draws: there may be
+        // none for a long while.
+        self.delete_dead();
         keys
     }
 
@@ -1535,6 +1591,12 @@ impl Compositor {
 impl Drop for Compositor {
     fn drop(&mut self) {
         self.drop_targets(|_| true);
+        for b in std::mem::take(&mut self.retired)
+            .into_iter()
+            .chain(std::mem::take(&mut self.gone))
+        {
+            self.destroy_bo(b);
+        }
         unsafe {
             let gl = &self.gl;
             for t in self.dead.drain(..) {
