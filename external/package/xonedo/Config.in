@@ -1,0 +1,8 @@
+config BR2_PACKAGE_XONEDO
+	bool
+	help
+	  The sources of the Xbox Wireless Adapter's driver, for the
+	  kernel: selected by BR2_LINUX_KERNEL_EXT_XONEDO (Linux Kernel
+	  Extensions), which builds them in.
+
+	  https://github.com/OpenGamingCollective/xonedo

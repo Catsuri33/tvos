@@ -3,6 +3,7 @@
 
 config BR2_LINUX_KERNEL_EXT_XONEDO
 	bool "xonedo: the Xbox Wireless Adapter"
+	select BR2_PACKAGE_XONEDO
 	help
 	  The driver of the Xbox Wireless Adapter (the USB dongle that
 	  talks to Xbox controllers directly, without Bluetooth), built
