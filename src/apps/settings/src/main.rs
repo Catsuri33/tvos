@@ -478,6 +478,8 @@ impl Settings {
                                 kind: match d.kind.as_str() {
                                     "keyboard" => DeviceKind::Keyboard,
                                     "gamepad" => DeviceKind::Gamepad,
+                                    "mouse" => DeviceKind::Mouse,
+                                    "touchpad" => DeviceKind::Touchpad,
                                     _ => DeviceKind::Remote,
                                 },
                                 bus: match d.bus.as_str() {

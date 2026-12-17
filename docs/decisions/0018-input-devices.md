@@ -6,8 +6,9 @@ reports: a set of letter keys identifies a keyboard, controller buttons
 or a hat identify a gamepad, and navigation, selection and media keys
 identify a remote. The type belongs to the event node: a keyboard's
 separate media-key node can act as a remote. USB, Bluetooth HID and
-built-in devices use the same rules. Mice, touchpads and standalone
-system power buttons are ignored. No device-name list, udev or libinput
+built-in devices use the same rules. Standalone system power buttons are
+ignored; mice and touchpads only count for an app that captures them
+(decision 0069): the shell has no pointer. No device-name list, udev or libinput
 (decisions 0005 and 0006).
 
 **Why.** The old filter wanted Up and Enter on the same node. That

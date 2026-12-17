@@ -38,5 +38,5 @@ press is the app's (games open their own menu with it).
   it).
 
 **Not done.** System apps (the native SDK) don't get controllers. A
-keyboard and a mouse as they are (remote desktop) would be a permission of
-their own.
+keyboard and a mouse as they are came later, as permissions of their own
+(decision 0069).

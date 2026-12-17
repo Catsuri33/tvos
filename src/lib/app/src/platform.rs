@@ -385,10 +385,13 @@ fn event(e: AppEvent) {
         | AppEvent::FrameDone
         | AppEvent::Release { .. }
         | AppEvent::Resize { .. }
-        // Only sandboxed apps get controllers (`input.gamepad`).
+        // Only sandboxed apps get controllers, keyboards and mice as they
+        // are (`input.gamepad`, `input.keyboard`, `input.mouse`).
         | AppEvent::PadAdded { .. }
         | AppEvent::PadRemoved { .. }
-        | AppEvent::Pad { .. } => return,
+        | AppEvent::Pad { .. }
+        | AppEvent::Key { .. }
+        | AppEvent::Pointer { .. } => return,
     };
     deliver(e);
 }

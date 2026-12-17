@@ -20,6 +20,9 @@ downloaded when the viewer asks (decision 0063). What
 the buttons do is in `policy/keymaps/`. The shell detects keyboards,
 remotes and gamepads from each node's capabilities (decision 0018). A
 controller's D-pad, hat and left stick all move the focus.
+Mice and touchpads work too, for the app that reads them (decision 0069):
+generic HID for mice, hid-multitouch for precision touchpads and
+hid-magicmouse for Apple's Magic Mouse and Magic Trackpad.
 
 **Why.** The user wants to plug in any keyboard or controller. An allowlist
 (the first version of this decision: `authorized_default=0` on every root

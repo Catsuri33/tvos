@@ -77,6 +77,10 @@ pub fn permission_label(p: &str) -> String {
         "storage.shared.media:ro" => "Your drives (read)".into(),
         "storage.shared.media:rw" => "Your drives (read and change)".into(),
         "apps.install" => "Installs and uninstalls apps".into(),
+        "input.gamepad" => "Your game controllers, in full".into(),
+        "input.keyboard" => "Your keyboard, as it is".into(),
+        "input.mouse" => "Your mouse and touchpad".into(),
+        "gpu" => "The graphics chip".into(),
         p => p.into(),
     }
 }
@@ -556,6 +560,7 @@ mod tests {
         assert!(u.cache >= 10_000 && u.cache < 20_000, "{u:?}");
         assert_eq!(permission_label("network"), "The internet and your network");
         assert_eq!(permission_label("apps.install"), "Installs and uninstalls apps");
+        assert_eq!(permission_label("input.keyboard"), "Your keyboard, as it is");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

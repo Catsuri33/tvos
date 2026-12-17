@@ -72,7 +72,23 @@ pub enum Event {
         buttons: u32,
         axes: [i16; 6],
     },
-    /// An event stream ended: the system is gone.
+    /// A key of a keyboard the app captures ([`App::capture_input`],
+    /// permission `input.keyboard`): its Linux evdev code (a position:
+    /// `KEY_Q`, 16, is where Q is on a US keyboard, whatever the layout),
+    /// down or up. Modifiers come as keys; held keys don't repeat.
+    Key { code: u16, pressed: bool },
+    /// What the mice and touchpads the app captures did (permission
+    /// `input.mouse`): relative motion in mouse counts (right and down
+    /// positive), the buttons held during it (bits of [`pointer`]), and the
+    /// wheels in 120ths of a notch (up and right positive).
+    Pointer {
+        dx: i32,
+        dy: i32,
+        buttons: u32,
+        wheel: i32,
+        hwheel: i32,
+    },
+    /// An event stream ended): the system is gone.
     Closed,
     /// [`Waker::wake`] was called: another thread has work for the event
     /// loop (Slint's `invoke_from_event_loop`).
@@ -230,6 +246,20 @@ impl App {
                         axes,
                     }
                 }
+                ui::EventKind::Key => Event::Key {
+                    code: e.key?.clamp(0, i64::from(u16::MAX)) as u16,
+                    pressed: e.pressed.unwrap_or(false),
+                },
+                ui::EventKind::Pointer => {
+                    let int = |v: Option<i64>| v.unwrap_or(0).clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+                    Event::Pointer {
+                        dx: int(e.dx),
+                        dy: int(e.dy),
+                        buttons: e.buttons.unwrap_or(0) as u32,
+                        wheel: int(e.wheel),
+                        hwheel: int(e.hwheel),
+                    }
+                }
             })
         });
         Ok(App {
@@ -320,6 +350,22 @@ impl App {
             .lock()
             .map_err(|_| CallError::Decode("poisoned".into()))?;
         rpc::call::<_, Empty>(&mut c, ui::REQUEST_TEXT, request, &[]).map(|_| ())
+    }
+
+    /// Capture the keyboards (`keyboard`, permission `input.keyboard`) and
+    /// the mice and touchpads (`mouse`, permission `input.mouse`): while
+    /// the app is on screen, they come as [`Event::Key`] and
+    /// [`Event::Pointer`] instead of actions (decision 0069). The system
+    /// takes them back while the app is off screen, gives them again when
+    /// it comes back, and always keeps a way out: KEY_HOMEPAGE or
+    /// Ctrl+Alt+Esc go Home. Each half is ignored without its permission.
+    pub fn capture_input(&self, keyboard: bool, mouse: bool) -> Result<(), Error> {
+        let mut c = self
+            .ui
+            .lock()
+            .map_err(|_| CallError::Decode("poisoned".into()))?;
+        let r = ui::CaptureInput { keyboard, mouse };
+        rpc::call::<_, Empty>(&mut c, ui::CAPTURE_INPUT, &r, &[]).map(|_| ())
     }
 
     /// Rumble controller `pad` (permission `input.gamepad`): `strong` drives
@@ -864,4 +910,15 @@ pub mod axes {
     pub const RIGHT_Y: usize = 3;
     pub const LEFT_TRIGGER: usize = 4;
     pub const RIGHT_TRIGGER: usize = 5;
+}
+
+/// Bits of [`Event::Pointer`]'s `buttons`.
+pub mod pointer {
+    pub const LEFT: u32 = 1 << 0;
+    pub const RIGHT: u32 = 1 << 1;
+    pub const MIDDLE: u32 = 1 << 2;
+    /// The thumb button toward the back (browsers' Back).
+    pub const SIDE: u32 = 1 << 3;
+    /// The thumb button toward the front (browsers' Forward).
+    pub const EXTRA: u32 = 1 << 4;
 }

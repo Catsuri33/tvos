@@ -11,6 +11,9 @@ to 0039) on the real thing: kernel, crun, cgroups, Landlock, fs-verity.
      plays, Back closes it and ends the sound,
      4d. a game controller made through uhid is the app's in full
      (examples/gamepad-sandboxed) and rumbles,
+     4e. the same app captures the keyboard, a mouse and a touchpad made
+     through uinput (decision 0069), lets them go, and Ctrl+Alt+Esc goes
+     Home from a capture,
   5. listening sockets are audited (abstract and network listeners).
 
 usage: tools/qemu-apps.py <images-dir> <out-dir>
@@ -251,6 +254,50 @@ try:
     check(re.search(r"gamepad: pad \d+ added: .*DualSense.* \(player 1, rumbles\)", text) is not None,
           "the app got the DualSense, player 1, with its motors")
     check(re.search(r"gamepad: pad \d+ removed", text) is not None, "and saw it leave")
+
+    # 4e. Keyboards, mice and touchpads for the app that captures them
+    # (decision 0069): Space (play/pause) has Controllers capture them; a
+    # key, a mouse and a touchpad made through uinput reach it as they
+    # are. Esc has it let them go: the Esc it holds then is released for
+    # it. Captured again, Ctrl+Alt+Esc goes Home without the app seeing Esc.
+    at = mark()
+    q.key("home", *["left"] * 10, "ret")
+    check(wait_re(r"dev\.matte\.gamepad-sandboxed drew its first frame", 20, at), "Controllers came back")
+    at = mark()
+    q.key("spc")
+    check(wait_for("input: the app captures the keyboards, mice and touchpads", 5, at),
+          "Space had it capture the keyboards, mice and touchpads")
+    q.key("a")
+    for fake in ("mouse", "touchpad"):
+        start = mark()
+        qemu.stdin.write(f"\n/run/apps/input-fixture {fake}\n".encode())
+        qemu.stdin.flush()
+        check(wait_for(f"fake {fake} sent its motion", 15, start), f"the {fake} sent its motion")
+    time.sleep(0.5)
+    q.shot("apps-07-keyboard-mouse")
+    at = mark()
+    q.key("esc")
+    check(wait_for("input: the keyboards, mice and touchpads are the system's again", 5, at),
+          "Esc had it give them back")
+    at = mark()
+    q.key("spc")
+    check(wait_for("input: the app captures the keyboards, mice and touchpads", 5, at), "Space captured them again")
+    at = mark()
+    q.chord("ctrl", "alt", "esc")
+    check(wait_for("input: the keyboards, mice and touchpads are the system's again", 5, at),
+          "Ctrl+Alt+Esc took them back")
+    check(wait_re(r"apps: dev\.matte\.gamepad-sandboxed (exit status 0|exited)", 10, at), "and went Home")
+    ok, at = sh("matte-appctl logs dev.matte.gamepad-sandboxed | tail -80; echo 'km''-logs'", "km-logs", 10)
+    text = serial_text()[at:]
+    check("keys: 30 down" in text and "keys: 30 up" in text, "the app got A, down and up")
+    check("keys: 1 up" in text, "the Esc it held when it let go was released for it")
+    check(text.count("keys: 1 down") == 1, "but the Esc of Ctrl+Alt+Esc never reached it")
+    check("keys: 29 down" in text, "while Ctrl did")
+    check(re.search(r"pointer: -?\d+ -?\d+ buttons 1 ", text) is not None, "a click reached it")
+    check(re.search(r"pointer: 0 0 buttons 0 wheel 120 0", text) is not None, "the mouse wheel reached it")
+    pad = re.findall(r"pointer: (-?\d+) (-?\d+) buttons \d+ wheel (-?\d+) ", text[text.find("pointer: 24 "):]) if "pointer: 24 " in text else []
+    check(sum(int(dx) for dx, _, _ in pad) >= 200, "the touchpad's finger moved it right")
+    check(sum(int(w) for _, _, w in pad) >= 120, "and its two fingers scrolled")
 
     # 5. Sockets an app on the host network could reach.
     ok, at = sh("sh /run/apps/audit-sockets.sh --allow-udp 67; echo 'aud''it-rc-'$?", "audit-rc-", 10)

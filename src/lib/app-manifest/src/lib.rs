@@ -107,6 +107,14 @@ pub enum Permission {
     /// (decision 0065).
     #[serde(rename = "input.gamepad")]
     InputGamepad,
+    /// The keyboards' keys as they are, once the app captures them
+    /// (`CaptureInput`) and while it is on screen: they stop making
+    /// actions there (decision 0069).
+    #[serde(rename = "input.keyboard")]
+    InputKeyboard,
+    /// The mice's and touchpads' motion and buttons, likewise.
+    #[serde(rename = "input.mouse")]
+    InputMouse,
 }
 
 impl Permission {
@@ -121,6 +129,8 @@ impl Permission {
             Permission::InstallApps => "apps.install",
             Permission::Gpu => "gpu",
             Permission::InputGamepad => "input.gamepad",
+            Permission::InputKeyboard => "input.keyboard",
+            Permission::InputMouse => "input.mouse",
         }
     }
 

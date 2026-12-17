@@ -34,6 +34,7 @@ mod host;
 mod keyboard_view;
 mod live_view;
 mod music;
+mod capture;
 mod pads;
 mod player;
 mod preview;
@@ -153,6 +154,7 @@ pub struct Shell {
     home_held_since: Option<Instant>,
     /// Game controllers, and the app that has them (decision 0065).
     pads: pads::Pads,
+    capture: capture::Capture,
     /// The first setup, shown before Home (decision 0045).
     setup: setup::SetupGate,
     /// The app whose options are open.
@@ -334,6 +336,7 @@ impl Shell {
             ok_held_since: None,
             home_held_since: None,
             pads: Default::default(),
+            capture: Default::default(),
             app_menu: None,
             installs: Default::default(),
             setup: Default::default(),
@@ -1046,6 +1049,12 @@ impl Shell {
         // the app or the controller: nothing on screen changes.
         let u = match u {
             Update::PadStates(states) => return self.pad_states(states),
+            Update::RawInput { keys, pointer } => return self.raw_input(keys, pointer),
+            Update::CaptureInput {
+                generation,
+                keyboard,
+                mouse,
+            } => return self.capture_asked(generation, keyboard, mouse),
             Update::PadRumble {
                 generation,
                 pad,
@@ -1092,7 +1101,10 @@ impl Shell {
             Update::Audio(a) => self.audio_changed(a),
             Update::Cec(c) => self.cec = c,
             Update::Pads(list) => self.pads_changed(list),
-            Update::PadStates(_) | Update::PadRumble { .. } => {}
+            Update::PadStates(_)
+            | Update::PadRumble { .. }
+            | Update::RawInput { .. }
+            | Update::CaptureInput { .. } => {}
             Update::InputDevices(list) => {
                 self.input_devices = Some(list);
                 self.system_news();

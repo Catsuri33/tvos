@@ -21,7 +21,10 @@ type Event (
   #   changed (apps with the input.gamepad permission, while on screen;
   #   decision 0065). pad_added comes again for each controller when the
   #   app comes back on screen.
-  kind: (frame, released, action, text, visible, resize, pad_added, pad_removed, pad),
+  # key, pointer: a keyboard key as it is, a mouse's or touchpad's
+  #   motion (apps with input.keyboard, input.mouse, that capture them
+  #   with CaptureInput, while on screen; decision 0069).
+  kind: (frame, released, action, text, visible, resize, pad_added, pad_removed, pad, key, pointer),
   surface: ?int,
   buffer_index: ?int,
   action: ?string,
@@ -40,10 +43,23 @@ type Event (
   # 2 West, 3 North, 4 left shoulder, 5 right shoulder, 6 left trigger,
   # 7 right trigger, 8 Back, 9 Start, 10 left stick, 11 right stick,
   # 12 up, 13 down, 14 left, 15 right, 16 Guide (W3C standard gamepad).
+  # pointer: the mouse buttons held during its motion: 0 left, 1 right,
+  # 2 middle, 3 side (back), 4 extra (forward).
   buttons: ?int,
   # pad: left X, left Y, right X, right Y (-32768 to 32767, right and
   # down positive), left trigger, right trigger (0 to 32767).
-  axes: ?[]int
+  axes: ?[]int,
+  # key: its Linux evdev code (a position: KEY_Q is where Q is on a US
+  # keyboard, whatever the layout), and whether it went down or up.
+  # Modifiers come as keys too; held keys don't repeat.
+  key: ?int,
+  pressed: ?bool,
+  # pointer: relative motion in mouse counts (right and down positive),
+  # and the wheels in 120ths of a notch (up and right positive).
+  dx: ?int,
+  dy: ?int,
+  wheel: ?int,
+  hwheel: ?int
 )
 
 # A surface. width x height at most 3840x2160; smaller ones are scaled to
@@ -104,6 +120,15 @@ method Events() -> (event: Event)
 # duration_ms, or until the next call if 0. Both at 0 stop it. Ignored for
 # a controller that can't rumble or an app that doesn't have them.
 method Rumble(pad: int, strong: int, weak: int, duration_ms: int) -> ()
+
+# Capture the keyboards, the mice and touchpads (input.keyboard,
+# input.mouse, decision 0069): while on screen, their keys and motion come
+# as key and pointer events instead of actions. Each half needs its
+# permission and is ignored without it. The system takes them back when
+# the app leaves the screen (Home, the player, the system keyboard), and
+# the viewer always can: KEY_HOMEPAGE or Ctrl+Alt+Esc go Home. Remotes
+# and controllers are never captured.
+method CaptureInput(keyboard: bool, mouse: bool) -> ()
 
 error TooLarge (max_width: int, max_height: int)
 error BadFormat (format: string)

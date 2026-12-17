@@ -479,6 +479,12 @@ fn ui_matches_its_idl() {
         rumble: Some(true),
         buttons: Some(1),
         axes: Some(vec![0; 6]),
+        key: Some(30),
+        pressed: Some(true),
+        dx: Some(1),
+        dy: Some(-1),
+        wheel: Some(120),
+        hwheel: Some(0),
     };
     assert_eq!(keys(&ev), set(i.type_fields("Event").unwrap()));
     check_method(&i, EVENTS, &Empty {}, &EventReply { event: ev });
@@ -490,6 +496,15 @@ fn ui_matches_its_idl() {
             strong: 0,
             weak: 0,
             duration_ms: 0,
+        },
+        &Empty {},
+    );
+    check_method(
+        &i,
+        CAPTURE_INPUT,
+        &CaptureInput {
+            keyboard: true,
+            mouse: false,
         },
         &Empty {},
     );
@@ -529,7 +544,7 @@ fn ui_matches_its_idl() {
         },
         &Empty {},
     );
-    assert_eq!(i.methods.len(), 8);
+    assert_eq!(i.methods.len(), 9);
 }
 
 #[test]

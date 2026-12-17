@@ -154,6 +154,13 @@ export component PadsWindow inherits Window {
     preferred-height: 1080px;
     background: Theme.ground;
     in property <[PadView]> pads;
+    // The keyboards and mice, captured: the last key or wheel, and the
+    // pointer moved from the middle with the buttons it holds.
+    in property <bool> capturing;
+    in property <string> last-key;
+    in property <float> pointer-x: 960;
+    in property <float> pointer-y: 640;
+    in property <string> pointer-buttons;
 
     Text {
         x: Theme.margin-x;
@@ -167,7 +174,9 @@ export component PadsWindow inherits Window {
     Text {
         x: Theme.margin-x;
         y: Theme.margin-y + 80px;
-        text: "Triggers run the motors · OK rumbles every controller · Back leaves · Guide held a second goes Home";
+        text: root.capturing
+            ? "Keyboard and mouse captured · Esc lets them go · Ctrl+Alt+Esc goes Home"
+            : "Triggers run the motors · OK rumbles every controller · Space captures the keyboard and mouse · Back leaves";
         color: Theme.text-2;
         font-family: Theme.ui-font;
         font-size: 24px;
@@ -183,6 +192,23 @@ export component PadsWindow inherits Window {
         font-family: Theme.ui-font;
         font-size: 32px;
         horizontal-alignment: center;
+    }
+
+    if root.capturing: Text {
+        x: Theme.margin-x;
+        y: root.height - Theme.margin-y - 32px;
+        text: root.last-key + (root.pointer-buttons == "" ? "" : "  ·  holding " + root.pointer-buttons);
+        color: Theme.text;
+        font-family: Theme.ui-font;
+        font-size: 28px;
+    }
+    if root.capturing: Rectangle {
+        x: root.pointer-x * 1px - 12px;
+        y: root.pointer-y * 1px - 12px;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: root.pointer-buttons == "" ? Theme.text : Theme.accent;
     }
 
     // Up to four, two by two.

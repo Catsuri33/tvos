@@ -1,14 +1,17 @@
 //! Input straight from evdev.
 //!
 //! No libinput, no udev: we open `/dev/input/event*` ourselves, keep only
-//! devices that report keyboard, remote or gamepad controls, map keys
-//! through policy and generate key repeat ourselves at the rate the design
-//! system specifies (the kernel's autorepeat events are ignored).
+//! devices that report keyboard, remote, gamepad, mouse or touchpad
+//! controls, map keys through policy and generate key repeat ourselves at
+//! the rate the design system specifies (the kernel's autorepeat events
+//! are ignored). Mice and touchpads only count while an app captures them
+//! (decision 0069): the shell has no pointer.
 
 mod evdev;
 mod pad;
 mod repeat;
 mod sdl;
+mod pointer;
 
 pub use evdev::{key_name, EvdevReader, PadControl, PadInfo};
 pub use pad::{Capabilities, Layout, PadAxis, PadButton, PadState};
@@ -50,6 +53,48 @@ pub enum DeviceKind {
     Keyboard,
     Gamepad,
     Remote,
+    /// Relative motion and buttons (a mouse, a trackball, a trackpoint).
+    Mouse,
+    /// Fingers on a surface, read as a mouse (decision 0069).
+    Touchpad,
+}
+
+/// A keyboard key as it is, for the app that captures the keyboard
+/// (decision 0069): its evdev code, which names a position (KEY_Q is where
+/// Q is on a US keyboard, whatever the layout), modifiers included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RawKey {
+    /// The `InputDevice::id` of its keyboard.
+    pub device: u64,
+    pub code: u16,
+    pub pressed: bool,
+}
+
+/// Pointer buttons, in `Pointer::buttons`.
+pub mod pointer_buttons {
+    pub const LEFT: u32 = 1 << 0;
+    pub const RIGHT: u32 = 1 << 1;
+    pub const MIDDLE: u32 = 1 << 2;
+    /// The thumb button toward the back (browsers' Back).
+    pub const SIDE: u32 = 1 << 3;
+    /// The thumb button toward the front (browsers' Forward).
+    pub const EXTRA: u32 = 1 << 4;
+}
+
+/// What mice and touchpads did, for the app that captures them (decision
+/// 0069): motion since the last one, and the buttons held after it. A
+/// new one starts whenever the buttons change, so no click is lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Pointer {
+    /// Relative motion, in mouse counts (right and down are positive).
+    pub dx: i32,
+    pub dy: i32,
+    /// `pointer_buttons` held.
+    pub buttons: u32,
+    /// Wheel, in 120ths of a notch: up is positive.
+    pub wheel: i32,
+    /// Horizontal wheel, in 120ths of a notch: right is positive.
+    pub hwheel: i32,
 }
 
 /// How an input device is attached.
@@ -77,7 +122,7 @@ impl Bus {
     }
 }
 
-/// A remote, keyboard or game controller the shell reads.
+/// A remote, keyboard, game controller, mouse or touchpad the shell reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputDevice {
     /// Who it is, the same across ports, reconnections and reboots:

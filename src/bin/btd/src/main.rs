@@ -1,10 +1,10 @@
 //! matte-btd: Bluetooth, through BlueZ over the D-Bus system bus.
 //!
 //! bluetoothd does the radio work: discovery, pairing and bonding (keys in
-//! /data/bluetooth), and the profiles: game controllers, keyboards and
-//! remotes become input devices (HID over BR/EDR through the kernel's HIDP,
-//! HID over GATT through uhid) that the shell reads like USB ones, and
-//! headphones get A2DP from bluez-alsa (audiod lists them as outputs).
+//! /data/bluetooth), and the profiles: game controllers, keyboards, mice and
+//! remotes become input devices (HID over BR/EDR and HID over GATT, both
+//! through uhid: input.conf's UserspaceHID) that the shell reads like USB
+//! ones, and headphones get A2DP from bluez-alsa (audiod lists them as outputs).
 //! btd:
 //!   - turns BlueZ's objects into `BtStatus` for the shell, as they change:
 //!     a `Follower` keeps a copy current from BlueZ's signals, and the loop

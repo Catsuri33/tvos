@@ -671,6 +671,8 @@ impl Shell {
                         DeviceKind::Keyboard => "keyboard",
                         DeviceKind::Gamepad => "gamepad",
                         DeviceKind::Remote => "remote",
+                        DeviceKind::Mouse => "mouse",
+                        DeviceKind::Touchpad => "touchpad",
                     }
                     .into(),
                     bus: match d.bus {

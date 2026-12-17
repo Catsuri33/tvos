@@ -370,6 +370,8 @@ impl Settings {
                         DeviceKind::Keyboard => layout.label().to_string(),
                         DeviceKind::Gamepad => "Controller buttons".into(),
                         DeviceKind::Remote => "Remote buttons".into(),
+                        // Read only by an app that captures them (decision 0069).
+                        DeviceKind::Mouse | DeviceKind::Touchpad => "In apps that ask".into(),
                     };
                     let bus = match d.bus {
                         Bus::Usb => "USB",
@@ -382,6 +384,8 @@ impl Settings {
                         DeviceKind::Keyboard => "Keyboard",
                         DeviceKind::Gamepad => "Game controller",
                         DeviceKind::Remote => "Remote",
+                        DeviceKind::Mouse => "Mouse",
+                        DeviceKind::Touchpad => "Touchpad",
                     };
                     // A keyboard: OK picks its own layout (issue #93).
                     let r = if d.kind == DeviceKind::Keyboard {
