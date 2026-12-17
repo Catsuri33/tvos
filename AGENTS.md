@@ -15,6 +15,7 @@ Apps are installed from the App Store (Catalogue); the base image stays minimal.
   - `appd` / `appctl`: install and run OCI apps.
   - `audiod`, `btd` (BlueZ), `cecd`, `devd` (hotplug, USB), `netd` (links, DHCP, time, VPN), `storaged` (drives for apps).
   - `updated`: A/B system updates, trial boots, rollback (ADR 0054).
+  - `bridge`: the debug bridge (ADR 0065), development builds: `matte-bridged` on the box, `matte-bridge` on the computer.
 - `lib/` shared crates:
   - IPC and APIs: `ipc` (internal messages and socket), `api` (varlink, ADR 0039), `sdk` (client for sandboxed apps).
   - App system: `app` (app SDK, Slint on the shell's screen), `app-build`, `app-manifest`, `app-trust` (cosign), `appstore`, `oci`, `sandbox` (crun).

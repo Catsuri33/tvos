@@ -50,6 +50,12 @@ MATTE_POST_RSYNC_HOOKS += MATTE_RSYNC_DELETE
 # updated: system updates (decision 0054).
 MATTE_BINS = init shell player netd btd devd audiod cecd files settings store discs iptv appd storaged appctl updated
 
+# The debug bridge (decision 0065): development builds only. Its computer
+# side, matte-bridge, is never installed.
+ifeq ($(BR2_PACKAGE_MATTE_DEBUG_BRIDGE),y)
+MATTE_BINS += bridged
+endif
+
 # The system's apps (decision 0022): each app's manifest, in its own
 # folder under /usr/share/matte/apps; their programs are in /usr/bin. The
 # others (Jellyfin, ...) are installed from the App Store into /data/apps

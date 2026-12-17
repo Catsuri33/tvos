@@ -25,5 +25,14 @@ config BR2_PACKAGE_MATTE
 	  btd, devd, audiod, cecd, the system's apps, plus the policy files
 	  that define what the box supports.
 
+config BR2_PACKAGE_MATTE_DEBUG_BRIDGE
+	bool "debug bridge"
+	depends on BR2_PACKAGE_MATTE
+	depends on BR2_PACKAGE_BUSYBOX # /bin/sh, the shell it gives
+	help
+	  matte-bridged (decision 0065): a root shell for a computer on
+	  the network, once allowed on the TV. Development builds only
+	  (dev.fragment); its service comes from the dev overlay.
+
 comment "matte needs a glibc toolchain and a Rust-capable architecture"
 	depends on !BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS || !BR2_TOOLCHAIN_USES_GLIBC

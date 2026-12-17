@@ -11,6 +11,8 @@ BR2_SYSTEM_BIN_SH_BUSYBOX=y
 BR2_PACKAGE_BUSYBOX=y
 BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/busybox.fragment"
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_MATTE_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/qemu/rootfs-overlay"
+# The dev overlay starts the debug bridge (decision 0065): its binary too.
+BR2_PACKAGE_MATTE_DEBUG_BRIDGE=y
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_MATTE_PATH)/board/qemu/post-image.sh"
 
 BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_MATTE_PATH)/board/qemu/linux.config"

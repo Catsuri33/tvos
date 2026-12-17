@@ -13,7 +13,7 @@ settings we control; own the code wherever policy lives.
 | Kernel | tinyconfig + shared and per-board fragments, no modules; firmware built in | `external/board/{common,*}/linux.fragment`, `firmware.list` |
 | PID 1 | `matte-init`: mounts, ordered start, supervision, shutdown | `/etc/matte/services.toml` |
 | Policy | display modes, audio formats, storage, keymaps | `policy/*.toml` |
-| Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd`, `updated` | our code |
+| Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd`, `updated`; `bridged` in development builds (decision 0065) | our code |
 | Apps | Files, CD/DVD/Blu-ray, IPTV, Settings, the App Store, installed apps: processes the shell starts, each drawing its own UI | `/usr/share/matte/apps`, `/data/apps`, `policy/apps.toml` |
 | Third-party daemons | `dbus-daemon`, `iwd` (Wi-Fi), `bluetoothd` (BlueZ), `bluealsa` (A2DP) | started and supervised by init; driven by netd, btd and audiod |
 | UI | Slint, used only as a renderer; we own KMS and evdev | `src/ui/*.slint` |

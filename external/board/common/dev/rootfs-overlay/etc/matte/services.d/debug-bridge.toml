@@ -1,0 +1,11 @@
+# Development builds only: the debug bridge (decision 0065). It listens
+# only while Settings > Diagnostics > Debug bridge is on, and a computer
+# gets a root shell only once allowed on the TV. Its key and the computers
+# allowed always are kept in /data/bridge, root's only.
+[[dir]]
+path = "/data/bridge"
+mode = "0700"
+
+[[service]]
+name = "bridged"
+exec = ["/usr/bin/matte-bridged"]

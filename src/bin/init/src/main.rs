@@ -595,4 +595,27 @@ mod tests {
         assert_eq!(cfg.service.last().unwrap().name, "wifi-testbed");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn development_services_parse() {
+        // The serial shell and the debug bridge (decision 0065).
+        let dir = std::env::temp_dir().join(format!("matte-init-dev-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("services.d")).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../external/board/common");
+        std::fs::copy(
+            root.join("rootfs-overlay/etc/matte/services.toml"),
+            dir.join("services.toml"),
+        )
+        .unwrap();
+        let dev = root.join("dev/rootfs-overlay/etc/matte/services.d");
+        for e in std::fs::read_dir(&dev).unwrap().flatten() {
+            std::fs::copy(e.path(), dir.join("services.d").join(e.file_name())).unwrap();
+        }
+        let cfg = load_config(dir.join("services.toml").to_str().unwrap()).unwrap();
+        let names: Vec<&str> = cfg.service.iter().map(|s| s.name.as_str()).collect();
+        assert!(names.contains(&"serial-shell") && names.contains(&"bridged"), "{names:?}");
+        assert!(cfg.dir.iter().any(|d| d.path == "/data/bridge"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

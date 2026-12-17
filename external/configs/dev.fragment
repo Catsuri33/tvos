@@ -10,3 +10,7 @@ BR2_PACKAGE_BUSYBOX=y
 BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/busybox.fragment"
 BR2_SYSTEM_BIN_SH_BUSYBOX=y
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_MATTE_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/rootfs-overlay"
+
+# The debug bridge (decision 0065): a root shell over the network for a
+# computer allowed on the TV, while Settings > Diagnostics turns it on.
+BR2_PACKAGE_MATTE_DEBUG_BRIDGE=y

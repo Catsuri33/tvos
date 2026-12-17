@@ -138,6 +138,13 @@ key +qcodes:
 libvirt:
     tools/libvirt-install.sh
 
+# A root shell on a development build over the network (decision 0065),
+# once Settings > Diagnostics > Debug bridge is on: `just bridge connect
+# 192.168.1.20`, `just bridge connect 192.168.1.20 -- dmesg`. Interactive.
+[positional-arguments]
+bridge *args:
+    cd src && cargo run -q -p matte-bridge --bin matte-bridge -- "$@"
+
 # Copy a development stick's logs (plugged into this PC) into shots/hw-logs/.
 hw-logs:
     #!/bin/sh
