@@ -82,6 +82,31 @@ from its triggers. Installed on a box (`tools/make-oci-sample.sh`, then
 `matte-appctl install`), it also checks a controller: every button, both
 sticks, the triggers and the rumble.
 
+## Keyboard and mouse
+
+A game streamed from a PC, or a remote desktop, wants the keyboard and
+mouse as they are, not actions. With `input.keyboard` and `input.mouse`, a
+sandboxed app captures them when it asks, while it is on screen
+([decision 0069](../decisions/0069-keyboards-and-mice-for-apps.md)):
+
+- `app.capture_input(keyboard, mouse)`: from now on, while on screen, the
+  keyboards (and the mice and touchpads) are the app's. Each half needs
+  its permission. `capture_input(false, false)` gives them back; leaving
+  the screen does too, until the app comes back.
+- `Event::Key { code, pressed }`: every key, modifiers included, as its
+  Linux evdev code (`KEY_Q` is 16, where Q is on a US keyboard: a
+  position, whatever the layout). Held keys don't repeat.
+- `Event::Pointer { dx, dy, buttons, wheel, hwheel }`: relative motion in
+  mouse counts (right and down positive), the `matte_sdk::pointer` buttons
+  held, the wheels in 120ths of a notch (up and right positive). A
+  touchpad comes the same way: one finger moves, two scroll, a tap clicks.
+
+Capture only where the input is the content (the game, not its menu):
+outside it, the keyboard navigates your screens like any other app. The
+remote is never captured, and KEY_HOMEPAGE or Ctrl+Alt+Esc always go
+Home. When the app loses them, what it held comes as releases. The system
+draws no cursor: draw your own if you need one.
+
 ## Focus
 
 The app keeps its own focus: which row, which tile. Keep it in Rust and
