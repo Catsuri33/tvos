@@ -198,18 +198,16 @@ impl Settings {
         rows.finish()
     }
 
-    /// Name `name` chosen: saved, and back to System (in setup, on
-    /// Continue).
+    /// Name `name` chosen: saved, and back to System (in setup, the next
+    /// step).
     pub(crate) fn name_chosen(&mut self, name: String) {
         while self.nav.sub_depth() > 0 {
             self.nav.close_sub_page();
         }
-        if self.setup.is_some() {
-            self.nav.settings_row = 0;
-        }
         let name = (name != matte_settings::DEFAULT_DEVICE_NAME).then_some(name);
-        if let Err(e) = self.store.update(move |s| s.device_name = name.clone()) {
-            self.save_failed(e);
+        match self.store.update(move |s| s.device_name = name.clone()) {
+            Ok(()) => self.setup_answered(),
+            Err(e) => self.save_failed(e),
         }
     }
 

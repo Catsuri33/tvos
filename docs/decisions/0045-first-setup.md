@@ -21,7 +21,9 @@ already has, with its reasons (decisions 0004, 0013, 0025 and others).
 it is about (`rows/setup.rs` keeps the rows it wants by what OK does on
 them), so a setting still lives in one place (decision 0019) and setup opens
 the same sub-pages and Choice screens. Continue is the first row of each
-step; Back goes to the step before once the pages opened from a step are
+step; a value chosen that answers the step (a time zone, a name, a
+keyboard layout, where sound goes) goes on to the next step as Continue
+would, while switches and Display's modes stay on the step; Back goes to the step before once the pages opened from a step are
 closed. Nothing is saved by setup itself except that it is done: each
 choice is saved when it is made, as in Settings.
 

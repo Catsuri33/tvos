@@ -178,9 +178,16 @@ fn the_box_is_named_from_system() {
     let saved = std::fs::read_to_string(dir.join("data-name-default/settings.toml")).unwrap();
     assert!(!saved.contains("device_name"), "{saved}");
     // Setup asks it after Welcome and Keyboard: Continue, then the names.
-    render("name-setup", "open:settings:setup ok ok down down ok");
+    // One chosen, setup goes on to Network as Continue does.
+    let chosen = render("name-setup", "open:settings:setup ok ok down down ok");
     let saved = std::fs::read_to_string(dir.join("data-name-setup/settings.toml")).unwrap();
     assert!(saved.contains("device_name = \"Living room TV\""), "{saved}");
+    let next = render("name-setup-continue", "open:settings:setup ok ok ok");
+    assert_eq!(
+        std::fs::read(chosen).unwrap(),
+        std::fs::read(next).unwrap(),
+        "a name chosen: the Network step"
+    );
 }
 
 #[test]

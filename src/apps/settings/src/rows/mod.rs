@@ -651,11 +651,11 @@ impl Settings {
                 while self.nav.sub_depth() > 0 {
                     self.nav.close_sub_page();
                 }
-                // In setup: on Continue, the question answered.
-                if self.setup.is_some() {
-                    self.nav.settings_row = 0;
+                let r = self.store.update(move |s| s.time_zone = zone.clone());
+                if r.is_ok() {
+                    self.setup_answered();
                 }
-                self.store.update(move |s| s.time_zone = zone.clone())
+                r
             }
             RowId::DeviceName(Some(name)) => {
                 self.name_chosen(name);

@@ -153,6 +153,15 @@ impl Settings {
         }
     }
 
+    /// A value chosen in setup that answers its step (a time zone, a
+    /// name, a keyboard layout, where sound goes): on to the next step, as
+    /// Continue would. Nothing outside setup.
+    pub fn setup_answered(&mut self) {
+        if self.setup.is_some() {
+            self.setup_next();
+        }
+    }
+
     /// Back on a step's own rows: the step before (none before the first).
     pub fn setup_back(&mut self) {
         let Some(now) = self.setup else { return };

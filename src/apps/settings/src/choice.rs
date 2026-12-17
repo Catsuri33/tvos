@@ -844,7 +844,7 @@ impl Settings {
             }
             _ => String::new(),
         };
-        let page = self.choice_page(kind);
+        let page = self.choice_page(kind.clone());
         let Some(o) = page.options.get(i) else { return };
         if o.unavailable.is_some() {
             return;
@@ -927,8 +927,13 @@ impl Settings {
             ChoiceValue::VpnRemove => self.vpn_remove(target),
             ChoiceValue::Cancel => Ok(()),
         };
-        if let Err(e) = res {
-            self.save_failed(e);
+        match res {
+            // The step's question answered: the next one.
+            Ok(()) if matches!(kind, ChoiceKind::KeyboardLayout | ChoiceKind::AudioOutput) => {
+                self.setup_answered()
+            }
+            Ok(()) => {}
+            Err(e) => self.save_failed(e),
         }
     }
 
