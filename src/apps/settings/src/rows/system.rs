@@ -383,6 +383,80 @@ impl Settings {
         }
     }
 
+    /// Diagnostics > Debug bridge (decision 0065), where bridged runs
+    /// (development builds): the switch, the address to type on the
+    /// computer, the shells open, the computers allowed always.
+    pub(super) fn bridge_rows(&self, rows: &mut Rows) {
+        let Some(b) = &self.bridge else {
+            return;
+        };
+        let on = self.store.get().debug_bridge;
+        let ip = self.bridge_ip();
+        // What to type: the port only if it isn't the usual one.
+        let typed = ip.as_ref().map(|ip| {
+            if b.port == matte_settings::DEFAULT_DEBUG_BRIDGE_PORT {
+                ip.clone()
+            } else {
+                format!("{ip}:{}", b.port)
+            }
+        });
+        let r = rows.push(RowId::DebugBridge, "Debug bridge", "");
+        r.header = "DEBUG BRIDGE".into();
+        r.kind = kind::SWITCH;
+        r.on = on;
+        r.description = match (&b.error, b.listening, &typed) {
+            (Some(e), _, _) if on => {
+                r.tone = tone::DANGER;
+                e.clone()
+            }
+            (_, true, Some(a)) => format!("On a computer: matte-bridge connect {a}"),
+            (_, true, None) => "Connect this box to a network first.".into(),
+            _ => "A root shell for a computer on this network, once you allow it here.".into(),
+        }
+        .into();
+        if b.listening {
+            let r = rows.info(
+                "Address",
+                ip.as_ref()
+                    .map_or_else(|| "No network".into(), |ip| format!("{ip}:{}", b.port)),
+            );
+            r.description = format!("This box's key: {}.", b.fingerprint).into();
+        }
+        for s in &b.sessions {
+            let r = rows.info(&s.name, "Connected");
+            r.tone = tone::SUCCESS;
+            r.description = format!("{} · connected {}", s.address, ago(s.since)).into();
+        }
+        let mut computers = b.computers.clone();
+        computers.sort_by_key(|c| std::cmp::Reverse(c.last_seen));
+        for (i, c) in computers.iter().enumerate() {
+            let r = rows.push(
+                RowId::BridgeForget(c.fingerprint.clone()),
+                &c.name,
+                "Always allowed",
+            );
+            if i == 0 {
+                r.header = "COMPUTERS ALWAYS ALLOWED".into();
+            }
+            r.description = format!("Last connected {}. OK forgets it.", ago(c.last_seen)).into();
+        }
+    }
+
+    /// The box's address for the computer: its first connected link's
+    /// IPv4 address.
+    fn bridge_ip(&self) -> Option<String> {
+        let ip = self
+            .net
+            .as_ref()?
+            .interfaces
+            .iter()
+            .filter(|i| i.state == LinkState::Connected)
+            .find_map(|i| i.ipv4.as_ref())?
+            .address
+            .clone();
+        Some(ip)
+    }
+
     /// Remotes & devices, after Bluetooth: every input device read with
     /// the profile it uses, the profiles, and the keyboard layout.
     pub(super) fn input_rows(&self, rows: &mut Rows) {

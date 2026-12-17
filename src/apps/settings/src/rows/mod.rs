@@ -108,6 +108,10 @@ pub(super) enum RowId {
     BtPair(String),
     BtScan,
     RestartService(String),
+    /// The debug bridge's switch (decision 0065).
+    DebugBridge,
+    /// A computer allowed always (its fingerprint): OK forgets it.
+    BridgeForget(String),
     /// Look for an update now.
     UpdateCheck,
     /// Restart into the update that is ready.
@@ -749,6 +753,30 @@ impl Settings {
                 }
                 Ok(())
             }
+            RowId::DebugBridge => self
+                .store
+                .update(move |s| s.debug_bridge = !s.debug_bridge),
+            RowId::BridgeForget(fingerprint) => {
+                let name = self
+                    .bridge
+                    .as_ref()
+                    .and_then(|b| b.computers.iter().find(|c| c.fingerprint == fingerprint))
+                    .map(|c| c.name.clone())
+                    .unwrap_or_default();
+                self.request(
+                    "bridged",
+                    BridgeRequest::Forget {
+                        fingerprint: fingerprint.clone(),
+                    },
+                    |r| match r {
+                        Ok(BridgeResponse::Error { message }) => Some((message, 2)),
+                        Err(e) => Some((format!("The debug bridge isn't responding ({e})."), 2)),
+                        Ok(_) => None,
+                    },
+                );
+                self.flash(format!("{name} forgotten: asked again next time"), 1);
+                Ok(())
+            }
             RowId::RestartService(name) => {
                 self.init_request(InitRequest::Restart {
                     service: name.clone(),
@@ -918,6 +946,7 @@ impl Settings {
                 r.kind = kind::SWITCH;
                 r.on = self.store.get().show_error_details;
                 r.description = "Why something failed, in technical terms: for developers.".into();
+                self.bridge_rows(&mut rows);
                 let lines = crate::diagnostics::display_lines(display.as_deref())
                     .into_iter()
                     .chain(crate::diagnostics::decoder_lines(self.decoders.as_deref()))

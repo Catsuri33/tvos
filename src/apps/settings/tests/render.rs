@@ -213,6 +213,16 @@ fn refresh_rate_multiples_need_frame_rate_matching() {
 }
 
 #[test]
+fn the_debug_bridge_switch() {
+    // Diagnostics, where bridged runs: OK on its switch turns it off.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
+    let diagnostics = "net-demo bridge-demo left down down down down down down down down right";
+    render("bridge", &format!("{diagnostics} down down down ok"));
+    let saved = std::fs::read_to_string(dir.join("data-bridge/settings.toml")).unwrap();
+    assert!(saved.contains("debug_bridge = false"), "{saved}");
+}
+
+#[test]
 fn batteries_are_listed_without_bluetooth() {
     // Remotes & devices without btd: the batteries still show.
     let with = render("batteries", "battery-demo left down down right");

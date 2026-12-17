@@ -176,6 +176,9 @@ pub enum Update {
     Audio(Option<AudioStatus>),
     Services(Option<Vec<ServiceStatus>>),
     Cec(Option<CecStatus>),
+    /// The debug bridge (decision 0065); `None`: bridged isn't running
+    /// (it is only in development builds).
+    Bridge(Option<BridgeStatus>),
     /// The drives plugged in.
     Volumes(Vec<Volume>),
     /// The batteries devd reads (decision 0036).
@@ -215,6 +218,8 @@ pub struct Settings {
     vpn: vpn::VpnUi,
     init_services: Option<Vec<ServiceStatus>>,
     cec: Option<CecStatus>,
+    /// The debug bridge, where there is one (decision 0065).
+    bridge: Option<BridgeStatus>,
     /// System updates (decision 0054).
     updater: Option<matte_api::update::Status>,
     /// Remotes, keyboards and controllers the shell reads; `None` where
@@ -393,6 +398,7 @@ fn main() {
         vpn: Default::default(),
         init_services: None,
         cec: None,
+        bridge: None,
         updater: None,
         input_devices: None,
         batteries: vec![],
@@ -611,6 +617,7 @@ impl Settings {
             Update::Audio(a) => s.audio = a,
             Update::Services(list) => s.init_services = list,
             Update::Cec(c) => s.cec = c,
+            Update::Bridge(b) => s.bridge = b,
             Update::Volumes(v) => {
                 s.vpn_volumes(v);
                 if s.nav.settings_cat == CAT_STORAGE {

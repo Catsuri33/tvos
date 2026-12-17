@@ -273,6 +273,43 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
             last_error: None,
         };
         s.update(Update::Bt(Some(status)));
+    } else if step == "bridge-demo" {
+        // The debug bridge on (decision 0065): a shell open, two computers
+        // allowed always. With net-demo before it, the box's address.
+        use matte_ipc::*;
+        let ago = |secs: i64| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0)
+                - secs
+        };
+        let _ = s.store.update(|st| st.debug_bridge = true);
+        s.update(Update::Bridge(Some(BridgeStatus {
+            listening: true,
+            port: 6574,
+            error: None,
+            fingerprint: "8C1D 44E0 A9F2 3B76".into(),
+            asking: None,
+            computers: vec![
+                BridgeComputer {
+                    name: "dev-laptop".into(),
+                    fingerprint: "aa".into(),
+                    last_seen: ago(120),
+                },
+                BridgeComputer {
+                    name: "build-server".into(),
+                    fingerprint: "bb".into(),
+                    last_seen: ago(3 * 86_400),
+                },
+            ],
+            sessions: vec![BridgeSession {
+                name: "dev-laptop".into(),
+                address: "192.168.1.42".into(),
+                fingerprint: "aa".into(),
+                since: ago(120),
+            }],
+        })));
     } else if step == "battery-demo" {
         s.update(Update::Batteries(matte_settings::batteries::demo()));
     } else if step == "net-demo" {

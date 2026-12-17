@@ -1,5 +1,5 @@
 //! Connections to the services Settings shows and changes: netd, btd,
-//! audiod, init, cecd and devd. Each gets a thread that reconnects on its own;
+//! audiod, init, cecd, devd and bridged. Each gets a thread that reconnects on its own;
 //! their news reaches the UI thread through `later`.
 
 use crate::Update;
@@ -61,6 +61,15 @@ pub fn start() {
             _ => None,
         },
         || Update::DevLost,
+    );
+    follow(
+        "bridged",
+        BridgeRequest::Subscribe,
+        |r: BridgeResponse| match r {
+            BridgeResponse::Status(s) => Some(Update::Bridge(Some(s))),
+            _ => None,
+        },
+        || Update::Bridge(None),
     );
     follow_updates();
     // The shell writes settings too (volume, audio output, the menus' mode).
