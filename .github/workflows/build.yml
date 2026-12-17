@@ -51,7 +51,7 @@ jobs:
       dl: ${{ steps.keys.outputs.dl }}
       dl-prefix: ${{ steps.keys.outputs.dl-prefix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The Buildroot commit is the submodule's entry in the tree; a new
       # Buildroot starts a new download cache, so old tarballs don't pile up.
@@ -82,7 +82,7 @@ jobs:
     steps:
       - name: Look for this exact cache
         id: exact
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: dl
           key: ${{ needs.keys.outputs.dl }}
@@ -90,13 +90,13 @@ jobs:
 
       - name: Check out (with Buildroot)
         if: steps.exact.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
       - name: Restore the previous downloads of this Buildroot
         if: steps.exact.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: dl
           key: ${{ needs.keys.outputs.dl }}
@@ -129,7 +129,7 @@ jobs:
 
       - name: Save
         if: steps.exact.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: dl
           key: ${{ needs.keys.outputs.dl }}
@@ -177,7 +177,7 @@ jobs:
           df -h /
 
       - name: Check out (with Buildroot)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -191,21 +191,21 @@ jobs:
 
       # Read-only here: anything missing is downloaded by the build.
       - name: Restore downloads
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: dl
           key: ${{ needs.keys.outputs.dl }}
           restore-keys: ${{ needs.keys.outputs.dl-prefix }}
 
       - name: Restore the compiler cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ccache
           key: ccache-${{ matrix.board }}-${{ github.run_id }}
           restore-keys: ccache-${{ matrix.board }}-
 
       - name: Restore the Rust compiler cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: sccache
           key: sccache-${{ matrix.board }}-${{ github.run_id }}
@@ -251,7 +251,7 @@ jobs:
       - name: Save the compiler cache
         id: save-ccache
         if: ${{ always() && inputs.warm-caches }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ccache
           key: ccache-${{ matrix.board }}-${{ github.run_id }}
@@ -277,7 +277,7 @@ jobs:
       - name: Save the Rust compiler cache
         id: save-sccache
         if: ${{ always() && inputs.warm-caches }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: sccache
           key: sccache-${{ matrix.board }}-${{ github.run_id }}
@@ -327,7 +327,7 @@ jobs:
 
       - name: Keep the image for the release job
         if: inputs.upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: image-${{ matrix.board }}
           path: dist/*
@@ -352,7 +352,7 @@ jobs:
 
       - name: Keep the system layers
         if: inputs.system-layers && matrix.board != 'qemu'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: system-${{ matrix.board }}
           path: system
