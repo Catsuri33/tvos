@@ -27,6 +27,7 @@ use matte_settings::{KeyboardLayout, PowerButton, Store};
 mod app_stream;
 mod apps_view;
 mod audio_stream;
+mod bridge;
 mod featured_view;
 mod home_apps;
 mod installs;
@@ -130,6 +131,8 @@ pub struct Shell {
     /// The featured titles apps published, as last loaded.
     apps_featured: Vec<(String, matte_ipc::app::ContentItem)>,
     cec: Option<CecStatus>,
+    /// The debug bridge (decision 0065).
+    bridge: bridge::BridgeView,
     /// devd's drives, once it has said (for the toasts when they change).
     volumes: Option<Vec<Volume>>,
     /// The batteries devd reads, once it has said, and what the viewer was
@@ -317,6 +320,7 @@ impl Shell {
             m_featured: Rc::new(VecModel::default()),
             apps_featured: Vec::new(),
             cec: None,
+            bridge: Default::default(),
             volumes: None,
             batteries: None,
             battery_watch: Default::default(),
@@ -664,6 +668,7 @@ impl Shell {
         {
             self.mode_revert("Refresh rate not kept");
         }
+        self.bridge_after_key();
         self.fill_cache();
         let counts = self.counts();
         self.nav.clamp(&counts);
@@ -796,6 +801,7 @@ impl Shell {
             // Leaving the screen drops the text: a password is never kept.
             Effect::KeyboardCancel => self.text_entered(None),
             Effect::ConfirmMode(keep) => self.confirm_mode(keep),
+            Effect::BridgeAnswer { allow, remember } => self.bridge_answer(allow, remember),
         }
     }
 
@@ -803,6 +809,7 @@ impl Shell {
         let opt = |label: String, danger: bool| DialogOption {
             label: label.into(),
             danger,
+            ..Default::default()
         };
         match kind {
             DialogKind::Power => (
@@ -839,6 +846,7 @@ impl Shell {
                     vec![opt("Keep".into(), false), opt("Go back".into(), false)],
                 )
             }
+            DialogKind::Bridge { remember } => self.bridge_content(remember),
             DialogKind::SleepSoon => (
                 "Sleep timer".into(),
                 format!(
@@ -1072,6 +1080,7 @@ impl Shell {
             Update::Bt(b) => self.bt_changed(b),
             Update::Audio(a) => self.audio_changed(a),
             Update::Cec(c) => self.cec = c,
+            Update::Bridge(b) => self.bridge_changed(b),
             Update::InputDevices(list) => {
                 self.input_devices = Some(list);
                 self.system_news();

@@ -239,10 +239,12 @@ impl Shell {
                 DialogOption {
                     label: "Uninstall".into(),
                     danger: true,
+                    ..Default::default()
                 },
                 DialogOption {
                     label: "Cancel".into(),
                     danger: false,
+                    ..Default::default()
                 },
             ],
         )

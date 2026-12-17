@@ -39,6 +39,7 @@ impl Nav {
         let len = match d.kind {
             DialogKind::Power => POWER_COUNT,
             DialogKind::ConfirmMode | DialogKind::SleepSoon | DialogKind::Uninstall => 2,
+            DialogKind::Bridge { .. } => 3,
             DialogKind::AppOptions {
                 from_home: true, ..
             } => 3,
@@ -65,12 +66,38 @@ impl Nav {
                 match d.kind {
                     DialogKind::ConfirmMode => vec![Effect::ConfirmMode(false)],
                     DialogKind::SleepSoon => vec![Effect::SleepSoon(false)],
+                    DialogKind::Bridge { .. } => vec![Effect::BridgeAnswer {
+                        allow: false,
+                        remember: false,
+                    }],
                     _ => vec![Effect::Moved],
                 }
             }
             Action::Ok if d.kind == DialogKind::ConfirmMode => {
                 self.dialog = None;
                 vec![Effect::ConfirmMode(d.focus == CONFIRM_KEEP)]
+            }
+            // The checkbox: ticked or not, the dialog stays.
+            Action::Ok if d.focus == BRIDGE_REMEMBER && matches!(d.kind, DialogKind::Bridge { .. }) => {
+                let DialogKind::Bridge { remember } = d.kind else {
+                    return vec![];
+                };
+                d.kind = DialogKind::Bridge {
+                    remember: !remember,
+                };
+                self.dialog = Some(d);
+                vec![Effect::Moved]
+            }
+            Action::Ok if matches!(d.kind, DialogKind::Bridge { .. }) => {
+                self.dialog = None;
+                let DialogKind::Bridge { remember } = d.kind else {
+                    return vec![];
+                };
+                let allow = d.focus == BRIDGE_ALLOW;
+                vec![Effect::BridgeAnswer {
+                    allow,
+                    remember: allow && remember,
+                }]
             }
             Action::Ok if d.kind == DialogKind::SleepSoon => {
                 self.dialog = None;

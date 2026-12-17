@@ -194,6 +194,7 @@ impl Shell {
         let opt = |label: &str| DialogOption {
             label: label.into(),
             danger: false,
+            ..Default::default()
         };
         if from_home {
             (
@@ -212,6 +213,7 @@ impl Shell {
                 options.push(DialogOption {
                     label: "Uninstall".into(),
                     danger: true,
+                    ..Default::default()
                 });
             }
             options.push(opt("Cancel"));

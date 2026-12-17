@@ -793,6 +793,74 @@ fn confirm_refresh_rate_dialog() {
 }
 
 #[test]
+fn debug_bridge_dialog() {
+    let c = counts();
+    let mut n = booted();
+    n.open_app();
+    n.quick_open = true;
+    n.open_bridge_dialog();
+    assert!(!n.quick_open, "the question comes over everything");
+    assert_eq!(n.dialog.unwrap().focus, BRIDGE_DENY);
+    assert_eq!(
+        n.handle(Action::Ok, &c),
+        vec![Effect::BridgeAnswer {
+            allow: false,
+            remember: false
+        }],
+        "OK at once doesn't allow"
+    );
+    assert_eq!(n.dialog, None);
+
+    // Ticked, then allowed: remembered.
+    n.open_bridge_dialog();
+    n.handle(Action::Up, &c);
+    n.handle(Action::Up, &c);
+    assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Moved]);
+    assert_eq!(
+        n.dialog.map(|d| d.kind),
+        Some(DialogKind::Bridge { remember: true }),
+        "the checkbox leaves the dialog open"
+    );
+    n.handle(Action::Down, &c);
+    assert_eq!(
+        n.handle(Action::Ok, &c),
+        vec![Effect::BridgeAnswer {
+            allow: true,
+            remember: true
+        }]
+    );
+
+    // Ticked, then not allowed: nothing remembered.
+    n.open_bridge_dialog();
+    n.dialog = Some(Dialog {
+        kind: DialogKind::Bridge { remember: true },
+        focus: BRIDGE_DENY,
+    });
+    assert_eq!(
+        n.handle(Action::Ok, &c),
+        vec![Effect::BridgeAnswer {
+            allow: false,
+            remember: false
+        }]
+    );
+    n.dialog = Some(Dialog {
+        kind: DialogKind::Bridge { remember: true },
+        focus: BRIDGE_ALLOW,
+    });
+    assert_eq!(
+        n.handle(Action::Back, &c),
+        vec![Effect::BridgeAnswer {
+            allow: false,
+            remember: false
+        }],
+        "Back never allows"
+    );
+    // The app underneath never sees the keys meanwhile.
+    n.open_bridge_dialog();
+    assert_eq!(n.handle(Action::Left, &c), vec![]);
+}
+
+#[test]
 fn keyboard_screen() {
     let c = counts();
     let mut n = booted();

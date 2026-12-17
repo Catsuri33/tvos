@@ -22,6 +22,9 @@ pub enum Update {
     DevLost,
     Shell(ShellMessage),
     Cec(Option<CecStatus>),
+    /// The debug bridge (decision 0065); `None` while bridged isn't
+    /// running (always, but in development builds).
+    Bridge(Option<BridgeStatus>),
     /// The remotes, keyboards and controllers the device backend reads.
     InputDevices(Vec<matte_input::InputDevice>),
     /// A request from the app of run `generation` (decision 0022).
@@ -115,6 +118,16 @@ impl Services {
                 _ => None,
             },
             || Some(Update::Cec(None)),
+        );
+        spawn_subscription(
+            "bridged",
+            BridgeRequest::Subscribe,
+            sink.clone(),
+            |r: BridgeResponse| match r {
+                BridgeResponse::Status(s) => Some(Update::Bridge(Some(s))),
+                _ => None,
+            },
+            || Some(Update::Bridge(None)),
         );
         spawn_shell_server(sink.clone());
         watch_settings(sink.clone());

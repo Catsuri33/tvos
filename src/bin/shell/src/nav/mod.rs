@@ -170,6 +170,9 @@ pub enum DialogKind {
     /// The sleep timer's last minute (decision 0049): Keep watching or
     /// Sleep now; it sleeps on its own at zero.
     SleepSoon,
+    /// A computer asks for the debug bridge (decision 0065): Always allow
+    /// (a checkbox, `remember`), Allow, Don't allow (focused first).
+    Bridge { remember: bool },
 }
 
 /// What was picked in an app tile's options.
@@ -195,6 +198,11 @@ pub const CONFIRM_REVERT: usize = 1;
 /// The sleep timer's dialog buttons: keeping on, the safe choice, first.
 pub const SLEEP_KEEP: usize = 0;
 pub const SLEEP_NOW: usize = 1;
+
+/// The debug bridge's dialog: the checkbox, then the buttons.
+pub const BRIDGE_REMEMBER: usize = 0;
+pub const BRIDGE_ALLOW: usize = 1;
+pub const BRIDGE_DENY: usize = 2;
 
 /// Power dialog buttons, safe choice first.
 pub const POWER_SLEEP: usize = 0;
@@ -305,6 +313,8 @@ pub enum Effect {
     /// Answer to "Going to sleep in N s": sleep now (true), or keep
     /// watching (false: Back too, the timer is off).
     SleepSoon(bool),
+    /// The answer to the debug bridge's question (Back: not allowed).
+    BridgeAnswer { allow: bool, remember: bool },
     /// "Clear all" in the quick settings' notifications.
     ClearNotifications,
     /// Play if paused, pause if playing (OK, the Play/Pause key).
@@ -610,6 +620,16 @@ impl Nav {
         self.dialog = Some(Dialog {
             kind: DialogKind::SleepSoon,
             focus: SLEEP_KEEP,
+        });
+    }
+
+    /// A computer asks for the debug bridge: over whatever is open (the
+    /// quick settings close), Don't allow focused.
+    pub fn open_bridge_dialog(&mut self) {
+        self.quick_open = false;
+        self.dialog = Some(Dialog {
+            kind: DialogKind::Bridge { remember: false },
+            focus: BRIDGE_DENY,
         });
     }
 

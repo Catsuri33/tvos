@@ -717,24 +717,59 @@ export component Toast {
     }
 }
 
-// Stacked dialog button (full width).
+// Stacked dialog button (full width). As a checkbox (`checkbox`), a box
+// ticked when `checked` before its label, on the left, no pill until
+// focused: it reads as an option of what the buttons do, not a button.
 export component DialogButton {
     in property <string> text;
     in property <bool> focused;
     in property <bool> danger;
+    in property <bool> checkbox;
+    in property <bool> checked;
     height: 64px;
+    property <color> fg: root.focused ? (root.danger ? #B42318 : Theme.ground) : (root.danger ? Theme.danger : Theme.text);
     Rectangle {
         border-radius: 32px;
-        background: root.focused ? Theme.focus : Theme.surface-3;
+        background: root.focused ? Theme.focus : root.checkbox ? transparent : Theme.surface-3;
     }
-    Text {
+    if !root.checkbox: Text {
         text: root.text;
         horizontal-alignment: center;
         vertical-alignment: center;
-        color: root.focused ? (root.danger ? #B42318 : Theme.ground) : (root.danger ? Theme.danger : Theme.text);
+        color: root.fg;
         font-family: Theme.ui-font;
         font-size: 24px;
         font-weight: 600;
+    }
+    if root.checkbox: HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 16px;
+        alignment: start;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            border-width: root.checked ? 0px : 3px;
+            border-color: root.fg;
+            background: root.checked ? root.fg : transparent;
+            if root.checked: Icon {
+                x: 2px;
+                y: 2px;
+                data: Icons.check;
+                size: 28px;
+                color: root.focused ? Theme.focus : Theme.surface-2;
+            }
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            color: root.fg;
+            font-family: Theme.ui-font;
+            font-size: 24px;
+            font-weight: 600;
+        }
     }
 }
 

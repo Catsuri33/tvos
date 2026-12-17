@@ -354,6 +354,21 @@ fn a_low_battery_shows_on_home() {
     assert!(!amber(&p, 1300..1740, 64..96));
 }
 
+#[test]
+fn the_debug_bridge_asks_over_everything() {
+    // Over Home: Don't allow focused, the checkbox a row of its own with
+    // no pill.
+    let p = render("bridge", "boot bridge-demo");
+    assert_eq!(pixel(&p, 1150, 744), FOCUS, "Don't allow focused");
+    assert!(near(pixel(&p, 1150, 592), SURFACE_2), "no pill behind the checkbox");
+    assert!(near(pixel(&p, 760, 592), SURFACE_2), "an empty box");
+    // Up twice and OK: ticked, and focused.
+    let p = render("bridge-ticked", "boot bridge-demo up up ok");
+    assert_eq!(pixel(&p, 1150, 592), FOCUS, "the checkbox focused");
+    assert!(near(pixel(&p, 749, 581), GROUND), "its box filled");
+    assert!(near(pixel(&p, 1150, 744), [0x2C, 0x29, 0x26]), "Don't allow no longer focused");
+}
+
 /// FemtoVG on the GPU (decision 0044) draws what the software renderer
 /// draws, give or take anti-aliasing: Home and Quick settings (gradients,
 /// a scrim, text, icons) compared pixel by pixel within a tolerance. Needs

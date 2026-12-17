@@ -31,6 +31,9 @@ export struct ChoiceRow {
 export struct DialogOption {
     label: string,
     danger: bool,
+    // A checkbox, not a button: OK ticks it (or not), the dialog stays.
+    checkbox: bool,
+    checked: bool,
 }
 
 export struct NavEntry {

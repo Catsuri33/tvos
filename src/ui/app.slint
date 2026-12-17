@@ -545,6 +545,8 @@ export component AppWindow inherits Window {
                         for o[i] in root.dialog-options: DialogButton {
                             text: o.label;
                             danger: o.danger;
+                            checkbox: o.checkbox;
+                            checked: o.checked;
                             focused: root.dialog-focus == i;
                         }
                     }

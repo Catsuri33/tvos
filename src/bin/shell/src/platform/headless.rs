@@ -647,6 +647,23 @@ pub fn run(script: &str, connect: bool, gpu: bool) {
                 })
             });
             advance(400);
+        } else if step == "bridge-demo" {
+            // A computer asking for the debug bridge (decision 0065).
+            let asking = matte_ipc::BridgeAsk {
+                id: 1,
+                name: "dev-laptop".into(),
+                address: "192.168.1.42".into(),
+                fingerprint: "3F2A 91C0 77B1 0E5D".into(),
+            };
+            with_shell(|s| {
+                s.update(services::Update::Bridge(Some(matte_ipc::BridgeStatus {
+                    listening: true,
+                    port: 6574,
+                    asking: Some(asking),
+                    ..Default::default()
+                })))
+            });
+            advance(400);
         } else if step == "keyboard-demo" {
             // The system keyboard, as an app asks for it.
             with_shell(|s| s.keyboard_demo());
